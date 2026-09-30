@@ -352,6 +352,37 @@ dom_node_t *aurora_html_parse(const char *html, uint32_t len) {
                     if (find_attr(html, tag_start, tag_end, "height", num_buf, sizeof(num_buf)))
                         node->attr_h = parse_int(num_buf);
                 }
+                
+                /* Ortak attr: color ve bgcolor (#RRGGBB) */
+                char cbuf[16] = {0};
+                if (find_attr(html, tag_start, tag_end, "color", cbuf, sizeof(cbuf))) {
+                    if (cbuf[0] == '#') {
+                        uint32_t val = 0;
+                        for(int k=1; cbuf[k] && k<7; k++) {
+                            char c = cbuf[k];
+                            val *= 16;
+                            if (c>='0' && c<='9') val += c-'0';
+                            else if (c>='a' && c<='f') val += c-'a'+10;
+                            else if (c>='A' && c<='F') val += c-'A'+10;
+                        }
+                        node->style_fg = val;
+                        node->has_style_fg = true;
+                    }
+                }
+                if (find_attr(html, tag_start, tag_end, "bgcolor", cbuf, sizeof(cbuf))) {
+                    if (cbuf[0] == '#') {
+                        uint32_t val = 0;
+                        for(int k=1; cbuf[k] && k<7; k++) {
+                            char c = cbuf[k];
+                            val *= 16;
+                            if (c>='0' && c<='9') val += c-'0';
+                            else if (c>='a' && c<='f') val += c-'a'+10;
+                            else if (c>='A' && c<='F') val += c-'A'+10;
+                        }
+                        node->style_bg = val;
+                        node->has_style_bg = true;
+                    }
+                }
 
                 /* OL içindeki LI ise sıra numarası ata */
                 if (tag == DOM_TAG_LI && ol_top >= 0) {

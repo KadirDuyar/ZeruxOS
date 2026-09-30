@@ -152,10 +152,10 @@ static int parse_ip_str(const char *str, uint8_t *ip) {
 }
 
 void net_load_config(void) {
-    /* Default settings (used if DHCP fails or is disabled) */
-    g_local_ip    = 0xC0A83202; /* 192.168.50.2 */
+    /* Default settings — QEMU user networking defaults (used if DHCP fails) */
+    g_local_ip    = 0x0A00020F; /* 10.0.2.15  — QEMU SLIRP default */
     g_subnet_mask = 0xFFFFFF00; /* 255.255.255.0 */
-    g_gateway_ip  = 0xC0A83201; /* 192.168.50.1 */
+    g_gateway_ip  = 0x0A000202; /* 10.0.2.2   — QEMU SLIRP gateway/host */
     g_dns_ip      = 0x08080808; /* 8.8.8.8 */
     
     int use_dhcp = 1; /* DHCP Enabled by default */
@@ -185,8 +185,9 @@ void net_load_config(void) {
                         /* Write default contents using vfs_open now that the file exists! */
                         int wfd = vfs_open("/disk/fat0/etc/network/net.cfg", 0);
                         if (wfd >= 0) {
-                            const char *def = "DHCP=1\nIP=192.168.50.2\nMASK=255.255.255.0\nGW=192.168.50.1\nDNS=8.8.8.8\n";
-                            vfs_write(wfd, def, 70);
+                            /* DHCP=1: Let DHCP override these. Fallback = QEMU user networking */
+                            const char *def = "DHCP=1\nIP=10.0.2.15\nMASK=255.255.255.0\nGW=10.0.2.2\nDNS=8.8.8.8\n";
+                            vfs_write(wfd, def, 65);
                             vfs_close(wfd);
                             serial_printf("[NET] Created default config /disk/fat0/etc/network/net.cfg\n");
                         }

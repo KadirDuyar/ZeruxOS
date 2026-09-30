@@ -105,6 +105,10 @@ typedef struct dom_node {
     char                attr2[DOM_MAX_ATTR_LEN];/* IMG->alt */
     int32_t             attr_w;                 /* IMG->width  (0 = belirsiz) */
     int32_t             attr_h;                 /* IMG->height (0 = belirsiz) */
+    uint32_t            style_fg;               /* Style fg color */
+    uint32_t            style_bg;               /* Style bg color */
+    bool                has_style_fg;
+    bool                has_style_bg;
     uint16_t            list_index;             /* OL->LI sıra numarası (1-tabanlı) */
     struct dom_node    *first_child;
     struct dom_node    *next_sibling;

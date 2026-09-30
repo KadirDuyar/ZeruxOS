@@ -501,16 +501,17 @@ static void __attribute__((unused)) br_lctx_newline(layout_ctx_t *ctx) {
 /* Satır içi (inline) öğeleri dolaşarak metinleri çizer ve linkleri toplar */
 static void br_render_inline(gfx_surface_t *surf, dom_node_t *node, layout_ctx_t *ctx,
                              link_rect_t *links, int32_t *link_count, int32_t max_links,
-                             const char *base_url, bool in_bold) {
+                             const char *base_url, bool in_bold, uint32_t fg_color, uint32_t bg_color) {
     if (!node) return;
     
     bool is_link = (node->tag == DOM_TAG_A);
     bool is_bold = in_bold || (node->tag == DOM_TAG_B);
     
+    if (node->has_style_fg) fg_color = node->style_fg;
+    if (node->has_style_bg) bg_color = node->style_bg;
+    
     if (node->tag == DOM_TAG_TEXT) {
-        uint32_t fg = 0x000000;
-        if (is_link) fg = 0x0000FF;
-        br_lctx_emit_text(surf, ctx, node->text, fg, 0xFFFFFF, is_link, false);
+        br_lctx_emit_text(surf, ctx, node->text, is_link ? 0x0000FF : fg_color, bg_color, is_link, false);
     }
     
     if (is_link && surf && links && link_count && *link_count < max_links && node->attr[0] != '\0') {
@@ -522,7 +523,7 @@ static void br_render_inline(gfx_surface_t *surf, dom_node_t *node, layout_ctx_t
     }
     
     for (dom_node_t *c = node->first_child; c; c = c->next_sibling) {
-        br_render_inline(surf, c, ctx, links, link_count, max_links, base_url, is_bold);
+        br_render_inline(surf, c, ctx, links, link_count, max_links, base_url, is_bold, fg_color, bg_color);
     }
 }
 
@@ -657,7 +658,7 @@ static void br_layout_process_node(layout_box_t *parent, dom_node_t *node, int32
                 ctx.pending_newline = false;
                 for (dom_node_t *c = node->first_child; c; c = c->next_sibling) {
                     if (c->tag != DOM_TAG_IMG && c->tag != DOM_TAG_P && c->tag != DOM_TAG_DIV) {
-                        br_render_inline(NULL, c, &ctx, NULL, NULL, 0, NULL, false);
+                        br_render_inline(NULL, c, &ctx, NULL, NULL, 0, NULL, false, 0, 0);
                     }
                 }
                 int32_t inline_y = ctx.y + (ctx.cx > ctx.x0 ? BR_LINE_H : 0);
@@ -705,8 +706,13 @@ static layout_box_t *br_build_layout_tree(dom_node_t *root, int32_t start_y, int
 /* ---- PAINT LAYOUT TREE --------------------------------------------------- */
 static void br_paint_layout_tree(gfx_surface_t *surf, layout_box_t *box, int32_t scroll_y, int32_t surf_h,
                                  link_rect_t *links, int *link_count, int max_links,
-                                 const char *base_url) {
+                                 const char *base_url, uint32_t current_fg, uint32_t current_bg) {
     if (!box) return;
+
+    if (box->node) {
+        if (box->node->has_style_fg) current_fg = box->node->style_fg;
+        if (box->node->has_style_bg) current_bg = box->node->style_bg;
+    }
 
     int32_t vy = box->y - scroll_y;
     int32_t cvy = box->content_y - scroll_y;
@@ -722,14 +728,23 @@ static void br_paint_layout_tree(gfx_surface_t *surf, layout_box_t *box, int32_t
                              box->image, 0, 0, box->image->width, box->image->height);
         } else if (!box->image && vy + box->h > BR_TOOLBAR_H && vy < surf_h) {
             /* Placeholder */
-            gfx_fill_rect(surf, box->content_x, cvy, box->content_w, box->content_h, 0xDDDDDD);
+            gfx_fill_rect(surf, box->content_x, cvy, box->content_w, box->content_h, current_bg);
             gfx_draw_rect(surf, box->content_x, cvy, box->content_w, box->content_h, 0xAAAAAA);
-            gfx_draw_text(surf, box->content_x + 4, cvy + 4, "[IMG]", 0x555555, 0xDDDDDD);
+            gfx_draw_text(surf, box->content_x + 4, cvy + 4, "[IMG]", current_fg, current_bg);
             if (box->node && box->node->attr2[0]) {
-                gfx_draw_text(surf, box->content_x + 4, cvy + 20, box->node->attr2, 0x333333, 0xDDDDDD);
+                gfx_draw_text(surf, box->content_x + 4, cvy + 20, box->node->attr2, current_fg, current_bg);
             }
         }
     } else if (box->type == BOX_BLOCK) {
+        /* Özel arka plan rengi varsa çiz */
+        if (box->node && box->node->has_style_bg) {
+            if (vy + box->h > BR_TOOLBAR_H && vy < surf_h) {
+                int32_t dy0 = vy < BR_TOOLBAR_H ? BR_TOOLBAR_H : vy;
+                int32_t dy1 = (vy + box->h) > surf_h ? surf_h : (vy + box->h);
+                gfx_fill_rect(surf, box->x, dy0, box->w, dy1 - dy0, box->node->style_bg);
+            }
+        }
+        
         /* Ozel arka planlar veya kenarliklar (Orn: Tablo th, blockquote) */
         if (box->node && box->node->tag == DOM_TAG_BLOCKQUOTE) {
             if (vy + box->h > BR_TOOLBAR_H && vy < surf_h) {
@@ -746,7 +761,7 @@ static void br_paint_layout_tree(gfx_surface_t *surf, layout_box_t *box, int32_t
                     char nl[8]; uint16_t n = box->node->list_index; int pos = 0;
                     if (n >= 10) nl[pos++] = (char)('0' + n / 10);
                     nl[pos++] = (char)('0' + n % 10); nl[pos++] = '.'; nl[pos++] = ' '; nl[pos] = '\0';
-                    gfx_draw_text(surf, box->content_x - 24, cvy, nl, BR_BULLET, BR_BG);
+                    gfx_draw_text(surf, box->content_x - 24, cvy, nl, BR_BULLET, current_bg);
                 } else {
                     gfx_fill_circle(surf, box->content_x - 8, cvy + BR_CHAR_H / 2, 2, BR_BULLET);
                 }
@@ -775,7 +790,7 @@ static void br_paint_layout_tree(gfx_surface_t *surf, layout_box_t *box, int32_t
             for (dom_node_t *c = box->node->first_child; c; c = c->next_sibling) {
                 /* Sadece text/inline cocuklari isliyoruz (Block ve img'ler kendi kutusundan islenir) */
                 if (c->tag != DOM_TAG_IMG && c->tag != DOM_TAG_P && c->tag != DOM_TAG_DIV) {
-                    br_render_inline(surf, c, &ctx, links, link_count, max_links, base_url, false);
+                    br_render_inline(surf, c, &ctx, links, link_count, max_links, base_url, false, current_fg, current_bg);
                 }
             }
         }
@@ -783,7 +798,7 @@ static void br_paint_layout_tree(gfx_surface_t *surf, layout_box_t *box, int32_t
 
     /* Cocuk kutulari (Child Boxes) gez */
     for (layout_box_t *c = box->first_child; c; c = c->next_sibling) {
-        br_paint_layout_tree(surf, c, scroll_y, surf_h, links, link_count, max_links, base_url);
+        br_paint_layout_tree(surf, c, scroll_y, surf_h, links, link_count, max_links, base_url, current_fg, current_bg);
     }
 }
 
@@ -843,8 +858,18 @@ static void br_redraw(window_t *win) {
     bs->surf_w = (int32_t)surf->width;
     bs->surf_h = (int32_t)surf->height;
 
+    uint32_t bg_col = BR_BG;
+    if (bs->dom_root) {
+        for (dom_node_t *n = bs->dom_root->first_child; n; n = n->next_sibling) {
+            if (n->tag == DOM_TAG_BODY && n->has_style_bg) {
+                bg_col = n->style_bg;
+                break;
+            }
+        }
+    }
+    
     /* Arkaplan */
-    surface_clear(surf, BR_BG);
+    surface_clear(surf, bg_col);
 
     /* Toolbar */
     br_draw_toolbar(surf, bs);
@@ -871,7 +896,7 @@ static void br_redraw(window_t *win) {
         /* 2. Boyama (Paint) */
         if (root_box) {
             br_paint_layout_tree(surf, root_box, bs->scroll_y, bs->surf_h - BR_STATUS_H,
-                                 bs->links, &bs->link_count, BR_MAX_LINKS, bs->url);
+                                 bs->links, &bs->link_count, BR_MAX_LINKS, bs->url, BR_TEXT, bg_col);
             bs->content_h = root_box->content_h;
         } else {
             bs->content_h = y;

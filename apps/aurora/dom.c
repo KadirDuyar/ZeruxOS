@@ -24,6 +24,10 @@ dom_node_t *dom_new_node(dom_tag_type_t tag) {
     n->attr2[0]    = '\0';
     n->attr_w      = 0;
     n->attr_h      = 0;
+    n->style_fg    = 0;
+    n->style_bg    = 0;
+    n->has_style_fg= false;
+    n->has_style_bg= false;
     n->list_index  = 0;
     n->first_child = NULL;
     n->next_sibling= NULL;
