@@ -56,6 +56,7 @@ static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "cp.elf",       FILE_ALL, 0 },
     { "wget.elf",     FILE_ALL, 0 },
     { "ftp.elf",      FILE_ALL, 0 },
+    { "cc.elf",       FILE_ALL, 0 },                /* derlediği program bu listede yoktur: yetkisiz çalışır */
 };
 
 static const char *const g_cap_names[] = {

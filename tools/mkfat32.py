@@ -235,6 +235,7 @@ def build():
             sys.exit(f"HATA: MUSIC dosyasi yok: {p}\n      Dosyayi {os.getcwd()} klasorune koyun ya da tam yolunu yazin; muziksiz: make run")
     music = {os.path.basename(p).lower(): open(p, "rb").read() for p in music if p}
     home = {"music": music, "pictures": samples() if os.environ.get("ZERUX_SAMPLES") else {}}
+    home["documents"] = {os.path.basename(p): open(p, "rb").read() for p in sorted(glob.glob("user_apps/apps/cc/examples/*.c"))}
     home = {name: files for name, files in home.items() if files}
     if home:
         root["users"] = {"system": home}

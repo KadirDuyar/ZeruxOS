@@ -1520,3 +1520,14 @@ Bu turda yapılanlar:
       yazılıyordu. Ekran görüntüsünün "yaz, geri aç, karşılaştır" testi yakaladı
 - [ ] ★★★ Kernel sınırına yaklaşık 30 KB kaldı (379 / 409 KB): sıradaki büyük özellikten önce `boot2.asm` sınırı yükseltilmeli
 - [ ] ★★ H55: BIOS'ta SATA kipi AHCI yapılabiliyorsa o kip de denenmeli (önce bugünkü IDE kipi)
+
+## 48. C derleyicisi (2026-12-27)
+
+- [x] `cc`: ZeruX'un içinde çalışan küçük C derleyicisi; tek geçişte `.elf` üretir (`user_apps/apps/cc/`, README 9.12)
+- [x] int, char, float, işaretçi, dizi, metin; if / for / while / do / switch; printf, scanf ve temel işlevler hazır
+- [x] Üretilen program yetkisizdir; testleri `cc test` ile `make test` içindedir
+- [ ] ★★ `struct`, `unsigned`, `double`, `enum`, `typedef`
+- [ ] ★★ Dosya okuma ve yazma işlevleri (`fopen`): önce derlenen programa dosya izni nasıl verilecek, karar gerekir
+- [ ] ★ Metin Düzenleyici'de "Derle ve çalıştır"; hata satırına gitme
+- [ ] ★ Birden çok kaynak dosya ve `#include "dosya.h"`
+- [ ] ★ Basit en iyileme (sabitler, gereksiz push/pop)

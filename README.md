@@ -1413,6 +1413,25 @@ için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitl
 
 ---
 
+### 9.12 C Derleyicisi (`cc`)
+
+`cc program.c` doğrudan çalışan `program.elf` üretir; ayrı assembler, linker ya da kütüphane dosyası yoktur (`user_apps/apps/cc/`).
+Örnekler `documents` klasöründedir: `hello.c`, `guess.c`.
+
+| Var | `int` (`long` aynı), `char`, `float`, `void`, işaretçi, çok boyutlu dizi, ilk değerler, genel ve yerel değişkenler |
+|---|---|
+| Deyimler | `if` / `else`, `for`, `while`, `do`, `switch`, `break`, `continue`, `return`, işlevler (özyineleme, prototip) |
+| İşleçler | C'dekilerin hepsi: `+ - * / %`, karşılaştırma, `&& \|\| !`, bit işlemleri, `+=` ailesi, `++ --`, `? :`, `sizeof`, tür dönüşümü |
+| Önişlemci | parametresiz `#define`; `#include <...>` yok sayılır, aşağıdaki işlevler hazır gelir |
+| İşlevler | `printf sprintf scanf puts putchar getchar fgets`, `strlen strcpy strcat strcmp atoi atof`, `isdigit isalpha isspace toupper tolower`, `abs rand srand time malloc free exit`, `sqrt sin cos fabs`, `sleep(ms)` |
+| **Yok** | `struct`, `double`, `unsigned`, `short`, `enum`, `typedef`, `goto`, işlev işaretçisi, birden çok kaynak dosya, dosya açma |
+
+- İlk hatada durur ve satırını yazar: `hello.c:12: error: ';' expected`. Hatalı kaynaktan program dosyası oluşmaz.
+- Üretilen programın **hiçbir yetkisi yoktur**: dosyaları okur ama diske yazamaz, ağ ve hesap ayarlarına dokunamaz.
+- Yığın 32 KB'dır: büyük dizileri işlevin dışında tanımlayın. `free` bir şey yapmaz; bellek program bitince geri verilir.
+- `float` 32 bittir (yaklaşık 7 basamak). Kod en iyilenmez.
+- `cc test` kendi testlerini çalıştırır.
+
 ## 10. Sürücüler
 
 | Sürücü | Dosya | Detay |
@@ -1553,6 +1572,7 @@ CWD yardımcıları: `path_join()` · `resolve_path()` · `is_fat32_cwd()` · `i
 | `netstat` | `netstat` | `ss` çıktısı ve ağ sayaçları |
 | `host` | `host <ad> [sunucu[:port]]` | DNS çözümlemesi (program: `host.elf`) |
 | `wget` | `wget <url> [dosya]` | HTTP indirici (program: `wget.elf`); `-` ekrana yazar, yönlendirme ve chunked destekler |
+| `cc` | `cc <dosya.c> [-o <dosya.elf>]`, `cc -r <dosya.c>` | Küçük C derleyicisi (program: `cc.elf`); `-r` derleyip çalıştırır. Bkz. 9.12 |
 | `tcp` | `tcp <ip> <port>` | Ham TCP bağlantı testi |
 | `tcpdump` | `tcpdump` | Son 10 paketi zaman damgası + ilk 16 baytın hex dökümüyle listeler |
 | `firewall` | `firewall list \| status \| add <ip[/bit]\|any> [seçenekler] \| del <id> \| flush \| policy allow\|drop` | Argümansız: pencere açılır |
