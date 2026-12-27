@@ -5,6 +5,8 @@
  *   main.c   pencere, soldaki bölüm listesi, tek kopya
  *   ag.c     Ağ bölümü
  *   ses.c    Ses bölümü
+ *   kullanici.c  Kullanıcılar bölümü
+ *   form.c   alt alta metin kutuları
  *
  * Yeni bölüm: kendi dosyasında bir page_t tanımla, main.c'deki PAGES dizisine ekle.
  */
@@ -21,18 +23,26 @@
 
 typedef struct {
     const char *id, *title;              /* id: "settings ses" */
-    void (*init)(void);
+    void (*init)(void);                  /* bölüme her geçişte: yarım kalan form da kapanır */
     void (*refresh)(void);               /* açılınca ve saniyede bir */
     void (*draw)(zui_surface_t *s);
     int  (*event)(const struct zx_event *ev);                /* 1 = yeniden çiz */
 } page_t;
 
-extern const page_t PAGE_NET, PAGE_SOUND;
+extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS;
 
 /* Ad solda, değer sağda bir satır; sonraki satırın y'si */
 int32_t row(zui_surface_t *s, int32_t y, const char *name, const char *value);
 void    status(zui_surface_t *s, uint32_t color, const char *text);       /* bölümün başındaki durum satırı */
 void    note(zui_surface_t *s, const char *text, uint32_t color);         /* en alttaki açıklama */
+#define FORM_MAX  4
+#define FORM_STEP 34
+typedef struct { int n; int32_t y; const char *label[FORM_MAX]; zui_textbox_t box[FORM_MAX]; } form_t;
+void    form_clear(form_t *f, int32_t y);
+void    form_add(form_t *f, const char *label, const char *hint, int secret, const char *text);
+void    form_draw(zui_surface_t *s, const form_t *f);
+int     form_event(form_t *f, const struct zx_event *ev);    /* 0, 1 = yeniden çiz, 2 = Enter. Tab ve oklar kutu değiştirir */
+
 /* Alt programı başlatır; bitince done(çıkış kodu) çağrılır. Aynı anda tek alt program */
 int     run_child(const char *program, const char *arg, void (*done)(int status));
 

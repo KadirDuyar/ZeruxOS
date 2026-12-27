@@ -49,14 +49,15 @@ static service_t g_svc[MAX_SVC];
 static int g_nsvc = 0;
 static int g_uptime_s = 0;
 
-#define DESKTOP_LINE "desktop   always    /disk/fat0/bin/desktop.elf"
+#define LOGIN_ELF "/disk/fat0/bin/giris.elf"
+#define DESKTOP_LINE "desktop   always    " LOGIN_ELF
 static const char DEFAULT_CFG[] =
     "# ZeruX servis tanimlari (init tarafindan okunur)\n"
     "# ad      politika  program                    argumanlar\n"
     "# politika: always (bitince yeniden baslat) | once | never (devre disi)\n"
     "# telnetd: tek uzaktan yonetim yolu; kullanici/parola cfg/login.cfg dosyasinda\n"
     "# httpd:   yalnizca web dosyalari (yonetim yok);  ftpd: login.cfg ile giris\n"
-    "# desktop: simgeler, dock ve ust cubuk (satir silinse de baslar; kapatmak icin never)\n"
+    "# desktop: giris ekrani ve masaustu (satir silinse de baslar; kapatmak icin never)\n"
     "# ses:     acilis sesi (istemiyorsaniz never)\n"
     DESKTOP_LINE "\n"
     "ses       once      /disk/fat0/bin/ses.elf acilis\n"
@@ -103,7 +104,8 @@ static void parse_line(char *line) {
     service_t *s = &g_svc[g_nsvc];
     memset(s, 0, sizeof(*s));
     strncpy(s->name, w[0], sizeof(s->name));
-    strncpy(s->path, w[2], sizeof(s->path));
+    /* Eski services.cfg masaüstünü doğrudan başlatır: giriş ekranı ve parola atlanmasın */
+    strncpy(s->path, strcasecmp(w[2], "/disk/fat0/bin/desktop.elf") ? w[2] : LOGIN_ELF, sizeof(s->path));
     if (!strcmp(w[1], "always"))     s->policy = POL_ALWAYS;
     else if (!strcmp(w[1], "once"))  s->policy = POL_ONCE;
     else if (!strcmp(w[1], "never")) s->policy = POL_NEVER;
@@ -180,6 +182,11 @@ static int self_test(void) {
     app_check(older_init(T, 9) == 5 && older_init(T, 5) == 0, "init: ikinci servis yoneticisi birinciyi goruyor");
     app_check(older_init("[PCB] PID: 5  Name: init.elf  State: ZOMBIE\n[PCB] PID: 6  Name: x  State: READY\n", 9) == 0 &&
               older_init("", 9) == 0, "init: bitmis init engel degil");
+    char old[] = "desktop always /disk/fat0/bin/desktop.elf", now[] = DESKTOP_LINE;
+    parse_line(old);
+    parse_line(now);
+    app_check(g_nsvc == 2 && !strcmp(g_svc[0].path, LOGIN_ELF) && !strcmp(g_svc[1].path, LOGIN_ELF) && g_svc[0].policy == POL_ALWAYS,
+              "init: eski services.cfg giris ekranini atlamaz");
     return g_apptest_fail != 0;
 }
 

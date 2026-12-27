@@ -3,9 +3,10 @@
  * File: kernel/include/hda.h
  * =============================================================================
  * Biçim sabittir: 48000 Hz, 16 bit işaretli, stereo. "Kare" = 4 bayt (sol, sağ).
- * Sürücü dosya açmaz, çözmez, karıştırmaz; bunlar kullanıcı alanındaki libsound'un işidir.
+ * Sürücü dosya açmaz, çözmez; bunlar kullanıcı alanındaki libsound'un işidir. Farklı programların
+ * sesini DMA halkasında toplar: her programın halkadaki yazma yeri ayrıdır (hda_stream_t).
  *
- * Hiçbir işlev beklemez. Programı uyutan ve aynı anda tek programa izin veren katman pcm.c'dir.
+ * Hiçbir işlev beklemez. Programı uyutan katman pcm.c'dir.
  */
 #ifndef HDA_H
 #define HDA_H
@@ -31,15 +32,18 @@ const char *hda_output(uint32_t i, int *plugged);
 /* Genel ses çarpanı, 32768 = olduğu gibi. Kuyruktakileri değiştirmez: ~150 ms sonra duyulur */
 void        hda_set_gain(uint32_t q15);
 
-/* Sıraya en çok n kare koyar, konan kare sayısını döndürür (0 = yer yok).
+/* Bir programın halkadaki yeri. Sıfırlanmış yapı yeni başlayan sestir */
+typedef struct { uint32_t w, epoch; } hda_stream_t;
+
+/* Sıraya en çok n kare koyar (varsa oradaki sesin üstüne ekler), konan kare sayısını döndürür (0 = yer yok).
  * İki periyot (43 ms) birikince ya da hda_pcm_start() ile çalma başlar. Veri zamanında
  * gelmezse sessizlik çalınır, eski ses yinelenmez. */
-uint32_t hda_pcm_write(const int16_t *frames, uint32_t n);
+uint32_t hda_pcm_write(hda_stream_t *s, const int16_t *frames, uint32_t n);
 void     hda_pcm_start(void);            /* kısa seste birikmeyi bekleme */
 void     hda_pcm_stop(void);             /* sıradakini at, hemen sus */
 
-uint32_t hda_pcm_space(void);            /* beklemeden yazılabilecek kare */
-uint32_t hda_pcm_queued(void);           /* henüz duyulmamış kare; 0 = hepsi çalındı */
+uint32_t hda_pcm_space(const hda_stream_t *s);   /* beklemeden yazılabilecek kare */
+uint32_t hda_pcm_queued(void);           /* hiçbir programın duyulmamış karesi kalmadıysa 0 */
 uint32_t hda_pcm_played(void);           /* açılıştan beri duyulan kare (ses/görüntü eşitleme) */
 uint32_t hda_pcm_underruns(void);
 

@@ -109,10 +109,10 @@ class Telnet:
     def send(self, text):
         self.sock.sendall(text.encode())
 
-    def login(self, password):
+    def login(self, password, user=USER):
         if self.expect("kullanici: ") is None:
             return False
-        self.send(USER + "\r\n")
+        self.send(user + "\r\n")
         if self.expect("parola: ") is None:
             return False
         self.send(password + "\r\n")
@@ -200,6 +200,95 @@ def test_telnet(rep, port):
         t.close()
         time.sleep(0.2)
     rep.check(ok == 10, "telnet: 10 kez baglan-kop", f"{ok}/10")
+
+
+def add_account(t, name, kind, password):
+    """Terminaldeki gibi: hesap açar, parolasını sorulunca yazar. Parola ekranda görünmemeli"""
+    ok = "tamam" in t.command(f"ayar kullanici ekle {name} {kind}")
+    t.send(f"ayar kullanici parola {name}\r\n")
+    for _ in range(2):
+        ok = t.expect("eniden: " if _ else "parolasiz): ") is not None and ok
+        t.send(password + "\r\n")
+    out = t.expect("zerux:/# ", 15) or ""
+    return ok and "parola degistirildi" in out and password not in out
+
+
+def test_accounts(rep, port, ftp_port):
+    """Hesaplar uzaktan: parolasız giremez, standart hesap yalnızca kendi işini yapar"""
+    ali, ayse = secrets.token_hex(6), secrets.token_hex(6)
+    admin = Telnet(port)
+    admin.login(PASSWORD)
+    rep.check("tamam" in admin.command("ayar kullanici ekle bos"), "hesap: parolasiz hesap acildi")
+    rep.check(add_account(admin, "ali", "", ali) and add_account(admin, "ayse", "yonetici", ayse), "hesap: hesaplar ve parolalari, parola ekranda gorunmuyor")
+    out = admin.command("ayar kullanici")
+    rep.check(re.search(r"ali +kullanici +var", out) and re.search(r"ayse +yonetici +var", out) and re.search(r"bos +kullanici +yok", out),
+              "hesap: liste", repr(out))
+    out = admin.command("cat /disk/fat0/cfg/parola/ali")
+    rep.check(re.search(r"1 8192 [0-9a-f]{32} [0-9a-f]{64}", out) and ali not in out, "hesap: dosyada yalnizca tuzlu ozet var", repr(out))
+    admin.command("echo gizli > /disk/fat0/users/ayse/not.txt")
+
+    bad = []
+    for user, password in (("ali", ayse), ("ali", ""), ("bos", ""), ("bos", "x"), ("system", ""), ("yok", "")):
+        t = Telnet(port)
+        if t.login(password, user):
+            bad.append(user)
+        t.close()
+    rep.check(not bad, "hesap: yanlis parola, parolasiz ve olmayan hesap uzaktan giremez", str(bad))
+
+    t = Telnet(port)
+    if rep.check(t.login(ali, "ali"), "hesap: standart hesap parolasiyla giriyor"):
+        t.command("echo merhaba > /disk/fat0/users/ali/not.txt")
+        rep.check("merhaba" in t.command("cat /disk/fat0/users/ali/not.txt"), "hesap: kendi klasorune yazar")
+        for line in ("cat /disk/fat0/users/ayse/not.txt", "cat /disk/fat0/cfg/login.cfg", "cat /disk/fat0/cfg/parola/ayse",
+                     "echo x > /disk/fat0/index.html", "echo ali yonetici > /disk/fat0/cfg/users.cfg", "ayar kullanici tur bos yonetici",
+                     "ayar kullanici ekle veli", "ayar ag.dns 1.2.3.4", "reboot", "firewall policy deny", "kill 2"):
+            out = t.command(line).split("\n", 1)[-1]
+            rep.check(re.search(r"yetkiniz yok|izni yok", out) and "gizli" not in out, f"hesap: standart hesaba kapali: {line}", repr(out))
+        t.close()
+    t = Telnet(port)
+    if rep.check(t.login(ayse, "ayse"), "hesap: yonetici hesabi giriyor"):
+        rep.check("merhaba" in t.command("cat /disk/fat0/users/ali/not.txt") and "tamam" in t.command("ayar kullanici sil bos"),
+                  "hesap: yonetici dosyalari gorur, hesap siler")
+        out = t.command("ayar kullanici tur ayse kullanici")
+        rep.check("oturum" in out, "hesap: yonetici kendi turunu degistiremez", repr(out))
+        t.close()
+    results = []
+    for user, password in (("ali", ali), ("ayse", ayse)):
+        ftp = ftplib.FTP()
+        ftp.connect(HOST, ftp_port, timeout=30)
+        try:
+            ftp.login(user, password)
+            results.append(True)
+        except ftplib.error_perm:
+            results.append(False)
+        ftp.close()
+    rep.check(results == [False, True], "hesap: ftp'ye yalnizca yonetici girer", str(results))
+    admin.command("ayar kullanici sil ayse")
+    t = Telnet(port)
+    rep.check("ayse" not in admin.command("ayar kullanici") and not t.login(ayse, "ayse"), "hesap: silinen hesap giremez")
+    t.close()
+    admin.close()
+
+
+def test_settings(rep, port):
+    """Ayarlar dosyadır: 'ayar' ile de, dosyaya yazarak da değişir"""
+    t = Telnet(port)
+    t.login(PASSWORD)
+    out = t.command("ayar")
+    rep.check(all(k in out for k in ("ses.duzey", "ag.adres", "ag.ip", "cfg/net.cfg")), "ayar: liste", repr(out))
+    out = t.command("ayar ag.adres sabit")
+    rep.check("IP adresi eksik" in out, "ayar: adressiz sabit kabul edilmez", repr(out))
+    for key, value in (("ag.ip", "10.0.2.15"), ("ag.maske", "255.255.255.0"), ("ag.gecit", HERE), ("ag.dns", "10.0.2.9"), ("ag.adres", "sabit")):
+        t.command(f"ayar {key} {value}")
+    out = t.command("cat /live/netstats") + t.command("cat /disk/fat0/cfg/net.cfg")
+    rep.check('"dhcp":0' in out and "10.0.2.9" in out and "DHCP=0" in out, "ayar: sabit adres ve DNS uygulandi, dosyaya yazildi", repr(out))
+    rep.check("1 received" in t.command(f"ping {HERE} 1", 20) and "static" in t.command("dhcp"), "ayar: sabit adresle ag calisiyor")
+    t.command("echo DHCP=1 > /disk/fat0/cfg/net.cfg")
+    t.command("service network restart")
+    time.sleep(2)
+    out = t.command("ayar ag.adres") + t.command("cat /live/netstats")
+    rep.check("ag.adres = otomatik" in out and '"dhcp":1' in out and "10.0.2.15" in out, "ayar: dosyayi elle yazmak da ayni ayari degistirir", repr(out))
+    t.close()
 
 
 class ForwardedFTP(ftplib.FTP):
@@ -385,7 +474,8 @@ def main():
         rep.line("[TEST] ZeruX aciliyor...")
         if rep.check(wait_boot(telnet_port, qemu), "acilis: telnet servisi disaridan yanit veriyor", f"bkz. {serial}"):
             for name, test, ports in (("telnet", test_telnet, (telnet_port,)), ("ftp", test_ftp, (ftp_port, data_port)),
-                                      ("istemci", test_client, (telnet_port, ftp_port, data_port))):
+                                      ("istemci", test_client, (telnet_port, ftp_port, data_port)),
+                                      ("hesap", test_accounts, (telnet_port, ftp_port)), ("ayar", test_settings, (telnet_port,))):
                 try:
                     test(rep, *ports)
                 except (OSError, EOFError, ftplib.Error) as e:

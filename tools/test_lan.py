@@ -295,6 +295,35 @@ def test_persistence(rep, ip, qemu, start_qemu):
     return qemu
 
 
+def test_static(rep, ip, qemu, start_qemu):
+    """Sabit adres: eski adres bırakılır, elektrik kesilse de yeni adresle açılır, otomatiğe dönülür"""
+    fixed = "192.168.50.99"
+    t = Telnet(23)
+    t.login(PASSWORD)
+    for key, value in (("ag.ip", fixed), ("ag.maske", "255.255.255.0"), ("ag.gecit", PC)):
+        t.command(f"ayar {key} {value}")
+    t.send("ayar ag.adres sabit\r\n")          # adres değişince bu bağlantı kopar
+    time.sleep(3)
+    t.close()
+    test_net.HOST = fixed
+    rep.check(run("ping", "-c", "2", "-W", "2", fixed)[0] == 0 and run("ping", "-c", "1", "-W", "2", ip)[0] != 0,
+              "sabit adres: yeni adres yanit veriyor, eskisi birakildi")
+    qemu.kill()
+    qemu.wait(10)
+    qemu = start_qemu()
+    if rep.check(test_net.wait_boot(23, qemu), "sabit adres: yeniden acilista korunuyor"):
+        t = Telnet(23)
+        t.login(PASSWORD)
+        out = t.command("host zerux.lan", 20)   # DNS yazılmadı: ağ geçidine sorulur
+        rep.check("192.168.50.7" in out, "sabit adres: DNS verilmezse ag gecidi kullaniliyor", repr(out[-200:]))
+        t.send("ayar ag.adres otomatik\r\n")
+        time.sleep(5)
+        t.close()
+        test_net.HOST = ip
+        rep.check(run("ping", "-c", "2", "-W", "2", ip)[0] == 0, "sabit adres: otomatige donunce DHCP adresi geri geldi")
+    return qemu
+
+
 def main():
     image, fat_lba, build, mem = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     if os.environ.get("ZERUX_LAN") != "1":
@@ -353,7 +382,7 @@ def main():
                     except (OSError, EOFError, test_net.ftplib.Error, subprocess.SubprocessError) as e:
                         rep.check(False, f"{name}: test yarida kaldi", f"{type(e).__name__}: {e}")
                 try:
-                    qemu = test_persistence(rep, ip, qemu, start_qemu)
+                    qemu = test_static(rep, ip, test_persistence(rep, ip, qemu, start_qemu), start_qemu)
                 except (OSError, EOFError, subprocess.SubprocessError) as e:
                     rep.check(False, "kalicilik: test yarida kaldi", f"{type(e).__name__}: {e}")
                 rep.check(procs[-1].poll() is None, "sistem: testlerden sonra hala calisiyor")

@@ -239,16 +239,23 @@ int files_open(const char *path) {
 
 /* ── Pano ───────────────────────────────────────────────────────────────── */
 
-#define CLIP_DIR  "/disk/fat0/data/explorer"
-#define CLIP_FILE CLIP_DIR "/pano.txt"
+/* Gezginin veri klasöründe: her kullanıcının panosu ayrıdır */
+static const char *clip_file(int make) {
+    static char path[ZX_PATH_MAX];
+    char user[ZX_USER_MAX];
+    if (sec_user(user, sizeof(user)) < 0 || !strcmp(user, "system")) strcpy(path, "/disk/fat0/data/explorer");
+    else snprintf(path, sizeof(path), "/disk/fat0/users/%s/data/explorer", user);
+    if (make) mkdir(path);
+    strcat(path, "/pano.txt");
+    return path;
+}
 
 static char g_clip[FILES_CLIP_MAX];
 
 int files_clip_set(int cut, const char *paths) {
     int n = strlen(paths);
     if (n + 6 > FILES_CLIP_MAX) { errno = ENOSPC; return -1; }
-    mkdir(CLIP_DIR);
-    int fd = creat(CLIP_FILE);
+    int fd = creat(clip_file(1));
     if (fd < 0) return -1;
     int ok = write(fd, cut ? "cut\n" : "copy\n", cut ? 4 : 5) > 0 && write(fd, paths, n) == n;
     close(fd);
@@ -256,7 +263,7 @@ int files_clip_set(int cut, const char *paths) {
 }
 
 int files_clip_get(int *cut, char *paths, int cap) {
-    int fd = open(CLIP_FILE, O_RDONLY), n = 0, r, count = 0;
+    int fd = open(clip_file(0), O_RDONLY), n = 0, r, count = 0;
     paths[0] = '\0';
     if (fd < 0) return 0;
     while (n < cap - 1 && (r = read(fd, paths + n, cap - 1 - n)) > 0) n += r;
@@ -284,6 +291,6 @@ int files_paste(const char *dir, char *last) {
         if (r < 0) return -1;
         done++;
     }
-    if (cut) unlink(CLIP_FILE);                                   /* taşınan dosya ikinci kez taşınamaz */
+    if (cut) unlink(clip_file(0));                                   /* taşınan dosya ikinci kez taşınamaz */
     return done;
 }

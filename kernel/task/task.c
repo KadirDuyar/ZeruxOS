@@ -13,6 +13,7 @@
 
 #include "window.h"
 #include "security.h"
+#include "libc.h"
 #include "task.h"
 #include "fpu.h"
 #include "scheduler.h"
@@ -658,10 +659,12 @@ int task_kill_user(uint32_t pid, const task_t *by) {
     /* Kernel thread'i öldürmek ortak bir kilidi açık bırakabilir */
     int alive = t && t->is_user && t->state != TASK_STATE_ZOMBIE;
     int own = alive && by && (t == by || t->parent_pid == by->pid);
+    int foreign = alive && by && kstrcmp(t->user, by->user) != 0;
     irq_restore(fl);
     if (!alive) return -ZX_ESRCH;
     if (by && !own) {
         int r = sec_check(ZX_CAP_PROCESS, "kill");
+        if (r == 0 && foreign) r = sec_check(ZX_CAP_USERS, "kill");
         if (r < 0) return r;
     }
     task_kill((int32_t)pid);

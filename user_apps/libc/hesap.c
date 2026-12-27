@@ -1,0 +1,260 @@
+/* =============================================================================
+ * ZeruX OS — Kullanıcı hesapları (bkz. hesap.h)
+ * File: user_apps/libc/hesap.c
+ * =============================================================================
+ */
+#include "hesap.h"
+#include "errno.h"
+#include "sha256.h"
+#include "stdio.h"
+#include "stdlib.h"
+#include "string.h"
+#include "syscall.h"
+#include <sys/stat.h>
+
+#define USERS_CFG "/disk/fat0/cfg/users.cfg"
+#define PASS_DIR  "/disk/fat0/cfg/parola/"
+#define HOME_DIR  "/disk/fat0/users/"
+#define ROUNDS    8192u                  /* i3'te ~20 ms, QEMU'da birkaç yüz ms */
+#define ROUNDS_MAX 1000000u              /* bozuk dosya girişi kilitlemesin */
+#define SALT_LEN  16
+
+static const char *const ROL[] = { "kullanici", "yonetici", "system" };
+
+const char *hesap_rol_text(int rol) { return rol >= 0 && rol <= ROL_SYSTEM ? ROL[rol] : "?"; }
+
+int hesap_rol_of(const char *text) {
+    for (int i = 0; i <= ROL_SYSTEM; i++) if (!strcmp(text, ROL[i])) return i;
+    return -1;
+}
+
+int hesap_caps(int rol) {
+    return rol == ROL_KULLANICI ? ZX_CAP_PROCESS | ZX_CAP_UI_SYSTEM | ZX_CAP_FILES | ZX_CAP_SOUND | ZX_CAP_ACCOUNT : ZX_CAP_ALL;
+}
+
+int hesap_name_ok(const char *ad) {
+    int n = 0;
+    for (; ad[n]; n++) {
+        int letter = ad[n] >= 'a' && ad[n] <= 'z';
+        if (n >= ZX_USER_MAX - 1 || (!letter && (!n || !((ad[n] >= '0' && ad[n] <= '9') || ad[n] == '_' || ad[n] == '-')))) return 0;
+    }
+    return n > 0;
+}
+
+static int read_text(const char *path, char *text, int cap) {
+    int fd = open(path, O_RDONLY), n = 0, r;
+    if (fd < 0) return -1;
+    while (n < cap - 1 && (r = read(fd, text + n, cap - 1 - n)) > 0) n += r;
+    close(fd);
+    text[n] = '\0';
+    return n;
+}
+
+static int write_text(const char *path, const char *text, int n) {
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC);
+    if (fd < 0) return -1;
+    int r = write(fd, text, n);
+    close(fd);
+    return r == n ? 0 : -1;
+}
+
+/* ── Liste ──────────────────────────────────────────────────────────────── */
+
+int hesap_list(hesap_t *out, int max) {
+    char text[HESAP_MAX * 32];
+    int n = 0;
+    if (max < 1) return 0;
+    strcpy(out[n].ad, HESAP_SYSTEM);
+    out[n++].rol = ROL_SYSTEM;
+    if (read_text(USERS_CFG, text, sizeof(text)) < 0) return n;
+    for (char *p = text; *p && n < max; ) {                  /* "ad tür"; anlaşılmayan satır atlanır */
+        char *nl = strchr(p, '\n'), *sp;
+        if (nl) *nl = '\0';
+        if ((sp = strchr(p, ' ')) != 0) {
+            *sp++ = '\0';
+            int rol = hesap_rol_of(sp), twice = 0;
+            for (int i = 0; i < n; i++) twice |= !strcmp(out[i].ad, p);
+            if (hesap_name_ok(p) && !twice && (rol == ROL_KULLANICI || rol == ROL_YONETICI)) {
+                strcpy(out[n].ad, p);
+                out[n++].rol = rol;
+            }
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return n;
+}
+
+static int save(const hesap_t *list, int n) {
+    char text[HESAP_MAX * 32];
+    int o = 0;
+    text[0] = '\0';
+    for (int i = 0; i < n; i++)
+        if (list[i].rol != ROL_SYSTEM) o += snprintf(text + o, sizeof(text) - o, "%s %s\n", list[i].ad, hesap_rol_text(list[i].rol));
+    return write_text(USERS_CFG, text, o);
+}
+
+static int index_of(const hesap_t *list, int n, const char *ad) {
+    for (int i = 0; i < n; i++) if (!strcmp(list[i].ad, ad)) return i;
+    errno = ENOENT;
+    return -1;
+}
+
+int hesap_find(const char *ad, hesap_t *out) {
+    hesap_t list[HESAP_MAX];
+    int i = index_of(list, hesap_list(list, HESAP_MAX), ad);
+    if (i >= 0) *out = list[i];
+    return i < 0 ? -1 : 0;
+}
+
+static void home_path(const char *ad, const char *sub, char *out, int cap) { snprintf(out, cap, HOME_DIR "%s%s", ad, sub); }
+
+static int home_make(const char *ad) {
+    static const char *const SUB[] = { "", "/desktop", "/muzik", "/data" };
+    char path[64];
+    struct stat st;
+    for (int i = 0; i < 4; i++) {
+        home_path(ad, SUB[i], path, sizeof(path));
+        if (stat(path, &st) < 0 && mkdir(path) < 0) return -1;
+    }
+    return 0;
+}
+
+int hesap_add(const char *ad, int rol) {
+    hesap_t list[HESAP_MAX];
+    int n = hesap_list(list, HESAP_MAX);
+    if (!hesap_name_ok(ad) || rol < 0 || rol >= ROL_SYSTEM) { errno = EINVAL; return -1; }
+    if (index_of(list, n, ad) >= 0) { errno = EEXIST; return -1; }
+    if (n == HESAP_MAX) { errno = ENOSPC; return -1; }
+    /* Aynı adla silinmiş hesaptan kalan parola yeni sahibini dışarıda bırakmasın */
+    if (home_make(ad) < 0 || hesap_password(ad, "") < 0) return -1;
+    strcpy(list[n].ad, ad);
+    list[n].rol = rol;
+    return save(list, n + 1);
+}
+
+/* Değiştirilebilecek hesabın sırası: system ve oturumdaki hesap olamaz */
+static int other(const char *ad, hesap_t *list, int *n) {
+    hesap_t me;
+    *n = hesap_list(list, HESAP_MAX);
+    int i = index_of(list, *n, ad);
+    if (i < 0) return -1;
+    if (list[i].rol == ROL_SYSTEM) { errno = EPERM; return -1; }
+    if (hesap_me(&me) == 0 && !strcmp(me.ad, ad)) { errno = EBUSY; return -1; }
+    return i;
+}
+
+int hesap_remove(const char *ad) {
+    hesap_t list[HESAP_MAX];
+    int n, i = other(ad, list, &n);
+    if (i < 0) return -1;
+    for (; i < n - 1; i++) list[i] = list[i + 1];
+    return save(list, n - 1) < 0 ? -1 : hesap_password(ad, "");
+}
+
+int hesap_set_rol(const char *ad, int rol) {
+    hesap_t list[HESAP_MAX];
+    int n, i = other(ad, list, &n);
+    if (i < 0) return -1;
+    if (rol < 0 || rol >= ROL_SYSTEM) { errno = EINVAL; return -1; }
+    list[i].rol = rol;
+    return save(list, n);
+}
+
+/* ── Parola ─────────────────────────────────────────────────────────────── */
+
+static int pass_path(const char *ad, char *out, int cap) {
+    if (!hesap_name_ok(ad)) { errno = EINVAL; return -1; }
+    snprintf(out, cap, PASS_DIR "%s", ad);
+    return 0;
+}
+
+int hesap_can_see(const char *ad) {
+    char me[ZX_USER_MAX];
+    return (sec_caps() & ZX_CAP_USERS) || (sec_user(me, sizeof(me)) == 0 && !strcmp(me, ad));
+}
+
+int hesap_has_password(const char *ad) {
+    char path[64];
+    struct stat st;
+    return pass_path(ad, path, sizeof(path)) == 0 && stat(path, &st) == 0;
+}
+
+static void to_hex(const uint8_t *in, int n, char *out) {
+    for (int i = 0; i < n; i++) snprintf(out + i * 2, 3, "%02x", in[i]);
+}
+
+/* n baytlık onaltılık metin; sonrası boşluk ya da satır sonu olmalı. Kalanı döndürür | NULL */
+static const char *from_hex(const char *p, uint8_t *out, int n) {
+    for (int i = 0; i < n * 2; i++, p++) {
+        int v = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10 : -1;
+        if (v < 0) return 0;
+        out[i / 2] = (uint8_t)(i & 1 ? out[i / 2] | v : v << 4);
+    }
+    return *p == ' ' || *p == '\n' ? p + 1 : 0;
+}
+
+int hesap_check(const char *ad, const char *parola) {
+    char path[64], text[160];
+    uint8_t salt[SALT_LEN], want[SHA256_LEN], got[SHA256_LEN];
+    hesap_t h;
+    if (hesap_find(ad, &h) < 0) return 0;
+    if (!hesap_has_password(ad)) return !parola[0];
+    if (pass_path(ad, path, sizeof(path)) < 0 || read_text(path, text, sizeof(text)) < 0 || strncmp(text, "1 ", 2)) return 0;
+    uint32_t rounds = (uint32_t)atoi(text + 2);
+    const char *p = strchr(text + 2, ' ');                   /* bozuk dosya: hiçbir parola kabul edilmez */
+    if (!p || !rounds || rounds > ROUNDS_MAX || !(p = from_hex(p + 1, salt, SALT_LEN)) || !from_hex(p, want, SHA256_LEN)) return 0;
+    pbkdf2_sha256(parola, salt, SALT_LEN, rounds, got);
+    int diff = 0;
+    for (int i = 0; i < SHA256_LEN; i++) diff |= want[i] ^ got[i];
+    return diff == 0;
+}
+
+/* Tuzun işi her parolanın özetini farklı kılmaktır: tahmin edilemez değil, yinelenmez olması gerekir */
+static void make_salt(uint8_t salt[SALT_LEN]) {
+    uint8_t mix[SHA256_LEN];
+    uint16_t now[7];
+    sha256_t c;
+    sha256_init(&c);
+    syscall2(ZX_SYS_TIME, 1, (int)now);
+    sha256_add(&c, now, sizeof(now));
+    for (int i = 0; i < 16; i++) {
+        uint32_t lo, hi;
+        sleep(1);                                            /* zamanlayıcı ile işlemci sayacı arasındaki oynama */
+        __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+        sha256_add(&c, &lo, 4);
+        sha256_add(&c, &hi, 4);
+    }
+    sha256_end(&c, mix);
+    memcpy(salt, mix, SALT_LEN);
+}
+
+int hesap_password(const char *ad, const char *parola) {
+    char path[64], text[160], salt_hex[SALT_LEN * 2 + 1], hash_hex[SHA256_LEN * 2 + 1];
+    uint8_t salt[SALT_LEN], hash[SHA256_LEN];
+    if (pass_path(ad, path, sizeof(path)) < 0) return -1;
+    if (!parola[0]) return hesap_has_password(ad) ? unlink(path) : 0;
+    if (strlen(parola) >= HESAP_PASS_MAX) { errno = EINVAL; return -1; }
+    make_salt(salt);
+    pbkdf2_sha256(parola, salt, SALT_LEN, ROUNDS, hash);
+    to_hex(salt, SALT_LEN, salt_hex);
+    to_hex(hash, SHA256_LEN, hash_hex);
+    return write_text(path, text, snprintf(text, sizeof(text), "1 %u %s %s\n", ROUNDS, salt_hex, hash_hex));
+}
+
+/* ── Oturum ─────────────────────────────────────────────────────────────── */
+
+int hesap_me(hesap_t *out) {
+    char ad[ZX_USER_MAX];
+    return sec_user(ad, sizeof(ad)) < 0 ? -1 : hesap_find(ad, out);
+}
+
+int hesap_login(const char *ad) {
+    hesap_t h;
+    char home[64];
+    if (hesap_find(ad, &h) < 0 || home_make(ad) < 0 || sec_login(ad, hesap_caps(h.rol)) < 0) return -1;
+    home_path(ad, "", home, sizeof(home));
+    setenv("HOME", home, 1);
+    setenv("USER", ad, 1);
+    return 0;
+}

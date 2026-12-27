@@ -7,14 +7,16 @@ CFLAGS = -MMD -MP -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -O
 LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
 ASFLAGS = -f elf32
 
-LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/login.o libc/zwin.o libc/kctl.o
+LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/zwin.o libc/kctl.o
 
 # Ağ kütüphanesi (DNS, HTTP): arşiv olduğu için yalnızca kullanan programa eklenir
 NET_LIB = libc/libznet.a
-# Dosya işlemleri (gezgin ve masaüstü)
+# Dosya işlemleri (gezgin ve masaüstü), çıktı yönlendirme (terminal ve telnetd)
 FILE_LIB = libc/libfiles.a
 # Ağ ve ses durumu, genel ses düzeyi (/live/netstats, /live/sound)
 SYS_LIB = libc/libsysinfo.a
+# Kullanıcı hesapları, parola özeti, uzaktan giriş
+ACC_LIB = libc/libhesap.a
 # Arayüz kütüphanesi (tema, widget, PNG/JPEG/BMP, Türkçe yazı tipi)
 UI_LIB  = libzui/libzui.a
 UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o libzui/jpeg.o libzui/zjpeg.o
@@ -48,11 +50,15 @@ $(NET_LIB): libc/resolv.o libc/http.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(FILE_LIB): libc/files.o
+$(FILE_LIB): libc/files.o libc/redir.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
 $(SYS_LIB): libc/sysinfo.o
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(ACC_LIB): libc/hesap.o libc/login.o libc/sha256.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
@@ -64,14 +70,14 @@ $(SND_LIB): $(SND_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(SYS_LIB) $(UI_LIB) $(SND_LIB) linker.ld
+RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(SYS_LIB) $(ACC_LIB) $(UI_LIB) $(SND_LIB) linker.ld
 
 bin/%.elf: bin/%.o $(RUNTIME)
-	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(SYS_LIB) $(FILE_LIB) $(NET_LIB) -o $@
+	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(SYS_LIB) $(ACC_LIB) $(FILE_LIB) $(NET_LIB) -o $@
 
 define APP_RULE
 bin/$(1).elf: $(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)) $(RUNTIME)
-	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(SYS_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
+	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(SYS_LIB) $$(ACC_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
 endef
 $(foreach a,$(APP_DIRS),$(eval $(call APP_RULE,$(a))))
 

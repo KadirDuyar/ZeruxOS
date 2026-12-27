@@ -6,7 +6,8 @@
  *
  * Kullanım:  telnetd [port]              (init başlatır; varsayılan port 23)
  *
- * Giriş bilgileri /disk/fat0/cfg/login.cfg dosyasındadır (bkz. login.h). Telnet
+ * Giriş: /disk/fat0/cfg/login.cfg (bakım girişi, bkz. login.h) ya da parolası olan bir hesap (hesap.h).
+ * Oturum o hesabın kimliği ve yetkileriyle sürer. Telnet
  * şifreleme yapmaz: parola ağda açık gider, yalnızca güvenilen ağda kullanılmalıdır.
  *
  * Her bağlantı ayrı bir işlemdir (telnetd --session ...): bir oturumun çökmesi
@@ -21,6 +22,8 @@
 #include "stdlib.h"
 #include "syscall.h"
 #include "login.h"
+#include "hesap.h"
+#include "redir.h"
 #include <poll.h>
 
 #define SELF           "/disk/fat0/bin/telnetd.elf"
@@ -251,24 +254,22 @@ static int kernel_command(const char *cmd) {
  * Ara işlem: boruları 0/1/2'ye bağlar, miras kalan her şeyi (soket dahil)
  * kapatır ve programa dönüşür. Böylece oturumun kendi fd'leri hiç değişmez. */
 static int exec_helper(char **argv) {
-    int in = atoi(argv[2]), out = atoi(argv[3]);
-    dup2(in, STDIN);
-    dup2(out, STDOUT);
-    dup2(out, STDERR);
-    for (int fd = 3; fd < ZX_OPEN_MAX; fd++) close(fd);
+    redir_apply(argv[2], argv[3]);
     execv(argv[4], (const char **)&argv[5]);
     printf("%s: calistirilamadi: %s\n", argv[5], strerror(errno));
     return 126;
 }
 
 static void run_program(const char *path, char **words, int n) {
+    int file = redir_open(words, &n);
+    if (file == REDIR_ERROR) { out_str("yonlendirme: "); out_str(strerror(errno)); out_str("\n"); return; }
     int in[2], out[2];
-    if (pipe(in) < 0) { out_str("boru acilamadi\n"); return; }
-    if (pipe(out) < 0) { close(in[0]); close(in[1]); out_str("boru acilamadi\n"); return; }
+    if (pipe(in) < 0) { close(file); out_str("boru acilamadi\n"); return; }
+    if (pipe(out) < 0) { close(file); close(in[0]); close(in[1]); out_str("boru acilamadi\n"); return; }
 
-    char fd_in[12], fd_out[12];
+    char fd_in[12], fd_out[REDIR_ARG];
     snprintf(fd_in, sizeof(fd_in), "%d", in[0]);
-    snprintf(fd_out, sizeof(fd_out), "%d", out[1]);
+    redir_arg(fd_out, out[1], file);
     const char *av[MAX_WORDS + 6] = { "telnetd", "--exec", fd_in, fd_out, path };
     for (int i = 0; i < n; i++) av[5 + i] = words[i];
     av[5 + n] = 0;
@@ -276,6 +277,7 @@ static void run_program(const char *path, char **words, int n) {
     int spawn_err = errno;
     close(in[0]);
     close(out[1]);
+    close(file);
     int to_child = in[1], from_child = out[0];
     if (pid < 0) {
         close(to_child);
@@ -320,7 +322,7 @@ static void run_program(const char *path, char **words, int n) {
         int got = 0;
         if (from_child >= 0 && pf[1].revents) {
             got = (pf[1].revents & POLLIN) ? read(from_child, buf, sizeof(buf)) : 0;
-            if (got > 0) out_write(buf, got);
+            if (got > 0) { l.hidden = redir_hidden(buf, got, l.hidden); out_write(buf, got); }
             else { close(from_child); from_child = -1; }
         }
         if (exited && got <= 0) break;              /* bitti ve kalan çıktı aktarıldı */
@@ -374,7 +376,7 @@ static int run_line(const char *line) {
         return 1;
     }
     if (!strcmp(w[0], "help")) {
-        out_str("Oturum: cd, pwd, clear, run <program>, exit. Ctrl+C programi durdurur, Ctrl+D girdiyi bitirir.\n"
+        out_str("Oturum: cd, pwd, clear, run <program>, exit; program > dosya. Ayarlar: ayar. Ctrl+C programi durdurur, Ctrl+D girdiyi bitirir.\n"
                 "Programlar: ls /disk/fat0/bin. Kernel komutlari:\n");
         kernel_command("help");
         return 1;
@@ -383,20 +385,20 @@ static int run_line(const char *line) {
     if (explicit_run) { w++; n--; }
     if (path_find(w[0], path, sizeof(path)) == 0) { run_program(path, w, n); return 1; }
     if (explicit_run || strchr(w[0], '/')) { out_str(w[0]); out_str(": bulunamadi\n"); return 1; }
-    if (kernel_command(line) < 0) out_str("Komut calistirilamadi.\n");
+    if (kernel_command(line) < 0) out_str(errno == EACCES || errno == EPERM ? "Islem izni yok.\n" : "Komut calistirilamadi.\n");
     return 1;
 }
 
 /* ── Oturum ──────────────────────────────────────────────────────────── */
 
-static int do_login(const char *peer) {
+static int do_login(const char *peer, char *who) {
     line_t user, pass;
     for (int i = 0; i < LOGIN_TRIES; i++) {
         out_str("kullanici: ");
         if (line_read(&user, 0, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
         out_str("parola: ");
         if (line_read(&pass, 1, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
-        int ok = login_check(user.buf, pass.buf);
+        int ok = login_check(user.buf, pass.buf, who);
         memset(&pass, 0, sizeof(pass));
         if (ok) return 1;
         printf("[telnetd] %s: hatali giris (%d/%d)\n", peer, i + 1, LOGIN_TRIES);
@@ -411,6 +413,8 @@ static int session(char **argv) {
     static line_t l;
     char prompt[PATH_MAX + 16], cwd[PATH_MAX];
     const char *peer = argv[4];
+    char who[ZX_USER_MAX];
+    hesap_t me;
     g_sock = atoi(argv[2]);
     close(atoi(argv[3]));       /* dinleyici ana işlemindir; o biterse port serbest kalmalı */
 
@@ -418,9 +422,11 @@ static int session(char **argv) {
     send_opt(WILL, OPT_SGA);
     send_opt(DO, OPT_SGA);
     out_str("\nZeruX - uzaktan yonetim\nUyari: telnet sifrelenmez; yalnizca guvendiginiz agda kullanin.\n\n");
-    if (!do_login(peer)) { close(g_sock); return 0; }
+    if (!do_login(peer, who)) { close(g_sock); return 0; }
+    if (hesap_login(who) < 0) { out_str("Oturum acilamadi.\n"); close(g_sock); return 1; }
+    if (hesap_me(&me) < 0 || me.rol == ROL_KULLANICI) sec_drop(ZX_CAP_UI_SYSTEM);    /* uzaktan kapatma yöneticinindir */
 
-    printf("[telnetd] %s: oturum acildi (pid %d)\n", peer, getpid());
+    printf("[telnetd] %s: oturum acildi: %s (pid %d)\n", peer, who, getpid());
     chdir("/");
     out_str("\nHos geldiniz. Yardim icin 'help', cikis icin 'exit'.\n");
     while (!g_closed) {

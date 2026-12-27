@@ -6,7 +6,7 @@ Kullanım: test_ses.py <disk imajı> <FAT başlangıç sektörü> <build dizini>
 
 Bu bilgisayarda (gcc, ASan + UBSan): libsound testleri, bozuk dosyalar, codec katmanı bir ALC662 modeline karşı.
 QEMU'da iki makine aynı anda:
-  komut   intel-hda: açılış sesi, 'ses' ve 'sound' komutları, çalarken öldürülen program
+  komut   intel-hda: açılış sesi, 'ses' ve 'sound' komutları, aynı anda çalan iki program, çalarken öldürülen program
   muzik   hedef makine gibi q35 + ich9-intel-hda: masaüstü açılırken Müzik uygulaması MP3 çalar, sonra kapat düğmesi
 QEMU sesi hoparlöre değil dosyaya yazar; dosyadaki ses ölçülür ve bu bilgisayarda üretilenle karşılaştırılır.
 """
@@ -123,7 +123,13 @@ def test_commands(rep, m, out, work):
     other.send(f"ses {MP3} 100\r\n")
     other.expect("Hz", 10)
     time.sleep(0.5)
-    rep.check("baska program" in t.command(f"ses {MP3}"), "komut: aygit doluyken ikinci program reddedilir")
+    t.command("ses bildirim 100", 20)
+    text = other.expect("zerux:/# ", 10)
+    rep.check(text is not None, "komut: MP3 calarken sistem sesi de calindi")
+    time.sleep(1)
+    other.send(f"ses {MP3} 100\r\n")
+    other.expect("Hz", 10)
+    time.sleep(0.5)
     pid = re.search(r"PID: (\d+)\s+Name: ses\.elf\s+State: (?!ZOMBIE)", t.command("cat /live/tasks"))
     if rep.check(pid is not None, "komut: calan program gorev listesinde"):
         t.command(f"kill {pid.group(1)}")
@@ -146,15 +152,22 @@ def test_commands(rep, m, out, work):
 
     s = wav(out)
     seg = [x for x in segments(s) if x[1] - x[0] > 2400]
-    if not rep.check(len(seg) == 5, "komut: kayitta beklenen 5 ses var, sessizde calinan duyulmuyor", str([round((b - a) / RATE, 2) for a, b in seg])):
+    if not rep.check(len(seg) == 6, "komut: kayitta beklenen 6 ses var, sessizde calinan duyulmuyor", str([round((b - a) / RATE, 2) for a, b in seg])):
         return
-    for k, name, gain, what in ((0, "acilis", 32768, "ornek ornek ayni"), (3, "bildirim", 32768, "ornek ornek ayni"),
-                                (4, "bildirim", 8192, "ses 50 iken dortte bir genlikte")):
+    for k, name, gain, what in ((0, "acilis", 32768, "ornek ornek ayni"), (4, "bildirim", 32768, "ornek ornek ayni"),
+                                (5, "bildirim", 8192, "ses 50 iken dortte bir genlikte")):
         d = difference(s[seg[k][0]:seg[k][1]], [v * gain >> 15 for v in wav(os.path.join(work, name + ".wav"))])
         rep.check(d <= 8, f"komut: '{name}' {what} (en buyuk fark {d})")
     check_tone(rep, s, seg[1], "komut: MP3")
-    rep.check((seg[2][1] - seg[2][0]) / RATE < 1.95, "komut: oldurulen program sustu, aygit bosaldi",
-              f"{(seg[2][1] - seg[2][0]) / RATE:.2f} sn")
+    # Aynı MP3, üstünde sistem sesi: fark, tek başına çalınan sistem sesinin aynısı olmalı
+    alone, both = (s[seg[k][0]:seg[k][1]] for k in (1, 2))
+    rest = array.array("h", [max(-32768, min(32767, b - a)) for a, b in zip(alone, both)])
+    over = [x for x in segments(rest) if x[1] - x[0] > 2400]
+    d = difference(rest[over[0][0]:over[0][1]], wav(os.path.join(work, "bildirim.wav"))) if len(over) == 1 else -1
+    rep.check(0 <= d <= 8 and abs(len(both) - len(alone)) < 100, f"komut: MP3 ve sistem sesi birlikte duyuluyor (en buyuk fark {d})",
+              f"{[(a, b) for a, b in over]}, {len(alone)} / {len(both)} kare")
+    rep.check((seg[3][1] - seg[3][0]) / RATE < 1.95, "komut: oldurulen program sustu",
+              f"{(seg[3][1] - seg[3][0]) / RATE:.2f} sn")
 
 
 def test_music(rep, m, out, work):

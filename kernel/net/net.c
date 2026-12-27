@@ -137,82 +137,60 @@ void kmemset(void *dest, int val, size_t n) {
  * Network Configuration Loader
  * =============================================================================
  */
-static int parse_ip_str(const char *str, uint8_t *ip) {
-    int i = 0, j = 0, num = 0;
-    while (str[i] && str[i] != '\n' && str[i] != '\r' && j < 4) {
-        if (str[i] == '.') {
-            ip[j++] = num;
-            num = 0;
-        } else if (str[i] >= '0' && str[i] <= '9') {
-            num = num * 10 + (str[i] - '0');
-        } else {
-            break; /* Invalid char */
-        }
-        i++;
+/* Satır başındaki "ANAHTAR=" değerinin başı, yoksa NULL */
+static const char *cfg_value(const char *text, const char *key) {
+    while (*text) {
+        const char *p = text, *k = key;
+        while (*k && *p == *k) { p++; k++; }
+        if (!*k) return p;
+        while (*text && *text != '\n') text++;
+        if (*text) text++;
     }
-    if (j < 4) ip[j] = num;
-    return 1;
+    return NULL;
+}
+
+static uint32_t cfg_ip(const char *text, const char *key) {
+    char value[16];
+    uint8_t ip[4];
+    uint32_t n = 0;
+    if (!cfg_value(text, key)) return 0;
+    for (const char *p = cfg_value(text, key); *p > ' ' && n < sizeof(value) - 1; ) value[n++] = *p++;
+    value[n] = '\0';
+    return net_parse_ip(value, ip) ? ((uint32_t)ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3] : 0;
+}
+
+bool net_config_parse(const char *text, net_config_t *c) {
+    const char *dhcp = cfg_value(text, "DHCP=");
+    c->dhcp = !dhcp || *dhcp != '0';
+    c->ip   = cfg_ip(text, "IP=");
+    c->mask = cfg_ip(text, "MASK=");
+    c->gw   = cfg_ip(text, "GW=");
+    c->dns  = cfg_ip(text, "DNS=");
+    uint32_t host = ~c->mask;
+    bool ok = c->dhcp || (c->mask && host > 1 && !(host & (host + 1)) &&             /* soldan kesintisiz birler, en az 2 adres */
+                          (c->ip & host) && (c->ip & host) != host && c->ip >> 24 && c->ip >> 24 != 127 && c->ip >> 24 < 224 &&
+                          (!c->gw || ((c->gw ^ c->ip) & c->mask) == 0));
+    if (!ok) c->dhcp = true;
+    return ok;
 }
 
 void net_load_config(void) {
-    /* Default settings — QEMU user networking defaults (used if DHCP fails) */
-    g_local_ip    = 0x0A00020F; /* 10.0.2.15  — QEMU SLIRP default */
-    g_subnet_mask = 0xFFFFFF00; /* 255.255.255.0 */
-    g_gateway_ip  = 0x0A000202; /* 10.0.2.2   — QEMU SLIRP gateway/host */
-    g_dns_ip      = 0x08080808; /* 8.8.8.8 */
-    
-    int fd = vfs_open("/disk/fat0/etc/network/net.cfg", 0);
-    if (fd < 0) {
-        kdbg("net", "Config not found, attempting to create default at /disk/fat0/etc/network/net.cfg");
-        vfs_mkdir("/disk/fat0/etc");
-        vfs_mkdir("/disk/fat0/etc/network");
-        vfs_create("/disk/fat0/etc/network/net.cfg");
-        int wfd = vfs_open("/disk/fat0/etc/network/net.cfg", 0);
-        if (wfd >= 0) {
-            static const char DEF[] = "DHCP=1\nIP=10.0.2.15\nMASK=255.255.255.0\nGW=10.0.2.2\nDNS=8.8.8.8\n";
-            vfs_write(wfd, DEF, sizeof(DEF) - 1);
-            vfs_close(wfd);
-        }
-    } else {
-        char buf[256];
-        int bytes = vfs_read(fd, buf, sizeof(buf) - 1);
-        vfs_close(fd);
-        if (bytes > 0) {
-            buf[bytes] = '\0';
-            
-            /* Simple line-by-line parsing */
-            char *line = buf;
-            while (*line) {
-                if (line[0] == 'I' && line[1] == 'P' && line[2] == '=') {
-                    uint8_t ip[4]; parse_ip_str(line + 3, ip);
-                    g_local_ip = (ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3];
-                } else if (line[0] == 'M' && line[1] == 'A' && line[2] == 'S' && line[3] == 'K' && line[4] == '=') {
-                    uint8_t ip[4]; parse_ip_str(line + 5, ip);
-                    g_subnet_mask = (ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3];
-                } else if (line[0] == 'G' && line[1] == 'W' && line[2] == '=') {
-                    uint8_t ip[4]; parse_ip_str(line + 3, ip);
-                    g_gateway_ip = (ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3];
-                } else if (line[0] == 'D' && line[1] == 'N' && line[2] == 'S' && line[3] == '=') {
-                    uint8_t ip[4]; parse_ip_str(line + 4, ip);
-                    g_dns_ip = (ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3];
-                } else if (line[0] == 'D' && line[1] == 'H' && line[2] == 'C' && line[3] == 'P' && line[4] == '=') {
-                    g_use_dhcp = line[5] != '0';
-                }
-                
-                /* Skip to next line */
-                while (*line && *line != '\n') line++;
-                if (*line == '\n') line++;
-            }
-        }
-    }
-    
-    if (g_use_dhcp) {
-        kdbg("net", "Config says DHCP=1, starting DHCP discovery...");
-        dhcp_discover();
-    } else {
-        kdbg("net", "Config applied (Static IP): %d.%d.%d.%d", 
-            (g_local_ip >> 24) & 0xFF, (g_local_ip >> 16) & 0xFF, (g_local_ip >> 8) & 0xFF, g_local_ip & 0xFF);
-    }
+    static char text[256];
+    net_config_t c;
+    int fd = vfs_open(NET_CONFIG, 0), n = fd >= 0 ? vfs_read(fd, text, sizeof(text) - 1) : 0;
+    if (fd >= 0) vfs_close(fd);
+    text[n > 0 ? n : 0] = '\0';                               /* dosya yoksa DHCP */
+    if (!net_config_parse(text, &c)) kwarn("net", NET_CONFIG " is not valid, using DHCP");
+    g_use_dhcp = c.dhcp;
+    if (c.dhcp) { dhcp_discover(); return; }
+    dhcp_stop();
+    uint32_t fl = irq_save();
+    g_local_ip = c.ip;
+    g_subnet_mask = c.mask;
+    g_gateway_ip = c.gw;
+    g_dns_ip = c.dns ? c.dns : c.gw;                          /* ev ağlarında geçit DNS'i de yanıtlar */
+    irq_restore(fl);
+    kinfo("net", "static address %d.%d.%d.%d", c.ip >> 24, (c.ip >> 16) & 0xFF, (c.ip >> 8) & 0xFF, c.ip & 0xFF);
 }
 
 void net_get_ip(uint8_t *ip_out) {

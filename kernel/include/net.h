@@ -74,7 +74,12 @@ uint32_t ntohl(uint32_t netlong);
 
 /* Core Network Functions */
 void net_init(void);
-void net_load_config(void);
+
+/* Adres ayarı: DHCP=0|1, IP=, MASK=, GW=, DNS= satırları (GW ve DNS boş olabilir). Dosya yoksa DHCP */
+#define NET_CONFIG "/disk/fat0/cfg/net.cfg"
+typedef struct { bool dhcp; uint32_t ip, mask, gw, dns; } net_config_t;
+bool net_config_parse(const char *text, net_config_t *c);    /* false: sabit adres geçersiz, dhcp'ye çevrildi */
+void net_load_config(void);          /* okur ve uygular; "service network restart" yeniden çağırır */
 void net_poll(void);                 /* RX kuyruğunu işler (netd thread'i çağırır) */
 void net_start_daemon(void);         /* netd kernel thread'ini başlatır */
 const char *net_nic_name(void);

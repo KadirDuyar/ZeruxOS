@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include "vmm.h"
 #include "object.h"
+#include "zerux/abi.h"
 
 #define TASK_NAME_MAX_LEN 32
 /* Ring 3 sanal adres yerleşimi:
@@ -121,6 +122,7 @@ typedef struct task {
 
     uint32_t            caps;               /* ZX_CAP_* (kullanıcı işlemi; bkz. security.h) */
     char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */
+    char                user[ZX_USER_MAX];  /* oturumun kullanıcısı; başlatandan miras */
 } task_t;
 
 /* Public API Bildirimleri */

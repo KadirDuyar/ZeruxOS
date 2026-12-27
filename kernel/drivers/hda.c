@@ -85,7 +85,8 @@ static uint32_t  g_gain = 32768;
 /* Kare cinsinden zaman çizgisi; DMA her başladığında ikisi de 0'dan sayar.
  * Halkadaki yer = değer % HDA_RING_FRAMES */
 static uint32_t *g_ring;                       /* kare başına bir sözcük: sol | sağ << 16 */
-static uint32_t  g_hw, g_w;                    /* DMA'nın geçtiği, sıradaki yazma yeri */
+static uint32_t  g_hw, g_w;                    /* DMA'nın geçtiği, en ileri yazma yeri */
+static uint32_t  g_epoch = 1;                  /* motor durup yerler sıfırlandıkça artar */
 static uint32_t  g_last_pos, g_total, g_underruns;
 static int       g_running;
 static volatile uint32_t g_irqs;
@@ -233,6 +234,8 @@ static uint32_t dma_position(void) {
     return p < RING_BYTES ? p / 4 : 0;
 }
 
+static void rewind_ring(void) { g_hw = g_w = 0; g_epoch++; }
+static uint32_t ahead(const hda_stream_t *s) { return s->epoch == g_epoch && (int32_t)(s->w - g_hw) > 0 ? s->w - g_hw : 0; }
 static uint32_t queued(void) { return (int32_t)(g_w - g_hw) > 0 ? g_w - g_hw : 0; }
 
 /* DMA'nın ilerlemesini işle (kesmeler kapalı) */
@@ -243,7 +246,7 @@ static void track(void) {
     g_last_pos = pos;
     g_hw += n;
     /* Bir süredir veri yok: halka baştan sona sessiz, motoru durdur */
-    if ((int32_t)(g_hw - g_w) > (int32_t)HDA_RING_FRAMES) { dma_stop(); g_hw = g_w = 0; }
+    if ((int32_t)(g_hw - g_w) > (int32_t)HDA_RING_FRAMES) { dma_stop(); rewind_ring(); }
 }
 
 static void hda_irq(registers_t *regs) {
@@ -258,23 +261,35 @@ static void hda_irq(registers_t *regs) {
 
 /* ── PCM arayüzü ────────────────────────────────────────────────────────── */
 
-static uint16_t scaled(int16_t v) { return (uint16_t)((v * (int32_t)g_gain) >> 15); }
+/* Halkadaki örneğe genel düzeyle çarpılmış v'yi ekler; taşan örnek sınırda kalır */
+static uint32_t added(uint32_t old, int16_t v) {
+    int32_t s = (int16_t)old + ((v * (int32_t)g_gain) >> 15);
+    return (uint16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
+}
 
-uint32_t hda_pcm_write(const int16_t *frames, uint32_t n) {
+uint32_t hda_pcm_write(hda_stream_t *s, const int16_t *frames, uint32_t n) {
     if (!g_ready || !frames) return 0;
     uint32_t fl = irq_save();
     track();
-    if (g_running && (int32_t)(g_w - g_hw) < (int32_t)FIFO) {      /* geç kalındı: DMA'nın önüne geç */
-        if ((int32_t)(g_w - g_hw) <= 0) g_underruns++;
-        g_w = g_hw + MARGIN;
+    if (s->epoch != g_epoch) {                                     /* yeni ses: başka ses çalıyorsa arada pay bırak */
+        s->epoch = g_epoch;
+        s->w = g_running ? g_hw + START_AT : 0;
+    } else if (g_running && (int32_t)(s->w - g_hw) < (int32_t)FIFO) {      /* geç kalındı: DMA'nın önüne geç */
+        if ((int32_t)(s->w - g_hw) <= 0) g_underruns++;
+        s->w = g_hw + MARGIN;
     }
-    uint32_t room = HDA_QUEUE_MAX - queued();
+    uint32_t room = HDA_QUEUE_MAX - ahead(s), at = s->w;
     if (n > room) n = room;
-    for (uint32_t i = 0; i < n; i++)
-        ((volatile uint32_t *)g_ring)[(g_w + i) & (HDA_RING_FRAMES - 1)] =
-            scaled(frames[i * 2]) | ((uint32_t)scaled(frames[i * 2 + 1]) << 16);
-    g_w += n;
-    g_total += n;
+    for (uint32_t i = 0; i < n; i++) {                             /* geçilen kareler track() ile sıfırlanır */
+        volatile uint32_t *c = &((volatile uint32_t *)g_ring)[(at + i) & (HDA_RING_FRAMES - 1)];
+        uint32_t old = *c;
+        *c = added(old, frames[i * 2]) | (added(old >> 16, frames[i * 2 + 1]) << 16);
+    }
+    s->w = at + n;
+    if ((int32_t)(s->w - g_w) > 0) {                               /* iki sesin çakıştığı kare bir kez sayılır */
+        g_total += (int32_t)(at - g_w) > 0 ? n : s->w - g_w;
+        g_w = s->w;
+    }
     if (!g_running && queued() >= START_AT) dma_start();
     irq_restore(fl);
     return n;
@@ -293,7 +308,7 @@ void hda_pcm_stop(void) {
     dma_stop();
     uint32_t left = queued();
     g_total -= left < g_total ? left : g_total;
-    g_hw = g_w = 0;
+    rewind_ring();
     for (uint32_t i = 0; i < HDA_RING_FRAMES; i++) ((volatile uint32_t *)g_ring)[i] = 0;
     irq_restore(fl);
 }
@@ -306,7 +321,14 @@ uint32_t hda_pcm_queued(void) {
     return q;
 }
 
-uint32_t hda_pcm_space(void) { return g_ready ? HDA_QUEUE_MAX - hda_pcm_queued() : 0; }
+uint32_t hda_pcm_space(const hda_stream_t *s) {
+    if (!g_ready) return 0;
+    uint32_t fl = irq_save();
+    track();
+    uint32_t q = ahead(s);
+    irq_restore(fl);
+    return HDA_QUEUE_MAX - q;
+}
 
 uint32_t hda_pcm_played(void) {
     uint32_t fl = irq_save();

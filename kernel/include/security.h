@@ -11,6 +11,11 @@
  * terminali ya da telnetd'yi çalıştırıp onların eliyle iş gördüremez. Kernel'in başlattığı
  * program (init, masaüstü simgeleri) yalnızca kendi iznini alır.
  *
+ * Her işlem bir de kullanıcınındır (task_t.user, başlatandan miras). Giriş ekranı ve telnetd, parolayı
+ * doğruladıktan sonra sec_login() ile kimliği değiştirir ve hesabın sahip olmadığı yetkileri bırakır:
+ * standart hesabın hiçbir programı ZX_CAP_USERS, SYSFILES, CONTROL... taşıyamaz. Parola ve hesap
+ * türü kernel'in bilmediği dosyalardır (cfg/parola, cfg/users.cfg; user_apps/libc/hesap.c).
+ *
  * Kernel thread'leri denetlenmez. boot.cfg: security=enforce (varsayılan) | log
  * =============================================================================
  */
@@ -28,6 +33,13 @@ uint32_t sec_image_caps(const char *path);
  * Birden çok bit varsa herhangi biri yeter. Yol vfs_path_normalize'dan geçmiş olmalıdır. */
 uint32_t sec_path_need(const char *path, int write);
 
+/* Yol user'dan başkasının mı? 0: hayır, 1: evet (ZX_CAP_USERS gerekir), 2: kimse yazamaz (system'in dosyası).
+ * Diskin ortak yerlerine yazmak da 1'dir; bin ve cfg'nin kendi yetkisi vardır. */
+int      sec_path_foreign(const char *user, const char *path, int write);
+
+/* t'yi user yapar, yetkilerinden yalnızca keep'tekiler kalır. Kalan yetkiler | -errno */
+int      sec_login(task_t *t, const char *user, uint32_t keep);
+
 /* t'ye path'in kimliğini verir. launcher: başlatan görev (execve'de t'nin kendisi) */
 void     sec_set_identity(task_t *t, const char *path, const task_t *launcher);
 
@@ -41,10 +53,11 @@ int      sec_check_path(const char *path, int write);
 /* stat ve chdir: başka programın veri klasöründe hangi dosyaların olduğu da öğrenilemesin */
 int      sec_check_visit(const char *path);
 
-/* Her programın kendi klasörü vardır: /disk/fat0/data/<ad>. Yalnızca o program (ve ZX_CAP_FILES
+/* Her programın kendi klasörü vardır: /disk/fat0/data/<ad>, system'den başka kullanıcılarda
+ * /disk/fat0/users/<kullanıcı>/data/<ad>. Yalnızca o program (ve ZX_CAP_FILES
  * olanlar) girebilir. app: çalıştırılan dosyanın yolu; bin dışındaki programın klasörü olmaz. */
-int      sec_owns_path(const char *app, const char *path);
-int      sec_data_dir(const char *app, char *out, uint32_t max);     /* uzunluk | -errno */
+int      sec_owns_path(const char *user, const char *app, const char *path);
+int      sec_data_dir(const char *user, const char *app, char *out, uint32_t max);     /* uzunluk | -errno */
 void     sec_init(void);                                             /* diskler bağlandıktan sonra */
 
 #endif /* SECURITY_H */

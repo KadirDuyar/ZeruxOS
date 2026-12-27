@@ -10,8 +10,8 @@
 int  job_is_helper(int argc, char **argv);
 int  job_helper(char **argv);
 
-/* path NULL ise line kernel konsol komutu olarak çalışır. 0 | -1 (errno) */
-int  job_start(const char *path, char **words, int n, const char *line);
+/* path NULL ise line kernel konsol komutu olarak çalışır. file: çıktının gideceği dosya (redir.h) ya da -1. 0 | -1 (errno) */
+int  job_start(const char *path, char **words, int n, const char *line, int file);
 int  job_running(void);
 void job_send(const char *s, int n);     /* programın stdin'i; doluysa atılır */
 void job_eof(void);                      /* Ctrl+D */

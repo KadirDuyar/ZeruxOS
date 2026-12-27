@@ -4,6 +4,7 @@
  * =============================================================================
  */
 #include "sysinfo.h"
+#include "kctl.h"
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
@@ -11,6 +12,7 @@
 
 #define SOUND_FILE "/live/sound"
 #define SOUND_CFG  "/disk/fat0/cfg/sound.cfg"
+#define NET_CFG    "/disk/fat0/cfg/net.cfg"
 
 static int read_text(const char *path, char *text, int cap) {
     int fd = open(path, O_RDONLY), n = 0, r;
@@ -68,6 +70,54 @@ const char *net_state_text(const net_info_t *v) {
     return v->up ? "Bağlı" : !v->link ? "Kablo takılı değil" : "Adres bekleniyor (DHCP)";
 }
 
+/* "ANAHTAR=" ile başlayan satırın değeri; yoksa "" */
+static void cfg_value(const char *text, const char *key, char out[NET_IP_TEXT]) {
+    int n = 0, len = strlen(key);
+    for (const char *p = text; p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : 0) {
+        if (strncmp(p, key, len)) continue;
+        for (p += len; *p > ' ' && n < NET_IP_TEXT - 1; ) out[n++] = *p++;
+        break;
+    }
+    out[n] = '\0';
+}
+
+int net_cfg_load(net_cfg_t *c) {
+    char text[256], dhcp[NET_IP_TEXT];
+    if (read_text(NET_CFG, text, sizeof(text)) < 0) text[0] = '\0';
+    cfg_value(text, "DHCP=", dhcp);
+    cfg_value(text, "IP=", c->ip);
+    cfg_value(text, "MASK=", c->mask);
+    cfg_value(text, "GW=", c->gateway);
+    cfg_value(text, "DNS=", c->dns);
+    c->dhcp = dhcp[0] != '0';
+    return 0;
+}
+
+const char *net_cfg_check(const net_cfg_t *c) {
+    uint32_t ip, mask, gw, dns;
+    if (c->dhcp) return 0;
+    if (net_parse_ip(c->ip, &ip) < 0)     return "IP adresi eksik ya da yanlış";
+    if (net_parse_ip(c->mask, &mask) < 0) return "Alt ağ maskesi eksik ya da yanlış";
+    ip = ntohl(ip);
+    mask = ntohl(mask);
+    uint32_t host = ~mask;
+    if (!mask || host < 2 || (host & (host + 1))) return "Alt ağ maskesi geçersiz";
+    if (!(ip & host) || (ip & host) == host || !(ip >> 24) || ip >> 24 == 127 || ip >> 24 >= 224) return "Bu IP adresi bir bilgisayara verilemez";
+    if (c->gateway[0] && (net_parse_ip(c->gateway, &gw) < 0 || ((ntohl(gw) ^ ip) & mask))) return "Ağ geçidi aynı ağda olmalı";
+    if (c->dns[0] && net_parse_ip(c->dns, &dns) < 0) return "DNS adresi yanlış";
+    return 0;
+}
+
+int net_cfg_save(const net_cfg_t *c) {
+    char text[128];
+    int n = snprintf(text, sizeof(text), "DHCP=%d\nIP=%s\nMASK=%s\nGW=%s\nDNS=%s\n", c->dhcp, c->ip, c->mask, c->gateway, c->dns);
+    int fd = open(NET_CFG, O_CREAT | O_WRONLY | O_TRUNC);
+    if (fd < 0) return -1;
+    int r = write(fd, text, n);
+    close(fd);
+    return r == n && kctl("service network restart", 0, 0) >= 0 ? 0 : -1;
+}
+
 /* ── Ses ────────────────────────────────────────────────────────────────── */
 
 int sound_info_parse(const char *json, sound_info_t *v) {
@@ -92,7 +142,7 @@ int sound_info_parse(const char *json, sound_info_t *v) {
 }
 
 int sound_info(sound_info_t *v) {
-    char text[512];
+    char text[768];
     if (read_text(SOUND_FILE, text, sizeof(text)) < 0) text[0] = '\0';
     return sound_info_parse(text, v);
 }

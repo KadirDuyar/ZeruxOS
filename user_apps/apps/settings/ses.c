@@ -69,7 +69,7 @@ static void tested(int status) { g_note = status ? "Ses çalınamadı." : ""; }
 
 static void test_sound(void) {
     refresh();
-    g_note = g_snd.app[0] ? "Aygıtı başka program kullanıyor; önce onu durdurun." : g_snd.mute || !g_snd.volume ? "Ses kapalı: önce sesi açın." :
+    g_note = g_snd.mute || !g_snd.volume ? "Ses kapalı: önce sesi açın." :
              run_child("ses.elf", "bildirim", tested) < 0 ? "Sınama başlatılamadı." : "Sınama sesi çalınıyor...";
 }
 

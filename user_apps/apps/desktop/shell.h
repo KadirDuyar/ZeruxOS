@@ -4,7 +4,7 @@
  * =============================================================================
  *   main.c    masaüstü penceresi: simgeler, seçim, sürükleme, menü, iletişim kutusu
  *   icons.c   simgelerin yeri ve seçimi (çizimsiz)
- *   bar.c     üst çubuk: açık pencereler, ağ, ses, saat, kapat
+ *   bar.c     üst çubuk: açık pencereler, kullanıcı, ağ, ses, saat, kapat
  *   dock.c    alttaki uygulama çekmecesi
  *   wins.c    açık pencereler ve hangi programa ait oldukları
  *   paint.c   duvar kağıdı, saydam yüzeyler, dosya simgeleri
@@ -41,11 +41,13 @@ int          wins_covering(int32_t x, int32_t y);               /* noktayı ört
 
 /* ── bar.c ──────────────────────────────────────────────────────────────── */
 #define BAR_H 36
-enum { HIT_NONE = -1, HIT_LOGO = 100, HIT_NET, HIT_SOUND, HIT_RESTART, HIT_SHUTDOWN };         /* 0..: pencere düğmesi */
+enum { HIT_NONE = -1, HIT_LOGO = 100, HIT_USER, HIT_NET, HIT_SOUND, HIT_RESTART, HIT_SHUTDOWN };         /* 0..: pencere düğmesi */
 int32_t bar_button(int32_t sw, int i, int n, int32_t *w);        /* i. düğmenin x'i */
 int     bar_hit(int32_t sw, int n, int32_t x, int32_t y);
 int     bar_open(int32_t sw);
 void    bar_tick(int wins_changed);
+void    bar_settings(const char *page);  /* Ayarlar'ı o bölümde açar */
+void    bar_save_sound(void);            /* düzey değiştiyse sonraki açılış için saklar */
 void    bar_reaped(int pid);             /* çocuk bitti: ağ ya da ses paneli kapanmış olabilir */
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
@@ -67,5 +69,6 @@ zui_surface_t *dock_small(int app);      /* 20x20 simge */
 void shell_error(const char *what);      /* errno'yu pencerede gösterir */
 int  shell_sound(const char *name);      /* sistem sesi (ses.elf); beklemez: pid | -1 */
 void shell_dock_menu(int app, int32_t x, int32_t y);
+void shell_user_menu(int32_t x, int32_t y);          /* hesap ayarları, oturumu kapat */
 
 #endif /* DK_SHELL_H */

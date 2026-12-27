@@ -11,6 +11,7 @@
 #include "screen.h"
 #include "job.h"
 #include "apptest.h"
+#include "redir.h"
 #include "string.h"
 #include "syscall.h"
 #include "zui.h"
@@ -71,12 +72,19 @@ static void run_line(const char *line) {
         return;
     }
     if (!strcmp(w[0], "help"))
-        scr_puts("Terminal: cd, pwd, clear, exit. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n"
+        scr_puts("Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: ayar. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n"
                  "Programlar: ls /disk/fat0/bin. Kernel komutlari:\n");
 
     int found = path_find(w[0], path, sizeof(path)) == 0;
     if (!found && strchr(w[0], '/')) { scr_puts(w[0]); scr_puts(": bulunamadi\n"); return; }
-    if (job_start(found ? path : 0, w, n, line) < 0) error_line(w[0]);
+    static char cut[LINE_CAP];                       /* kernel komutu: "> dosya" olmadan */
+    int file = redir_open(w, &n);
+    if (file == REDIR_ERROR) { error_line(w[n - 1]); return; }
+    strcpy(cut, line);
+    if (file >= 0) *strrchr(cut, '>') = '\0';
+    if (file >= 0 && strrchr(cut, '>')) *strrchr(cut, '>') = '\0';               /* ">>" */
+    if (job_start(found ? path : 0, w, n, cut, file) < 0) error_line(w[0]);
+    close(file);
 }
 
 static void set_input(const char *s) {
@@ -87,7 +95,7 @@ static void set_input(const char *s) {
 static void enter(void) {
     char line[LINE_CAP + 1];
     strcpy(line, g_input);
-    scr_puts(line);
+    if (!scr_input_hidden()) scr_puts(line);
     scr_puts("\n");
     set_input("");
     if (job_running()) {                       /* çalışan programın girdisi */
@@ -160,7 +168,11 @@ static void draw(zui_window_t *w) {
         int32_t x = PAD + zui_text_width(line);
         int room = (s->w - PAD - x) / t->font_w - 1, col = zui_utf8_count(g_input, g_cur), skip = col > room ? col - room : 0;
         if (room < 1) continue;
-        zui_draw_text_clipped(s, x, y, (room + 1) * t->font_w, zui_utf8_skip(g_input, skip), job_running() ? t->warn : t->white, 0, t->bg_deep);
+        char stars[LINE_CAP];
+        int len = zui_utf8_count(g_input, g_len);
+        memset(stars, '*', len);
+        stars[len] = '\0';
+        zui_draw_text_clipped(s, x, y, (room + 1) * t->font_w, zui_utf8_skip(scr_input_hidden() ? stars : g_input, skip), job_running() ? t->warn : t->white, 0, t->bg_deep);
         zui_fill_rect(s, x + (col - skip) * t->font_w, y + t->font_h - 3, t->font_w, 2, t->accent_hi);
     }
     zui_win_present(w);
@@ -190,17 +202,32 @@ static int self_test(const char *self) {
     char echo[PATH_MAX], me[PATH_MAX], *w1[] = { "echo", "merhaba-boru" }, *w2[] = { "terminal", "--cat" };
     scr_clear();
     scr_set_width(100);
-    app_check(!path_find("echo", echo, sizeof(echo)) && !job_start(echo, w1, 2, 0) && job_finish(5000) &&
+    app_check(!path_find("echo", echo, sizeof(echo)) && !job_start(echo, w1, 2, 0, -1) && job_finish(5000) &&
               screen_has("merhaba-boru"), "terminal: program ciktisi ekranda");
-    app_check(!job_start(0, 0, 0, "meminfo") && job_finish(5000) && screen_has("RAM"), "terminal: kernel komutu ciktisi ekranda");
-    app_check(!path_find(self, me, sizeof(me)) && !job_start(me, w2, 2, 0), "terminal: girdi okuyan program basladi");
+    app_check(!job_start(0, 0, 0, "meminfo", -1) && job_finish(5000) && screen_has("RAM"), "terminal: kernel komutu ciktisi ekranda");
+    app_check(!path_find(self, me, sizeof(me)) && !job_start(me, w2, 2, 0, -1), "terminal: girdi okuyan program basladi");
     job_send("yanki\n", 6);
     job_eof();
     app_check(job_finish(5000) && screen_has("yanki"), "terminal: girdi ve Ctrl+D programa ulasiyor");
-    int started = !job_start(me, w2, 2, 0);
+    int started = !job_start(me, w2, 2, 0, -1);
     job_kill();
     app_check(started && job_finish(5000), "terminal: Ctrl+C programi bitiriyor");
     job_shutdown();
+
+    #define OUT "/disk/fat0/var/terminal.txt"
+    char b[64];
+    run_line("echo yonlendirildi > " OUT);
+    int done = job_finish(5000);
+    run_line("meminfo >> " OUT);
+    done = job_finish(5000) && done;
+    int fd = open(OUT, O_RDONLY), r = fd >= 0 ? read(fd, b, sizeof(b)) : 0;
+    if (fd >= 0) close(fd);
+    unlink(OUT);
+    app_check(done && r > 20 && !strncmp(b, "yonlendirildi\n", 14) && !screen_has("yonlendirildi"), "terminal: program ve kernel komutunun ciktisi dosyaya yonlenir");
+    scr_puts("Parola: \033[8m");
+    int hid = scr_input_hidden();
+    scr_puts("\033[28m");
+    app_check(hid && !scr_input_hidden(), "terminal: parola sorulurken yazilan gizlenir");
     return g_apptest_fail != 0;
 }
 

@@ -99,21 +99,27 @@
 #define ZX_SEC_GET          0    /* kendi yetki maskesi */
 #define ZX_SEC_DROP         1    /* arg'daki yetkileri bırak; geri alınamaz */
 #define ZX_SEC_DATA_DIR     2    /* (buf, size): programın kendi veri klasörünün yolu -> uzunluk */
+#define ZX_SEC_LOGIN        3    /* (ad, kalacak yetkiler): bu işlem ve sonraki çocukları o kullanıcınındır.
+                                  * ZX_CAP_USERS ister; "system" kimliğine yalnızca system geçer */
+#define ZX_SEC_USER         4    /* (buf, size): işlemin kullanıcısı -> uzunluk */
+#define ZX_USER_MAX         16   /* a-z 0-9 _ - ; sondaki '\0' dahil */
 
 #define ZX_CAP_CONTROL      0x01 /* /live/ctl: her kernel komutu (kill, reboot, rm...) */
-#define ZX_CAP_NETWORK      0x02 /* /live/ctl: yalnızca "firewall" ve "dhcp" */
+#define ZX_CAP_NETWORK      0x02 /* /live/ctl: ağ ayarı komutları; cfg/net.cfg */
 #define ZX_CAP_PROCESS      0x04 /* başkasının programını sonlandırma */
 #define ZX_CAP_SECRETS      0x08 /* /disk/fat0/cfg/login.cfg */
 #define ZX_CAP_SYSFILES     0x10 /* /disk/fat0/bin ve /disk/fat0/cfg içine yazma */
 #define ZX_CAP_MONITOR      0x20 /* /wire/kbd, /live/pcap: tuşları ve ağı izleme */
-#define ZX_CAP_UI_SYSTEM    0x40 /* görev çubuğu ve masaüstü katmanı */
+#define ZX_CAP_UI_SYSTEM    0x40 /* görev çubuğu ve masaüstü katmanı; kapatma */
 #define ZX_CAP_FILES        0x80 /* bütün disklerde her yere yazma, başka programların veri klasörü */
 #define ZX_CAP_SOUND        0x100 /* /live/sound: genel ses düzeyi */
-#define ZX_CAP_ALL          0x1FF
+#define ZX_CAP_ACCOUNT      0x200 /* kendi parola dosyası; /live/ctl: yalnızca bilgi veren komutlar */
+#define ZX_CAP_USERS        0x400 /* yönetici: başka kullanıcının dosyası, hesabı, programı; diskin ortak yerleri */
+#define ZX_CAP_ALL          0x7FF
 
 /* ── Diskler ────────────────────────────────────────────────────────────── */
 #define ZX_SYS_UMOUNT       60   /* (yol)  USB belleği güvenle ayır; ZX_CAP_FILES -> 0 | -EBUSY: açık dosya var */
-#define ZX_SYS_PCM_OPEN     61   /* ()     48 kHz 16 bit stereo ses çıkışı, tek açan -> fd | -ENOENT: aygıt yok | -EBUSY */
+#define ZX_SYS_PCM_OPEN     61   /* ()     48 kHz 16 bit stereo ses çıkışı; açanlar karıştırılır -> fd | -ENOENT: aygıt yok | -EBUSY: 8 program açık */
 #define ZX_SYS_MAX          64
 
 /* ── Hata kodları (Linux errno değerleriyle birebir) ───────────────────── */

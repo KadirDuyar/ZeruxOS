@@ -158,6 +158,8 @@ void dhcp_discover(void) {
     dhcp_send_discover();
 }
 
+void dhcp_stop(void) { g_dhcp_state = DHCP_IDLE; }
+
 void dhcp_poll(void) {
     if (g_dhcp_state != DHCP_DISCOVERING && g_dhcp_state != DHCP_REQUESTING) return;
     /* Kablo yeni takıldıysa uzamış beklemeyi (64 sn'ye kadar) bitir */

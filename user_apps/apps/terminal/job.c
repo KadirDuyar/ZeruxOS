@@ -14,6 +14,7 @@
 #include "string.h"
 #include "syscall.h"
 #include "kctl.h"
+#include "redir.h"
 #include <poll.h>
 
 #define SELF      "/disk/fat0/bin/terminal.elf"
@@ -27,14 +28,11 @@ int job_is_helper(int argc, char **argv) {
 
 /* terminal --exec <girdi fd> <çıktı fd> <yol | -> <argv... | komut satırı> */
 int job_helper(char **argv) {
-    dup2(atoi(argv[2]), STDIN);
-    dup2(atoi(argv[3]), STDOUT);
-    dup2(atoi(argv[3]), STDERR);
-    for (int fd = 3; fd < ZX_OPEN_MAX; fd++) close(fd);
+    redir_apply(argv[2], argv[3]);
     if (!strcmp(argv[4], "-")) {
         static char out[16384];
         int n = kctl(argv[5], out, sizeof(out));
-        if (n < 0) { printf("Komut calistirilamadi.\n"); return 1; }
+        if (n < 0) { printf(errno == EACCES || errno == EPERM ? "Islem izni yok.\n" : "Komut calistirilamadi.\n"); return 1; }
         for (int o = 0; o < n; ) {
             int w = write(STDOUT, out + o, n - o);
             if (w <= 0) break;
@@ -47,14 +45,14 @@ int job_helper(char **argv) {
     return 126;
 }
 
-int job_start(const char *path, char **words, int n, const char *line) {
+int job_start(const char *path, char **words, int n, const char *line, int file) {
     int in[2], out[2];
     if (pipe(in) < 0) return -1;
     if (pipe(out) < 0) { int e = errno; close(in[0]); close(in[1]); errno = e; return -1; }
 
-    char fd_in[12], fd_out[12];
+    char fd_in[12], fd_out[REDIR_ARG];
     snprintf(fd_in, sizeof(fd_in), "%d", in[0]);
-    snprintf(fd_out, sizeof(fd_out), "%d", out[1]);
+    redir_arg(fd_out, out[1], file);
     const char *av[MAX_ARGS + 6] = { "terminal", "--exec", fd_in, fd_out, path ? path : "-" };
     if (path) {
         if (n > MAX_ARGS) n = MAX_ARGS;
@@ -94,6 +92,7 @@ void job_kill(void) {
 }
 
 static void finish(void) {
+    scr_show_input();                        /* parola sorarken öldürülen program */
     job_eof();
     if (g_out >= 0) { close(g_out); g_out = -1; }
     g_pid = -1;

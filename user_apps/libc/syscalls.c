@@ -74,6 +74,8 @@ int sec_data_dir(char *out, int size) {
     if (r < 0) return -1;
     return mkdir(out) == 0 || errno == EEXIST ? 0 : -1;
 }
+int sec_user(char *out, int size)             { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_USER, (int)out, size)) < 0 ? -1 : 0; }
+int sec_login(const char *user, int keep)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_LOGIN, (int)user, keep)); }
 int sec_drop(int caps)                        { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_DROP, caps)); }
 int chdir(const char *path)                   { return sc_ret(syscall1(SYS_CHDIR, (int)path)); }
 int stat(const char *path, struct stat *st)   { return sc_ret(syscall2(SYS_STAT, (int)path, (int)st)); }

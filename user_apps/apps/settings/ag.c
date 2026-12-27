@@ -6,21 +6,81 @@
 #include "settings.h"
 #include "kctl.h"
 #include "stdio.h"
+#include "string.h"
+#include "syscall.h"
 #include "sysinfo.h"
 
-enum { B_RENEW, B_TEST, B_COUNT };
+enum { B_RENEW, B_EDIT, B_TEST, B_SAVE, B_CANCEL, B_MODE, B_COUNT };
+#define SHOW_N 3                         /* ilk üçü durum görünümünde, ötekiler düzenlemede */
 
 static zui_button_t g_btn[B_COUNT];
 static net_info_t   g_net;
 static const char  *g_note = "";
-static int          g_bad;
+static int          g_bad, g_edit, g_admin;
+static form_t       g_form;
+static net_cfg_t    g_cfg;
 
 static void init(void) {
-    zui_button_init(&g_btn[B_RENEW], B_RENEW, PAGE_X, 312, 150, 30, "Adresi yenile", 0);
-    zui_button_init(&g_btn[B_TEST], B_TEST, PAGE_X + 162, 312, 150, 30, "Bağlantıyı sına", 1);
+    static const struct { int32_t x, y, w; const char *label; } B[B_COUNT] = {
+        { 0, 312, 134, "Adresi yenile" }, { 144, 312, 134, "Adresi değiştir" }, { 288, 312, 164, "Bağlantıyı sına" },
+        { 0, 312, 134, "Kaydet" }, { 144, 312, 134, "Vazgeç" }, { 196, 92, 256, "" },
+    };
+    for (int i = 0; i < B_COUNT; i++)
+        zui_button_init(&g_btn[i], i, PAGE_X + B[i].x, B[i].y, B[i].w, 30, B[i].label, i == B_TEST || i == B_SAVE);
+    g_note = "";
+    g_bad = g_edit = 0;
 }
 
-static void refresh(void) { net_info(&g_net); }
+static void refresh(void) {
+    net_info(&g_net);
+    g_admin = (sec_caps() & ZX_CAP_NETWORK) != 0;
+}
+
+/* Sabit adres kutuları; otomatikte form boştur */
+static void fill_form(void) {
+    form_clear(&g_form, 130);
+    if (g_cfg.dhcp) return;
+    form_add(&g_form, "IP adresi", "192.168.1.50", 0, g_cfg.ip);
+    form_add(&g_form, "Alt ağ maskesi", "255.255.255.0", 0, g_cfg.mask);
+    form_add(&g_form, "Ağ geçidi", "boş: internet yok", 0, g_cfg.gateway);
+    form_add(&g_form, "DNS sunucusu", "boş: ağ geçidi", 0, g_cfg.dns);
+}
+
+static void read_form(void) {
+    char *const to[] = { g_cfg.ip, g_cfg.mask, g_cfg.gateway, g_cfg.dns };
+    for (int i = 0; i < g_form.n; i++) snprintf(to[i], NET_IP_TEXT, "%s", g_form.box[i].text);
+}
+
+static void open_edit(void) {
+    net_cfg_load(&g_cfg);
+    if (!g_cfg.ip[0] && g_net.up) {                          /* ilk kez: şu an çalışan adresten başla */
+        strcpy(g_cfg.ip, g_net.ip);
+        strcpy(g_cfg.mask, g_net.mask);
+        strcpy(g_cfg.gateway, g_net.gateway);
+        strcpy(g_cfg.dns, g_net.dns);
+    }
+    g_edit = 1;
+    g_note = "";
+    fill_form();
+}
+
+static void save(void) {
+    read_form();
+    const char *bad = net_cfg_check(&g_cfg);
+    g_bad = bad || net_cfg_save(&g_cfg) < 0;
+    g_note = bad ? bad : g_bad ? "Kaydedilemedi." : g_cfg.dhcp ? "Kaydedildi: adres ağdan istenecek." : "Kaydedildi: sabit adres kullanılıyor.";
+    if (!g_bad) g_edit = 0;
+    refresh();
+}
+
+static void draw_edit(zui_surface_t *s) {
+    const zui_theme_t *t = zui_theme_get();
+    zui_draw_text_over(s, PAGE_X, 99, "Adresleme", t->text_dim);
+    g_btn[B_MODE].label = g_cfg.dhcp ? "Otomatik (DHCP)" : "Sabit";
+    form_draw(s, &g_form);
+    if (g_cfg.dhcp) zui_draw_text_over(s, PAGE_X, 140, "Adresi ağdaki modem ya da sunucu verir.", t->text_dim);
+    for (int i = SHOW_N; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
+}
 
 static void draw(zui_surface_t *s) {
     const zui_theme_t *t = zui_theme_get();
@@ -28,6 +88,11 @@ static void draw(zui_surface_t *s) {
     char line[64];
     int32_t y = 92;
     status(s, v->up ? t->ok : v->link ? t->warn : t->error, net_state_text(v));
+    if (g_edit) {
+        draw_edit(s);
+        note(s, g_note[0] ? g_note : "Otomatik ya da sabit: üstteki düğmeye tıklayın.", g_note[0] ? t->warn : t->text_dim);
+        return;
+    }
     snprintf(line, sizeof(line), "eth0 (%s)", v->nic);
     y = row(s, y, "Ağ kartı", line);
     y = row(s, y, "MAC adresi", v->mac);
@@ -38,10 +103,13 @@ static void draw(zui_surface_t *s) {
     y = row(s, y, "DNS sunucusu", v->up ? v->dns : "-");
     snprintf(line, sizeof(line), "%u / %u / %u", v->rx_packets, v->tx_packets, v->rx_dropped);
     row(s, y, "Gelen / giden / atılan", line);
-    if (v->dhcp && v->link) g_btn[B_RENEW].state &= ~ZUI_STATE_DISABLED;
-    else                    g_btn[B_RENEW].state |= ZUI_STATE_DISABLED;
-    for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
-    note(s, g_note, g_bad ? t->warn : t->ok);
+    if (g_admin && v->dhcp && v->link) g_btn[B_RENEW].state &= ~ZUI_STATE_DISABLED;
+    else                               g_btn[B_RENEW].state |= ZUI_STATE_DISABLED;
+    if (g_admin) g_btn[B_EDIT].state &= ~ZUI_STATE_DISABLED;
+    else         g_btn[B_EDIT].state |= ZUI_STATE_DISABLED;
+    for (int i = 0; i < SHOW_N; i++) zui_button_draw(s, &g_btn[i]);
+    if (g_admin || g_note[0]) note(s, g_note, g_bad ? t->warn : t->ok);
+    else                      note(s, "Ağ ayarını yalnızca yönetici değiştirebilir.", t->text_dim);
 }
 
 static void tested(int status) {
@@ -51,16 +119,36 @@ static void tested(int status) {
 
 static int event(const struct zx_event *ev) {
     int dirty = 0;
-    for (int i = 0; i < B_COUNT; i++) {
-        int b = zui_button_event(&g_btn[i], ev);
-        if (b == 1 && i == B_RENEW) {
-            g_bad = kctl("dhcp", 0, 0) < 0;
-            g_note = g_bad ? "Adres istenemedi." : "Yeni adres istendi.";
-        } else if (b == 1) {
-            g_bad = 1;
-            g_note = run_child("settings.elf", "dns", tested) < 0 ? "Sınama başlatılamadı." : "Sınanıyor...";
+    if (g_edit) {
+        int r = ev->type == ZX_EV_KEY_DOWN && ev->a == ZX_KEY_ESC ? 0 : form_event(&g_form, ev);
+        if (r == 2) save();
+        if (r && ev->type == ZX_EV_KEY_DOWN) return 1;
+        dirty = r != 0;                                      /* kutudan çıkaran tık düğmeye de ulaşmalı */
+        if (ev->type == ZX_EV_KEY_DOWN) {
+            if (ev->a == ZX_KEY_ENTER) save();
+            if (ev->a == ZX_KEY_ESC) g_edit = 0;
+            return ev->a == ZX_KEY_ENTER || ev->a == ZX_KEY_ESC;
         }
+    }
+    for (int i = g_edit ? SHOW_N : 0, end = g_edit ? B_COUNT : SHOW_N; i < end; i++) {
+        int b = zui_button_event(&g_btn[i], ev);
         dirty |= b != 0;
+        if (b != 1) continue;
+        switch (i) {
+            case B_RENEW:
+                g_bad = kctl("dhcp", 0, 0) < 0;
+                g_note = g_bad ? "Adres istenemedi." : "Yeni adres istendi.";
+                break;
+            case B_TEST:
+                g_bad = 1;
+                g_note = run_child("settings.elf", "dns", tested) < 0 ? "Sınama başlatılamadı." : "Sınanıyor...";
+                break;
+            case B_EDIT:   open_edit(); break;
+            case B_SAVE:   save(); break;
+            case B_CANCEL: g_edit = 0; g_note = ""; break;
+            default:       read_form(); g_cfg.dhcp = !g_cfg.dhcp; fill_form(); g_note = ""; break;
+        }
+        return 1;
     }
     return dirty;
 }

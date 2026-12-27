@@ -941,13 +941,24 @@ static int32_t sys_kill_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     return curr ? task_kill_user(a1, curr) : -ZX_ESRCH;
 }
 
-/* SYS_SEC (59): (ZX_SEC_*, arg) -> kalan yetkiler. Yetki eklemenin yolu bilerek yoktur. */
+/* SYS_SEC (59): (ZX_SEC_*, arg, arg2) -> kalan yetkiler. Yetki eklemenin yolu bilerek yoktur. */
 static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (a1 == ZX_SEC_DATA_DIR) {
         if (!a3 || !user_writable(curr, a2, a3)) return -ZX_EFAULT;
-        return sec_data_dir(curr->app, (char *)a2, a3);
+        return sec_data_dir(curr->user, curr->app, (char *)a2, a3);
+    }
+    if (a1 == ZX_SEC_USER) {
+        uint32_t n = (uint32_t)kstrlen(curr->user) + 1;
+        if (a3 < n) return -ZX_ERANGE;
+        if (!user_writable(curr, a2, n)) return -ZX_EFAULT;
+        kmemcpy((void *)a2, curr->user, n);
+        return (int32_t)n - 1;
+    }
+    if (a1 == ZX_SEC_LOGIN) {
+        if (strnlen_user(curr, (const char *)a2, ZX_USER_MAX) < 0) return -ZX_EFAULT;
+        return sec_login(curr, (const char *)a2, a3);
     }
     if (a1 > ZX_SEC_DROP) return -ZX_EINVAL;
     if (a1 == ZX_SEC_DROP) curr->caps &= ~a2;

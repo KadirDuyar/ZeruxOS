@@ -80,6 +80,8 @@ int main(int argc, char **argv) {
 
     char cmd[24];
     app_check(sec_caps() == 0, "yetki: yetkili programin baslattigi izinsiz program yetkisiz");
+    app_check(refused(sec_login("system", ZX_CAP_ALL)) && refused(sec_login("baskasi", 0)) && no_open(FAT "/cfg/parola/system", O_CREAT | O_WRONLY) &&
+              no_open(FAT "/cfg/users.cfg", O_CREAT | O_WRONLY) && sec_caps() == 0, "yetki: izinsiz program baska kullaniciya gecemez, hesaplara dokunamaz");
 
     test_data();
     app_check(no_open("/live/ctl", O_WRONLY) && no_open("/live/ctl", O_RDONLY), "yetki: /live/ctl acilamaz");

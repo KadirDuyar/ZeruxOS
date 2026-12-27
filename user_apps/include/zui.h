@@ -155,6 +155,7 @@ typedef struct {
     int32_t  cur;          /* imlecin bayt konumu */
     uint32_t state;
     const char *placeholder;
+    int      secret;       /* parola: harfler yerine * çizilir */
 } zui_textbox_t;
 
 void zui_textbox_init(zui_textbox_t *tb, int32_t x, int32_t y, int32_t w, int32_t h,

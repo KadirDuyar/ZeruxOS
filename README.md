@@ -271,7 +271,7 @@ Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
 17. boot.png açılış logosu (2 sn)
 18. boot.cfg içinde test=1 ise selftest thread'i başlar (make test)
 19. klogd → usb_init() (tanıma ayrı görevde sürer) → shell_init()
-20. init.elf → servisler (telnetd)
+20. init.elf → servisler (giriş ekranı → masaüstü, telnetd)
 21. ═══ IDLE LOOP ═══
       her 3 tick : wm_update() → compositor_compose() → vbe_refresh_screen()
       her döngü  : net_poll() → tcp_timer_poll() → hlt
@@ -688,7 +688,8 @@ Sınırlar: `0x50000000 ≤ addr` ve `addr + len ≤ 0x80000000`.
 kesişimidir. `/live/ctl`, `login.cfg`, `bin` ve `cfg` içine yazma, klavye ve paket izleme, başkasının programını sonlandırma ve
 sistem pencere katmanları yetki ister. Dosyayı kopyalamak, adını değiştirmek, `execve` ya da yetkili bir programı çalıştırmak
 yetki kazandırmaz. Her programın `/disk/fat0/data/<ad>/` klasörü yalnızca kendisine açıktır; diskin geri kalanına yazmak ayrı
-bir yetkidir. Tablo: `docs/ABI.md`. Yalnızca loglamak için: `ZERUX_BOOT_CFG="security=log" make run`.
+bir yetkidir. Tablo: `docs/ABI.md`. Oturum açan kullanıcının
+kuralları bunun üstüne eklenir (bkz. 9.11). Yalnızca loglamak için: `ZERUX_BOOT_CFG="security=log" make run`.
 
 ### 6.4 Nesne Yöneticisi (NT-benzeri Handle Modeli)
 
@@ -1091,17 +1092,19 @@ Checksum, IPv4 pseudo-header (`tcp_pseudo_hdr_t`) ile doğru hesaplanır.
 
 ### 8.5 Ağ Yapılandırması
 
-`/disk/fat0/etc/network/net.cfg` okunur. **Dosya yoksa FAT32 üzerinde `etc/` ve `network/` dizinleri gerçekten yaratılıp** varsayılan içerik yazılır:
+`/disk/fat0/cfg/net.cfg` okunur. **Dosya yoksa adres DHCP'den istenir.** Sabit adres için:
 
 ```ini
-DHCP=1
-IP=192.168.50.2
+DHCP=0
+IP=192.168.1.50
 MASK=255.255.255.0
-GW=192.168.50.1
-DNS=8.8.8.8
+GW=192.168.1.1
+DNS=192.168.1.1
 ```
 
-`DHCP=1` ise `dhcp_discover()` tetiklenir, `DHCP=0` ise statik IP uygulanır.
+`GW` boşsa yalnızca yerel ağ, `DNS` boşsa ağ geçidi kullanılır. Geçersiz sabit adres (ağ ya da yayın adresi, kesintili maske, başka
+ağdaki geçit) uygulanmaz: loga yazılır ve DHCP kullanılır. Dosyayı değiştirmenin üç yolu vardır, üçü de aynıdır: Ayarlar → Ağ →
+*Adresi değiştir*, `ayar ag.ip 192.168.1.50` … `ayar ag.adres sabit`, ya da dosyayı düzenleyip `service network restart`.
 
 ### 8.6 Güvenlik Duvarı
 
@@ -1275,15 +1278,15 @@ struct window {
 
 Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `zerux_logo.png`, `zerux_terminal.png`, `zerux_gorevler.png`, `zerux_duzenleyici.png`.
 
-**Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. init servis olarak başlatır; kapanırsa
+**Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. Giriş ekranı (`giris.elf`) oturum açılınca başlatır; çökerse
 yeniden açılır, açık pencereler etkilenmez.
 
 - **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Güvenlik duvarı · Görev Yöneticisi · Ayarlar. Tık açar, öne getirir ya da
   küçültür; açık programın altında nokta vardır. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır
   (Dosyalar, Aurora, Metin Düzenleyici, Resimler, Müzik).
-- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ ve ses simgeleri, saat, yeniden başlat, kapat.
+- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, kullanıcı, ağ ve ses simgeleri, saat, yeniden başlat, kapat.
   Ağ ve ses simgesine sol tık paneli, sağ tık Ayarlar'ı açar; ses simgesinin üstünde tekerlek düzeyi değiştirir.
-  Son ikisi 3 sn içinde ikinci bir tık ister.
+  Kullanıcı simgesi: hesap ayarları ve *Oturumu kapat*. Son ikisi 3 sn içinde ikinci bir tık ister.
 - **Simgeler:** kullanıcının `desktop` klasörünün (`/disk/fat0/users/system/desktop`) içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
   seçer, çift tık açar. Sürüklenen simgeler ızgaraya oturur; klasörün üstüne bırakılırsa içine taşınır (aynı ad varsa ezmez).
   Yerler `/disk/fat0/data/desktop/icons.cfg` dosyasındadır.
@@ -1301,6 +1304,7 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Aurora tarayıcı | `/bin/aurora.elf` | `aurora test` |
 | Dosya Gezgini | `/bin/explorer.elf` | `explorer test` |
 | Güvenlik Duvarı | `/bin/firewall.elf` | `firewall test` |
+| Giriş ekranı | `/bin/giris.elf` | `giris test` |
 | Görev Yöneticisi | `/bin/taskmgr.elf` | `taskmgr test` |
 | Masaüstü | `/bin/desktop.elf` | `desktop test` |
 | Metin Düzenleyici | `/bin/editor.elf` | `editor test` |
@@ -1311,9 +1315,9 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 
 Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.MP3` ve `.WAV` dosyalarını Müzik ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
 
-**Ayarlar** (`settings [ag|ses]`): *Ağ* bağlantı bilgilerini gösterir, DHCP'den yeni adres ister, bağlantıyı sınar. *Ses* genel düzeyi
-ve sessizi değiştirir; kartın bulunup bulunmadığını, jakların takılı olup olmadığını ve aygıtı kullanan programı gösterir. Yeni bölüm
-eklemek için `user_apps/apps/settings/settings.h` yeterlidir.
+**Ayarlar** (`settings [ag|ses|kullanici]`): *Ağ* bağlantı bilgilerini gösterir, otomatik ya da sabit adres ayarlar, bağlantıyı sınar. *Ses* genel düzeyi
+ve sessizi değiştirir; kartın bulunup bulunmadığını, jakların takılı olup olmadığını ve ses çalan programları gösterir. *Kullanıcılar*
+hesapları yönetir (9.11). Yeni bölüm eklemek için `user_apps/apps/settings/settings.h` yeterlidir.
 
 **Müzik** (`muzik [dosya]`): klasördeki parçaları listeler, bitince sıradakine geçer. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı
 ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan: `ses dosya.mp3 [0-100]`.
@@ -1322,6 +1326,37 @@ ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan:
 F bul (F3 sonraki, Shift+F3 önceki), G satıra git. Shift+oklar ve fare sürüklemesi seçer, çift tık sözcüğü seçer. En çok 1 MB; ikili
 dosyayı açmaz. Windows satır sonu ve BOM korunur. Kaydederken önce `<ad>~` yazılır, sonra yerine konur. `bin` ve `cfg` dosyaları
 okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
+
+### 9.11 Hesaplar ve Ayar Dosyaları
+
+Üç tür hesap vardır; sınırları kernel uygular:
+
+| Tür | Yapabildiği |
+|---|---|
+| `system` | Tektir, silinemez. Her şey |
+| `yonetici` | Hesapları, ağı ve sistemi yönetir, başkalarının dosyalarını açar. `system` hesabının parolasına ve dosyalarına yazamaz |
+| `kullanici` (standart) | Kendi klasörü (`/disk/fat0/users/<ad>`), kendi parolası, ses düzeyi, bilgisayarı kapatma |
+
+Yalnızca `system` varsa ve parolası yoksa masaüstü doğrudan açılır. Parola koyunca ya da ikinci hesap açınca giriş ekranı gelir. Oturum
+kapanınca o hesabın programları da kapanır. Parolalar tuzlu PBKDF2-HMAC-SHA256 özeti olarak saklanır.
+
+**Her ayar bir dosyadır.** Ayarlar uygulaması ile `ayar` komutu aynı dosyaları aynı kodla (`libsysinfo`, `libhesap`) değiştirir:
+
+```
+ayar                              bütün ayarlar, değerleri ve dosyaları
+ayar ses.duzey 40                 cfg/sound.cfg    (yalnızca şimdilik: echo volume 40 > /live/sound)
+ayar ag.adres sabit|otomatik      cfg/net.cfg
+ayar kullanici                    cfg/users.cfg    (hesaplar)
+ayar kullanici ekle ali [yonetici]
+ayar kullanici parola ali         cfg/parola/ali   (yazılan görünmez; boş parola kaldırır)
+ayar kullanici tur ali yonetici
+ayar kullanici sil ali            users/ali klasörü yerinde kalır
+```
+
+`system` parolası unutulursa: telnet'e `login.cfg` ile girip `rm /disk/fat0/cfg/parola/system`.
+
+> **Sınırı:** disk şifreli değildir ve seri konsol (UART) parola sormaz. Bilgisayara ya da diske elle ulaşabilen biri hesapları aşabilir.
+> Yönetici hesabı terminalden sistem dosyalarını değiştirebildiği için güvendiğiniz kişilere verilmelidir.
 
 ---
 
@@ -1373,7 +1408,7 @@ ses · muzik  →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)     
 ```
 
 - Bozuk bir MP3 yalnızca onu açan programı etkiler; kernel ses dosyası görmez
-- Aygıtı aynı anda tek program kullanır; ikincisi "aygıtı başka program kullanıyor" hatası alır
+- Aynı anda 8 program çalabilir; sesleri sürücünün halkasında toplanır, taşan örnek sınırda kalır. Müzik çalarken sistem sesleri de duyulur
 - Program geç kalırsa eski ses yinelenmez, kısa bir sessizlik duyulur
 - Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `ses` satırı; istemiyorsanız `never`), kapanış, hata
 - Genel ses düzeyi sürücüde uygulanır, bütün programları etkiler ve `cfg/sound.cfg` içinde saklanır. Değiştirmek `ZX_CAP_SOUND` ister
@@ -1557,7 +1592,7 @@ FTP, kernel'de değil **tamamen Ring 3'te** çalışan iki ELF uygulamasıdır. 
 #define FTP_DATA_PORT   2122
 ```
 
-Kullanıcı adı ve parola `/disk/fat0/cfg/login.cfg` dosyasındadır (telnet ile ortak).
+Kullanıcı adı ve parola `/disk/fat0/cfg/login.cfg` dosyasındadır (telnet ile ortak). Parolası olan yönetici hesapları da girebilir; standart hesaplar giremez, çünkü `ftpd` bütün diski açar.
 
 **Sabit veri portu:** Veri kanalı her zaman 2122'dir. Standart istemciler (curl, lftp, Python ftplib) `EPSV` ya da `PASV` yollar ve aynı portu yanıtta görür; ZeruX'in kendi `ftp` programı doğrudan bağlanır. Aktif kip (`PORT`) yoktur.
 
@@ -1657,12 +1692,14 @@ telnet 127.0.0.1 2323                   # başka bir terminalde (QEMU 2323 -> 23
 cat /disk/fat0/cfg/login.cfg
 ```
 
+Bu, `system` yetkili bakım girişidir. Parolası olan hesaplar da kendi adlarıyla girer ve kendi yetkileriyle çalışır; parolasız hesap uzaktan giremez.
+
 İmaj her `make run` ile yeniden oluşturulduğundan rastgele parola da değişir. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
 
 | Özellik | Davranış |
 |---|---|
 | İstemci | Linux/Windows `telnet`, PuTTY (Telnet kipi) |
-| Komutlar | `cd`, `pwd`, `clear`, `run`, `help`, `exit` + PATH'teki programlar + kernel konsol komutları |
+| Komutlar | `cd`, `pwd`, `clear`, `run`, `help`, `exit` + PATH'teki programlar + kernel konsol komutları. `program > dosya` ve `>> dosya` çıktıyı dosyaya yazar (Terminal uygulamasında da) |
 | Tuşlar | geri silme, ↑/↓ geçmiş, Ctrl+U satırı sil, Ctrl+C programı durdur, Ctrl+D girdiyi bitir |
 | Sınırlar | 4 eşzamanlı oturum, 3 hatalı denemede kapanma, 15 dakika boşta kalınca kapanma |
 | Çalışmayanlar | `edit`, `selftest` (yalnızca yerel konsol), tam ekran programlar |

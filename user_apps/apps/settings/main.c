@@ -2,7 +2,7 @@
  * ZeruX OS — Ayarlar
  * File: user_apps/apps/settings/main.c
  * =============================================================================
- * settings [ag|ses]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
+ * settings [ag|ses|kullanici]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
  * settings test       penceresiz denetim (systest çağırır)
  * settings dns        bağlantı sınaması: çıkış kodu 0 = ad çözüldü (Ağ bölümü başlatır, pencere donmasın diye)
  *
@@ -20,9 +20,9 @@
 #define BIN_DIR "/disk/fat0/bin/"
 #define NAV_W   150
 #define NAV_H   36
-#define PAGES_N 2
+#define PAGES_N 3
 
-static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND };
+static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS };
 
 static zui_window_t g_win;
 static int          g_page, g_child;
@@ -91,6 +91,7 @@ static void draw(void) {
 
 static void go(int page) {
     if (page < 0 || page >= PAGES_N) return;
+    if (page != g_page) PAGES[page]->init();
     g_page = page;
     PAGES[page]->refresh();
 }
@@ -123,17 +124,21 @@ static int take_wish(void) {
     return 1;
 }
 
+/* Tuşu önce bölüm görür: formda oklar kutu değiştirir, Esc formu kapatır */
 static int on_event(const struct zx_event *ev) {
-    if (ev->type == ZX_EV_KEY_DOWN && ev->a == ZX_KEY_UP)   { go(g_page - 1); return 1; }
-    if (ev->type == ZX_EV_KEY_DOWN && ev->a == ZX_KEY_DOWN) { go(g_page + 1); return 1; }
     if (ev->type == ZX_EV_MOUSE_DOWN && ev->a == ZX_BTN_LEFT && nav_hit(ev->x, ev->y) >= 0) { go(nav_hit(ev->x, ev->y)); return 1; }
-    return PAGES[g_page]->event(ev);
+    if (PAGES[g_page]->event(ev)) return 1;
+    if (ev->type != ZX_EV_KEY_DOWN) return 0;
+    if (ev->a == ZX_KEY_ESC)  return -1;
+    if (ev->a == ZX_KEY_UP)   { go(g_page - 1); return 1; }
+    if (ev->a == ZX_KEY_DOWN) { go(g_page + 1); return 1; }
+    return 0;
 }
 
 static int self_test(void) {
     net_info_t net;
     sound_info_t snd;
-    app_check(page_of("ag") == 0 && page_of("ses") == 1 && page_of("yok") < 0 && page_of("") < 0, "settings: bolum adlari");
+    app_check(page_of("ag") == 0 && page_of("ses") == 1 && page_of("kullanici") == 2 && page_of("yok") < 0 && page_of("") < 0, "settings: bolum adlari");
     app_check(nav_hit(20, 13) == 0 && nav_hit(20, 13 + NAV_H) == 1 && nav_hit(20, 12 + PAGES_N * NAV_H) < 0 && nav_hit(20, 5) < 0 &&
               nav_hit(NAV_W, 20) < 0, "settings: bolum listesi tiklamasi");
     app_check(net_info(&net) == 0 && sound_info(&snd) == 0 && snd.volume >= 0 && snd.volume <= 100, "settings: ag ve ses durumu okunuyor");
@@ -151,6 +156,15 @@ static int self_test(void) {
     }
     zui_image_destroy(s);
     app_check(ok, "settings: butun bolumler ciziliyor");
+
+    static form_t f;
+    struct zx_event ev = { .type = ZX_EV_KEY_DOWN, .a = ZX_KEY_TAB }, a = { .type = ZX_EV_KEY_DOWN, .a = 'a', .b = 'a' }, enter = { .type = ZX_EV_KEY_DOWN, .a = ZX_KEY_ENTER };
+    form_clear(&f, 100);
+    form_add(&f, "1", "", 0, "");
+    form_add(&f, "2", "", 1, "");
+    ok = form_event(&f, &a) == 1 && form_event(&f, &ev) == 1 && form_event(&f, &a) == 1 && form_event(&f, &a) == 1 && form_event(&f, &ev) == 1 &&
+         form_event(&f, &a) == 1 && form_event(&f, &enter) == 2;
+    app_check(ok && !strcmp(f.box[0].text, "aa") && !strcmp(f.box[1].text, "aa"), "settings: formda Tab kutudan kutuya gecer");
 
     int fd = creat(g_wish);
     ok = fd >= 0 && write(fd, "ses", 3) == 3 && close(fd) == 0 && take_wish() && g_page == 1 && !take_wish();
@@ -183,8 +197,9 @@ int main(int argc, char **argv) {
         int dirty = 0, st, r = zui_win_poll(&g_win, &ev, 100);
         if (r < 0) break;
         for (; r == 1; r = zui_win_poll(&g_win, &ev, 0)) {
-            if (ev.type == ZX_EV_CLOSE || (ev.type == ZX_EV_KEY_DOWN && ev.a == ZX_KEY_ESC)) goto done;
-            dirty |= ev.type == ZX_EV_FOCUS ? take_wish() : on_event(&ev);
+            int e = ev.type == ZX_EV_CLOSE ? -1 : ev.type == ZX_EV_FOCUS ? take_wish() : on_event(&ev);
+            if (e < 0) goto done;
+            dirty |= e;
         }
         if (g_child > 0 && wait_nohang(g_child, &st) == g_child) { g_child = 0; g_done(st); dirty = 1; }
         if (uptime_ms() - last >= 1000) { last = uptime_ms(); take_wish(); PAGES[g_page]->refresh(); dirty = 1; }

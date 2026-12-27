@@ -17,6 +17,7 @@
 #include "dirent.h"
 #include "ftp_common.h"
 #include "login.h"
+#include "hesap.h"
 #include <poll.h>
 #include <sys/stat.h>
 
@@ -193,7 +194,9 @@ static void handle_session(int ctrl) {
             strncpy(user, arg, sizeof(user));
             ftp_send_line(ctrl, "331 Sifre gerekli");
         } else if (!strcmp(line, "PASS")) {
-            authed = login_check(user, arg);
+            char who[ZX_USER_MAX];
+            hesap_t h;                              /* servis bütün diski açar: standart hesap giremez */
+            authed = login_check(user, arg, who) && hesap_find(who, &h) == 0 && h.rol != ROL_KULLANICI;
             if (!authed) sleep(1000);               /* parola denemelerini yavaslat */
             ftp_send_line(ctrl, authed ? "230 Giris basarili" : "530 Giris basarisiz");
         } else if (!strcmp(line, "QUIT")) {

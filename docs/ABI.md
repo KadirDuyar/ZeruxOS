@@ -81,35 +81,50 @@ Servisler (telnetd gibi) kernel iç yapısına bağlanmaz; her şey dosya üzeri
 | `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus` | oku | görevler, bellek, sürüm, işlemciler |
 | `/live/dmesg` | oku | kernel log halkası (DEBUG dahil) |
 | `/live/netstats` | oku | IP, maske, ağ geçidi, DNS, MAC, kablo/adres durumu, sayaçlar (JSON) |
-| `/live/sound` | oku / yaz | ses kartının durumu, adı, çıkışları, genel düzey, aygıtı kullanan program (JSON). Yazma: `volume 0-100` ya da `mute 0` / `mute 1`; `ZX_CAP_SOUND` yoksa `-EACCES` |
+| `/live/sound` | oku / yaz | ses kartının durumu, adı, çıkışları, genel düzey, ses çalan programlar `"a.elf, b.elf"` (JSON). Yazma: `volume 0-100` ya da `mute 0` / `mute 1`; `ZX_CAP_SOUND` yoksa `-EACCES` |
 | `/live/pcap` | oku | son yakalanan paketler, libpcap biçimi |
-| `/live/ctl` | yaz, sonra oku | bir kernel konsol komutu çalıştırır (`firewall list`, `netstat`…); çıktıyı yalnızca komutu yazan işlem okur |
+| `/live/ctl` | yaz, sonra oku | bir kernel konsol komutu çalıştırır (`firewall list`, `netstat`…); çıktıyı yalnızca komutu yazan işlem okur. Komut başına yetki aranır: aşağıdaki tablo; yoksa yazma `-EACCES` |
 
 ## Program yetkileri
 
 Her kullanıcı işleminin yetki maskesini kernel belirler: **programın kendi izni & başlatanın yetkisi**.
+Standart hesabın oturumunda `ZX_CAP_USERS`, `NETWORK`, `CONTROL`, `SECRETS`, `SYSFILES` ve `MONITOR` girişte bırakılır; o oturumda
+başlayan hiçbir programda bulunmazlar.
 İzinler `kernel/security/security.c` içindeki tablodadır ve yalnızca `/disk/fat0/bin` içindeki dosyalar için
 geçerlidir. `execve` maskeyi yeniden hesaplar ama asla büyütmez; yetki ekleyen bir çağrı yoktur.
 
 | Yetki | Neyi açar | Kimde var |
 |---|---|---|
-| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, terminal, telnetd, desktop |
-| `ZX_CAP_NETWORK` | `/live/ctl`: yalnızca `firewall` ve `dhcp` | + firewall, agpanel, settings |
+| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, giris, terminal, telnetd, desktop (aşağıda "hepsi") |
+| `ZX_CAP_NETWORK` | `/live/ctl`: `firewall`, `dhcp`, `service`; `cfg/net.cfg` yazma | + firewall, agpanel, settings, ayar |
 | `ZX_CAP_PROCESS` | başkasının programını sonlandırma | + taskmgr |
 | `ZX_CAP_SECRETS` | `cfg/login.cfg` | + ftpd, cat (cat yalnızca terminal ya da telnetten) |
-| `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | init, terminal, telnetd, desktop |
-| `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | init, terminal, telnetd, desktop |
-| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı | init, terminal, telnetd, desktop |
-| `ZX_CAP_FILES` | `/disk/fat0` içinde her yere yazma, başka programların veri klasörü | + ftpd, explorer, editor, abitest, cat, ls, wget, ftp |
-| `ZX_CAP_SOUND` | `/live/sound` içine yazma: genel ses düzeyi | init, terminal, telnetd, desktop, sespanel, settings |
+| `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | hepsi |
+| `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | hepsi |
+| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı; `/live/ctl`: `reboot`, `shutdown` | hepsi |
+| `ZX_CAP_FILES` | dosyalara yazma, başka programların veri klasörü (kullanıcının girebildiği yerlerde) | + ftpd, explorer, editor, settings, ayar, abitest, cat, ls, cp, wget, ftp |
+| `ZX_CAP_SOUND` | `/live/sound` içine yazma: genel ses düzeyi; `cfg/sound.cfg` yazma | + sespanel, settings, ayar |
+| `ZX_CAP_ACCOUNT` | kullanıcının kendi parola dosyası; `/live/ctl`: yalnızca bilgi veren komutlar (`meminfo`, `ifconfig`, `ping`…) | + settings, ayar, ftpd, cat |
+| `ZX_CAP_USERS` | yönetici: başkasının dosyaları, hesapları ve programları, ortak disk alanlarına yazma, `ZX_SEC_LOGIN` | + ftpd, explorer, editor, taskmgr, settings, ayar, abitest, cat, ls, cp, wget, ftp |
 
 Listede olmayan programın (Aurora, httpd, wget, gezgin...) hiçbir yetkisi yoktur; izinsiz istek `-EPERM` alır ve
 loga `audit` etiketiyle yazılır (saniyede en çok 10 satır). `boot.cfg` içinde `security=log` reddetmeden yalnızca yazar.
 
 **Programın kendi klasörü:** `/disk/fat0/data/<ad>/` yalnızca o programındır; yetki gerekmez, okumak bile başkasına
 kapalıdır (`stat`, `chdir` ve oradan program çalıştırmak dahil). `ZX_SEC_DATA_DIR` / `sec_data_dir()` yolunu verir ve klasörü
-oluşturur. `ZX_CAP_FILES` olmayan program diskin geri kalanını okur ama yazamaz. Kimlik dosya yoluna bağlıdır; ayrı bir
-kullanıcı numarası henüz yoktur.
+oluşturur. `ZX_CAP_FILES` olmayan program diskin geri kalanını okur ama yazamaz. Kimlik dosya yoluna bağlıdır. `system` dışındaki
+kullanıcıda klasör `/disk/fat0/users/<kullanıcı>/data/<ad>/` olur.
+
+**Kullanıcı:** her işlem başlatanın kullanıcısını taşır (`ZX_SEC_USER`; `/live/tasks` satırının sonunda `User:`). Kernel'in kuralları:
+
+| Yer | Kim |
+|---|---|
+| `users/<ad>/` | okuma ve yazma: sahibi ve yönetici. `users/system` içine system'den başkası yazamaz |
+| `cfg/parola/<ad>` | sahibi ve yönetici (`ZX_CAP_ACCOUNT` da gerekir). system'inkini yalnızca system yazar |
+| `cfg/users.cfg` | okuma: herkes; yazma: yönetici |
+| diskin geri kalanı | okuma: herkes; yazma: yönetici. `/disk/fat0/var` ve USB bellekler: `ZX_CAP_FILES` olan herkes |
+
+`ZX_SEC_LOGIN` (ad, kalacak yetkiler) işlemi başka kullanıcıya geçirir; `ZX_CAP_USERS` ister, geri dönüşü yoktur ve system'e yalnızca system geçebilir.
 
 Denetim açarken yapılır: yetkili bir program, açtığı fd'yi miras bırakarak o dosyaya erişim verebilir.
 `/live/ctl` ayrıca her yazmada denetlenir. Masaüstü açıkken konsol girdisi (fd 0) klavyeyi okumaz, yalnızca UART'ı.
@@ -121,8 +136,8 @@ Kernel açılışın sonunda `/disk/fat0/bin/init.elf`'i başlatır. init,
 (`always` = bitince yeniden başlat, çok sık çökerse 30 sn bekler; `once`; `never`).
 Dosya yoksa varsayılanı oluşturur.
 
-Masaüstü de bir servistir (`desktop always /disk/fat0/bin/desktop.elf`). Satır yoksa yine başlar; kapatmak için
-`desktop never /disk/fat0/bin/desktop.elf` yazılır. Grafik ekran yoksa hiç başlatılmaz.
+Giriş ekranı ve masaüstü de bir servistir (`desktop always /disk/fat0/bin/giris.elf`). Eski dosyalardaki `desktop.elf` satırı da `giris.elf` sayılır. Satır yoksa yine başlar; kapatmak için
+`desktop never /disk/fat0/bin/giris.elf` yazılır. Grafik ekran yoksa hiç başlatılmaz.
 
 `open` bayrakları: `O_RDONLY/WRONLY/RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`.
 
@@ -208,9 +223,9 @@ ile haritalar. Süreç ölürse veya çökerse `vmm_free_dir()` paylaşılan çe
 | 56 | `ZX_SYS_WIN_GET` | `win_id`, `cmd` (`INFO`/`SCREEN`/`LIST`/`MOUSE`/`FOCUSED`), `arg` | değer / `-errno` |
 | 57 | `ZX_SYS_RENAME` | `oldpath`, `newpath`; hedef varsa `-EEXIST`, başka disk `-EXDEV` | 0 / `-errno` |
 | 58 | `ZX_SYS_KILL` | `pid`; kendi çocuğu değilse `ZX_CAP_PROCESS` ister | 0 / `-ESRCH` / `-EPERM` |
-| 59 | `ZX_SYS_SEC` | `ZX_SEC_GET` ya da `ZX_SEC_DROP`, bırakılacak `ZX_CAP_*` | kalan yetkiler / `-errno` |
+| 59 | `ZX_SYS_SEC` | `ZX_SEC_GET`; `ZX_SEC_DROP`, bırakılacak `ZX_CAP_*`; `ZX_SEC_DATA_DIR`, tampon, boy; `ZX_SEC_LOGIN`, ad, kalacak yetkiler; `ZX_SEC_USER`, tampon, boy | kalan yetkiler / `-errno` |
 | 60 | `ZX_SYS_UMOUNT` | `path` (`/disk/usb0`); `ZX_CAP_FILES` ister | 0 / `-EBUSY` (açık dosya var) / `-errno` |
-| 61 | `ZX_SYS_PCM_OPEN` | yok | fd / `-ENOENT` (ses aygıtı yok) / `-EBUSY` (başka program çalıyor) |
+| 61 | `ZX_SYS_PCM_OPEN` | yok | fd / `-ENOENT` (ses aygıtı yok) / `-EBUSY` (8 program açık). Açanların sesi sürücüde toplanır |
 
 Yeni güvenlik işlemleri yeni numara almaz, `ZX_SYS_SEC`'e alt komut olarak eklenir.
 

@@ -113,6 +113,11 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
             const char *st = (t->state >= 0 && t->state <= 5) ? st_names[t->state] : "UNKNOWN";
             for (int i = 0; st[i] && len < 4000; i++) text[len++] = st[i];
 
+            if (t->is_user) {
+                const char *p4 = "  User: ";
+                for (int i = 0; p4[i] && len < 4000; i++) text[len++] = p4[i];
+                for (int i = 0; t->user[i] && len < 4000; i++) text[len++] = t->user[i];
+            }
             if (len < 4095) text[len++] = '\n';
             t = t->next;
         } while (t != NULL && t != curr && len < 4000);
@@ -303,16 +308,21 @@ static int32_t proc_netstats_read(vfs_node_t *node, uint32_t offset, uint32_t si
 static int32_t proc_sound_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
     (void)node;
     static const char *const state[] = { "ready", "none", "off", "error" };
-    char text[512];
+    char text[768];
     pbuf_t b = { text, 0, sizeof(text) };
     pb_str(&b, "{\"state\":\"");     pb_str(&b, state[hda_state()]);
     pb_str(&b, "\", \"name\":\"");   pb_str(&b, hda_name());
     pb_str(&b, "\", \"volume\":");   pb_u32(&b, (uint32_t)pcm_volume());
     pb_str(&b, ", \"mute\":");       pb_u32(&b, (uint32_t)pcm_muted());
-    pb_str(&b, ", \"app\":\"");      pb_str(&b, pcm_app());
-    pb_str(&b, "\", \"outputs\":\"");
+    pb_str(&b, ", \"app\":\"");      
     const char *kind;
-    int in;
+    int in, any = 0;
+    for (uint32_t i = 0; (kind = pcm_app(i)); i++) {
+        if (!*kind) continue;
+        pb_str(&b, any++ ? ", " : "");
+        pb_str(&b, kind);
+    }
+    pb_str(&b, "\", \"outputs\":\"");
     for (uint32_t i = 0; (kind = hda_output(i, &in)); i++) {
         pb_str(&b, i ? ";" : "");
         pb_str(&b, kind);
@@ -376,7 +386,7 @@ static int32_t proc_pcap_read(vfs_node_t *node, uint32_t offset, uint32_t size, 
  * "service network restart"); ardından aynı işlem okuyunca çıktıyı alır.
  * Böylece kullanıcı alanı servisleri (telnetd) kernel iç yapısına bağlanmadan
  * yönetim işlemlerini yapabilir. Komut, yazan işlemin çalışma dizininde yürür.
- * ZX_CAP_CONTROL her komutu, ZX_CAP_NETWORK yalnızca ağ komutlarını çalıştırabilir. Denetim
+ * ZX_CAP_CONTROL her komutu çalıştırır, öteki yetkiler yalnızca ctl_need()'dekileri. Denetim
  * yazarken de yapılır: açık bir ctl fd'sini miras almak yetki sayılmaz.
  */
 #include "shell.h"
@@ -398,15 +408,22 @@ static int ctl_holder_alive(void) {
     return 0;
 }
 
-/* İlk sözcük bir ağ komutu mu? Kabukta komut zinciri yoktur, sonrası yalnızca argümandır. */
-static int ctl_is_network(const char *cmd) {
-    static const char *const names[] = { "firewall", "dhcp" };
-    for (int i = 0; i < 2; i++) {
+/* Komut için gereken yetki (herhangi biri yeter). Kabukta komut zinciri yoktur: ilk sözcüğe bakmak yeter. */
+static uint32_t ctl_need(const char *cmd) {
+    static const struct { const char *name; uint32_t need; } list[] = {
+        { "firewall", ZX_CAP_NETWORK },    { "dhcp", ZX_CAP_NETWORK },       { "service", ZX_CAP_NETWORK },
+        { "reboot", ZX_CAP_UI_SYSTEM },    { "shutdown", ZX_CAP_UI_SYSTEM }, /* bilgisayarın başındaki kullanıcı */
+        { "help", ZX_CAP_ACCOUNT },        { "version", ZX_CAP_ACCOUNT },    { "date", ZX_CAP_ACCOUNT },
+        { "ps", ZX_CAP_ACCOUNT },          { "meminfo", ZX_CAP_ACCOUNT },    { "ls-pci", ZX_CAP_ACCOUNT },
+        { "lsusb", ZX_CAP_ACCOUNT },       { "mount", ZX_CAP_ACCOUNT },      { "ifconfig", ZX_CAP_ACCOUNT },
+        { "netstat", ZX_CAP_ACCOUNT },     { "ping", ZX_CAP_ACCOUNT },
+    };
+    for (uint32_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
         int k = 0;
-        while (names[i][k] && cmd[k] == names[i][k]) k++;
-        if (!names[i][k] && (cmd[k] == '\0' || cmd[k] == ' ')) return 1;
+        while (list[i].name[k] && cmd[k] == list[i].name[k]) k++;
+        if (!list[i].name[k] && (cmd[k] == '\0' || cmd[k] == ' ')) return ZX_CAP_CONTROL | list[i].need;
     }
-    return 0;
+    return ZX_CAP_CONTROL;
 }
 
 static int32_t proc_ctl_write(vfs_node_t *node, uint32_t offset, uint32_t size, const uint8_t *buffer) {
@@ -422,7 +439,7 @@ static int32_t proc_ctl_write(vfs_node_t *node, uint32_t offset, uint32_t size, 
     /* Etkileşimli komutlar burada çalıştırılamaz */
     if ((cmd[0] == 'e' && cmd[1] == 'd' && cmd[2] == 'i' && cmd[3] == 't')) return -1;
 
-    if (sec_check(ctl_is_network(cmd) ? ZX_CAP_CONTROL | ZX_CAP_NETWORK : ZX_CAP_CONTROL, cmd) < 0) return -ZX_EACCES;
+    if (sec_check(ctl_need(cmd), cmd) < 0) return -ZX_EACCES;
 
     task_t *t = task_get_current();
     if (!t) return -1;

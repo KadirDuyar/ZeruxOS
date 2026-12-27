@@ -14,6 +14,8 @@ void        scr_set_width(int cols);          /* bundan uzun satır alta geçer 
 void        scr_write(const char *s, int n);
 void        scr_puts(const char *s);
 int         scr_count(void);                  /* son (tamamlanmamış) satır dahil */
+int         scr_input_hidden(void);           /* program parola istiyor (ESC[8m) */
+void        scr_show_input(void);
 const char *scr_line(int i);                  /* 0 = en eski */
 
 #endif /* TERM_SCREEN_H */

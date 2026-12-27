@@ -1,5 +1,6 @@
 /* Uzaktan giriş bilgileri — bkz. include/login.h */
 #include "login.h"
+#include "hesap.h"
 #include "stdio.h"
 #include "string.h"
 #include "syscall.h"
@@ -86,7 +87,13 @@ static int same(const char *a, const char *b, int cap) {
     return diff == 0;
 }
 
-int login_check(const char *user, const char *pass) {
+int login_check(const char *user, const char *pass, char *who) {
+    hesap_t h;
+    if (hesap_find(user, &h) == 0) {
+        strcpy(who, h.ad);
+        return hesap_has_password(h.ad) && hesap_check(h.ad, pass);
+    }
+    strcpy(who, HESAP_SYSTEM);
     char u[LOGIN_USER_MAX], p[LOGIN_PASS_MAX];
     if (login_load(u, p) < 0) return 0;
     int ok_user = same(user, u, LOGIN_USER_MAX);

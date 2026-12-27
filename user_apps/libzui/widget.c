@@ -40,6 +40,7 @@ void zui_textbox_init(zui_textbox_t *tb, int32_t x, int32_t y, int32_t w, int32_
     tb->len = tb->cur = 0;
     tb->state = ZUI_STATE_NORMAL;
     tb->placeholder = placeholder;
+    tb->secret = 0;
 }
 
 void zui_textbox_set(zui_textbox_t *tb, const char *text) {
@@ -71,7 +72,11 @@ void zui_textbox_draw(zui_surface_t *s, const zui_textbox_t *tb) {
     int32_t col = zui_utf8_count(tb->text, tb->cur), fit = max_w / t->font_w;
     int32_t skip = focused && col > fit ? col - fit : 0;
     if (tb->len > 0) {
-        zui_draw_text_clipped(s, tb->x + 6, ty, max_w, zui_utf8_skip(tb->text, skip),
+        char stars[ZUI_TEXTBOX_MAX];
+        int32_t n = zui_utf8_count(tb->text, tb->len);
+        for (int32_t i = 0; i < n; i++) stars[i] = '*';
+        stars[n] = '\0';
+        zui_draw_text_clipped(s, tb->x + 6, ty, max_w, zui_utf8_skip(tb->secret ? stars : tb->text, skip),
                               disabled ? t->text_dim : t->text, 0, bg);
     } else if (tb->placeholder) {
         zui_draw_text_clipped(s, tb->x + 6, ty, max_w, tb->placeholder, t->text_dim, 0, bg);

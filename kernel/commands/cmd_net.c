@@ -43,6 +43,7 @@ int cmd_ifconfig(int argc, char **argv, char *out, uint32_t max) {
 
 int cmd_dhcp(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
+    if (!net_uses_dhcp()) { cmd_printf(out, max, "dhcp: static address in use (" NET_CONFIG ")\n"); return -1; }
     cmd_printf(out, max, "[DHCP] Sending DHCP Discover broadcast...\n");
     dhcp_discover();
     return 0;

@@ -600,11 +600,15 @@ static void test_volume(void) {
 
 static void test_sound(void) {
     test_volume();
-    int32_t fd = pcm_open();
-    for (int i = 0; i < 100 && fd == -ZX_EBUSY; i++) { task_sleep_ms(100); fd = pcm_open(); }
-    if (!hda_present()) { check(fd == -ZX_ENOENT && !hda_pcm_write((const int16_t *)&fd, 1), "aygit yok: acma reddedilir"); return; }
+    for (int i = 0; i < 200 && hda_pcm_queued(); i++) task_sleep_ms(20);              /* açılış sesi bitsin */
+    hda_stream_t pos = { 0, 0 };
+    int32_t fd = pcm_open(), more[PCM_STREAMS];
+    if (!hda_present()) { check(fd == -ZX_ENOENT && !hda_pcm_write(&pos, (const int16_t *)&fd, 1), "aygit yok: acma reddedilir"); return; }
     if (!check(fd >= 0, "aygit acildi")) return;
-    check(pcm_open() == -ZX_EBUSY, "ikinci acan reddedilir");
+    int n = 0;
+    while (n < PCM_STREAMS && (more[n] = pcm_open()) >= 0) n++;
+    check(n && n < PCM_STREAMS && more[n] == -ZX_EBUSY, "birden cok program acabilir, sinirdan sonra reddedilir");
+    while (n--) vfs_close(more[n]);
 
     int16_t *zero = kzalloc(4800 * 4);
     uint32_t irqs = hda_irq_count(), start = hda_pcm_played(), late = hda_pcm_underruns(), t = timer_get_uptime_ms();
@@ -617,12 +621,24 @@ static void test_sound(void) {
     check(hda_pcm_queued() == 0 && hda_pcm_played() - start == 24000, "butun kareler calindi");
 
     uint32_t fl = irq_save(), put = 0;
-    for (uint32_t k; zero && (k = hda_pcm_write(zero, 4800)); ) put += k;
-    ok = put > HDA_QUEUE_MAX - 1024 && put < HDA_QUEUE_MAX + 1024 && hda_pcm_space() < 1024;     /* dolarken DMA da ilerler */
     hda_pcm_stop();
-    ok = ok && hda_pcm_queued() == 0 && hda_pcm_space() == HDA_QUEUE_MAX;
+    for (uint32_t k; zero && (k = hda_pcm_write(&pos, zero, 4800)); ) put += k;
+    ok = put > HDA_QUEUE_MAX - 1024 && put < HDA_QUEUE_MAX + 1024 && hda_pcm_space(&pos) < 1024;     /* dolarken DMA da ilerler */
+    hda_pcm_stop();
+    ok = ok && hda_pcm_queued() == 0 && hda_pcm_space(&pos) == HDA_QUEUE_MAX;
     irq_restore(fl);
     check(ok, "dolu kuyruk fazlasini almiyor, durdurma bosaltiyor");
+    hda_stream_t a = { 0, 0 }, b = { 0, 0 };
+    fl = irq_save();
+    uint32_t total = hda_pcm_played();
+    ok = zero && hda_pcm_write(&a, zero, 1000) == 1000 && hda_pcm_write(&b, zero, 400) == 400 && hda_pcm_queued() == 1000 &&
+         hda_pcm_space(&a) == HDA_QUEUE_MAX - 1000 && hda_pcm_space(&b) == HDA_QUEUE_MAX - 400 &&
+         hda_pcm_write(&b, zero, 800) == 800 && hda_pcm_queued() == 1200;
+    hda_pcm_stop();
+    ok = ok && hda_pcm_played() == total && hda_pcm_space(&a) == HDA_QUEUE_MAX && hda_pcm_write(&a, zero, 10) == 10 && hda_pcm_queued() == 10;
+    hda_pcm_stop();
+    irq_restore(fl);
+    check(ok, "iki ses ayni karelerde karisiyor, yerleri ayri");
     if (zero) kfree(zero);
     vfs_close(fd);
     fd = pcm_open();
@@ -1610,10 +1626,25 @@ typedef struct {
 } test_group_t;
 
 /* Kural tablosu; gerçek programlarla denemesi: systest ve sectest */
+static void test_net_config(void) {
+    static const char *const BAD[] = {
+        "DHCP=0\nMASK=255.255.255.0\n", "DHCP=0\nIP=192.168.1.5\n", "DHCP=0\nIP=192.168.1.0\nMASK=255.255.255.0\n",
+        "DHCP=0\nIP=192.168.1.255\nMASK=255.255.255.0\n", "DHCP=0\nIP=192.168.1.5\nMASK=255.0.255.0\n", "DHCP=0\nIP=192.168.1.5\nMASK=255.255.255.255\n",
+        "DHCP=0\nIP=127.0.0.1\nMASK=255.0.0.0\n", "DHCP=0\nIP=230.1.1.1\nMASK=255.255.255.0\n", "DHCP=0\nIP=192.168.1.5\nMASK=255.255.255.0\nGW=10.0.0.1\n",
+        "DHCP=0\nIP=192.168.1.500\nMASK=255.255.255.0\n",
+    };
+    net_config_t c;
+    bool ok = net_config_parse("", &c) && c.dhcp && net_config_parse("DHCP=1\nIP=1\n", &c) && c.dhcp;
+    for (uint32_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) ok = ok && !net_config_parse(BAD[i], &c) && c.dhcp;
+    check(ok, "net.cfg: bos dosya DHCP, gecersiz sabit adres reddedilir");
+    check(net_config_parse("DHCP=0\r\nIP=192.168.1.50\r\nMASK=255.255.255.0\r\nGW=192.168.1.1\r\nDNS=8.8.4.4", &c) && !c.dhcp && c.ip == 0xC0A80132 &&
+          c.mask == 0xFFFFFF00 && c.gw == 0xC0A80101 && c.dns == 0x08080404, "net.cfg: sabit adres okunuyor");
+}
+
 static void test_security(void) {
     #define SBIN "/disk/fat0/bin/"
     #define SCFG "/disk/fat0/cfg/"
-    check(sec_image_caps(SBIN "terminal.elf") == ZX_CAP_ALL && sec_image_caps("/disk/fat0/BIN/TaskMgr.ELF") == ZX_CAP_PROCESS &&
+    check(sec_image_caps(SBIN "terminal.elf") == ZX_CAP_ALL && sec_image_caps("/disk/fat0/BIN/TaskMgr.ELF") == (ZX_CAP_PROCESS | ZX_CAP_USERS) &&
           sec_image_caps(SBIN "firewall.elf") == ZX_CAP_NETWORK, "sistem programlarinin izni taniniyor");
     check(!sec_image_caps(SBIN "aurora.elf") && !sec_image_caps(SBIN "yok.elf") && !sec_image_caps(SBIN) &&
           !sec_image_caps("/disk/fat0/terminal.elf") && !sec_image_caps(SBIN "alt/terminal.elf") &&
@@ -1635,21 +1666,46 @@ static void test_security(void) {
     char dir[40];
     check(sec_path_need("/disk/fat0/data", 0) == ZX_CAP_FILES && sec_path_need("/disk/fat0/DATA/aurora/x", 0) == ZX_CAP_FILES,
           "veri klasorleri okumaya da kapali");
-    check(sec_owns_path(au, "/disk/fat0/data/aurora") && sec_owns_path(SBIN "Aurora.ELF", "/disk/fat0/Data/AURORA/a/b") &&
-          !sec_owns_path(au, "/disk/fat0/data") && !sec_owns_path(au, "/disk/fat0/data/aurora2/x") &&
-          !sec_owns_path(au, "/disk/fat0/data/auror") && !sec_owns_path(au, "/disk/fat0/data/resim/x") &&
-          !sec_owns_path("/disk/fat0/aurora.elf", "/disk/fat0/data/aurora") && !sec_owns_path(SBIN ".elf", "/disk/fat0/data/") &&
-          !sec_owns_path(SBIN "alt/aurora.elf", "/disk/fat0/data/aurora"), "her program yalnizca kendi veri klasorunun sahibi");
-    check(sec_data_dir(SBIN "Aurora.elf", dir, sizeof(dir)) == 22 && !kstrcmp(dir, "/disk/fat0/data/aurora") &&
-          sec_data_dir(au, dir, 22) == -ZX_ERANGE && sec_data_dir("/user/aurora.elf", dir, sizeof(dir)) == -ZX_EPERM,
+    check(sec_owns_path(KENV_USER, au, "/disk/fat0/data/aurora") && sec_owns_path(KENV_USER, SBIN "Aurora.ELF", "/disk/fat0/Data/AURORA/a/b") &&
+          !sec_owns_path(KENV_USER, au, "/disk/fat0/data") && !sec_owns_path(KENV_USER, au, "/disk/fat0/data/aurora2/x") &&
+          !sec_owns_path(KENV_USER, au, "/disk/fat0/data/auror") && !sec_owns_path(KENV_USER, au, "/disk/fat0/data/resim/x") &&
+          !sec_owns_path(KENV_USER, "/disk/fat0/aurora.elf", "/disk/fat0/data/aurora") && !sec_owns_path(KENV_USER, SBIN ".elf", "/disk/fat0/data/") &&
+          !sec_owns_path(KENV_USER, SBIN "alt/aurora.elf", "/disk/fat0/data/aurora"), "her program yalnizca kendi veri klasorunun sahibi");
+    check(sec_data_dir(KENV_USER, SBIN "Aurora.elf", dir, sizeof(dir)) == 22 && !kstrcmp(dir, "/disk/fat0/data/aurora") &&
+          sec_data_dir(KENV_USER, au, dir, 22) == -ZX_ERANGE && sec_data_dir(KENV_USER, "/user/aurora.elf", dir, sizeof(dir)) == -ZX_EPERM,
           "veri klasorunun yolu");
+    check(sec_data_dir("ali", au, dir, sizeof(dir)) > 0 && !kstrcmp(dir, "/disk/fat0/users/ali/data/aurora") &&
+          sec_owns_path("ali", au, "/disk/fat0/users/ali/data/aurora/x") && !sec_owns_path("ali", au, "/disk/fat0/data/aurora/x") &&
+          !sec_owns_path("ali", au, "/disk/fat0/users/veli/data/aurora") &&
+          sec_path_need("/disk/fat0/users/ali/data/resim", 0) == ZX_CAP_FILES && !sec_path_need("/disk/fat0/users/ali/database", 0),
+          "program klasoru kullaniciya gore ayri");
+    #define UDIR "/disk/fat0/users/"
+    check(!sec_path_foreign("ali", UDIR "ali/a", 1) && !sec_path_foreign("ali", UDIR "Ali", 1) && sec_path_foreign("ali", UDIR "veli/a", 0) == 1 &&
+          sec_path_foreign("ali", UDIR "alix", 0) == 1 && sec_path_foreign("ali", UDIR "al", 0) == 1 && !sec_path_foreign("ali", UDIR, 0) &&
+          sec_path_foreign("ali", UDIR "system/a", 0) == 1 && sec_path_foreign("ali", UDIR "system/a", 1) == 2 &&
+          !sec_path_foreign(KENV_USER, UDIR "system/a", 1) && sec_path_foreign(KENV_USER, UDIR "ali/a", 1) == 1, "kullanici klasorleri: baskasininki ve system");
+    check(sec_path_foreign("ali", "/disk/fat0/a.txt", 1) == 1 && !sec_path_foreign("ali", "/disk/fat0/a.txt", 0) && !sec_path_foreign("ali", "/disk/usb0/a", 1) &&
+          !sec_path_foreign("ali", "/disk/fat0/var/a", 1) && sec_path_foreign("ali", "/disk/fat0/data/aurora", 0) == 1 && sec_path_foreign("ali", UDIR "yeni", 1) == 1,
+          "ortak yerler: herkes okur, yonetici yazar");
+    check(sec_path_need(SCFG "parola/ali", 0) == ZX_CAP_ACCOUNT && sec_path_need(SCFG "PAROLA", 0) == ZX_CAP_ACCOUNT && !sec_path_foreign("ali", SCFG "parola/ali", 1) &&
+          sec_path_foreign("ali", SCFG "parola/veli", 0) == 1 && sec_path_foreign("ali", SCFG "parola/system", 1) == 2 && sec_path_foreign("ali", SCFG "parola", 0) == 1 &&
+          sec_path_need(SCFG "users.cfg", 1) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "Users.cfg", 1) == 1 && !sec_path_need(SCFG "users.cfg", 0),
+          "parola ve hesap dosyalari");
+    bool ok;
     static task_t p, c;                       /* yığına konmayacak kadar büyük */
     p.is_user = c.is_user = 1;
     p.caps = ZX_CAP_PROCESS;
     sec_set_identity(&c, SBIN "terminal.elf", &p);
     bool cut = c.caps == ZX_CAP_PROCESS && !kstrcmp(c.app, SBIN "terminal.elf");
     sec_set_identity(&c, SBIN "ls.elf", &p);
-    check(cut && c.caps == 0, "yetki = programin izni ile baslatanin yetkisinin kesisimi");
+    check(cut && c.caps == 0 && !kstrcmp(c.user, p.user), "yetki = programin izni ile baslatanin yetkisinin kesisimi");
+    sec_set_identity(&p, SBIN "terminal.elf", NULL);
+    ok = !kstrcmp(p.user, KENV_USER) && p.caps == ZX_CAP_ALL && sec_login(&p, "Ali", ZX_CAP_ALL) == -ZX_EINVAL && sec_login(&p, "", ZX_CAP_ALL) == -ZX_EINVAL &&
+         sec_login(&p, "a/b", ZX_CAP_ALL) == -ZX_EINVAL && sec_login(&p, "onaltiharfuzunad", ZX_CAP_ALL) == -ZX_EINVAL &&
+         sec_login(&p, "ali", ZX_CAP_FILES | ZX_CAP_USERS) == (ZX_CAP_FILES | ZX_CAP_USERS);
+    sec_set_identity(&c, SBIN "terminal.elf", &p);
+    check(ok && !kstrcmp(c.user, "ali") && c.caps == (ZX_CAP_FILES | ZX_CAP_USERS), "giris yapan kullanici ve kalan yetki cocuklara gecer");
+    check(sec_login(&p, KENV_USER, ZX_CAP_ALL) == -ZX_EPERM && !kstrcmp(p.user, "ali"), "baska kullanici system olamaz");
 }
 
 static const test_group_t g_groups[] = {
@@ -1672,6 +1728,7 @@ static const test_group_t g_groups[] = {
     { "adlar",    test_names    },
     { "elf",      test_elf      },
     { "yetki",    test_security },
+    { "ag-ayari", test_net_config },
     { "tcp",      test_tcp      },
     { "arp", test_arp },
     { "firewall", test_firewall },

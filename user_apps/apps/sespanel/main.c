@@ -70,7 +70,7 @@ static void toggle_mute(void) {
     sound_info(&g_snd);
 }
 
-/* Yeni düzeyi duyur; aygıtı başka program kullanıyorsa ses.elf sessizce çıkar */
+/* Yeni düzeyi duyur; müzik çalıyorsa düzey zaten duyulur */
 static void click_sound(void) {
     const char *av[] = { "/disk/fat0/bin/ses.elf", "tik", 0 };
     if (g_snd.ready && !g_snd.app[0]) spawn(av[0], av);

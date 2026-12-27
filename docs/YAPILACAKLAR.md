@@ -331,7 +331,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] Görev çubuğunda ağ simgesi (IP yazısının yerine): bağlantı yokken sönük ve üstü çizili. Sol tık Ağ Durumu
       panelini açar (`AGPANEL.ELF`: IP, maske, ağ geçidi, DNS, MAC, arayüz, DHCP yenileme). Testi: `agpanel test`
 - [x] Kablo durumu iki ağ kartından okunur; kablo takılınca DHCP beklemeden yeniden sorar
-- [ ] ★★★ Ayarlar uygulaması (`SETTINGS.ELF`, `user_apps/apps/settings/`), ilk bölüm **Ağ**: DHCP / sabit adres, maske,
+- [x] ★★★ Ayarlar uygulaması (`SETTINGS.ELF`, `user_apps/apps/settings/`), ilk bölüm **Ağ**: DHCP / sabit adres, maske,
       ağ geçidi, DNS. Ağ simgesine sağ tık `SETTINGS.ELF ag` ile açar (yönlendirme hazır; pencere başlığı "Ayarlar" olmalı)
 - [x] Kernel'de kalan tek uygulama: Aurora (`kernel/gui/browser_app.c` + `apps/aurora/`, yaklaşık 2350 satır)
 - [ ] **Doğrulanmadı:** son beş madde libclang ile denetlendi; Kali'de `make clean && make test` ve `make run` ile denenmeli
@@ -1011,7 +1011,7 @@ Bölüm 18.5'in 1. adımı. Kod: `kernel/security/security.c`, tablo: `docs/ABI.
 - [ ] ★★★ Her uygulamaya kendi numarası ve veri klasörü; başka uygulamanın dosyasına erişim reddedilir.
       Bugün `bin` ve `cfg` dışındaki dosyaları her program okuyup yazabiliyor
 - [ ] ★★ İzin isteme penceresi: sor, izin ver, geri al (18.5 adım 2)
-- [ ] ★★ Yönetici ve diğer insan hesapları, giriş ekranı (18.5 adım 4)
+- [x] ★★ Yönetici ve diğer insan hesapları, giriş ekranı (18.5 adım 4)
 
 ---
 
@@ -1109,7 +1109,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [x] Masaüstü ve gezgin yolu `$HOME`'dan bulur; gezgin kullanıcının klasöründe açılır; `cd` tek başına oraya gider
 - [x] Yazmak `ZX_CAP_FILES` ister: Aurora gibi programlar kullanıcının dosyalarını okuyabilir, değiştiremez
 - [x] Kali: `make test` 628/0, `test-net` 37/37, `test-lan` 77/77, `test-fault` 8/8, heap artışı 0
-- [ ] ★★ İkinci hesap: `users/<ad>` oluşturma, giriş ekranı, başkasının klasörünü okumaya da kapatma (18.5 adım 4)
+- [x] ★★ İkinci hesap: `users/<ad>` oluşturma, giriş ekranı, başkasının klasörünü okumaya da kapatma (18.5 adım 4)
 - [ ] ★ Telnet ve FTP parolasındaki kullanıcı adı (`cfg/login.cfg`) ile `system` aynı hesap olmalı
 
 ---
@@ -1239,6 +1239,31 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 **Kalanlar**
 
-- [ ] ★★★ Ayarlar / Ağ: sabit IP, maske, ağ geçidi ve DNS girmek. Kernel şimdilik yalnızca DHCP bilir
+- [x] ★★★ Ayarlar / Ağ: sabit IP, maske, ağ geçidi ve DNS girmek. Kernel şimdilik yalnızca DHCP bilir
 - [ ] ★★ Ayarlar: görünüm (tema, duvar kağıdı), klavye düzeni, saat, servisler, kullanıcı ve program yetkileri bölümleri
 - [ ] ★ Klavyedeki ses tuşları; program başına ses düzeyi (ses servisiyle birlikte, bkz. 31)
+
+---
+
+## 33. Hesaplar, sabit adres ve ses karıştırma (2026-12-27)
+
+- [x] ★★★ Hesaplar: `system` > `yonetici` > `kullanici`. Her işlem kullanıcısını taşır (`ZX_SEC_LOGIN`, `ZX_SEC_USER`); ev klasörleri,
+      parola ve hesap dosyaları, ortak disk alanları kernel'de denetlenir. Yeni yetkiler: `ZX_CAP_ACCOUNT`, `ZX_CAP_USERS`
+- [x] ★★★ Giriş ekranı (`giris.elf`): oturum açma ve kapatma. Yalnızca parolasız `system` varsa doğrudan masaüstü
+- [x] ★★★ Parolalar: tuzlu PBKDF2-HMAC-SHA256 (8192 tur), hesap başına ayrı dosya. Telnet ve FTP hesaplarla da açılır
+- [x] ★★★ Ayarlar: *Kullanıcılar* bölümü; *Ağ* bölümünde otomatik / sabit adres
+- [x] ★★★ Her ayar dosyadır: `ayar` komutu ile Ayarlar aynı kodu kullanır. Terminal ve telnette `>` ve `>>`, gizli parola girişi
+- [x] ★★ Sabit IP, maske, ağ geçidi, DNS: `cfg/net.cfg` (eski yeri `etc/network/net.cfg`). Geçersiz ayar DHCP'ye döner
+- [x] ★★ Ses karıştırma sürücüde: 8 program birlikte çalar; 31'deki ses servisine gerek kalmadı. MP3 üstüne çalınan sistem sesi
+      kayıtta örnek örnek doğru
+- [x] Kali: `make test` 767/0 (IDE ve AHCI), `test-net` 65/65, `test-lan` 81/81, `test-ses` 31/31, `test-usb` 37/37, `test-ahci` 20/20,
+      `test-fault` geçti
+
+**Kalanlar**
+
+- [ ] ★★ Bakım girişi `cfg/login.cfg` hâlâ düz metin; hesap parolası konunca kapatılabilmeli
+- [ ] ★★ Seri konsol parola sormaz; disk şifreli değildir
+- [ ] ★★ Ekran kilidi; aynı anda iki oturum (kullanıcı değiştirme)
+- [ ] ★ Parola tuzu CSPRNG'den değil zamanlayıcı oynamasından gelir (tuz için yeterli, anahtar üretmek için değil)
+- [ ] ★ Görev Yöneticisi'nde kullanıcı sütunu; hesap başına FTP kök klasörü; hesap resmi
+- [ ] ★ Ayarlar'a yeni bölümler geldikçe `ayar` tablosuna da eklenmeli (görünüm, klavye, saat, servisler)

@@ -209,7 +209,9 @@ static int child_main(const char *mode) {
     }
     if (!strcmp(mode, "child-drop")) {
         if (sec_drop(ZX_CAP_CONTROL | ZX_CAP_NETWORK) != (ZX_CAP_ALL & ~(ZX_CAP_CONTROL | ZX_CAP_NETWORK))) return 1;
-        if (open("/live/ctl", O_WRONLY) >= 0 || errno != EPERM) return 2;
+        int fd = open("/live/ctl", O_RDWR);                 /* açılır: zararsız komutlar kalan yetkilerle çalışır */
+        if (fd < 0 || write(fd, "klog", 4) >= 0 || errno != EACCES || write(fd, "firewall list", 13) >= 0 || errno != EACCES || write(fd, "date", 4) != 4) return 2;
+        close(fd);
         return run_self("child-caps") == sec_caps() ? 0 : 3;   /* bırakılan yetki çocukta da yok */
     }
     return 98;
@@ -461,7 +463,7 @@ static void test_permissions(void) {
     int st = -1, pid;
     check(sec_caps() == ZX_CAP_ALL && run_self("child-caps") == ZX_CAP_ALL, "yetki: systest ve cocugu tam yetkili");
     check(run_self("child-drop") == 0, "yetki: birakilan yetki geri gelmez, cocuga da gecmez");
-    check(syscall2(ZX_SYS_SEC, 3, ZX_CAP_ALL) == -EINVAL, "yetki: yetki ekleyen bir cagri yok");
+    check(syscall2(ZX_SYS_SEC, 99, ZX_CAP_ALL) == -EINVAL, "yetki: yetki ekleyen bir cagri yok");
 
     int copied = copy_file("/disk/fat0/bin/systest.elf", cv[0]) == 0;
     pid = spawn(cv[0], cv);
@@ -1103,7 +1105,7 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "ses", "muzik", "agpanel", "sespanel", "settings", "aurora", "init", "desktop", "editor" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "ses", "muzik", "agpanel", "sespanel", "settings", "aurora", "init", "giris", "desktop", "editor", "ayar" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");

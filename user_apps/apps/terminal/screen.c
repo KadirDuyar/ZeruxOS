@@ -9,6 +9,7 @@
 
 static char g_line[SCR_LINES][SCR_COLS];
 static int  g_first, g_count = 1, g_len, g_width = 80;
+static int  g_arg, g_hidden;
 static int  g_esc;                     /* 0: yok, 1: ESC geldi, 2: "ESC [" içinde */
 
 static char *last(void) { return g_line[(g_first + g_count - 1) % SCR_LINES]; }
@@ -34,9 +35,13 @@ static void newline(void) {
 static void put(char c) {
     unsigned char u = (unsigned char)c;
     /* Renk gibi ANSI dizileri ekrana çöp basmasın; yalnızca "ekranı sil" uygulanır */
-    if (g_esc == 1) { g_esc = (c == '[') ? 2 : 0; return; }
+    if (g_esc == 1) { g_esc = (c == '[') ? 2 : 0; g_arg = 0; return; }
     if (g_esc == 2) {
-        if (u >= 0x40 && u <= 0x7E) { g_esc = 0; if (c == 'J') scr_clear(); }
+        if (c >= '0' && c <= '9' && g_arg < 1000) g_arg = g_arg * 10 + c - '0';
+        if (u < 0x40 || u > 0x7E) return;
+        g_esc = 0;
+        if (c == 'J') scr_clear();
+        if (c == 'm' && (g_arg == 8 || g_arg == 28)) g_hidden = g_arg == 8;
         return;
     }
     if (u == 27) { g_esc = 1; return; }
@@ -57,5 +62,7 @@ static void put(char c) {
 
 void scr_write(const char *s, int n) { for (int i = 0; i < n; i++) put(s[i]); }
 void scr_puts(const char *s)         { while (*s) put(*s++); }
+int  scr_input_hidden(void)          { return g_hidden; }
+void scr_show_input(void)            { g_hidden = 0; }
 int  scr_count(void)                 { return g_count; }
 const char *scr_line(int i)          { return g_line[(g_first + i) % SCR_LINES]; }

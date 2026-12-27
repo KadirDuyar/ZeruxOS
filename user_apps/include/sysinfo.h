@@ -20,10 +20,16 @@ int         net_info(net_info_t *v);                         /* 0 | -1 */
 int         net_info_parse(const char *json, net_info_t *v);
 const char *net_state_text(const net_info_t *v);
 
+/* cfg/net.cfg: adres ayarı. Boş metin = belirtilmemiş */
+typedef struct { int dhcp; char ip[NET_IP_TEXT], mask[NET_IP_TEXT], gateway[NET_IP_TEXT], dns[NET_IP_TEXT]; } net_cfg_t;
+int         net_cfg_load(net_cfg_t *c);                      /* 0; dosya yoksa DHCP */
+const char *net_cfg_check(const net_cfg_t *c);               /* NULL: geçerli, yoksa neden değil (kernel'in kurallarıyla aynı) */
+int         net_cfg_save(const net_cfg_t *c);                /* yazar ve uygulatır; ZX_CAP_NETWORK. 0 | -1 */
+
 #define SOUND_OUTPUTS 6
 typedef struct {
     char state[8];                       /* "ready" | "none" | "off" | "error" */
-    char name[32], app[32];              /* kart; aygıtı şu an kullanan program ya da "" */
+    char name[32], app[128];             /* kart; ses çalan programlar "a.elf, b.elf" ya da "" */
     int  ready, volume, mute, outputs;
     struct { char kind[12]; int plugged; } out[SOUND_OUTPUTS];   /* plugged: 1 takılı, 0 boş, -1 bilinmiyor */
 } sound_info_t;
@@ -38,7 +44,7 @@ int         sound_waves(const sound_info_t *v);              /* zui_draw_speaker
 int         sound_volume(int volume);                        /* 0-100, sınırlara çekilir */
 int         sound_mute(int on);
 
-/* cfg/sound.cfg: init açılışta yükler, masaüstü değişince kaydeder (ZX_CAP_SYSFILES) */
+/* cfg/sound.cfg: init açılışta yükler, masaüstü değişince kaydeder */
 int         sound_save(const sound_info_t *v);
 int         sound_load(void);
 

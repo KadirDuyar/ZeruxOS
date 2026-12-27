@@ -5,7 +5,7 @@
  *   ses acilis | oturum | kapanis | bildirim | hata | tik | ac | kapat
  *   ses test                         denetim (systest çağırır)
  *
- * Sistem seslerinde aygıt yoksa ya da başka program çalıyorsa sessizce çıkar.
+ * Aygıtı paylaşır: başka program çalarken ikisi birlikte duyulur. Sistem seslerinde aygıt yoksa sessizce çıkar.
  */
 #include "apptest.h"
 #include "string.h"
@@ -75,13 +75,17 @@ static int self_test(void) {
     app_check(zs_player_open(&g_p, g_path) < 0 && !zs_player_active(&g_p) && zs_player_open(&g_p, "/disk/fat0/yok.mp3") == ZS_ERR_IO,
               "ses: bozuk ve olmayan dosya reddedilir");
 
-    /* Açılış sesi hâlâ çalıyor olabilir: aygıtın boşalması beklenir */
-    int pcm = -1;
-    for (int i = 0; i < 80 && (pcm = pcm_open()) < 0 && errno == EBUSY; i++) sleep(100);
+    int pcm = pcm_open();
     if (pcm < 0) {
         app_check(errno == ENOENT, "ses: aygit yok, calma denenmedi");
     } else {
-        app_check(pcm_open() < 0 && errno == EBUSY, "ses: aygiti ikinci acan reddedilir");
+        int more[16], k = 0, both = 0;
+        while (k < 16 && (more[k] = pcm_open()) >= 0) k++;
+        app_check(k >= 1 && k < 16 && errno == EBUSY, "ses: birden cok program birlikte calabilir, sayisi sinirli");
+        memset(out, 0, sizeof(out));
+        if (k) both = write(pcm, out, sizeof(out)) == (int)sizeof(out) && write(more[0], out, sizeof(out)) == (int)sizeof(out);
+        while (k--) close(more[k]);
+        app_check(both, "ses: iki program ayni anda yazabilir");
         app_check(write(pcm, out, 3) < 0 && errno == EINVAL, "ses: yarim kare reddedilir");
         app_check(write(pcm, (void *)0x100000, 4096) < 0 && errno == EFAULT, "ses: kernel adresinden calinamaz");
         close(pcm);
@@ -115,6 +119,6 @@ int main(int argc, char **argv) {
     if (r == 0) r = zs_player_open(&g_p, argv[1]);
     if (r < 0) { printf("ses: %s: %s\n", argv[1], zs_error(r)); return 1; }
     printf("%s: %s, %u Hz, %u kanal\n", argv[1], g_p.type == ZS_MP3 ? "MP3" : "WAV", g_p.rate, g_p.channels);
-    if (play() < 0) { printf("ses: %s\n", errno == ENOENT ? "ses aygiti yok" : errno == EBUSY ? "aygiti baska program kullaniyor" : strerror(errno)); return 1; }
+    if (play() < 0) { printf("ses: %s\n", errno == ENOENT ? "ses aygiti yok" : errno == EBUSY ? "cok fazla program ses caliyor" : strerror(errno)); return 1; }
     return 0;
 }

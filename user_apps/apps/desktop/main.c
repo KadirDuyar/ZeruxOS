@@ -8,12 +8,13 @@
  *   Tuşlar: oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc
  * Dock ve üst çubuk ayrı dosyalardadır; hepsi aynı döngüde döner.
  *
- *   desktop         init başlatır (cfg/services.cfg)
+ *   desktop         giris.elf oturum açılınca başlatır; çıkış kodu 0 = oturum kapatıldı
  *   desktop test    kendi kendini sınar
  */
 #include "shell.h"
 #include "apptest.h"
 #include "errno.h"
+#include "hesap.h"
 #include "stdlib.h"
 #include "string.h"
 #include "sys/stat.h"
@@ -25,8 +26,8 @@
 
 enum { DRAG_NONE, DRAG_PRESS, DRAG_ICONS, DRAG_BAND };
 enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_ARRANGE, M_REFRESH,
-       M_DOCK_NEW, M_DOCK_HIDE };
-enum { DLG_NEWDIR, DLG_NEWFILE, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_ERROR };
+       M_DOCK_NEW, M_DOCK_HIDE, M_USER, M_USER_SETTINGS, M_LOGOUT };
+enum { DLG_NEWDIR, DLG_NEWFILE, DLG_RENAME, DLG_DELETE, DLG_LOGOUT, DLG_PROPS, DLG_ERROR };
 
 static zui_window_t  g_desk, g_pop, g_dlg;
 static zui_menu_t    g_menu;
@@ -143,6 +144,9 @@ static void dialog_draw(void) {
         else snprintf(line, sizeof(line), "Seçili %d öğe silinecek.", n);
         zui_draw_text_clipped(s, 16, 18, s->w - 32, line, t->text, 0, t->panel);
         zui_draw_text_over(s, 16, 44, "Bu işlem geri alınamaz.", t->warn);
+    } else if (g_kind == DLG_LOGOUT) {
+        zui_draw_text_over(s, 16, 18, "Açık programlar kapatılacak.", t->text);
+        zui_draw_text_over(s, 16, 44, "Kaydedilmemiş değişiklikler kaybolur.", t->warn);
     } else if (g_kind == DLG_PROPS && g_cur >= 0) {
         const icon_t *k = icons_at(g_cur);
         char path[ZX_PATH_MAX] = "";
@@ -163,7 +167,7 @@ static void dialog_draw(void) {
 }
 
 static void dialog_open(int kind) {
-    static const char *const TITLE[] = { "Yeni klasör", "Yeni metin dosyası", "Yeniden adlandır", "Silinsin mi?", "Özellikler", "Masaüstü" };
+    static const char *const TITLE[] = { "Yeni klasör", "Yeni metin dosyası", "Yeniden adlandır", "Silinsin mi?", "Oturumu kapat", "Özellikler", "Masaüstü" };
     char name[ZX_PATH_MAX];
     if ((kind == DLG_RENAME || kind == DLG_PROPS) && g_cur < 0) return;
     zui_win_close(&g_dlg);
@@ -178,7 +182,7 @@ static void dialog_open(int kind) {
         zui_textbox_set(&g_input, g_target);
     }
     g_input.state = ZUI_STATE_FOCUSED;
-    g_ok.label = kind == DLG_DELETE ? "Sil" : "Tamam";
+    g_ok.label = kind == DLG_DELETE ? "Sil" : kind == DLG_LOGOUT ? "Kapat" : "Tamam";
     g_ok.state = g_cancel.state = ZUI_STATE_NORMAL;
     dialog_draw();
 }
@@ -262,6 +266,12 @@ static void open_icon(int i) {
     if (icons_path(i, path) < 0 || files_open(path) < 0) shell_error(icons_at(i)->name);
 }
 
+/* Giriş ekranı (giris.elf) bizi bekler; oturumun öteki programlarını o kapatır */
+static void logout(void) {
+    bar_save_sound();
+    exit(0);
+}
+
 static void dialog_accept(void) {
     char path[ZX_PATH_MAX];
     int kind = g_kind, r = 0;
@@ -274,6 +284,7 @@ static void dialog_accept(void) {
         if (r < 0) shell_error("Silinemedi");
         return;
     }
+    if (kind == DLG_LOGOUT) logout();
     if (kind > DLG_RENAME) return;
     if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; shell_error("Ad"); return; }
     if (kind == DLG_RENAME) r = rename_icon(g_dir, g_target, g_input.text);
@@ -381,6 +392,21 @@ void shell_dock_menu(int app, int32_t x, int32_t y) {
     menu_open(x, y, y);
 }
 
+void shell_user_menu(int32_t x, int32_t y) {
+    static char who[48];
+    hesap_t me;
+    menu_close();
+    if (hesap_me(&me) < 0) { shell_error("Hesap"); return; }
+    if (!strcmp(me.ad, hesap_rol_text(me.rol))) strcpy(who, me.ad);
+    else snprintf(who, sizeof(who), "%s (%s)", me.ad, me.rol == ROL_YONETICI ? "yönetici" : "standart");
+    zui_menu_init(&g_menu);
+    zui_menu_add(&g_menu, M_USER, who, 1);
+    zui_menu_add_sep(&g_menu);
+    zui_menu_add(&g_menu, M_USER_SETTINGS, "Kullanıcı ayarları", 0);
+    zui_menu_add(&g_menu, M_LOGOUT, "Oturumu kapat", 0);
+    menu_open(x, y, g_desk.surf.h);
+}
+
 static void command(int id) {
     char last[ZX_PATH_MAX] = "";
     switch (id) {
@@ -403,6 +429,8 @@ static void command(int id) {
         case M_NEWFILE: dialog_open(DLG_NEWFILE); break;
         case M_ARRANGE: icons_arrange(); save(); paint_all(); break;
         case M_REFRESH: sync(); paint_all(); break;
+        case M_USER_SETTINGS: bar_settings("kullanici"); break;
+        case M_LOGOUT: if (wins_count()) dialog_open(DLG_LOGOUT); else logout(); break;
         case M_DOCK_NEW: dock_launch(g_menu_app, 0); break;
         case M_DOCK_HIDE:
             for (int i = 0; i < wins_count(); i++) if (wins_at(i)->app == g_menu_app) zwin_minimize(wins_at(i)->id, 1);
@@ -656,7 +684,7 @@ static int self_test(void) {
     bx = bar_button(1024, ZX_WIN_MAX - 1, ZX_WIN_MAX, &w);
     hit = hit && w > 8 && bar_hit(1024, ZX_WIN_MAX, bx + w - 1, 10) == ZX_WIN_MAX - 1;
     app_check(hit && bar_hit(1024, 0, 1010, 10) == HIT_SHUTDOWN && bar_hit(1024, 0, 970, 10) == HIT_RESTART &&
-              bar_hit(1024, 0, 830, 10) == HIT_SOUND && bar_hit(1024, 0, 800, 10) == HIT_NET &&
+              bar_hit(1024, 0, 830, 10) == HIT_SOUND && bar_hit(1024, 0, 800, 10) == HIT_NET && bar_hit(1024, 0, 755, 10) == HIT_USER &&
               bar_hit(1024, 0, 20, 10) == HIT_LOGO && bar_hit(1024, 0, 20, BAR_H) == HIT_NONE, "desktop: ust cubuk dugmeleri");
     int apps = 1;
     for (int i = 0; i < DOCK_APPS; i++) {
@@ -717,7 +745,7 @@ int main(int argc, char **argv) {
     for (;;) {
         struct zx_event ev;
         int st, pid, r = zui_win_poll(&g_desk, &ev, 25);
-        if (r < 0) return 1;                                     /* pencere gitti: init yeniden başlatır */
+        if (r < 0) return 1;                                     /* pencere gitti: giris yeniden başlatır */
         while (r == 1) {
             struct zx_event next;
             r = zui_win_poll(&g_desk, &next, 0);

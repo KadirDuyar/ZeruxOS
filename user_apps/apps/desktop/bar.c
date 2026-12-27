@@ -2,7 +2,7 @@
  * ZeruX OS — Masaüstü: üst çubuk
  * File: user_apps/apps/desktop/bar.c
  * =============================================================================
- * [logo ZeruX OS] | [açık pencereler ...]     ağ, ses | saat/tarih | yeniden başlat | kapat
+ * [logo ZeruX OS] | [açık pencereler ...]     kullanıcı, ağ, ses | saat/tarih | yeniden başlat | kapat
  * Çizim ve tıklama aynı yerleşim hesabını kullanır.
  */
 #include "shell.h"
@@ -18,6 +18,7 @@
 #define WIN_MAX  168                     /* bir pencere düğmesinin en büyük genişliği */
 #define CLOCK_W  96
 #define NET_W    40
+#define USR_W    34
 #define SND_W    36
 #define ARM_MS   3000                    /* kapatma ikinci tıkı bu süre içinde bekler */
 
@@ -32,10 +33,11 @@ static int32_t rst_x(int32_t sw)   { return sw - 70; }
 static int32_t clock_x(int32_t sw) { return rst_x(sw) - 6 - CLOCK_W; }
 static int32_t snd_x(int32_t sw)   { return clock_x(sw) - SND_W; }
 static int32_t net_x(int32_t sw)   { return snd_x(sw) - NET_W; }
+static int32_t usr_x(int32_t sw)   { return net_x(sw) - USR_W; }
 
 /* Az pencerede geniş, çok pencerede hepsi sığacak kadar dar */
 int32_t bar_button(int32_t sw, int i, int n, int32_t *w) {
-    int32_t each = n ? (net_x(sw) - 8 - WIN_X0) / n : WIN_MAX;
+    int32_t each = n ? (usr_x(sw) - 8 - WIN_X0) / n : WIN_MAX;
     if (each > WIN_MAX) each = WIN_MAX;
     *w = each - 4;
     return WIN_X0 + i * each;
@@ -47,6 +49,7 @@ int bar_hit(int32_t sw, int n, int32_t x, int32_t y) {
     if (x >= rst_x(sw)) return HIT_RESTART;
     if (x >= snd_x(sw) && x < clock_x(sw)) return HIT_SOUND;
     if (x >= net_x(sw) && x < snd_x(sw)) return HIT_NET;
+    if (x >= usr_x(sw) && x < net_x(sw)) return HIT_USER;
     if (x < WIN_X0 - 8) return HIT_LOGO;
     for (int i = 0; i < n; i++) {
         int32_t w, bx = bar_button(sw, i, n, &w);
@@ -105,6 +108,11 @@ static void draw(void) {
         draw_window(s, wins_at(i), x, w, g_hover == i);
     }
 
+    int32_t ux = usr_x(sw);
+    if (g_hover == HIT_USER) zui_fill_round_rect(s, ux, BTN_Y, USR_W, BTN_H, 4, t->raised);
+    zui_fill_circle(s, ux + USR_W / 2, 13, 5, t->accent_hi);                /* baş ve omuzlar */
+    zui_fill_round_rect(s, ux + USR_W / 2 - 9, 21, 18, 8, 4, t->accent_hi);
+
     /* Ağ simgesi: bağlantı yokken üstü çizili */
     int32_t nx = net_x(sw), gx = nx + (NET_W - 20) / 2;
     if (g_hover == HIT_NET) zui_fill_round_rect(s, nx + 4, BTN_Y, NET_W - 8, BTN_H, 4, t->raised);
@@ -120,8 +128,8 @@ static void draw(void) {
     if (g_armed != HIT_NONE) {
         const char *ask = g_armed == HIT_SHUTDOWN ? "Kapat: tekrar tıkla" : "Yeniden başlat: tekrar tıkla";
         int32_t w = zui_text_width(ask) + 12;
-        zui_fill_rect(s, nx - w, 2, w, 32, t->bg_deep);
-        zui_draw_text_over(s, nx - w + 6, 10, ask, t->warn);
+        zui_fill_rect(s, ux - w, 2, w, 32, t->bg_deep);
+        zui_draw_text_over(s, ux - w + 6, 10, ask, t->warn);
     }
 
     int32_t cx = clock_x(sw);
@@ -154,17 +162,22 @@ static void tray_click(int hit, int settings) {
     }
     for (int i = 0; i < TRAY; i++) {
         if (g_tray[i].hit != hit || (was && !settings)) continue;
-        const char *av[] = { settings ? BIN_DIR "settings.elf" : g_tray[i].panel, settings ? g_tray[i].page : 0, 0 };
+        if (settings) { bar_settings(g_tray[i].page); continue; }
+        const char *av[] = { g_tray[i].panel, 0 };
         int pid = spawn(av[0], av);
-        if (pid < 0) shell_error(settings ? "Ayarlar açılamadı" : "Panel açılamadı");
-        else if (!settings) g_tray[i].pid = pid;
+        if (pid < 0) shell_error("Panel açılamadı");
+        else g_tray[i].pid = pid;
     }
 }
 
 void bar_reaped(int pid) { for (int i = 0; i < TRAY; i++) if (pid == g_tray[i].pid) g_tray[i].pid = 0; }
 
-/* Ses düzeyi değiştiyse bir sonraki açılış için sakla */
-static void save_sound(void) {
+void bar_settings(const char *page) {
+    const char *av[] = { BIN_DIR "settings.elf", page, 0 };
+    if (spawn(av[0], av) < 0) shell_error("Ayarlar açılamadı");
+}
+
+void bar_save_sound(void) {
     if (g_snd.volume == g_saved.volume && g_snd.mute == g_saved.mute) return;
     sound_save(&g_snd);
     g_saved = g_snd;
@@ -182,7 +195,7 @@ static void toggle_show_desktop(void) {
 /* Kapanış sesini bitene kadar bekler (ses aygıtı yoksa program hemen biter) */
 static void goodbye(void) {
     sound_info(&g_snd);
-    save_sound();
+    bar_save_sound();
     int pid = shell_sound("kapanis"), st;
     for (int t = 0; pid > 0 && t < GOODBYE_MS && wait_nohang(pid, &st) == 0; t += 50) sleep(50);
 }
@@ -199,6 +212,7 @@ static void click(int32_t x, int32_t y) {
     }
     g_armed = HIT_NONE;
     if (hit == HIT_NET || hit == HIT_SOUND) tray_click(hit, 0);
+    if (hit == HIT_USER) shell_user_menu(usr_x(g_bar.surf.w), BAR_H);
     if (hit == HIT_LOGO) toggle_show_desktop();
     if (hit >= 0 && hit < wins_count()) wins_click(hit);
 }
@@ -245,7 +259,7 @@ void bar_tick(int dirty) {
         if (net.up != g_up) { g_up = net.up; dirty = 1; }
         sound_info(&g_snd);
         if (sound_waves(&g_snd) != sound_waves(&was)) dirty = 1;
-        if (g_snd.volume == was.volume && g_snd.mute == was.mute) save_sound();       /* bir saniyedir oynanmıyor */
+        if (g_snd.volume == was.volume && g_snd.mute == was.mute) bar_save_sound();       /* bir saniyedir oynanmıyor */
     }
     uint16_t t[7];
     if (syscall2(ZX_SYS_TIME, 1, (int)t) == 0 && t[5] != g_time[5]) { memcpy(g_time, t, sizeof(t)); dirty = 1; }

@@ -71,7 +71,7 @@ static void scroll_to(int y) {
 
 static void device_error(void) {
     snprintf(g_error, sizeof(g_error), "%s", errno == ENOENT ? "Ses aygıtı yok" :
-             errno == EBUSY ? "Ses aygıtını başka bir program kullanıyor" : strerror(errno));
+             errno == EBUSY ? "Çok fazla program aynı anda ses çalıyor" : strerror(errno));
 }
 
 static int play_track(int i) {
