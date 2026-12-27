@@ -5,10 +5,13 @@
 #include "errno.h"
 #include "string.h"
 #include "syscall.h"
+#include "sys/stat.h"
 #include "zwin.h"
 
 #define FAT  "/disk/fat0"
-#define MINE FAT "/sectest.tmp"
+#define DATA FAT "/data"
+#define DIR  DATA "/sectest"
+#define MINE DIR "/a.txt"
 
 /* Çağrı -1 ve EPERM ile dönmeli */
 static int refused(int r) {
@@ -28,6 +31,48 @@ static int run(const char *const *av) {
     return pid > 0 && wait_pid(pid, &st) == pid ? st : -1000;
 }
 
+/* Her programın kendi klasörü var; başkasınınkine giremez. data/aurora/gizli.txt'yi systest hazırlar. */
+static void test_data(void) {
+    static const char *const other[] = { DATA "/aurora/gizli.txt", DATA "/AURORA/gizli.txt", FAT "/DATA/aurora/GIZLI.TXT",
+                                         "../aurora/gizli.txt", DIR "/../aurora/./gizli.txt", DATA "/aurora", DATA "/aurora/yok.txt",
+                                         DATA "/sectest2", DATA "/sectes", DATA };
+    char dir[64], b[8];
+    struct stat st;
+    int fd, ok = 1;
+    app_check(sec_data_dir(dir, sizeof(dir)) == 0 && !strcmp(dir, DIR) && sec_data_dir(dir, sizeof(dir)) == 0 && chdir(DIR) == 0,
+              "veri: programin kendi klasoru var");
+    app_check(sec_data_dir(dir, 5) < 0 && errno == ERANGE && syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, 0x100000, 64) == -EFAULT,
+              "veri: kucuk ve gecersiz tampon reddediliyor");
+    fd = open("a.txt", O_CREAT | O_WRONLY);
+    ok = fd >= 0 && write(fd, "zerux", 5) == 5 && close(fd) == 0 && rename("a.txt", "b.txt") == 0 && mkdir("alt") == 0 &&
+         rename("b.txt", "alt/b.txt") == 0 && (fd = open("alt/b.txt", O_RDONLY)) >= 0;
+    ok = ok && read(fd, b, sizeof(b)) == 5 && close(fd) == 0 && unlink("alt/b.txt") == 0 && rmdir("alt") == 0;
+    app_check(ok, "veri: kendi klasorunde yazma, okuma, tasima, silme serbest");
+
+    ok = 1;
+    errno = 0;
+    for (int i = 0; i < (int)(sizeof(other) / sizeof(other[0])); i++) {
+        if (no_open(other[i], O_RDONLY) && no_open(other[i], O_CREAT | O_WRONLY) && refused(unlink(other[i])) &&
+            refused(mkdir(other[i])) && refused(rmdir(other[i]))) continue;
+        printf("       acik kalan yol: %s\n", other[i]);
+        ok = 0;
+    }
+    app_check(ok, "veri: baska programin klasoru hicbir yazilisla acilmaz");
+    app_check(refused(stat(DATA "/aurora/gizli.txt", &st)) && refused(stat(DATA "/aurora/yok.txt", &st)) && refused(chdir(DATA "/aurora")) &&
+              refused(spawnvp(other[0], (const char **)other)) && open(FAT "/data./aurora/gizli.txt", O_RDONLY) < 0,
+              "veri: baskasinin hangi dosyalari oldugu da ogrenilemez");
+    fd = open("a.txt", O_CREAT | O_WRONLY);
+    if (fd >= 0) close(fd);
+    app_check(refused(rename("a.txt", DATA "/aurora/b.txt")) && refused(rename(DATA "/aurora/gizli.txt", "b.txt")) &&
+              refused(rename(DATA "/aurora", DIR "/calinti")) && refused(rename(DIR, FAT "/eski")), "veri: baskasina ve baskasindan tasinamaz");
+    app_check(no_open(FAT "/yeni.txt", O_CREAT | O_WRONLY) && no_open(FAT "/index.html", O_RDWR) && no_open(FAT "/index.html", O_TRUNC) &&
+              refused(unlink(FAT "/index.html")) && refused(mkdir(FAT "/yeni")) && refused(rename("a.txt", FAT "/a.txt")),
+              "veri: diskin geri kalanina yazilamaz");
+    app_check((fd = open(FAT "/index.html", O_RDONLY)) >= 0 && close(fd) == 0 && stat(FAT "/index.html", &st) == 0, "veri: ortak dosyalar okunabilir");
+    unlink("a.txt");
+    chdir(FAT "/bin");
+}
+
 int main(int argc, char **argv) {
     static const char *const caps[] = { "systest", "child-caps", 0 };
     if (argc > 1 && !strcmp(argv[1], "wait")) for (;;) sleep(100);
@@ -35,6 +80,7 @@ int main(int argc, char **argv) {
 
     app_check(sec_caps() == 0, "yetki: yetkili programin baslattigi izinsiz program yetkisiz");
 
+    test_data();
     app_check(no_open("/live/ctl", O_WRONLY) && no_open("/live/ctl", O_RDONLY), "yetki: /live/ctl acilamaz");
     app_check(no_open("/wire/kbd", O_RDONLY) && no_open("/wire/kbd", O_WRONLY), "yetki: klavye aygiti acilamaz");
     app_check(no_open("/live/pcap", O_RDONLY), "yetki: ag paketleri okunamaz");
@@ -52,7 +98,7 @@ int main(int argc, char **argv) {
     if (fd >= 0) close(fd);
     app_check(fd >= 0 && refused(rename(MINE, FAT "/bin/terminal2.elf")) && refused(rename(MINE, FAT "/cfg/boot.cfg")),
               "yetki: kendi dosyasini bin ya da cfg icine tasiyamaz");
-    app_check(unlink(MINE) == 0, "yetki: korunmayan yere yazma serbest");
+    app_check(unlink(MINE) == 0, "yetki: kendi dosyasini siler");
     app_check((fd = open("hello.elf", O_RDONLY)) >= 0 && close(fd) == 0 &&
               (fd = open(FAT "/cfg/theme.cfg", O_RDONLY)) >= 0 && close(fd) == 0, "yetki: programlar ve tema okunabilir");
 

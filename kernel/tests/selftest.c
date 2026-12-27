@@ -1333,10 +1333,23 @@ static void test_security(void) {
     check(sec_path_need(SBIN "ls.elf", 1) == ZX_CAP_SYSFILES && !sec_path_need(SBIN "ls.elf", 0) &&
           sec_path_need("/disk/fat0/Cfg", 1) == ZX_CAP_SYSFILES && sec_path_need(SCFG "login.cfg", 0) == ZX_CAP_SECRETS &&
           sec_path_need(SCFG "LOGIN~1.CFG", 1) == ZX_CAP_SECRETS && !sec_path_need(SCFG "boot.cfg", 0), "bin ve cfg korunuyor");
-    check(!sec_path_need("/disk/fat0/binary.txt", 1) && !sec_path_need("/disk/fat0/cfgx/login.cfg", 1) &&
-          !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diger yollar serbest");
+    check(sec_path_need("/disk/fat0/binary.txt", 1) == ZX_CAP_FILES && sec_path_need("/disk/fat0/cfgx/login.cfg", 1) == ZX_CAP_FILES &&
+          !sec_path_need("/disk/fat0/binary.txt", 0) && !sec_path_need("/disk/fat01/x", 1) && !sec_path_need("/user/x", 1) &&
+          !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diskte okuma serbest, yazma izinli");
     check(sec_path_need("/live/ctl", 0) && sec_path_need("/live/pcap", 0) == ZX_CAP_MONITOR &&
           sec_path_need("/wire/kbd", 1) == ZX_CAP_MONITOR, "kontrol, paket ve klavye aygitlari korunuyor");
+    const char *au = SBIN "aurora.elf";
+    char dir[40];
+    check(sec_path_need("/disk/fat0/data", 0) == ZX_CAP_FILES && sec_path_need("/disk/fat0/DATA/aurora/x", 0) == ZX_CAP_FILES,
+          "veri klasorleri okumaya da kapali");
+    check(sec_owns_path(au, "/disk/fat0/data/aurora") && sec_owns_path(SBIN "Aurora.ELF", "/disk/fat0/Data/AURORA/a/b") &&
+          !sec_owns_path(au, "/disk/fat0/data") && !sec_owns_path(au, "/disk/fat0/data/aurora2/x") &&
+          !sec_owns_path(au, "/disk/fat0/data/auror") && !sec_owns_path(au, "/disk/fat0/data/resim/x") &&
+          !sec_owns_path("/disk/fat0/aurora.elf", "/disk/fat0/data/aurora") && !sec_owns_path(SBIN ".elf", "/disk/fat0/data/") &&
+          !sec_owns_path(SBIN "alt/aurora.elf", "/disk/fat0/data/aurora"), "her program yalnizca kendi veri klasorunun sahibi");
+    check(sec_data_dir(SBIN "Aurora.elf", dir, sizeof(dir)) == 22 && !kstrcmp(dir, "/disk/fat0/data/aurora") &&
+          sec_data_dir(au, dir, 22) == -ZX_ERANGE && sec_data_dir("/user/aurora.elf", dir, sizeof(dir)) == -ZX_EPERM,
+          "veri klasorunun yolu");
     static task_t p, c;                       /* yığına konmayacak kadar büyük */
     p.is_user = c.is_user = 1;
     p.caps = ZX_CAP_PROCESS;
@@ -1460,6 +1473,8 @@ static void test_mode_thread(void) {
     /* telnetd ilk açılışta login.cfg üretir ve soketini açar; bu bir testin
      * ortasına denk gelirse kalıcı belleği o testin sızıntısı sayılırdı. */
     for (int i = 0; i < 200 && !port_listening(23); i++) task_sleep_ms(100);
+    /* Masaüstü de resimlerini yüklemiş olsun */
+    for (int i = 0; i < 200 && !wm_has_user_layer(ZX_WIN_LAYER_DESKTOP); i++) task_sleep_ms(100);
     task_sleep_ms(3000);
 
     int fails = selftest_run();

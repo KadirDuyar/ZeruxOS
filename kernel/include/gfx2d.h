@@ -24,17 +24,7 @@ void gfx_draw_line(gfx_surface_t *dst, int32_t x0, int32_t y0, int32_t x1, int32
 void gfx_draw_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color);
 void gfx_fill_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color);
 
-/* ── Circles ──────────────────────────────────────────────────────────── */
-
-/* ── Rounded rectangles (buttons, windows, cards) ───────────────────────── */
-void gfx_draw_round_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h,
-                          int32_t radius, uint32_t color);
-void gfx_fill_round_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h,
-                          int32_t radius, uint32_t color);
-
 /* ── Text (8x16 bitmap font, same glyphs as vbe.c) ──────────────────────── */
-void gfx_draw_char(gfx_surface_t *dst, int32_t x, int32_t y, char c, uint32_t fg, uint32_t bg);
-void gfx_draw_text(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, uint32_t fg, uint32_t bg);
 /* UTF-8 metindeki Türkçe harfleri kernel yazı tipinde olan ASCII karşılığına çevirir */
 void gfx_fold_text(const char *s, char *out, uint32_t cap);
 /* Tek satır, saydam zeminli yazı */

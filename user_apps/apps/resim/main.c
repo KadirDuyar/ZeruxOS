@@ -268,11 +268,13 @@ static int self_test(void) {
               "resim: kaydirma siniri");
 
     static const char junk[] = "\x89PNG\r\n\x1a\n bozuk";
-    int fd = creat(HOME_DIR "/rtest.png");
+    char path[96];
+    int fd = -1;
+    if (sec_data_dir(path, sizeof(path) - 12) == 0) { strcat(path, "/rtest.png"); fd = creat(path); }
     int wrote = fd >= 0 && write(fd, junk, sizeof(junk)) == (int)sizeof(junk);
     if (fd >= 0) close(fd);
-    app_check(wrote && open_file(HOME_DIR "/rtest.png") < 0 && !g_img && g_pics == last + 2, "resim: bozuk dosya reddedilir, program ayakta");
-    unlink(HOME_DIR "/rtest.png");
+    app_check(wrote && open_file(path) < 0 && !g_img && g_pics == 1, "resim: bozuk dosya reddedilir, program ayakta");
+    unlink(path);
     app_check(open_file(HOME_DIR "/yok.png") < 0 && open_file("logo.png") < 0, "resim: olmayan dosya ve eksik yol reddedilir");
     return g_apptest_fail != 0;
 }

@@ -92,16 +92,22 @@ geçerlidir. `execve` maskeyi yeniden hesaplar ama asla büyütmez; yetki ekleye
 
 | Yetki | Neyi açar | Kimde var |
 |---|---|---|
-| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, terminal, telnetd |
+| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, terminal, telnetd, desktop |
 | `ZX_CAP_NETWORK` | `/live/ctl`: yalnızca `firewall` ve `dhcp` | + firewall, agpanel |
 | `ZX_CAP_PROCESS` | başkasının programını sonlandırma | + taskmgr |
 | `ZX_CAP_SECRETS` | `cfg/login.cfg` | + ftpd, cat (cat yalnızca terminal ya da telnetten) |
-| `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | init, terminal, telnetd |
-| `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | init, terminal, telnetd |
-| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı | init, terminal, telnetd |
+| `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | init, terminal, telnetd, desktop |
+| `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | init, terminal, telnetd, desktop |
+| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı | init, terminal, telnetd, desktop |
+| `ZX_CAP_FILES` | `/disk/fat0` içinde her yere yazma, başka programların veri klasörü | + ftpd, explorer, abitest, cat, ls, wget, ftp |
 
 Listede olmayan programın (Aurora, httpd, wget, gezgin...) hiçbir yetkisi yoktur; izinsiz istek `-EPERM` alır ve
 loga `audit` etiketiyle yazılır (saniyede en çok 10 satır). `boot.cfg` içinde `security=log` reddetmeden yalnızca yazar.
+
+**Programın kendi klasörü:** `/disk/fat0/data/<ad>/` yalnızca o programındır; yetki gerekmez, okumak bile başkasına
+kapalıdır (`stat`, `chdir` ve oradan program çalıştırmak dahil). `ZX_SEC_DATA_DIR` / `sec_data_dir()` yolunu verir ve klasörü
+oluşturur. `ZX_CAP_FILES` olmayan program diskin geri kalanını okur ama yazamaz. Kimlik dosya yoluna bağlıdır; ayrı bir
+kullanıcı numarası henüz yoktur.
 
 Denetim açarken yapılır: yetkili bir program, açtığı fd'yi miras bırakarak o dosyaya erişim verebilir.
 `/live/ctl` ayrıca her yazmada denetlenir. Masaüstü açıkken konsol girdisi (fd 0) klavyeyi okumaz, yalnızca UART'ı.
@@ -112,6 +118,9 @@ Kernel açılışın sonunda `/disk/fat0/bin/init.elf`'i başlatır. init,
 `/disk/fat0/cfg/services.cfg` dosyasındaki servisleri başlatır ve izler
 (`always` = bitince yeniden başlat, çok sık çökerse 30 sn bekler; `once`; `never`).
 Dosya yoksa varsayılanı oluşturur.
+
+Masaüstü de bir servistir (`desktop always /disk/fat0/bin/desktop.elf`). Satır yoksa yine başlar; kapatmak için
+`desktop never /disk/fat0/bin/desktop.elf` yazılır. Grafik ekran yoksa hiç başlatılmaz.
 
 `open` bayrakları: `O_RDONLY/WRONLY/RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`.
 
@@ -170,7 +179,7 @@ yeni çağrılar 50–57 numaralı yuvaları kullanır.
 | Klavye girdisi | `kernel/drivers/keyboard.c` | **Genişletilecek** | `keyboard_getchar()` korunur; yanında tuş kodu, Ctrl/Shift/Caps ve `0xE0` genişletilmiş tuşları taşıyan ayrı bir olay halkası eklenir. |
 | Fare girdisi | `kernel/drivers/{mouse,usb_hid_mouse}.c` | **Genişletilecek** | Mevcut `mouse_x/y` ve düğme durumları korunur; `wm_update()` düğme geçişlerinden `DOWN/UP/MOVE` olayları üretir; 4 baytlık USB HID raporundan tekerlek (`wheel`) okunur. |
 | Eski `SYS_GUI` (29) | `kernel/arch/syscall.c`, `user_apps/api/gui/zx_gui.c` | **Korunacak** | Mevcut `abitest`/`systest` uyumluluğu bozulmaz; yeni arayüz 50–56 çağrılarıyla gelir. |
-| Masaüstü ve gömülü uygulamalar | `kernel/gui/{desktop_ui,*_app}.c` | **Taşınıp silinecek** | Adım 4–8'de kullanıcı alanı ELF'lerine taşınır ve kernel'deki kopyaları silinir. |
+| Masaüstü ve gömülü uygulamalar | `kernel/gui/{desktop_ui,*_app}.c` | **Taşındı, silindi** (`user_apps/apps/`) | Adım 4–8'de kullanıcı alanı ELF'lerine taşınır ve kernel'deki kopyaları silinir. |
 
 ### Sanal adres yerleşimi (paylaşılan pencere yüzeyi)
 

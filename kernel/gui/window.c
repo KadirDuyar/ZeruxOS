@@ -8,7 +8,6 @@
 #include "klog.h"
 #include "window.h"
 #include "theme.h"
-#include "desktop_ui.h"
 #include "mouse.h"
 #include "keyboard.h"
 #include "serial.h"
@@ -405,13 +404,30 @@ bool wm_has_user_layer(uint32_t layer) {
     return false;
 }
 
+void wm_work_area(struct zx_rect *out) {
+    gfx_surface_t *screen = fb_get_screen_surface();
+    int32_t sh = screen ? (int32_t)screen->height : 768, top = 0, bottom = sh;
+    for (int i = 0; i < WM_MAX_WINDOWS; i++) {
+        const window_t *w = &g_windows[i];
+        if (w->id == -1 || !w->visible || w->close_requested || w->layer != ZX_WIN_LAYER_TASKBAR ||
+            !(w->flags & ZX_WIN_FLAG_NO_CHROME) || w->h > sh / 3) continue;
+        if (w->y <= 0 && w->y + w->h > top)              top = w->y + w->h;
+        else if (w->y + w->h >= sh && w->y < bottom)     bottom = w->y;
+    }
+    out->x = 0;
+    out->y = top;
+    out->w = screen ? (int32_t)screen->width : 1024;
+    out->h = bottom - top;
+}
+
 static void clamp_window_pos_nl(window_t *win) {
     gfx_surface_t *screen = fb_get_screen_surface();
     if (!screen || !win || (win->flags & ZX_WIN_FLAG_NO_CHROME)) return;
     int32_t sw = (int32_t)screen->width;
-    int32_t sh = (int32_t)screen->height;
-    int32_t min_y = wm_has_user_layer(ZX_WIN_LAYER_TASKBAR) ? 0 : TASKBAR_HEIGHT;
-    int32_t max_y = sh - WM_TITLEBAR_H;
+    struct zx_rect area;
+    wm_work_area(&area);
+    int32_t min_y = area.y;
+    int32_t max_y = area.y + area.h - WM_TITLEBAR_H;       /* başlık her zaman tutulabilsin */
     int32_t min_x = -win->w + 48;
     int32_t max_x = sw - 48;
     if (win->x < min_x) win->x = min_x;
@@ -485,10 +501,12 @@ void wm_toggle_maximize(int32_t id) {
         win->orig_w = win->w;
         win->orig_h = win->h;
 
+        struct zx_rect area;
+        wm_work_area(&area);
         win->x = 0;
-        win->y = TASKBAR_HEIGHT;
-        new_cw = (int32_t)screen->width;
-        new_ch = (int32_t)screen->height - TASKBAR_HEIGHT - chrome_h;
+        win->y = area.y;
+        new_cw = area.w;
+        new_ch = area.h - chrome_h;
         win->maximized = true;
         win->state = ZX_WIN_STATE_MAXIMIZED;
     } else {
@@ -781,21 +799,7 @@ void wm_update(void) {
 
     /* Sol düğme yeni basıldı */
     if (left && !g_prev_left) {
-        bool handled_by_legacy = false;
-        bool user_taskbar = wm_has_user_layer(ZX_WIN_LAYER_TASKBAR);
-        bool user_desktop = wm_has_user_layer(ZX_WIN_LAYER_DESKTOP);
-
-        if (my < TASKBAR_HEIGHT && !user_taskbar) {
-            handled_by_legacy = desktop_ui_handle_click(mx, my);
-        } else if (hit < 0 && !user_desktop) {
-            handled_by_legacy = desktop_ui_handle_click(mx, my);
-        }
-
-        if (handled_by_legacy) {
-            g_dragging_id = -1;
-            g_resizing_id = -1;
-            g_capture_id  = -1;
-        } else if (hit >= 0) {
+        if (hit >= 0) {
             window_t *win = &g_windows[hit];
             int32_t chrome_h = wm_chrome_h(win);
             bool has_chrome = (chrome_h > 0);
@@ -895,9 +899,7 @@ void wm_update(void) {
 
     /* Sağ ve orta düğme geçişleri (kullanıcı pencerelerine) */
     int32_t target = (g_capture_id >= 0) ? g_capture_id : hit;
-    if (right && !g_prev_right && !wm_has_user_layer(ZX_WIN_LAYER_TASKBAR) && desktop_ui_handle_right_click(mx, my)) {
-        /* görev çubuğu aldı */
-    } else if (right && !g_prev_right && target >= 0 && g_windows[target].is_user) {
+    if (right && !g_prev_right && target >= 0 && g_windows[target].is_user) {
         if (!(g_windows[target].flags & ZX_WIN_FLAG_NO_FOCUS)) wm_focus_window(target);
         g_capture_id = target;
         push_mouse_ev(target, ZX_EV_MOUSE_DOWN, mx, my, ZX_BTN_RIGHT);

@@ -28,9 +28,6 @@
  * list en az DAMAGE_MAX girdili olmalı. */
 uint32_t damage_add(dirty_rect_t *list, uint32_t n, int32_t x, int32_t y, int32_t w, int32_t h);
 
-/* Ekranın bu bölgesi bir sonraki karede yeniden çizilsin */
-void compositor_damage(int32_t x, int32_t y, int32_t w, int32_t h);
-
 /* Repaints the entire desktop (background + all visible windows, in
  * z-order) into the framebuffer's back buffer (fb_get_screen_surface()).
  *

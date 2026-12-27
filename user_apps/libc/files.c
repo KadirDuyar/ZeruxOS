@@ -1,6 +1,6 @@
 /* =============================================================================
- * ZeruX OS — Dosya Gezgini: dosya işlemleri
- * File: user_apps/apps/explorer/files.c
+ * ZeruX OS — Dosya işlemleri (listele, kopyala, taşı, sil, aç, pano)
+ * File: user_apps/libc/files.c
  * =============================================================================
  */
 #include "files.h"
@@ -111,6 +111,13 @@ static int copy_file(const char *from, const char *to) {
     return r;
 }
 
+int files_create(const char *path) {
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY);
+    if (fd < 0) return -1;
+    close(fd);
+    return 0;
+}
+
 static int copy_tree(const char *from, const char *to, int depth) {
     struct stat st;
     if (stat(from, &st) < 0) return -1;
@@ -183,4 +190,75 @@ int files_free_name(const char *dir, const char *name, char *out) {
     }
     errno = EEXIST;
     return -1;
+}
+
+/* ── Açma ───────────────────────────────────────────────────────────────── */
+
+const char *files_app(const char *name) {
+    if (path_has_ext(name, "html") || path_has_ext(name, "htm")) return FILES_APP_DIR "aurora.elf";
+    return path_has_ext(name, "png") || path_has_ext(name, "bmp") ? FILES_APP_DIR "resim.elf" : 0;
+}
+
+int files_open(const char *path) {
+    struct stat st;
+    if (stat(path, &st) < 0) return -1;
+    const char *app = S_ISDIR(st.st_mode) ? 0 : files_app(path);
+    if (!app && !S_ISDIR(st.st_mode) && path_has_ext(path, "elf")) {
+        const char *self[] = { path, 0 };
+        return spawn(path, self);
+    }
+    if (!app) app = FILES_APP_DIR "explorer.elf";
+    const char *av[] = { app, path, 0 };
+    return spawn(app, av);
+}
+
+/* ── Pano ───────────────────────────────────────────────────────────────── */
+
+#define CLIP_DIR  "/disk/fat0/data/explorer"
+#define CLIP_FILE CLIP_DIR "/pano.txt"
+
+static char g_clip[FILES_CLIP_MAX];
+
+int files_clip_set(int cut, const char *paths) {
+    int n = strlen(paths);
+    if (n + 6 > FILES_CLIP_MAX) { errno = ENOSPC; return -1; }
+    mkdir(CLIP_DIR);
+    int fd = creat(CLIP_FILE);
+    if (fd < 0) return -1;
+    int ok = write(fd, cut ? "cut\n" : "copy\n", cut ? 4 : 5) > 0 && write(fd, paths, n) == n;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+int files_clip_get(int *cut, char *paths, int cap) {
+    int fd = open(CLIP_FILE, O_RDONLY), n = 0, r, count = 0;
+    paths[0] = '\0';
+    if (fd < 0) return 0;
+    while (n < cap - 1 && (r = read(fd, paths + n, cap - 1 - n)) > 0) n += r;
+    close(fd);
+    paths[n] = '\0';
+    *cut = !strncmp(paths, "cut\n", 4);
+    char *body = strchr(paths, '\n');
+    if (!body || (!*cut && strncmp(paths, "copy\n", 5))) { paths[0] = '\0'; return 0; }
+    memmove(paths, body + 1, strlen(body + 1) + 1);
+    for (char *p = paths; *p; p++) if (*p == '\n') count++;
+    return count;
+}
+
+int files_paste(const char *dir, char *last) {
+    int cut, done = 0;
+    if (!files_clip_get(&cut, g_clip, sizeof(g_clip))) return 0;
+    for (char *p = g_clip, *nl; (nl = strchr(p, '\n')) != 0; p = nl + 1) {
+        char from_dir[ZX_PATH_MAX];
+        *nl = '\0';
+        if (*p != '/' || nl - p >= ZX_PATH_MAX) continue;
+        path_parent(p, from_dir);
+        if (cut && !strcasecmp(from_dir, dir)) continue;         /* aynı yere taşımak bir şey değiştirmez */
+        int r = files_free_name(dir, path_name(p), last);
+        if (r == 0) r = cut ? files_move(p, last) : files_copy(p, last);
+        if (r < 0) return -1;
+        done++;
+    }
+    if (cut) unlink(CLIP_FILE);                                   /* taşınan dosya ikinci kez taşınamaz */
+    return done;
 }

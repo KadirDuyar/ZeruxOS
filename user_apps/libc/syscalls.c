@@ -67,6 +67,11 @@ int rmdir(const char *path)                   { return sc_ret(syscall1(SYS_RMDIR
 int rename(const char *from, const char *to)  { return sc_ret(syscall2(ZX_SYS_RENAME, (int)from, (int)to)); }
 int kill_pid(int pid)                         { return sc_ret(syscall1(ZX_SYS_KILL, pid)); }
 int sec_caps(void)                            { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_GET, 0)); }
+int sec_data_dir(char *out, int size) {
+    int r = sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, (int)out, size));
+    if (r < 0) return -1;
+    return mkdir(out) == 0 || errno == EEXIST ? 0 : -1;
+}
 int sec_drop(int caps)                        { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_DROP, caps)); }
 int chdir(const char *path)                   { return sc_ret(syscall1(SYS_CHDIR, (int)path)); }
 int stat(const char *path, struct stat *st)   { return sc_ret(syscall2(SYS_STAT, (int)path, (int)st)); }

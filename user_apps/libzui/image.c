@@ -48,6 +48,33 @@ void zui_image_draw_scaled(zui_surface_t *dst, int32_t x, int32_t y, int32_t w, 
     zui_stretch_blit(dst, x, y, w, h, img, 0, 0, img->w, img->h);
 }
 
+/* Alan ortalamasıyla küçültür: en yakın piksel almak küçük simgelerin kenarını bozar */
+zui_surface_t *zui_image_shrink(const zui_surface_t *src, int32_t size) {
+    zui_surface_t *d = src ? zui_image_create(size, size) : 0;
+    if (!d) return 0;
+    for (int32_t y = 0; y < size; y++) {
+        for (int32_t x = 0; x < size; x++) {
+            uint32_t a = 0, r = 0, g = 0, b = 0, cnt = 0;
+            int32_t y0 = y * src->h / size, y1 = (y + 1) * src->h / size;
+            int32_t x0 = x * src->w / size, x1 = (x + 1) * src->w / size;
+            if (y1 == y0) y1++;
+            if (x1 == x0) x1++;
+            for (int32_t sy = y0; sy < y1; sy++) {
+                for (int32_t sx = x0; sx < x1; sx++) {
+                    uint32_t p = src->pixels[sy * src->pitch + sx], pa = p >> 24;
+                    a += pa;
+                    r += ((p >> 16) & 0xFF) * pa;
+                    g += ((p >> 8) & 0xFF) * pa;
+                    b += (p & 0xFF) * pa;
+                    cnt++;
+                }
+            }
+            d->pixels[y * d->pitch + x] = a ? ((a / cnt) << 24) | ((r / a) << 16) | ((g / a) << 8) | (b / a) : 0;
+        }
+    }
+    return d;
+}
+
 static uint8_t *read_entire_file(const char *path, uint32_t *out_len) {
     if (!path || !out_len) return 0;
     struct stat st;

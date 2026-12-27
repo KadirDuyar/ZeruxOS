@@ -1060,3 +1060,32 @@ curl, ftplib, telnet, nmap ve ping doğrudan ZeruX'un adresine bağlanır. `sudo
 - [x] ★ Görev Yöneticisi `init`'i kapatmadan önce uyarmalı: `init` ölünce servisler bir daha kendiliğinden açılmıyor
       → İlk istekte kırmızı uyarı ve "Emin misin?" düğmesi; ikinci istek 0,5-10 sn içinde gelmeli. Basılı tutulan
       Delete onay sayılmaz. Terminal ve telnetteki `kill` uyarmaz. `make test` 591/0, ekran görüntüsüyle de doğrulandı
+
+---
+
+## 25. Programa özel klasör ve masaüstü programı (2026-12-27)
+
+### 25.1 Programa özel veri klasörü (22.2'nin ilk adımı)
+
+- [x] `/disk/fat0/data/<ad>/` yalnızca o programa açık: açma, `stat`, `chdir` ve oradan çalıştırma başkasına kapalı
+- [x] Yeni yetki `ZX_CAP_FILES`: diskin geri kalanına yazmak. Aurora, httpd, resim gibi programlar artık yalnızca kendi klasörüne yazar
+- [ ] ★★ Kimlik hâlâ dosya yoluna bağlı; her programa kendi numarası verilmedi. Okuma da kısıtlı değil (`bin`, `cfg/login.cfg` ve
+      veri klasörleri dışındaki dosyaları her program okuyabiliyor). 22.2'deki kutu bu yüzden açık bırakıldı
+
+### 25.2 Masaüstü kernel'den çıktı
+
+- [x] ★★★ `user_apps/apps/desktop/` → `desktop.elf`; `kernel/gui/desktop_ui.c` silindi. Kernel yalnızca pencere ve düz zemin bilir
+- [x] Alttaki uygulama çekmecesi (dock): aç, öne getir, küçült, yeni pencere, üstüne dosya bırakma
+- [x] Simgeler: sürükle-bırak, alan seçme, Ctrl ile çoklu seçim, klasöre taşıma, yeni dosya/klasör, yeniden adlandırma, silme, ortak pano
+- [x] Simge yerleri kalıcı; masaüstü kapanırsa init yeniden açar, açık pencereler etkilenmez
+- [x] Büyütülen pencere üst çubuğun ve dock'un altına girmiyor (`wm_work_area`)
+- [x] `free()` heap'in sonundaki büyük boşluğu sisteme geri veriyor: masaüstü açıkken boş bellek 15 MB'tan 18 MB'a çıktı (64 MB'lık makine)
+- [x] Kali: `make test` 626/0, `test-net` 37/37, `test-lan` 77/77, `test-fault` 8/8, heap artışı 0; fare ve klavye ile ekran görüntüsü alınarak denendi
+
+**Kalanlar**
+
+- [ ] ★★ Metin düzenleyici yok: masaüstünde oluşturulan metin dosyası yalnızca görüntülenebiliyor
+- [ ] ★★ Gezgin penceresi ile masaüstü arasında sürükle-bırak (iki program arasında bırakma protokolü ister); şimdilik Ctrl+C / Ctrl+V
+- [ ] ★ Çöp kutusu: silinen dosya geri alınamıyor
+- [ ] ★ Dock'a program ekleme / çıkarma ve sıra değiştirme (bugün liste programın içinde)
+- [ ] ★ Gerçek H55 anakartta fare ve klavye ile denenmeli

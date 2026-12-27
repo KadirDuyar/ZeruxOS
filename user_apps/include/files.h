@@ -1,11 +1,11 @@
 /* =============================================================================
- * ZeruX OS — Dosya Gezgini: dosya işlemleri
- * File: user_apps/apps/explorer/files.h
+ * ZeruX OS — Dosya işlemleri (Dosya Gezgini ve masaüstü ortak kullanır)
+ * File: user_apps/include/files.h
  * =============================================================================
  * Pencereden bağımsızdır. Hata dönüşü -1, neden errno'dadır.
  */
-#ifndef EX_FILES_H
-#define EX_FILES_H
+#ifndef _FILES_H
+#define _FILES_H
 
 #include "syscall.h"
 
@@ -29,10 +29,23 @@ void path_parent(const char *path, char *out);
 const char *path_name(const char *path);
 int  path_has_ext(const char *name, const char *ext);             /* büyük/küçük harf ayırmaz */
 
+int files_create(const char *path);                      /* boş dosya; varsa EEXIST */
 int files_copy(const char *from, const char *to);        /* klasörse içindekilerle */
 int files_remove(const char *path);                      /* klasörse içindekilerle */
 int files_move(const char *from, const char *to);        /* başka diskse kopyala + sil */
 /* dir içinde boş bir hedef yolu: ad doluysa rapor.txt -> rapor (2).txt */
 int files_free_name(const char *dir, const char *name, char *out);
 
-#endif /* EX_FILES_H */
+
+/* Açma: sayfa Aurora'da, resim Resim Görüntüleyici'de, .elf kendisi, klasör ve kalanı gezginde */
+#define FILES_APP_DIR "/disk/fat0/bin/"
+const char *files_app(const char *name);                 /* gezginden başka program açıyorsa yolu, yoksa NULL */
+int         files_open(const char *path);                /* pid | -1 */
+
+/* Ortak pano: paths satır satır tam yollar. Yalnızca ZX_CAP_FILES olan programlar erişebilir. */
+#define FILES_CLIP_MAX 16384
+int files_clip_set(int cut, const char *paths);
+int files_clip_get(int *cut, char *paths, int cap);      /* yol sayısı; boşsa 0 */
+int files_paste(const char *dir, char *last);            /* yapıştırılan sayısı | -1; last: son hedef (ZX_PATH_MAX) */
+
+#endif /* _FILES_H */

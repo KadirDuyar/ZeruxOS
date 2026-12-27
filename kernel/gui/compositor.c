@@ -8,8 +8,9 @@
  *      saat ve seçim vurgusu bir hasar listesine eklenir (damage_add). Birbirine
  *      değen dikdörtgenler birleştirilir, uzak olanlar ayrı kalır: sağ alttaki
  *      bir animasyon, saatle aynı karede tüm ekranı yeniden çizdirmez.
- *   2. Her dikdörtgen için ekran o bölgeye kırpılır; duvar kağıdı, simgeler,
- *      pencereler (arkadan öne) ve görev çubuğu çizilir.
+ *   2. Her dikdörtgen için ekran o bölgeye kırpılır ve pencereler arkadan öne
+ *      çizilir. Duvar kağıdı, simgeler, dock ve üst çubuk da birer penceredir
+ *      (user_apps/apps/desktop); kernel yalnızca düz zemini bilir.
  *   3. Hiçbir şey değişmediyse tek piksele dokunulmaz.
  * =============================================================================
  */
@@ -19,10 +20,8 @@
 #include "framebuffer.h"
 #include "dirty_rect.h"
 #include "gfx2d.h"
-#include "png.h"
-#include "desktop_ui.h"
+#include "timer.h"
 #include "theme.h"
-#include "cpu.h"
 #include <stddef.h>
 #include <stdbool.h>
 
@@ -89,8 +88,6 @@ static wm_snapshot_t g_prev[WM_MAX_WINDOWS];
 static bool           g_have_prev[WM_MAX_WINDOWS];
 static bool           g_first_frame = true;
 
-static gfx_surface_t *g_desktop_bg = NULL;
-
 uint32_t damage_add(dirty_rect_t *list, uint32_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0) return n;
     dirty_rect_t r = { x, y, w, h };
@@ -113,35 +110,16 @@ uint32_t damage_add(dirty_rect_t *list, uint32_t n, int32_t x, int32_t y, int32_
     return n + 1;
 }
 
-/* Pencere dışı değişiklikler (simge seçimi gibi) bir sonraki karede çizilir */
-static dirty_rect_t g_pending[DAMAGE_MAX];
-static uint32_t     g_pending_n = 0;
-
-void compositor_damage(int32_t x, int32_t y, int32_t w, int32_t h) {
-    uint32_t fl = irq_save();
-    g_pending_n = damage_add(g_pending, g_pending_n, x, y, w, h);
-    irq_restore(fl);
-}
-
 /* Tek bir hasar dikdörtgenini baştan çiz */
 static void repaint(gfx_surface_t *screen, const dirty_rect_t *r) {
     int32_t x1 = r->x + r->w, y1 = r->y + r->h;
     surface_set_clip(screen, r->x, r->y, r->w, r->h);
 
-    bool has_user_desktop = wm_has_user_layer(ZX_WIN_LAYER_DESKTOP);
-    bool has_user_taskbar = wm_has_user_layer(ZX_WIN_LAYER_TASKBAR);
-
-    if (!has_user_desktop) {
-        if (g_desktop_bg) {
-            int32_t bx = ((int32_t)screen->width  - (int32_t)g_desktop_bg->width)  / 2;
-            int32_t by = ((int32_t)screen->height - (int32_t)g_desktop_bg->height) / 2;
-            if (bx > 0 || by > 0) gfx_fill_rect(screen, r->x, r->y, r->w, r->h, THEME_BG);
-            gfx_blit(screen, bx, by, g_desktop_bg, 0, 0, (int32_t)g_desktop_bg->width, (int32_t)g_desktop_bg->height);
-        } else {
-            gfx_fill_rect(screen, r->x, r->y, r->w, r->h, THEME_BG);
-        }
-        desktop_ui_draw_bg(screen, r->x, r->y, x1, y1);
-    }
+    /* En alttaki pencere (masaüstü) bölgeyi kaplıyorsa zemini boyamak boşa iş olur */
+    window_t *base = wm_get_window_by_zorder(0);
+    if (!base || !base->visible || base->state == ZX_WIN_STATE_MINIMIZED || base->layer != ZX_WIN_LAYER_DESKTOP ||
+        base->x > r->x || base->y > r->y || base->x + base->w < x1 || base->y + base->h < y1)
+        gfx_fill_rect(screen, r->x, r->y, r->w, r->h, THEME_BG);
 
     for (uint32_t i = 0; i < wm_get_zorder_count(); i++) {      /* arkadan öne */
         window_t *win = wm_get_window_by_zorder(i);
@@ -150,12 +128,18 @@ static void repaint(gfx_surface_t *screen, const dirty_rect_t *r) {
             paint_window(screen, win);
     }
 
-    if (!has_user_taskbar) {
-        desktop_ui_draw_fg(screen, r->x, r->y, x1, y1);
-    }
-
     surface_reset_clip(screen);
     dirty_mark(r->x, r->y, r->w, r->h);
+}
+
+#define SPLASH_HOLD_MS 10000
+
+static bool any_visible(void) {
+    for (uint32_t i = 0; i < wm_get_zorder_count(); i++) {
+        window_t *w = wm_get_window_by_zorder(i);
+        if (w && w->visible) return true;
+    }
+    return false;
 }
 
 void compositor_compose(void) {
@@ -166,29 +150,13 @@ void compositor_compose(void) {
     uint32_t n = 0;
 
     if (g_first_frame) {
+        /* Masaüstü programı hazır olana kadar açılış resmi kalsın; hiç gelmezse sonsuza dek beklenmez */
+        static uint32_t s_since;
+        if (!s_since) s_since = timer_get_uptime_ms() | 1u;
+        if (!any_visible() && timer_get_uptime_ms() - s_since < SPLASH_HOLD_MS) return;
         g_first_frame = false;
-        desktop_ui_init();
-        g_desktop_bg = png_load("/disk/fat0/wallpaper.png");
         n = damage_add(dmg, n, 0, 0, (int32_t)screen->width, (int32_t)screen->height);
     }
-
-    static bool s_prev_ud = false, s_prev_ut = false;
-    bool cur_ud = wm_has_user_layer(ZX_WIN_LAYER_DESKTOP);
-    bool cur_ut = wm_has_user_layer(ZX_WIN_LAYER_TASKBAR);
-    if (cur_ud != s_prev_ud || cur_ut != s_prev_ut) {
-        s_prev_ud = cur_ud;
-        s_prev_ut = cur_ut;
-        n = damage_add(dmg, n, 0, 0, (int32_t)screen->width, (int32_t)screen->height);
-    }
-
-    uint32_t fl = irq_save();
-    for (uint32_t i = 0; i < g_pending_n; i++)
-        n = damage_add(dmg, n, g_pending[i].x, g_pending[i].y, g_pending[i].w, g_pending[i].h);
-    g_pending_n = 0;
-    irq_restore(fl);
-
-    if (!wm_has_user_layer(ZX_WIN_LAYER_TASKBAR) && desktop_ui_bar_changed())
-        n = damage_add(dmg, n, 0, 0, (int32_t)screen->width, TASKBAR_HEIGHT);
 
     /* Yeni, taşınan veya içeriği değişen pencereler. Bayraklar çizimden ÖNCE
      * temizlenir: çizim sürerken gelen değişiklik bir sonraki karede görülür. */

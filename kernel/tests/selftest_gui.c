@@ -15,7 +15,6 @@
 #include "pmm.h"
 #include "vmm.h"
 #include "object.h"
-#include "desktop_ui.h"
 #include "framebuffer.h"
 
 void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
@@ -147,33 +146,47 @@ void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
     wm_destroy_window(id_norm);
     wm_destroy_window(id_task);
 
-    /* 6. Görev çubuğu: her pencereye ayrı düğme; tıklama öne getirir, küçültür, geri getirir */
+    /* 6. Kenara yapışık çubuk yer ayırır; ortadaki açılır menü ve gizli çubuk ayırmaz */
     gfx_surface_t *screen = fb_get_screen_surface();
-    int32_t sw = screen ? (int32_t)screen->width : 1024;
-    int32_t t[5], n = 0, prev_end = 0;
-    bool fit = true, click = false;
-    for (; n < 5; n++) {
-        t[n] = wm_create_window_ex("gsbar", 0, 100, 120, 80, 0, ZX_WIN_LAYER_NORMAL, true, 9996, NULL);
-        if (t[n] < 0) break;
+    int32_t sw = screen ? (int32_t)screen->width : 1024, sh = screen ? (int32_t)screen->height : 768;
+    const uint32_t bare = ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS;
+    struct zx_rect a0, a1, a2;
+    wm_work_area(&a0);
+    int32_t pop = wm_create_window_ex("menu", 50, 200, 100, 100, bare, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
+    int32_t hid = wm_create_window_ex("gizli", 0, sh - 200, sw, 200, bare | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
+    wm_work_area(&a1);
+    int32_t dock = wm_create_window_ex("dock", 300, sh - 150, 200, 150, bare, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
+    int32_t app = wm_create_window_ex("app", 40, 100, 200, 120, 0, ZX_WIN_LAYER_NORMAL, true, 9996, NULL);
+    wm_work_area(&a2);
+    bool made = pop >= 0 && hid >= 0 && dock >= 0 && app >= 0;
+    chk(made && a1.y == a0.y && a1.h == a0.h && a2.y == a0.y && a2.y + a2.h == sh - 150,
+        "calisma alani: yalnizca kenara yapisik gorunur cubuk yer ayirir");
+    bool full = false;
+    if (made) {
+        window_t *w = wm_get_window(app);
+        wm_toggle_maximize(app);
+        full = w->y == a2.y && w->y + w->h == sh - 150 && w->w == sw;
+        wm_toggle_maximize(app);
+        full = full && w->x == 40 && w->y == 100 && w->w == 200;
+        wm_move_window(app, 40, sh);
+        full = full && w->y + WM_TITLEBAR_H == sh - 150;
     }
-    for (int32_t i = 0; i < n; i++) {
-        int32_t x, w;
-        if (!desktop_ui_window_button(t[i], &x, &w) || w < 16 || x < prev_end || x + w > sw) fit = false;
-        else prev_end = x + w;
+    chk(full, "calisma alani: buyutulen ve tasinan pencere cubugun altina girmez");
+
+    /* 7. Öne getir, küçült, geri getir: üst çubuk ve dock bunları kullanır */
+    int32_t app2 = wm_create_window_ex("app2", 60, 100, 200, 120, 0, ZX_WIN_LAYER_NORMAL, true, 9996, NULL);
+    bool cyc = false;
+    if (made && app2 >= 0) {
+        window_t *w = wm_get_window(app);
+        wm_focus_window(app);
+        cyc = w->focused && !wm_get_window(app2)->focused;
+        wm_minimize_window(app, true);
+        cyc = cyc && !w->focused && wm_get_window(app2)->focused;
+        wm_focus_window(app);
+        cyc = cyc && w->focused && w->visible && w->state == ZX_WIN_STATE_NORMAL;
     }
-    chk(n == 5 && fit, "gorev cubugu: her pencereye ayri dugme, acilis sirasiyla");
-    if (n == 5 && fit) {
-        int32_t x, w;
-        desktop_ui_window_button(t[1], &x, &w);
-        window_t *b = wm_get_window(t[1]);
-        desktop_ui_handle_click(x + w / 2, 10);
-        bool front = b->focused && wm_get_window_by_zorder(wm_get_zorder_count() - 1) == b;
-        desktop_ui_handle_click(x + w / 2, 10);
-        bool small = b->state == ZX_WIN_STATE_MINIMIZED && !b->focused;
-        desktop_ui_handle_click(x + w / 2, 10);
-        click = front && small && b->focused && b->visible && b->state == ZX_WIN_STATE_NORMAL;
-    }
-    chk(click, "gorev cubugu: tik one getirir, ikinci tik kucultur, ucuncu geri getirir");
-    while (n > 0) wm_destroy_window(t[--n]);
+    chk(cyc, "odak: one getir, kucult, geri getir");
+    int32_t ids[] = { app2, app, dock, hid, pop };
+    for (uint32_t i = 0; i < 5; i++) if (ids[i] >= 0) wm_destroy_window(ids[i]);
     irq_restore(fl);
 }

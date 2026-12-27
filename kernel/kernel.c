@@ -22,6 +22,7 @@
 #include "serial.h"
 #include "klog.h"
 #include "firewall.h"
+#include "security.h"
 #include "cpu.h"
 #include "idt.h"
 #include "isr.h"
@@ -226,6 +227,7 @@ void kernel_main(boot_info_t *boot_info) {
 
     /* Açılış yapılandırması: /disk/fat0/cfg/boot.cfg (yoksa varsayılanlar) */
     boot_cfg_load();
+    sec_init();
     if (!keyboard_set_layout(boot_cfg_get("keyboard", "trq"))) kwarn("input", "boot.cfg: unknown keyboard layout, using trq");
     keyboard_sync_leds();
 

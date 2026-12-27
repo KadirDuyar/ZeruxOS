@@ -772,6 +772,7 @@ static int32_t sys_stat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 
     char path[ZX_PATH_MAX];
     int r = user_path_resolve(curr, (const char *)arg1, path);
+    if (r == 0) r = sec_check_visit(path);
     if (r < 0) return r;
     vfs_node_t *node = vfs_lookup(path);
     if (!node) return -ZX_ENOENT;
@@ -846,6 +847,7 @@ static int32_t sys_chdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     if (!curr) return -ZX_ESRCH;
     char path[ZX_PATH_MAX];
     int r = user_path_resolve(curr, (const char *)arg1, path);
+    if (r == 0) r = sec_check_visit(path);
     if (r < 0) return r;
     vfs_node_t *node = vfs_lookup(path);
     if (!node) return -ZX_ENOENT;
@@ -915,9 +917,12 @@ static int32_t sys_kill_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
 
 /* SYS_SEC (59): (ZX_SEC_*, arg) -> kalan yetkiler. Yetki eklemenin yolu bilerek yoktur. */
 static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
-    (void)a3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
+    if (a1 == ZX_SEC_DATA_DIR) {
+        if (!a3 || !user_writable(curr, a2, a3)) return -ZX_EFAULT;
+        return sec_data_dir(curr->app, (char *)a2, a3);
+    }
     if (a1 > ZX_SEC_DROP) return -ZX_EINVAL;
     if (a1 == ZX_SEC_DROP) curr->caps &= ~a2;
     return (int32_t)curr->caps;

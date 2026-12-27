@@ -24,6 +24,7 @@
 #include "stdlib.h"
 #include "syscall.h"
 #include "apptest.h"
+#include "zwin.h"
 
 #define CFG_DIR   "/disk/fat0/cfg"
 #define CFG_FILE  "/disk/fat0/cfg/services.cfg"
@@ -47,12 +48,15 @@ static service_t g_svc[MAX_SVC];
 static int g_nsvc = 0;
 static int g_uptime_s = 0;
 
+#define DESKTOP_LINE "desktop   always    /disk/fat0/bin/desktop.elf"
 static const char DEFAULT_CFG[] =
     "# ZeruX servis tanimlari (init tarafindan okunur)\n"
     "# ad      politika  program                    argumanlar\n"
     "# politika: always (bitince yeniden baslat) | once | never (devre disi)\n"
     "# telnetd: tek uzaktan yonetim yolu; kullanici/parola cfg/login.cfg dosyasinda\n"
     "# httpd:   yalnizca web dosyalari (yonetim yok);  ftpd: login.cfg ile giris\n"
+    "# desktop: simgeler, dock ve ust cubuk (satir silinse de baslar; kapatmak icin never)\n"
+    DESKTOP_LINE "\n"
     "telnetd   always    /disk/fat0/bin/telnetd.elf 23\n"
     "httpd     never     /disk/fat0/bin/httpd.elf   80\n"
     "ftpd      never     /disk/fat0/bin/ftpd.elf\n";
@@ -190,6 +194,14 @@ int main(int argc, char **argv) {
     printf("[init] ZeruX service manager (pid %d)\n", getpid());
     ensure_default_cfg();
     load_config();
+
+    /* Masaüstünü bilmeyen eski services.cfg ekranı boş bırakmasın */
+    int listed = 0;
+    struct zx_screen_info scr;
+    for (int i = 0; i < g_nsvc; i++) if (!strcmp(g_svc[i].name, "desktop")) listed = 1;
+    if (!listed) { char line[] = DESKTOP_LINE; parse_line(line); }
+    if (zwin_get_screen(&scr) < 0)                                             /* grafik ekran yok */
+        for (int i = 0; i < g_nsvc; i++) if (!strcmp(g_svc[i].name, "desktop")) g_svc[i].policy = POL_NEVER;
 
     int active = 0;
     for (int i = 0; i < g_nsvc; i++) {

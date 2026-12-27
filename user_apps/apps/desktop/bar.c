@@ -1,0 +1,215 @@
+/* =============================================================================
+ * ZeruX OS — Masaüstü: üst çubuk
+ * File: user_apps/apps/desktop/bar.c
+ * =============================================================================
+ * [logo ZeruX OS] | [açık pencereler ...]     ağ simgesi | saat/tarih | yeniden başlat | kapat
+ * Çizim ve tıklama aynı yerleşim hesabını kullanır.
+ */
+#include "shell.h"
+#include "kctl.h"
+#include "stdio.h"
+#include "string.h"
+#include "sys/stat.h"
+#include "syscall.h"
+
+#define BTN_Y    4
+#define BTN_H    28
+#define WIN_X0   128
+#define WIN_MAX  168                     /* bir pencere düğmesinin en büyük genişliği */
+#define CLOCK_W  96
+#define NET_W    40
+#define ARM_MS   3000                    /* kapatma ikinci tıkı bu süre içinde bekler */
+
+static zui_window_t   g_bar;
+static zui_surface_t *g_logo, *g_net, *g_rst, *g_off;
+static int            g_hover = HIT_NONE, g_armed = HIT_NONE, g_armed_ms, g_up, g_net_pid;
+static uint16_t       g_time[7];         /* yıl, ay, gün, saat, dakika, saniye, ms */
+
+static int32_t off_x(int32_t sw)   { return sw - 36; }
+static int32_t rst_x(int32_t sw)   { return sw - 70; }
+static int32_t clock_x(int32_t sw) { return rst_x(sw) - 6 - CLOCK_W; }
+static int32_t net_x(int32_t sw)   { return clock_x(sw) - NET_W; }
+
+/* Az pencerede geniş, çok pencerede hepsi sığacak kadar dar */
+int32_t bar_button(int32_t sw, int i, int n, int32_t *w) {
+    int32_t each = n ? (net_x(sw) - 8 - WIN_X0) / n : WIN_MAX;
+    if (each > WIN_MAX) each = WIN_MAX;
+    *w = each - 4;
+    return WIN_X0 + i * each;
+}
+
+int bar_hit(int32_t sw, int n, int32_t x, int32_t y) {
+    if (y < 0 || y >= BAR_H || x < 0) return HIT_NONE;
+    if (x >= off_x(sw)) return HIT_SHUTDOWN;
+    if (x >= rst_x(sw)) return HIT_RESTART;
+    if (x >= net_x(sw) && x < clock_x(sw)) return HIT_NET;
+    if (x < WIN_X0 - 8) return HIT_LOGO;
+    for (int i = 0; i < n; i++) {
+        int32_t w, bx = bar_button(sw, i, n, &w);
+        if (x >= bx && x < bx + w) return i;
+    }
+    return HIT_NONE;
+}
+
+/* ── Çizim ──────────────────────────────────────────────────────────────── */
+
+static void draw_window(zui_surface_t *s, const win_t *win, int32_t x, int32_t w, int hover) {
+    const zui_theme_t *t = zui_theme_get();
+    int small = win->state == ZX_WIN_STATE_MINIMIZED;
+    zui_fill_round_rect(s, x, BTN_Y, w, BTN_H, 4, win->focused ? t->raised : small ? t->bg_deep : t->panel);
+    if (hover) zui_draw_round_rect(s, x, BTN_Y, w, BTN_H, 4, t->accent);
+    if (win->focused) zui_fill_rect(s, x + 6, BAR_H - 5, w - 12, 2, t->accent_hi);
+    else if (!small)  zui_fill_rect(s, x + w / 2 - 6, BAR_H - 5, 12, 2, t->border);
+
+    int32_t tx = x + 6;
+    zui_surface_t *icon = win->app >= 0 ? dock_small(win->app) : 0;
+    if (icon) {
+        zui_image_draw(s, w < 32 ? x + (w - 20) / 2 : tx, BTN_Y + 3, icon);
+        tx += 26;
+    }
+    char text[ZX_WIN_TITLE_MAX + 4];
+    int fit = (x + w - 6 - tx) / 8;
+    if (fit < 1) return;
+    strcpy(text, win->title);
+    if (fit < zui_utf8_count(text, strlen(text))) strcpy((char *)zui_utf8_skip(text, fit > 4 ? fit - 2 : fit), fit > 4 ? ".." : "");
+    zui_draw_text_over(s, tx, BTN_Y + 5, text, win->focused ? t->white : small ? t->text_dim : t->text);
+}
+
+static void draw_power(zui_surface_t *s, int32_t x, zui_surface_t *icon, const char *letter, int code) {
+    const zui_theme_t *t = zui_theme_get();
+    if (g_armed == code)      zui_fill_round_rect(s, x, BTN_Y, 30, BTN_H, 4, t->close);
+    else if (g_hover == code) zui_fill_round_rect(s, x, BTN_Y, 30, BTN_H, 4, t->raised);
+    if (icon) zui_image_draw(s, x + 5, BTN_Y + 4, icon);
+    else      zui_draw_text_over(s, x + 11, BTN_Y + 6, letter, t->error);
+}
+
+static void draw(void) {
+    const zui_theme_t *t = zui_theme_get();
+    zui_surface_t *s = &g_bar.surf;
+    int32_t sw = s->w;
+    int n = wins_count();
+    char line[32];
+    zui_clear(s, t->bg_deep);
+    zui_fill_rect(s, 0, BAR_H - 1, sw, 1, t->border);
+
+    if (g_hover == HIT_LOGO) zui_fill_round_rect(s, 4, 3, WIN_X0 - 14, 30, 4, t->panel);
+    if (g_logo) zui_image_draw(s, 8, 4, g_logo);
+    zui_draw_text_over(s, 44, 10, "ZeruX OS", t->accent_hi);
+    zui_fill_rect(s, WIN_X0 - 7, 8, 1, 20, t->border);
+    for (int i = 0; i < n; i++) {
+        int32_t w, x = bar_button(sw, i, n, &w);
+        draw_window(s, wins_at(i), x, w, g_hover == i);
+    }
+
+    /* Ağ simgesi: bağlantı yokken üstü çizili */
+    int32_t nx = net_x(sw), gx = nx + (NET_W - 20) / 2;
+    if (g_hover == HIT_NET) zui_fill_round_rect(s, nx + 4, BTN_Y, NET_W - 8, BTN_H, 4, t->raised);
+    if (g_net) zui_image_draw(s, gx, 8, g_net);
+    else       zui_draw_text_over(s, gx + 2, 10, "Ağ", t->accent_hi);
+    if (!g_up) {
+        blend_rect(s, gx, 8, 20, 20, t->bg_deep, 150);
+        for (int32_t i = 0; i < 2; i++) zui_draw_line(s, gx + 1 + i, 26, gx + 17 + i, 9, t->error);
+    }
+    if (g_armed != HIT_NONE) {
+        const char *ask = g_armed == HIT_SHUTDOWN ? "Kapat: tekrar tıkla" : "Yeniden başlat: tekrar tıkla";
+        int32_t w = zui_text_width(ask) + 12;
+        zui_fill_rect(s, nx - w, 2, w, 32, t->bg_deep);
+        zui_draw_text_over(s, nx - w + 6, 10, ask, t->warn);
+    }
+
+    int32_t cx = clock_x(sw);
+    zui_fill_rect(s, cx, 8, 1, 20, t->border);
+    snprintf(line, sizeof(line), "%02u:%02u:%02u", g_time[3], g_time[4], g_time[5]);
+    zui_draw_text_over(s, cx + (CLOCK_W - 64) / 2, 2, line, t->white);
+    snprintf(line, sizeof(line), "%02u.%02u.%u", g_time[2], g_time[1], g_time[0]);
+    zui_draw_text_over(s, cx + (CLOCK_W - 80) / 2, 18, line, t->text_dim);
+    zui_fill_rect(s, cx + CLOCK_W, 8, 1, 20, t->border);
+    draw_power(s, rst_x(sw), g_rst, "R", HIT_RESTART);
+    draw_power(s, off_x(sw), g_off, "K", HIT_SHUTDOWN);
+    zui_win_present(&g_bar);
+}
+
+/* ── Olaylar ────────────────────────────────────────────────────────────── */
+
+/* Sol tık paneli açar, ikincisi kapatır; sağ tık ayarlar bölümünü açar */
+static void net_click(int settings) {
+    if (g_net_pid > 0) { kill_pid(g_net_pid); if (!settings) return; }
+    const char *av[] = { BIN_DIR "agpanel.elf", settings ? "ayarlar" : 0, 0 };
+    const char *set[] = { BIN_DIR "settings.elf", "ag", 0 };
+    struct stat st;
+    if (settings && stat(set[0], &st) == 0) { spawn(set[0], set); return; }
+    g_net_pid = spawn(av[0], av);
+    if (g_net_pid < 0) shell_error("Ağ paneli açılamadı");
+}
+
+void bar_reaped(int pid) { if (pid == g_net_pid) g_net_pid = 0; }
+
+/* Görünen pencere varsa hepsini küçült, yoksa hepsini geri getir */
+static void toggle_show_desktop(void) {
+    int any = 0;
+    for (int i = 0; i < wins_count(); i++) any |= wins_at(i)->state != ZX_WIN_STATE_MINIMIZED;
+    for (int i = 0; i < wins_count(); i++) zwin_minimize(wins_at(i)->id, any);
+}
+
+static void click(int32_t x, int32_t y) {
+    int hit = bar_hit(g_bar.surf.w, wins_count(), x, y);
+    if (hit == HIT_SHUTDOWN || hit == HIT_RESTART) {
+        /* Yanlışlıkla kapanmasın: ilk tık onay ister, ikincisi yapar */
+        if (g_armed != hit) { g_armed = hit; g_armed_ms = uptime_ms(); return; }
+        g_armed = HIT_NONE;
+        if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error("Kapatılamadı");
+        return;
+    }
+    g_armed = HIT_NONE;
+    if (hit == HIT_NET)  net_click(0);
+    if (hit == HIT_LOGO) toggle_show_desktop();
+    if (hit >= 0 && hit < wins_count()) wins_click(hit);
+}
+
+/* /live/netstats içindeki "up":1 */
+static int net_up(void) {
+    char text[512];
+    int fd = open("/live/netstats", O_RDONLY), n = 0, r;
+    if (fd < 0) return 0;
+    while (n < (int)sizeof(text) - 1 && (r = read(fd, text + n, (int)sizeof(text) - 1 - n)) > 0) n += r;
+    close(fd);
+    text[n] = '\0';
+    return strstr(text, "\"up\":1") != 0;
+}
+
+int bar_open(int32_t sw) {
+    if (zui_win_open(&g_bar, "Üst çubuk", 0, 0, sw, BAR_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
+                     ZX_WIN_LAYER_TASKBAR) < 0) return -1;
+    zui_surface_t *net = zui_png_load("/disk/fat0/ag.png");
+    g_net = zui_image_shrink(net, 20);
+    zui_image_destroy(net);
+    g_logo = zui_png_load("/disk/fat0/logo.png");
+    g_rst = zui_png_load("/disk/fat0/restart.png");
+    g_off = zui_png_load("/disk/fat0/shutdown.png");
+    bar_tick(1);
+    return zwin_set_visible(g_bar.id, 1);
+}
+
+void bar_tick(int dirty) {
+    struct zx_event ev;
+    struct zx_mouse_state m;
+    static int net_ms = -10000;
+    int now = uptime_ms();
+    while (zui_win_poll(&g_bar, &ev, 0) == 1) {
+        if (ev.type != ZX_EV_MOUSE_DOWN) continue;
+        if (ev.a == ZX_BTN_LEFT) { click(ev.x, ev.y); dirty = 1; }
+        else if (ev.a == ZX_BTN_RIGHT && bar_hit(g_bar.surf.w, 0, ev.x, ev.y) == HIT_NET) net_click(1);
+    }
+    /* Fare çubuktan çıkınca olay gelmez: vurguyu konumdan hesapla */
+    int hover = zwin_get_mouse(&m) == 0 ? bar_hit(g_bar.surf.w, wins_count(), m.x, m.y) : HIT_NONE;
+    if (hover != g_hover) { g_hover = hover; dirty = 1; }
+    if (g_armed != HIT_NONE && now - g_armed_ms > ARM_MS) { g_armed = HIT_NONE; dirty = 1; }
+    if (now - net_ms >= 1000) {
+        int up = net_up();
+        net_ms = now;
+        if (up != g_up) { g_up = up; dirty = 1; }
+    }
+    uint16_t t[7];
+    if (syscall2(ZX_SYS_TIME, 1, (int)t) == 0 && t[5] != g_time[5]) { memcpy(g_time, t, sizeof(t)); dirty = 1; }
+    if (dirty) draw();
+}

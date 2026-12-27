@@ -120,13 +120,14 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Ethernet/ARP/IPv4 | ✅ | Soft-IRQ kuyruğu, ARP cache, ICMP ping |
 | TCP | ✅ | Tam durum makinesi, cwnd/ssthresh, retransmit |
 | UDP / DHCP / DNS | ✅ | Port listener'ları, DHCP DORA, domain çözümleme |
-| Program Yetkileri | ✅ | Programa bağlı yetki maskesi; izinsiz istek kernel'de reddedilir ve loglanır |
+| Program Yetkileri | ✅ | Programa bağlı yetki maskesi, programa özel veri klasörü; izinsiz istek kernel'de reddedilir ve loglanır |
 | Güvenlik Duvarı | ✅ | 64 kural, L2/L3/L4, CIDR, port aralığı, MAC |
 | Paket Yakalama | ✅ | 128 paket halka tamponu, Wireshark `.pcap` dışa aktarım |
 | Telnet Sunucu | ✅ | Ring 3 servis; dışa açık tek yönetim yolu |
 | HTTP Sunucu | ✅ | Ring 3, yalnızca statik dosya; varsayılan kapalı |
 | Grafik | ✅ | VESA LFB, 3 MB shadow buffer, kirli dikdörtgen |
-| Pencere Yöneticisi | ✅ | 16 pencere, z-order, sürükleme, maximize |
+| Pencere Yöneticisi | ✅ | 24 pencere, z-order, sürükleme, maximize, kenar çubuklarına yer ayırma |
+| Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
 | PNG / BMP | ✅ | Sıfırdan DEFLATE (inflate) + PNG chunk çözücü |
 | USB | ✅ | UHCI, HID Boot Protocol mouse, PS/2 çakışma çözümü |
 | Depolama | ✅ | ATA/IDE PIO, IDENTIFY, sektör okuma/yazma |
@@ -685,7 +686,8 @@ Sınırlar: `0x50000000 ≤ addr` ve `addr + len ≤ 0x80000000`.
 **Program yetkileri** (`kernel/security/security.c`): bir programın yetkisi, kendi izni ile onu başlatanın yetkisinin
 kesişimidir. `/live/ctl`, `login.cfg`, `bin` ve `cfg` içine yazma, klavye ve paket izleme, başkasının programını sonlandırma ve
 sistem pencere katmanları yetki ister. Dosyayı kopyalamak, adını değiştirmek, `execve` ya da yetkili bir programı çalıştırmak
-yetki kazandırmaz. Tablo: `docs/ABI.md`. Yalnızca loglamak için: `ZERUX_BOOT_CFG="security=log" make run`.
+yetki kazandırmaz. Her programın `/disk/fat0/data/<ad>/` klasörü yalnızca kendisine açıktır; diskin geri kalanına yazmak ayrı
+bir yetkidir. Tablo: `docs/ABI.md`. Yalnızca loglamak için: `ZERUX_BOOT_CFG="security=log" make run`.
 
 ### 6.4 Nesne Yöneticisi (NT-benzeri Handle Modeli)
 
@@ -1182,7 +1184,7 @@ typedef struct {
 
 ### 9.6 Kompozitör
 
-**Hasar listesi (en çok 16 dikdörtgen):** Taşınan veya boyutlanan pencerenin hem eski hem yeni yeri, değişen içeriğin kendi kirli bölgesi, kapanan pencerelerin eski yeri ve `compositor_damage()` ile bildirilen bölgeler eklenir. Değen dikdörtgenler birleşir, uzak olanlar ayrı ayrı çizilir.
+**Hasar listesi (en çok 16 dikdörtgen):** Taşınan veya boyutlanan pencerenin hem eski hem yeni yeri, değişen içeriğin kendi kirli bölgesi ve kapanan pencerelerin eski yeri eklenir. Değen dikdörtgenler birleşir, uzak olanlar ayrı ayrı çizilir.
 
 Hasar yoksa fonksiyon hiçbir şey yapmadan döner.
 
@@ -1190,13 +1192,12 @@ Hasar yoksa fonksiyon hiçbir şey yapmadan döner.
 
 ```
 her dikdörtgen için: clip ayarla
-→ /disk/fat0/wallpaper.png duvar kağıdı (ortalanmış, clip'e saygılı)
-→ masaüstü ikonları (background fazı)
+→ masaüstü penceresi bölgeyi kaplamıyorsa düz zemin rengi
 → z-order'a göre ARKADAN ÖNE pencereler   ← occlusion doğru kalır
-→ taskbar (foreground fazı, her zaman üstte)
 ```
 
-Taskbar ayrıca **RTC saniyesi veya `g_local_ip` değiştiğinde** yeniden çizilir.
+Duvar kağıdı, simgeler, dock ve üst çubuk da birer penceredir (en alt ve en üst katman); kernel onları tanımaz.
+Masaüstü programı ilk penceresini açana kadar (en çok 10 sn) açılış resmi ekranda kalır.
 
 **Pencere dekorasyonu:** başlık çubuğu (odaklıyken mavi geçiş, odaksızken `THEME_PANEL`), maximize butonu, kırmızı kapatma butonu (X çizgileriyle), 1 px kenarlık.
 
@@ -1218,12 +1219,12 @@ struct window {
 };
 ```
 
-**16 pencere** (`WM_MAX_WINDOWS`), başlık çubuğu 24 px, başlık maks 64 karakter. Z-order ayrı bir dizide tutulur.
+**24 pencere** (`WM_MAX_WINDOWS`), başlık çubuğu 24 px, başlık maks 64 karakter. Z-order ayrı bir dizide tutulur.
 
 **`wm_update()` her karede:**
 
 ```
-1. desktop_ui_handle_click() denenir (taskbar / ikonlar)
+1. Bekleyen kapatma ve boyutlandırma istekleri uygulanır
 2. Yeni mouse-down ise hit-test:
      kapatma butonu → wm_destroy_window()
      maximize butonu → wm_toggle_maximize()
@@ -1235,7 +1236,7 @@ struct window {
 5. Tüm pencerelerin on_update callback'leri
 ```
 
-`wm_toggle_maximize` eski geometriyi saklar, taskbar yüksekliğini hesaba katar, **content surface'i yeni boyutta yeniden yaratır** ve `on_resize` tetikler.
+`wm_toggle_maximize` eski geometriyi saklar, üst çubuk ve dock'un ayırdığı yeri (`wm_work_area`) hesaba katar, **content surface'i yeni boyutta yeniden yaratır** ve `on_resize` tetikler.
 
 ### 9.8 Görüntü Çözücüler
 
@@ -1259,9 +1260,19 @@ struct window {
 
 Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `zerux_logo.png`, `zerux_terminal.png`, `zerux_gorevler.png`.
 
-Masaüstü ikonları 64×64, 96 px dikey aralık: **Tarayıcı · Dosyalar · Terminal · Güvenlik · Görevler**. PNG yüklenemezse yedek ikon çizilir (yuvarlatılmış kutu + adın ilk iki harfi). Etiketlerde 1 px offset gölge efekti vardır.
+**Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. init servis olarak başlatır; kapanırsa
+yeniden açılır, açık pencereler etkilenmez.
 
-Üst taskbar: ZeruX OS logosu, canlı saat (RTC), aktif IP adresi, Kapat butonu. Başlat menüsü, restart ve shutdown desteklenir.
+- **Dock** (altta): Dosyalar · Aurora · Terminal · Resimler · Güvenlik duvarı · Görev Yöneticisi. Tık açar, öne getirir ya da
+  küçültür; açık programın altında nokta vardır. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır
+  (Dosyalar, Aurora, Resimler).
+- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ simgesi, saat, yeniden başlat, kapat.
+  Son ikisi 3 sn içinde ikinci bir tık ister.
+- **Simgeler:** `/disk/fat0/desktop` klasörünün içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
+  seçer, çift tık açar. Sürüklenen simgeler ızgaraya oturur; klasörün üstüne bırakılırsa içine taşınır (aynı ad varsa ezmez).
+  Yerler `/disk/fat0/data/desktop/icons.cfg` dosyasındadır.
+- **Sağ tık:** yeni klasör, yeni metin dosyası, yapıştır, sırala; simgede aç, kopyala, kes, yeniden adlandır, sil, özellikler.
+- **Tuşlar:** oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc. Pano Dosya Gezgini ile ortaktır.
 
 ### 9.10 GUI Uygulamaları
 
@@ -1274,10 +1285,11 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Dosya Gezgini | `/bin/explorer.elf` | `explorer test` |
 | Güvenlik Duvarı | `/bin/firewall.elf` | `firewall test` |
 | Görev Yöneticisi | `/bin/taskmgr.elf` | `taskmgr test` |
+| Masaüstü | `/bin/desktop.elf` | `desktop test` |
 | Resim Görüntüleyici | `/bin/resim.elf` | `resim test` |
 | Terminal | `/bin/terminal.elf` | `terminal test` |
 
-Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.HTM` dosyalarını Aurora ile açar. Görev çubuğu ve masaüstü simgeleri `kernel/gui/desktop_ui.c` içindedir.
+Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.HTM` dosyalarını Aurora ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`).
 
 ---
 
@@ -1830,8 +1842,8 @@ zerux:/# ps
 zerux:/# meminfo
 
 # Grafik masaüstünde:
-#   Masaüstü ikonlarına tıklayarak Tarayıcı / Dosyalar / Terminal /
-#   Güvenlik / Görevler uygulamalarını aç
+#   Alttaki dock'tan Dosyalar / Aurora / Terminal / Resimler /
+#   Güvenlik duvarı / Görev Yöneticisi uygulamalarını aç
 
 # Uzaktan bağlan (başka bir terminalde):
 #   telnet 127.0.0.1 2323
@@ -1876,7 +1888,7 @@ zerux/
 │   │                           png · inflate · bmp · font8x16.h
 │   │                           ata · pci · rtl8139 · rtl8168 · usb · uhci · usb_hid_mouse
 │   │                           keyboard · mouse · timer · rtc · serial · klog
-│   ├── gui/                    window · compositor · desktop_ui
+│   ├── gui/                    window · compositor
 │   ├── shell/                  shell_core · shell_parser · shell_dispatch
 │   ├── commands/               cmd_sys · cmd_task · cmd_fs · cmd_net
 │   ├── security/               security.c — program yetkileri
@@ -1886,12 +1898,12 @@ zerux/
 │   ├── Makefile
 │   ├── linker.ld               ENTRY(_start), . = 0x50000000
 │   ├── libc/                   crt0.asm · syscalls.c · stdio.c · string.c
-│   │                           resolv.c (DNS) · http.c → libznet.a
+│   │                           resolv.c (DNS) · http.c → libznet.a · files.c → libfiles.a
 │   ├── include/                syscall.h · stdio.h · string.h · dirent.h · ftp_common.h
 │   ├── api/                    ZXAPI — core · memory · process · ipc · io
 │   │                           gui · network · system
 │   ├── libzui/                 arayüz kütüphanesi → libzui.a
-│   ├── apps/                   terminal · taskmgr · firewall (çok dosyalı uygulamalar)
+│   ├── apps/                   desktop · explorer · aurora · terminal · taskmgr · firewall ... (çok dosyalı)
 │   └── bin/                    hello · merhaba · ls · cat · echo · clear
 │                               testapp · ftp · ftpd · httpd · telnetd · init · wget · host
 ├── web/                        index.html (Aurora test sayfası) · eski web masaüstü kaynakları (imaja konmaz)

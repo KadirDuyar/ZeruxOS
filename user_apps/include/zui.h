@@ -91,6 +91,7 @@ void zui_draw_text_clipped(zui_surface_t *s, int32_t x, int32_t y, int32_t max_w
 /* ── Resim (PNG 8-bit ve BMP 24/32-bit, kullanıcı alanı) ────────────────── */
 zui_surface_t *zui_image_create(int32_t w, int32_t h);
 void           zui_image_destroy(zui_surface_t *img);
+zui_surface_t *zui_image_shrink(const zui_surface_t *src, int32_t size);  /* size x size kopya */
 zui_surface_t *zui_png_load(const char *path);
 zui_surface_t *zui_png_load_mem(const uint8_t *data, uint32_t len);
 zui_surface_t *zui_bmp_load(const char *path);

@@ -203,6 +203,10 @@ static int child_main(const char *mode) {
         return n > 0 ? 0 : 1;
     }
     if (!strcmp(mode, "child-caps")) return sec_caps();     /* sectest de kullanır */
+    if (!strcmp(mode, "child-data")) {                      /* veri klasörü olmayan program: 0 */
+        char dir[64];
+        return syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, (int)dir, sizeof(dir)) != -EPERM;
+    }
     if (!strcmp(mode, "child-drop")) {
         if (sec_drop(ZX_CAP_CONTROL | ZX_CAP_NETWORK) != (ZX_CAP_ALL & ~(ZX_CAP_CONTROL | ZX_CAP_NETWORK))) return 1;
         if (open("/live/ctl", O_WRONLY) >= 0 || errno != EPERM) return 2;
@@ -250,6 +254,18 @@ static void test_malloc(void) {
     ok = (z != 0);
     for (int i = 0; z && i < 700; i++) if (z[i]) ok = 0;
     check(ok, "malloc: calloc sifirlar");
+
+    /* Üst üste üç büyük blok: hangi sırayla bırakılırsa bırakılsın bellek sisteme döner */
+    char *keep = malloc(100), *top0 = sbrk(0);
+    char *b1 = malloc(1 << 20), *b2 = malloc(1 << 20), *b3 = malloc(1 << 20), *top1 = sbrk(0);
+    if (keep) strcpy(keep, "kalan");
+    free(b1); free(b2); free(b3);
+    char *top2 = sbrk(0), *again = malloc(1 << 20);
+    if (again) memset(again, 5, 1 << 20);
+    check(keep && b1 && b2 && b3 && top1 - top0 >= 3 << 20 && top2 - top0 <= 128 * 1024 && again && !strcmp(keep, "kalan"),
+          "malloc: birakilan buyuk alan sisteme geri veriliyor");
+    free(again);
+    free(keep);
     free(z);
 }
 
@@ -438,21 +454,29 @@ static int copy_file(const char *from, const char *to) {
 }
 
 /* Yetki programa bağlıdır. Reddedilme testleri sectest'tedir. */
+static int same_as(const char *a, const char *b);
 static void test_permissions(void) {
     static char log[20000];
     const char *sv[] = { "sectest", 0 }, *cv[] = { "/disk/fat0/systest.elf", "child-caps", 0 };
     int st = -1, pid;
     check(sec_caps() == ZX_CAP_ALL && run_self("child-caps") == ZX_CAP_ALL, "yetki: systest ve cocugu tam yetkili");
     check(run_self("child-drop") == 0, "yetki: birakilan yetki geri gelmez, cocuga da gecmez");
-    check(syscall2(ZX_SYS_SEC, 2, ZX_CAP_ALL) == -EINVAL, "yetki: yetki ekleyen bir cagri yok");
+    check(syscall2(ZX_SYS_SEC, 3, ZX_CAP_ALL) == -EINVAL, "yetki: yetki ekleyen bir cagri yok");
 
     int copied = copy_file("/disk/fat0/bin/systest.elf", cv[0]) == 0;
     pid = spawn(cv[0], cv);
     check(copied && pid > 0 && wait_pid(pid, &st) == pid && st == 0, "yetki: bin disina kopyalanan program yetkisini kaybeder");
+    cv[1] = "child-data";
+    pid = spawn(cv[0], cv);
+    check(pid > 0 && wait_pid(pid, &st) == pid && st == 0 && run_self("child-data") == 1, "yetki: bin disindaki programin veri klasoru olmaz");
     unlink(cv[0]);
 
+    mkdir("/disk/fat0/data/aurora");
+    check(copy_file("/disk/fat0/notes.txt", "/disk/fat0/data/aurora/gizli.txt") == 0, "yetki: ZX_CAP_FILES butun veri klasorlerine girer");
     pid = spawnvp("sectest", sv);
     check(pid > 0 && wait_pid(pid, &st) == pid && st == 0, "yetki: sectest basarili");
+    check(same_as("/disk/fat0/data/aurora/gizli.txt", "/disk/fat0/notes.txt"), "yetki: baskasinin dosyasi bozulmadi");
+    unlink("/disk/fat0/data/aurora/gizli.txt");
     int fd = open("/live/dmesg", O_RDONLY);
     read_all(fd, log, sizeof(log));
     if (fd >= 0) close(fd);
@@ -1079,7 +1103,11 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "agpanel", "aurora", "init" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "agpanel", "aurora", "init", "desktop" };
+        /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
+        static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
+        int pfd = creat("/disk/fat0/autest.htm");
+        if (pfd >= 0) { write(pfd, PAGE, sizeof(PAGE) - 1); close(pfd); }
         for (int i = 0; i < (int)(sizeof(apps) / sizeof(apps[0])); i++) {
             const char *av[] = { apps[i], "test", 0 };
             char what[48];
@@ -1087,6 +1115,7 @@ int main(int argc, char **argv) {
             snprintf(what, sizeof(what), "uygulama: '%s test' basarili", apps[i]);
             check(pid > 0 && wait_pid(pid, &st) == pid && st == 0, what);
         }
+        unlink("/disk/fat0/autest.htm");
     }
 
     int fd = open("/live/tasks", O_RDONLY);

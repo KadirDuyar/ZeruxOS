@@ -94,6 +94,8 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
                           uint32_t *out_entry, uint32_t *out_brk) {
     kdbg("elf", "Loading '%s'", abs_path);
 
+    int allowed = sec_check_visit(abs_path);       /* başka programın klasöründen çalıştırılamaz */
+    if (allowed < 0) return allowed;
     vfs_node_t *node = vfs_lookup(abs_path);
     if (!node) return -ZX_ENOENT;
     if (vfs_node_type(node) == VFS_DIRECTORY) return -ZX_EACCES;

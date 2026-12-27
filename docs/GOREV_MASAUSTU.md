@@ -197,7 +197,7 @@ yeniden adlandırma, taşıma ve kopyalama (içerik karşılaştırmalı); bozuk
 
 Görev şunların hepsi doğruyken biter:
 
-- [ ] `kernel/gui/` içinde yalnızca pencere yöneticisi ve compositor var (`*_app.c` ve `desktop_ui.c` yok).
+- [x] `kernel/gui/` içinde yalnızca pencere yöneticisi ve compositor var (`*_app.c` ve `desktop_ui.c` yok).
 - [ ] Kernel nesne listesinde `aurora_*`, `png`, `inflate`, `bmp` yok; açılış logosu ham piksel ya da kütüphanesiz bir yolla çiziliyor.
 - [ ] Kernel kaynaklarında uygulama adı, simge ya da menü metni geçmiyor.
 - [ ] Bir masaüstü uygulaması, kernel yeniden derlenmeden değiştirilip çalıştırılabiliyor.

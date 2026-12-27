@@ -38,4 +38,13 @@ int      sec_has(uint32_t need);
 int      sec_check(uint32_t need, const char *object);
 int      sec_check_path(const char *path, int write);
 
+/* stat ve chdir: başka programın veri klasöründe hangi dosyaların olduğu da öğrenilemesin */
+int      sec_check_visit(const char *path);
+
+/* Her programın kendi klasörü vardır: /disk/fat0/data/<ad>. Yalnızca o program (ve ZX_CAP_FILES
+ * olanlar) girebilir. app: çalıştırılan dosyanın yolu; bin dışındaki programın klasörü olmaz. */
+int      sec_owns_path(const char *app, const char *path);
+int      sec_data_dir(const char *app, char *out, uint32_t max);     /* uzunluk | -errno */
+void     sec_init(void);                                             /* diskler bağlandıktan sonra */
+
 #endif /* SECURITY_H */

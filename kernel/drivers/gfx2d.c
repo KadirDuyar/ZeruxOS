@@ -129,120 +129,9 @@ void gfx_draw_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t 
 }
 
 /* =============================================================================
- * Circles (integer-only midpoint / scanline algorithms — no FPU needed)
- * =============================================================================
- */
-
-/* One quadrant of a filled circle, offset from (cx,cy) in direction (sx,sy) (+-1).
- * Used to build rounded-rectangle corners without bulging outside the rect. */
-static void fill_quadrant(gfx_surface_t *dst, int32_t cx, int32_t cy, int32_t r,
-                           uint32_t color, int32_t sx, int32_t sy) {
-    int32_t x = r;
-    for (int32_t y = 0; y <= r; y++) {
-        while (x > 0 && (x * x + y * y) > r * r) x--;
-        for (int32_t px = 0; px <= x; px++) {
-            set_px(dst, cx + sx * px, cy + sy * y, color);
-        }
-    }
-}
-
-/* Single boundary pixel per scanline of one quadrant's arc — used for outlines. */
-static void draw_quadrant_arc(gfx_surface_t *dst, int32_t cx, int32_t cy, int32_t r,
-                               uint32_t color, int32_t sx, int32_t sy) {
-    int32_t x = r;
-    for (int32_t y = 0; y <= r; y++) {
-        while (x > 0 && (x * x + y * y) > r * r) x--;
-        set_px(dst, cx + sx * x, cy + sy * y, color);
-    }
-}
-
-/* =============================================================================
- * Rounded rectangles
- * =============================================================================
- */
-void gfx_fill_round_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h,
-                          int32_t radius, uint32_t color) {
-    if (!dst || !dst->pixels || w <= 0 || h <= 0) return;
-
-    int32_t maxr = (w < h ? w : h) / 2;
-    if (radius > maxr) radius = maxr;
-    if (radius < 0) radius = 0;
-
-    if (radius == 0) { gfx_fill_rect(dst, x, y, w, h, color); return; }
-
-    /* Center cross: covers everything except the four corner squares */
-    gfx_fill_rect(dst, x + radius, y, w - 2 * radius, h, color);
-    gfx_fill_rect(dst, x, y + radius, radius, h - 2 * radius, color);
-    gfx_fill_rect(dst, x + w - radius, y + radius, radius, h - 2 * radius, color);
-
-    /* Four rounded corners */
-    fill_quadrant(dst, x + radius,         y + radius,         radius, color, -1, -1);
-    fill_quadrant(dst, x + w - radius - 1, y + radius,         radius, color, +1, -1);
-    fill_quadrant(dst, x + radius,         y + h - radius - 1, radius, color, -1, +1);
-    fill_quadrant(dst, x + w - radius - 1, y + h - radius - 1, radius, color, +1, +1);
-
-    mark_if_screen(dst, x, y, w, h);
-}
-
-void gfx_draw_round_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h,
-                          int32_t radius, uint32_t color) {
-    if (!dst || !dst->pixels || w <= 0 || h <= 0) return;
-
-    int32_t maxr = (w < h ? w : h) / 2;
-    if (radius > maxr) radius = maxr;
-    if (radius < 0) radius = 0;
-
-    if (radius == 0) { gfx_draw_rect(dst, x, y, w, h, color); return; }
-
-    /* Straight edges between the corners */
-    gfx_fill_rect(dst, x + radius, y,         w - 2 * radius, 1, color);
-    gfx_fill_rect(dst, x + radius, y + h - 1, w - 2 * radius, 1, color);
-    gfx_fill_rect(dst, x,          y + radius, 1, h - 2 * radius, color);
-    gfx_fill_rect(dst, x + w - 1,  y + radius, 1, h - 2 * radius, color);
-
-    /* Four corner arcs */
-    draw_quadrant_arc(dst, x + radius,         y + radius,         radius, color, -1, -1);
-    draw_quadrant_arc(dst, x + w - radius - 1, y + radius,         radius, color, +1, -1);
-    draw_quadrant_arc(dst, x + radius,         y + h - radius - 1, radius, color, -1, +1);
-    draw_quadrant_arc(dst, x + w - radius - 1, y + h - radius - 1, radius, color, +1, +1);
-
-    mark_if_screen(dst, x, y, w, h);
-}
-
-/* =============================================================================
  * Text (reuses the same 8x16 bitmap font as vbe.c)
  * =============================================================================
  */
-void gfx_draw_char(gfx_surface_t *dst, int32_t x, int32_t y, char c, uint32_t fg, uint32_t bg) {
-    if (!dst || !dst->pixels) return;
-    uint8_t idx = (uint8_t)c;
-    const uint8_t *glyph = font8x16[idx];
-    for (int32_t row = 0; row < 16; row++) {
-        uint8_t bits = glyph[row];
-        for (int32_t col = 0; col < 8; col++) {
-            uint32_t color = (bits & (0x80 >> col)) ? fg : bg;
-            set_px(dst, x + col, y + row, color);
-        }
-    }
-    mark_if_screen(dst, x, y, 8, 16);
-}
-
-void gfx_draw_text(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, uint32_t fg, uint32_t bg) {
-    if (!dst || !dst->pixels || !str) return;
-    int32_t cx = x;
-    while (*str) {
-        if (*str == '\n') {
-            cx = x;
-            y += 16;
-        } else {
-            gfx_draw_char(dst, cx, y, *str, fg, bg);
-            cx += 8;
-        }
-        str++;
-    }
-}
-
-/* Zemini silmeden yazar: duvar kağıdı ve geçişli başlık çubuğu üstü için */
 /* Kernel yazı tipinde Türkçe harf yok (libzui'de var); yerine en yakın ASCII harf çizilir */
 void gfx_fold_text(const char *s, char *out, uint32_t cap) {
     static const struct { uint8_t a, b; char c; } T[] = {
@@ -263,6 +152,7 @@ void gfx_fold_text(const char *s, char *out, uint32_t cap) {
     out[o] = '\0';
 }
 
+/* Zemini silmeden yazar: geçişli başlık çubuğu üstü için */
 void gfx_draw_text_over(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, uint32_t fg) {
     if (!dst || !dst->pixels || !str) return;
     int32_t cx = x;

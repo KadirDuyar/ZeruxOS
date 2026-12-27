@@ -26,7 +26,6 @@
 #include <zerux/abi.h>
 #include "window.h"
 #include "surface.h"
-#include "desktop_ui.h"
 #include "framebuffer.h"
 #include "mouse.h"
 #include "task.h"
@@ -153,8 +152,10 @@ int32_t sys_win_create_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 
     if (req.x == ZX_WIN_POS_AUTO || req.y == ZX_WIN_POS_AUTO) {   /* kademeli yerleşim */
         int32_t off = (int32_t)(wm_get_zorder_count() % 8u) * 28;
+        struct zx_rect area;
+        wm_work_area(&area);
         req.x = 140 + off;
-        req.y = TASKBAR_HEIGHT + 30 + off;
+        req.y = area.y + 30 + off;
     }
 
     int32_t id = wm_create_window_ex(req.title, req.x, req.y, req.w, req.h,
@@ -421,12 +422,14 @@ int32_t sys_win_get_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
         case ZX_WIN_GET_SCREEN: {
             if (!u_ok_w(curr, arg3, sizeof(struct zx_screen_info))) return -ZX_EFAULT;
             fb_info_t fb = fb_get_info();
+            struct zx_rect area;
+            wm_work_area(&area);
             struct zx_screen_info *out = (struct zx_screen_info *)arg3;
             out->width      = fb.width;
             out->height     = fb.height;
             out->bpp        = fb.bpp;
             out->titlebar_h = WM_TITLEBAR_H;
-            out->taskbar_h  = TASKBAR_HEIGHT;
+            out->taskbar_h  = (uint32_t)area.y;
             return fb_is_ready() ? 0 : -ZX_EIO;
         }
         case ZX_WIN_GET_MOUSE: {

@@ -2,7 +2,8 @@
  * ZeruX libc — malloc / free / calloc / realloc
  * =============================================================================
  * sbrk() üzerine basit ilk-uygun (first-fit) ayırıcı. Bloklar bölünür ve
- * serbest bırakılınca sonraki serbest blokla birleştirilir.
+ * serbest bırakılınca sonraki serbest blokla birleştirilir. Heap'in sonunda
+ * kalan büyük boşluk (ör. çözülmüş bir resmin çalışma alanı) sisteme geri verilir.
  */
 #include "syscall.h"
 #include "string.h"
@@ -59,6 +60,27 @@ void *malloc(size_t n) {
     return b + 1;
 }
 
+#define TRIM_MIN  (256u * 1024u)     /* bundan küçüğü için sistem çağrısına değmez */
+#define TRIM_KEEP (64u * 1024u)
+
+/* Bitişik boş blokları birleştirir ve sondaki büyük boşluğu geri verir */
+static void trim(void) {
+    mblk_t *b = g_head;
+    while (b->next) {
+        mblk_t *n = b->next;
+        if (b->free && n->free && (uint8_t *)(b + 1) + b->size == (uint8_t *)n) {
+            b->size += sizeof(mblk_t) + n->size;
+            b->next = n->next;
+        } else {
+            b = n;
+        }
+    }
+    g_tail = b;
+    /* Program sbrk'yi kendisi de kullanmışsa sonraki alan bizim değildir: dokunma */
+    if (!b->free || b->size < TRIM_MIN || (uint8_t *)(b + 1) + b->size != (uint8_t *)sbrk(0)) return;
+    if (sbrk(-(int)(b->size - TRIM_KEEP)) != (void *)-1) b->size = TRIM_KEEP;
+}
+
 void free(void *p) {
     if (!p) return;
     mblk_t *b = (mblk_t *)p - 1;
@@ -72,6 +94,7 @@ void free(void *p) {
         b->next = n->next;
         if (g_tail == n) g_tail = b;
     }
+    if (!b->next && b->size >= TRIM_MIN) trim();
 }
 
 void *calloc(size_t count, size_t size) {

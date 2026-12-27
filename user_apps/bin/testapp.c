@@ -28,8 +28,8 @@ int main(int argc, char **argv) {
     }
 
     /* 3. Dosya I/O (Handle Manager) Testi */
-    printf("[Phase 4/0] Creating /disk/fat0/test.txt...\n");
-    HANDLE hFile = CreateFile("/disk/fat0/test.txt", ZX_GENERIC_WRITE, ZX_CREATE_ALWAYS);
+    printf("[Phase 4/0] Creating /user/test.txt...\n");
+    HANDLE hFile = CreateFile("/user/test.txt", ZX_GENERIC_WRITE, ZX_CREATE_ALWAYS);
     
     if (hFile != NULL_HANDLE) {
         printf("[Phase 4/0] CreateFile() SUCCESS. Handle ID: %u\n", (uint32_t)hFile);

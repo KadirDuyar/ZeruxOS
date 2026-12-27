@@ -98,6 +98,7 @@
 #define ZX_SYS_SEC          59   /* (ZX_SEC_*, arg)               -> kalan yetkiler | -errno */
 #define ZX_SEC_GET          0    /* kendi yetki maskesi */
 #define ZX_SEC_DROP         1    /* arg'daki yetkileri bırak; geri alınamaz */
+#define ZX_SEC_DATA_DIR     2    /* (buf, size): programın kendi veri klasörünün yolu -> uzunluk */
 
 #define ZX_CAP_CONTROL      0x01 /* /live/ctl: her kernel komutu (kill, reboot, rm...) */
 #define ZX_CAP_NETWORK      0x02 /* /live/ctl: yalnızca "firewall" ve "dhcp" */
@@ -106,7 +107,8 @@
 #define ZX_CAP_SYSFILES     0x10 /* /disk/fat0/bin ve /disk/fat0/cfg içine yazma */
 #define ZX_CAP_MONITOR      0x20 /* /wire/kbd, /live/pcap: tuşları ve ağı izleme */
 #define ZX_CAP_UI_SYSTEM    0x40 /* görev çubuğu ve masaüstü katmanı */
-#define ZX_CAP_ALL          0x7F
+#define ZX_CAP_FILES        0x80 /* /disk/fat0 içinde her yere yazma, başka programların veri klasörü */
+#define ZX_CAP_ALL          0xFF
 
 #define ZX_SYS_MAX          64
 
@@ -221,7 +223,7 @@ struct zx_pollfd {
 };
 
 /* ── Masaüstü / Pencere Sistemi API sabitleri ve yapıları ──────────────── */
-#define ZX_WIN_MAX            16
+#define ZX_WIN_MAX            24
 #define ZX_WIN_TITLE_MAX      64
 #define ZX_WIN_MAX_DIM        2048
 
@@ -231,7 +233,8 @@ struct zx_pollfd {
 /* Pencere katmanları */
 #define ZX_WIN_LAYER_DESKTOP  0   /* en altta (duvar kağıdı, simgeler) */
 #define ZX_WIN_LAYER_NORMAL   1   /* normal uygulama penceresi */
-#define ZX_WIN_LAYER_TASKBAR  2   /* en üstte (görev çubuğu / panel) */
+#define ZX_WIN_LAYER_TASKBAR  2   /* en üstte (görev çubuğu / panel). Çerçevesiz ve ekranın üst ya da alt
+                                   * kenarına bitişikse yerini ayırır: büyütülen pencere altına girmez */
 
 /* Pencere bayrakları */
 #define ZX_WIN_FLAG_NO_CHROME  0x01  /* başlık çubuğu ve kenarlık yok */
@@ -363,7 +366,7 @@ struct zx_screen_info {
     uint32_t height;
     uint32_t bpp;
     uint32_t titlebar_h;
-    uint32_t taskbar_h;
+    uint32_t taskbar_h;            /* üst kenarda ayrılmış yükseklik */
 };
 
 struct zx_mouse_state {

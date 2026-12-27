@@ -29,7 +29,7 @@
 #include <zerux/abi.h>
 #include "surface.h"
 
-#define WM_MAX_WINDOWS       16
+#define WM_MAX_WINDOWS       ZX_WIN_MAX
 #define WM_TITLEBAR_H        24   /* px */
 #define WM_BORDER_W          1    /* px, drawn by the compositor around each window */
 #define WM_TITLE_MAXLEN      64
@@ -129,6 +129,9 @@ uint32_t wm_get_dropped_events(int32_t id);
 
 /* Belirli katmanda en az bir canlı kullanıcı penceresi var mı? */
 bool wm_has_user_layer(uint32_t layer);
+
+/* Ekranın, kenarlara yapışık çubuklardan (TASKBAR katmanı) kalan kısmı */
+void wm_work_area(struct zx_rect *out);
 
 /* Sahip süreçteki eşlemeyi kaldırır; boyut değişiminden kalan eski yüzeyi serbest bırakır. */
 void wm_unmap_owner_surface(window_t *win);

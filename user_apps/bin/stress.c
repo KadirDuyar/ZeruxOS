@@ -17,10 +17,11 @@ static int raw(int n, unsigned a, unsigned b, unsigned c) {
     return r;
 }
 
+#define DATA "/disk/fat0/data/stress"
 static char g_buf[8192];
 static const char *const g_paths[] = {
-    "", "/", ".", "..", "/yok/yok", "/disk/fat0", "/disk/fat0/stress.tmp", "/disk/fat0/stress uzun ad.tmp",
-    "/disk/fat0/sdir", "/disk/fat0/sdir/a.tmp", "/wire", "/wire/null", "/live", "/user/s.tmp", "/disk/fat0/cfg/boot.cfg/x",
+    "", "/", ".", "..", "/yok/yok", "/disk/fat0", DATA "/stress.tmp", DATA "/stress uzun ad.tmp",
+    DATA "/sdir", DATA "/sdir/a.tmp", "/disk/fat0/stress.tmp", "/disk/fat0/data/aurora/a.tmp", "/wire", "/wire/null", "/live", "/user/s.tmp", "/disk/fat0/cfg/boot.cfg/x",
 };
 
 static unsigned arg(void) {
@@ -41,6 +42,8 @@ int main(int argc, char **argv) {
     g_seed = (unsigned)atoi(argv[1]) * 2654435761u + 1;
     int count = atoi(argv[2]);
     if (count == 0) return 0;
+    char dir[64];
+    sec_data_dir(dir, sizeof(dir));      /* yazılabilir tek yeri */
     close(0); close(1); close(2);
     for (int i = 0; i < count; i++) {
         int n = 1 + (int)(rnd() % 70);

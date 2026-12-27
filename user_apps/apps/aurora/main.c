@@ -588,9 +588,7 @@ static void test_pages(void) {
     go(DISK "/notes.txt", GO_NEW);
     app_check(back && g_hist_n == 2 && g_hist_i == 1 && g_lay.count > 0, "aurora: geri gidince konum korunur, yeni sayfa ileriyi siler");
 
-    int fd = creat(DISK "/autest.htm");
-    static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
-    if (fd >= 0) { write(fd, PAGE, sizeof(PAGE) - 1); close(fd); }
+    /* autest.htm: systest hazırlar (üç resimli sayfa); Aurora diskin köküne yazamaz */
     go(DISK "/autest.htm", GO_NEW);
     next_image();
     const item_t *i0 = item(IT_IMAGE, 0), *i2 = item(IT_IMAGE, 2);
@@ -610,7 +608,6 @@ static void test_pages(void) {
     for (int i = 0; g_doc && i < g_doc->count; i++) got += g_doc->node[i].img != 0;
     app_check(got == 2 && g_imgs == 3, "aurora: agdaki sayfanin resimleri indirildi");
     if (pid > 0) wait_pid(pid, &st);
-    unlink(DISK "/autest.htm");
     app_check(st == 0, "aurora: sunucu 5 baglantida kapandi");
 
     go("http://127.0.0.1:8084/", GO_NEW);

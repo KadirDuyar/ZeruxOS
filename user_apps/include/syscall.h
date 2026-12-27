@@ -135,6 +135,7 @@ int   kill_pid(int pid);                   /* kendi çocuğunu sonlandırır; ba
 
 /* Program yetkileri (ZX_CAP_*): kernel verir, program yalnızca bırakabilir */
 int   sec_caps(void);
+int   sec_data_dir(char *out, int size);   /* programın kendi klasörü; yoksa oluşturur. 0 | -1 */
 int   sec_drop(int caps);                  /* kalan yetkileri döndürür */
 
 /* İşlem oluşturma: spawn = posix_spawn benzeri (yeni işlem, ebeveyn devam eder);
