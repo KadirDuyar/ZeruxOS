@@ -598,7 +598,7 @@ Bugünkü kernel ile açılabilmesi için beklenen koşullar; hiçbiri donanımd
       → 128 MB sınırı bundan bağımsız kalktı (1 GB, 2.6). Geriye 1 GB'ın üstü kaldı; acil değil,
       sıradaki iş blok katmanı ve AHCI.
 - [x] ★★★ **Blok aygıt katmanı + MBR/GPT bölüm tablosu** (USB planı 5. adım ile ortak). Sabit LBA 2048 kalkar.
-- [ ] ★★★ **AHCI sürücüsü:** PCI sınıf 01/06, HBA portları, komut listesi, DMA okuma/yazma.
+- [x] ★★★ **AHCI sürücüsü:** PCI sınıf 01/06, HBA portları, komut listesi, DMA okuma/yazma.
 - [ ] ★★ **ACPI (küçük):** RSDP → RSDT/XSDT → FADT, DSDT içinden `_S5` ile gerçek kapatma, FADT reset
       yazmacı, MADT (SMP için). Tablolar RAM'in sonundadır; önce higher-half/kmap gerekir.
 - [ ] ★★ **EHCI + hub:** H55'te portlar dahili "rate matching hub" arkasındadır; HID klavye/fare için
@@ -894,7 +894,7 @@ ve 13), diski başka bilgisayara takan kişiye karşı da korumaz (disk şifrele
 - [ ] ★★ Mutex sahibi ölünce bekleyenlere bildirilmesi (`WAIT_ABANDONED` karşılığı)
 - [ ] ★★ Test derlemesinde kilit sırası denetimi (SMP zamanlayıcısından önce)
 - [ ] ★★ `priority` alanı kullanılmıyor; görev başına CPU süresi ölçülmüyor (Görev Yöneticisi için de gerekli)
-- [ ] ★ LBA48 (128 GB üstü disk): AHCI ile gelir, eski ATA sürücüsüne ayrıca eklenmez
+- [x] ★ LBA48 (128 GB üstü disk): AHCI ile gelir, eski ATA sürücüsüne ayrıca eklenmez
 - [ ] ★ SNTP istemcisi (saat yalnızca RTC'den); FAT32 dosya tarihleri RTC'den yazılsın
 
 ### 19.3 İncelemede olup bizde farklı olanlar
@@ -1174,3 +1174,27 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [ ] ★ Görüntüleyici küçültülmüş boyu gösteriyor; dosyadaki gerçek boy da yazılmalı
 - [ ] ★ 12 bit, aritmetik kodlamalı ve kayıpsız JPEG açılmaz; JPEG kaydetme yok
 - [ ] ★★ Hedef makinede PS/2 soketi yok: klavye ve fare USB'dir. USB sürücüsü çalışmazsa `usb=0` ile BIOS öykünmesi denenir
+
+---
+
+## 30. AHCI / SATA (2026-12-27)
+
+- [x] ★★★ `ahci.c`: SATA diskler DMA ile okunur ve yazılır; LBA48, BIOS'tan devralma, önbellek boşaltma.
+      QEMU'da dosya okuma: IDE 2,2 MB/sn, AHCI 54 MB/sn
+- [x] ★★★ `disk.c`: açılış diski imzası ve bölüm tablosuyla bulunur. Makinedeki öteki disklere hiçbir şey yazılmaz
+      (önceden bulunan ilk FAT32 bölüm bağlanıyordu; bu, Windows'un EFI bölümü olabilirdi)
+- [x] ★★ Hatalar: bozuk sektör yalnızca o isteği bozar; yanıt vermeyen disk sıfırlanır, porttaki disk değiştiyse yazma durur
+- [x] `make run DISK=ahci`, `make test DISK=ahci`, `make test-ahci`
+- [x] 13.1'deki "BIOS'ta SATA kipi IDE olmalı" şartı artık yok: AHCI ve IDE kiplerinin ikisi de desteklenir (H55'te denenmedi)
+- [x] Deneme: bir komut yanıtsız bırakıldı, disk sıfırlanıp devam etti; bütün komutlar yanıtsız kalınca "disk lost", panic yok
+- [x] Kali: `make test` 677/0 (hem IDE hem AHCI), `test-ahci` 20/20, `test-usb` 37/37, `test-net` 37/37, `test-lan` 77/77, `test-fault` geçti
+
+**Kalanlar**
+
+- [ ] ★★★ **Gerçek H55 kartta dene:** açılış günlüğünde `ahci sata0: <disk modeli>` satırı görünmeli
+- [ ] ★★ Beklerken işlemci boşta dönüyor (ATA'da da öyleydi): yavaş diskte arayüz takılabilir. Kesmeli bekleme ve
+      görev değiştirme, FAT32'nin çağrıldığı yerler gözden geçirildikten sonra
+- [ ] ★★ USB bellekten açılış: BIOS kernel'i yükler ama sistem diski yalnızca SATA/IDE diskler arasında aranır
+- [ ] ★ Çalışırken takılan SATA disk görülmez; NCQ, SMART, 512 bayt olmayan sektör, 2 TB üstü yok
+- [ ] ★ FAT32 bölümü 32 MB: küme sayısı (64 480) FAT32 için gereken 65 525'in altında, başka sistemler onu FAT16 sanabilir.
+      Bölüm büyütülmeli (mkfat32.py, boot.asm)

@@ -45,7 +45,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/isr_asm.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/acpi.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/smp_asm.o $(BUILD_DIR)/pci.o $(BUILD_DIR)/rtc.o \
 	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
-	$(BUILD_DIR)/blk.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
+	$(BUILD_DIR)/blk.o $(BUILD_DIR)/disk.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
 	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
 	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
@@ -63,7 +63,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: all clean run run-usb run-disk run-tap test test-mem test-net test-lan test-fault test-usb user_apps_build
+.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -115,6 +115,7 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BOOT_BIN)    of=$(DISK_IMAGE) bs=512 count=1  conv=notrunc status=none
 	dd if=$(BOOT2_BIN)   of=$(DISK_IMAGE) bs=512 seek=1   conv=notrunc status=none
 	dd if=$(BUILD_DIR)/kernel.bin  of=$(DISK_IMAGE) bs=512 seek=5   conv=notrunc status=none
+	dd if=/dev/urandom   of=$(DISK_IMAGE) bs=1 seek=440 count=4 conv=notrunc status=none   # disk imzasi (disk.c)
 	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" python3 tools/mkfat32.py; \
 	else ZERUX_LOGIN="$(TELNET_LOGIN)" python tools/mkfat32.py; fi
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
@@ -132,7 +133,15 @@ LOG_DIR ?= logs
 RUN_IMAGE = zerux-run.img
 RUN_COPY  = cp -f $(DISK_IMAGE) $(RUN_IMAGE).yeni && mv -f $(RUN_IMAGE).yeni $(RUN_IMAGE)
 
-QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
+# Diskin bağlandığı denetleyici: ide ya da ahci (hedef makine gibi SATA). Örnek: make run DISK=ahci
+DISK ?= ide
+QEMU_ide  =
+QEMU_ahci = -machine q35
+ifeq ($(filter $(DISK),ide ahci),)
+$(error DISK=$(DISK): ide ya da ahci olmali)
+endif
+
+QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 $(QEMU_$(DISK)) -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
 	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1
 
 # QEMU'nun kendi NAT ağı: ek kurulum ve root yetkisi gerekmez
@@ -168,7 +177,7 @@ run-tap: $(DISK_IMAGE)
 	$(QEMU_RUN) -netdev tap,id=n1,ifname=tap0,script=no,downscript=no
 
 clean:
-	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img
+	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img zerux-ahci.img
 	$(MAKE) -C user_apps clean
 
 # =============================================================================
@@ -187,7 +196,7 @@ test: $(DISK_IMAGE)
 	dd if=$(BUILD_DIR)/fat32_test.img of=$(TEST_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 	@rm -f $(BUILD_DIR)/test.log
 	@echo "[TEST] QEMU calisiyor (en fazla $(TEST_TIMEOUT) sn)..."
-	@timeout $(TEST_TIMEOUT) qemu-system-i386 -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
+	@timeout $(TEST_TIMEOUT) qemu-system-i386 $(QEMU_$(DISK)) -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
 		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16 \
 		-serial file:$(BUILD_DIR)/test.log -debugcon file:$(BUILD_DIR)/test-debug.log -netdev user,id=n1 -device rtl8139,netdev=n1 \
 		-device isa-debug-exit,iobase=0xf4,iosize=0x04; \
@@ -241,6 +250,15 @@ USB ?=
 test-usb: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-usb.img
 	python3 tools/test_usb.py zerux-usb.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM) $(USB)
+
+# =============================================================================
+# make test-ahci — SATA (AHCI) diskler: sistem diskini seçme, veri, disk hataları
+# =============================================================================
+# fsck.fat gerekir (dosfstools). Çıktı: build/test-ahci*.log
+# Bütün iç testler AHCI diskle: make test DISK=ahci
+test-ahci: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-ahci.img
+	python3 tools/test_ahci.py zerux-ahci.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
 
 # =============================================================================
 # make test-fault — dayaniklilik (hata enjeksiyonu) ve verim olcumu

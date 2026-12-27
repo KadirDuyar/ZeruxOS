@@ -130,7 +130,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
 | PNG / JPEG / BMP | ✅ | Sıfırdan DEFLATE + PNG; baseline ve progressive JPEG, EXIF yönü. Program tarafında çözülür |
 | USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma. Gerçek kartta henüz denenmedi |
-| Depolama | ✅ | ATA/IDE PIO, IDENTIFY, sektör okuma/yazma |
+| Depolama | ✅ | SATA (AHCI, DMA) ve ATA/IDE (PIO); açılış diskini kendisi bulur, öteki disklere dokunmaz |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |
 | FTP | ✅ | Ring 3 istemci + sunucu |
 | SMP / Çok çekirdek | ❌ | Planlanmadı |
@@ -175,7 +175,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 │       │                                                          │
 │  ┌────▼───────────────────────────────────────────────────────┐ │
 │  │  Donanım: GDT·TSS·IDT·ISR·PIC·IRQ                          │ │
-│  │  Sürücüler: ATA · PCI · RTL8139/8168 · UHCI · PS2 · VBE    │ │
+│  │  Sürücüler: AHCI · ATA · PCI · RTL8139/8168 · USB · VBE    │ │
 │  │             PIT · RTC · Serial · Klavye · Mouse            │ │
 │  └────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────────┘
@@ -946,7 +946,7 @@ Unix'ten kasten farklı isimlendirme kullanılır:
 - Arama **büyük/küçük harf duyarsızdır** (ASCII); ad yazıldığı harflerle saklanır
 - 256 düğümlük vnode önbelleği (anahtar: üst dizin + ad)
 - **Birden çok birim:** en çok 4 (`/disk/fat0`, `/disk/usb0`...); her birimin kilidi ve önbelleği ayrıdır. Diske `blk.c` üzerinden
-  ulaşılır: ATA ve USB aynı arayüz, MBR / GPT / bölümsüz disk
+  ulaşılır: AHCI, ATA ve USB aynı arayüz, MBR / GPT / bölümsüz disk
 - **Geciktirilmiş yazma:** FAT ve dizin girdisi dosya kapanınca, en geç 1 saniyede bir ve `umount`/kapatma sırasında yazılır.
   Sıra: veri → FAT → dizin girdisi. Yazma hatası `close()`'tan `EIO` olarak döner
 - **Kalabalık klasör:** aramalar kaldıkları yerden sürer; 1500 dosyalı klasör 0,3 saniyede listelenir
@@ -1320,7 +1320,9 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 | **PS/2 Klavye** | `keyboard.c` | IRQ1, Türkçe Q (varsayılan) ve ABD düzeni, AltGr, sayı takımı, Num/Caps Lock ışıkları. `boot.cfg`: `keyboard=trq\|us`, komut: `keymap` |
 | **PS/2 Mouse** | `mouse.c` | IRQ12, `mouse_x/mouse_y/mouse_left_btn` globalleri |
 | **USB** | `usb.c` · `ehci.c` · `uhci.c` · `usb_hub.c` · `usb_msc.c` · `usb_hid.c` | Aşağıda ayrıntılı |
-| **Blok katmanı** | `blk.c` | ATA ve USB için ortak okuma/yazma/boşaltma, MBR ve GPT bölüm tablosu |
+| **Blok katmanı** | `blk.c` | AHCI, ATA ve USB için ortak okuma/yazma/boşaltma, MBR ve GPT bölüm tablosu |
+| **Diskler** | `disk.c` | Diskleri tarar, BIOS'un açtığı diski imzası ve bölüm tablosuyla bulup `/disk/fat0` yapar |
+| **AHCI (SATA)** | `ahci.c` | DMA, LBA48, BIOS'tan devralma, hatada yeniden deneme, bağlantı sıfırlandıysa aynı disk mi denetimi |
 | **ATA/IDE** | `ata.c` | PIO modu, IDENTIFY (0xEC), BSY/DRQ timeout'lu bekleme, floating bus tespiti (0xFF) |
 | **PCI** | `pci.c` | `0xCF8`/`0xCFC` konfigürasyon alanı, 32 cihaz tablosu, sınıf bazlı arama |
 | **RTC** | `rtc.c` | CMOS'tan gerçek tarih/saat, taskbar saatini besler |
@@ -1651,6 +1653,8 @@ make test TEST_MEM=128M   # başka bir bellek miktarıyla
 make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
 make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
 make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
+make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk sektör
+make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
 make test-usb    # QEMU'da USB 2.0 ve 1.1: bellek, hub, klavye, fare, takma/çıkarma; USB=ehci ya da USB=uhci tek yarısı
 make test-net    # bu bilgisayardan ZeruX'a telnet ve FTP ile bağlanır (çıktı: build/test-net.log)
 make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, kesmede hata...) ve verimi ölçer; FAULT=3 tek senaryo
@@ -1664,6 +1668,7 @@ make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, k
 | `sectest` (`user_apps/bin/sectest.c`) | Yetkisiz programın reddedildiği; `systest` başlatır |
 | `test-net` (`tools/test_net.py`) | Telnet ve FTP, dışarıdan ve standart istemciyle; web yönetiminin kapalı olduğu |
 | `test-lan` (`tools/test_lan.py`) | NAT olmadan aynı Ethernet üzerinde DHCP, ARP, HTTP, FTP, telnet, DNS ve güvenlik duvarı; `dnsmasq`, `curl`, `nmap` ister |
+| `test-ahci` (`tools/test_ahci.py`) | SATA: üç disk ve bir CD arasından açılış diskini bulma, ötekilere yazmama, 3 MB veri, okunamayan sektör |
 | `test-usb` (`tools/test_usb.py`) | USB bellek (yazma, geri okuma, kopyalama sürerken çekme), hub, eşlikçiye devir, klavye, fare |
 
 İlk üçü çalışan sistemde konsol komutu olarak da kullanılabilir.
@@ -1809,7 +1814,7 @@ zerux/
 │   │                           firewall
 │   ├── drivers/                vbe · framebuffer · surface · gfx2d · dirty_rect
 │   │                           png · inflate · bmp · font8x16.h
-│   │                           blk · ata · pci · rtl8139 · rtl8168
+│   │                           blk · disk · ahci · ata · pci · rtl8139 · rtl8168
 │   │                           usb · ehci · uhci · usb_hub · usb_msc · usb_hid
 │   │                           keyboard · mouse · timer · rtc · serial · klog
 │   ├── gui/                    window · compositor

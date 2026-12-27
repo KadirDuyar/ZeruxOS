@@ -75,7 +75,8 @@ boot_drive db 0
 ; =============================================================================
 ; BOOT SIGNATURE & PARTITION TABLE
 ; =============================================================================
-times 446 - ($ - $$) db 0      ; Zero-pad code to byte 446
+times 440 - ($ - $$) db 0      ; Zero-pad code to byte 440
+times 6 db 0                    ; Disk signature (random, written by the Makefile): the kernel finds the boot disk with it
 
 ; ── Partition 1: FAT32 Volume ────────────────────────────────────────────────
 db 0x00                 ; Boot indicator (0x00 = non-bootable, 0x80 = bootable)

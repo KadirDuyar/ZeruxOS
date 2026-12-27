@@ -36,12 +36,6 @@
 #define ATA_CMD_IDENTIFY      0xEC
 #define ATA_CMD_CACHE_FLUSH   0xE7
 
-/* Public API Bildirimleri */
-void ata_init(void);
-int  ata_read_sector(uint32_t lba, uint8_t *buf);
-int ata_read_sectors(uint32_t lba, uint32_t count, uint8_t *buf);   /* 1..256 */
-int  ata_write_sectors(uint32_t lba, uint32_t count, const uint8_t *buf);
-blk_dev_t *ata_blk(void);              /* blok katmanı için; disk yoksa NULL */
-uint32_t ata_get_sector_count(void);   /* 0 = disk yok */
+blk_dev_t *ata_init(void);             /* birincil IDE diski; yoksa NULL */
 
 #endif /* ATA_H */

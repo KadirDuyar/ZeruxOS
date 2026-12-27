@@ -39,7 +39,7 @@
 #include "task.h"
 #include "scheduler.h"
 #include "syscall.h"
-#include "ata.h"
+#include "disk.h"
 #include "vfs.h"
 #include "devfs.h"
 #include "procfs.h"
@@ -129,7 +129,7 @@ static void print_boot_summary(void) {
     uint32_t free_mb  = (pmm_get_free_blocks() * 4) / 1024;
     uint32_t heap_mb  = kheap_get_total_size() >> 20;
     uint32_t heap_use = kheap_get_used_size() >> 10;
-    uint32_t disk_mb  = ata_get_sector_count() / 2048;
+    const blk_dev_t *disk = disk_system();
     uint32_t fat_mb   = fat32_size_mb("/disk/fat0");
     uint32_t ms       = timer_get_uptime_ms();
 
@@ -147,8 +147,8 @@ static void print_boot_summary(void) {
     serial_printf("   ZeruX %s ready in %u.%u s\n", ZERUX_VERSION, ms / 1000, (ms % 1000) / 100);
     serial_printf("   cpu      %d of %d cores online\n", smp_cpu_online(), smp_cpu_found());
     serial_printf("   memory   %u MB RAM, %u MB free, heap %u MB (%u KB used)\n", ram_mb, free_mb, heap_mb, heap_use);
-    if (disk_mb) serial_printf("   disk     %u MB ATA, /disk/fat0 %u MB FAT32\n", disk_mb, fat_mb);
-    else         serial_printf("   disk     none\n");
+    if (disk) serial_printf("   disk     %s %u MB, /disk/fat0 %u MB FAT32\n", disk->name, disk->sectors / 2048, fat_mb);
+    else      serial_printf("   disk     none\n");
     if (g_vbe_enabled) serial_printf("   video    %ux%ux%u VBE\n", g_vbe_width, g_vbe_height, g_vbe_bpp);
     serial_printf("   network  %s %s (address via DHCP)\n", net_nic_name(), mac_str);
     serial_printf("   log      level '%s' - 'loglevel debug' for details, 'dmesg' for history\n",
@@ -201,7 +201,7 @@ void kernel_main(boot_info_t *boot_info) {
 
     /* 3. Aygıtlar */
     pci_init();
-    ata_init();
+    disk_init();
 
     vbe_init(1024, 768, 32);
     fb_init();
@@ -221,8 +221,7 @@ void kernel_main(boot_info_t *boot_info) {
     userfs_init();
     devfs_init();
     procfs_init();
-    blk_dev_t *disk = ata_blk();
-    if (!disk || fat32_mount("/disk/fat0", disk) < 0) kerr("fat32", "no FAT32 volume on the ATA disk");
+    disk_mount_system();
 
     /* Açılış yapılandırması: /disk/fat0/cfg/boot.cfg (yoksa varsayılanlar) */
     boot_cfg_load();

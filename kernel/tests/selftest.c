@@ -31,7 +31,7 @@
 #include "task.h"
 #include "timer.h"
 #include "vfs.h"
-#include "ata.h"
+#include "disk.h"
 #include "fat32.h"
 #include "blk.h"
 #include "usb.h"
@@ -495,21 +495,23 @@ static bool disk_in_use(void) {
 
 /* Yalnızca okur. Hiçbir görev disk komutunun ortasında değilken, kesmeler kapalı çalışır. */
 static void test_disk(void) {
-    uint32_t total = ata_get_sector_count();
-    if (!check(total > 4096, "disk var")) return;
-    uint8_t *one = kmalloc(512), *many = kmalloc(8 * 512);
+    blk_dev_t *disk = disk_system();
+    if (!check(disk && disk->sectors > 4096, "disk var")) return;
+    uint32_t total = disk->sectors;
+    uint8_t *one = kmalloc(512), *many = kmalloc(BLK_MAX * 512 + 1);
     if (check(one && many, "tampon")) {
         uint32_t fl = irq_save();
         while (disk_in_use()) task_sleep_ms(10);
-        bool ok = ata_read_sectors(2048, 8, many) == 0;
-        for (uint32_t s = 0; s < 8 && ok; s++) {
-            ok = ata_read_sector(2048 + s, one) == 0;
-            for (uint32_t i = 0; i < 512 && ok; i++) ok = one[i] == many[s * 512 + i];
+        uint8_t *at = many + 1;                          /* tek adres: sürücü hizaya güvenmemeli */
+        bool ok = blk_read(disk, 2048, BLK_MAX, at) == 0;
+        for (uint32_t s = 0; s < BLK_MAX && ok; s++) {
+            ok = blk_read(disk, 2048 + s, 1, one) == 0;
+            for (uint32_t i = 0; i < 512 && ok; i++) ok = one[i] == at[s * 512 + i];
         }
         irq_restore(fl);
-        check(ok, "8 sektor tek komutla, tek tek okunanla ayni");
-        note("sonraki 3 'beyond the disk' satiri bilerek uretiliyor");
-        check(ata_read_sector(total, one) < 0 && ata_read_sectors(total - 4, 8, many) < 0 && ata_write_sectors(0xFFFFFFFFu, 1, one) < 0,
+        check(ok, "256 sektor tek komutla, tek tek okunanla ayni");
+        check(blk_read(disk, total - 1, 1, one) == 0, "diskin son sektoru okunur");
+        check(blk_read(disk, total, 1, one) < 0 && blk_read(disk, total - 4, 8, many) < 0 && blk_write(disk, 0xFFFFFFFFu, 1, one) < 0,
               "disk disina cikan istek reddedilir");
     }
     if (one) kfree(one);

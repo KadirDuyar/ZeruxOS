@@ -58,23 +58,6 @@ static int ata_wait_drq(void) {
     return -1;
 }
 
-/* =============================================================================
- * ata_init() — Primary Master Hard Disk IDENTIFY Taraması
- * =============================================================================
- */
-static uint32_t g_ata_sectors = 0;
-
-uint32_t ata_get_sector_count(void) {
-    return g_ata_sectors;
-}
-
-/* Disk yoksa sayı 0'dır: hiçbir sektör geçerli değildir */
-static int ata_range_ok(uint32_t lba, uint32_t count) {
-    if (count >= 1 && count <= 256 && lba < g_ata_sectors && count <= g_ata_sectors - lba) return 1;
-    kerr("ata", "LBA %u (+%u) is beyond the disk (%u sectors)", lba, count, g_ata_sectors);
-    return 0;
-}
-
 /* Yazma ve önbellek boşaltma komutunun sonucu */
 static int ata_finish(uint32_t lba) {
     if (ata_wait_bsy() != 0) return -1;
@@ -84,61 +67,9 @@ static int ata_finish(uint32_t lba) {
     return -1;
 }
 
-void ata_init(void) {
-
-    /* 1. Drive 0 (Master) Seç */
-    outb(ATA_PRIMARY_DRIVE_HEAD, 0xA0);
-    outb(ATA_PRIMARY_SEC_COUNT, 0);
-    outb(ATA_PRIMARY_LBA_LO, 0);
-    outb(ATA_PRIMARY_LBA_MID, 0);
-    outb(ATA_PRIMARY_LBA_HI, 0);
-
-    /* 2. IDENTIFY Komutunu Gönder (0xEC) */
-    outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_IDENTIFY);
-
-    uint8_t status = inb(ATA_PRIMARY_COMMAND_STAT);
-    if (status == 0 || status == 0xFF) {
-        kwarn("ata", "no primary master disk (status 0x%x)", status);
-        return;
-    }
-
-    if (ata_wait_bsy() != 0) {
-        kwarn("ata", "no primary master disk (busy)");
-        return;
-    }
-
-    status = inb(ATA_PRIMARY_COMMAND_STAT);
-    if (status & ATA_SR_ERR) {
-        kerr("ata", "IDENTIFY failed (status 0x%x)", status);
-        return;
-    }
-
-    if (ata_wait_drq() != 0) {
-        kerr("ata", "IDENTIFY: no data");
-        return;
-    }
-
-    /* 3. 256 Word (512 Bayt) IDENTIFY Tamponunu Oku */
-    uint16_t identify_buf[256];
-    for (int i = 0; i < 256; i++) {
-        identify_buf[i] = inw(ATA_PRIMARY_DATA);
-    }
-
-    uint32_t total_sectors = ((uint32_t)identify_buf[61] << 16) | identify_buf[60];
-
-    g_ata_sectors = total_sectors;
-    kinfo("ata", "disk: %u MB (%u sectors, PIO)", total_sectors / 2048, total_sectors);
-}
-
-/* =============================================================================
- * ata_read_sector() — LBA Adresinden 1 Sektör (512 Bayt) Oku
- * =============================================================================
- */
-int ata_read_sector(uint32_t lba, uint8_t *buf) { return ata_read_sectors(lba, 1, buf); }
-
-/* 1..256 ardışık sektör, tek komut (PIO: her sektör için ayrı DRQ) */
-int ata_read_sectors(uint32_t lba, uint32_t count, uint8_t *buf) {
-    if (!buf || !ata_range_ok(lba, count)) return -1;
+/* Sınırları blk.c denetler. 1..256 ardışık sektör, tek komut (PIO: her sektör için ayrı DRQ) */
+static int ata_read(blk_dev_t *d, uint32_t lba, uint32_t count, uint8_t *buf) {
+    (void)d;
     if (ata_wait_bsy() != 0) return -1;
 
     outb(ATA_PRIMARY_DRIVE_HEAD, 0xE0 | ((lba >> 24) & 0x0F));
@@ -162,8 +93,8 @@ int ata_read_sectors(uint32_t lba, uint32_t count, uint8_t *buf) {
 }
 
 /* 1..256 ardışık sektör. Diskin önbelleği ata_flush ile boşaltılır. */
-int ata_write_sectors(uint32_t lba, uint32_t count, const uint8_t *buf) {
-    if (!buf || !ata_range_ok(lba, count)) return -1;
+static int ata_write(blk_dev_t *d, uint32_t lba, uint32_t count, const uint8_t *buf) {
+    (void)d;
     if (ata_wait_bsy() != 0) return -1;
 
     outb(ATA_PRIMARY_DRIVE_HEAD, 0xE0 | ((lba >> 24) & 0x0F));
@@ -187,19 +118,59 @@ int ata_write_sectors(uint32_t lba, uint32_t count, const uint8_t *buf) {
     return ata_finish(lba);
 }
 
-static int ata_flush(void) {
+static int ata_flush(blk_dev_t *d) {
+    (void)d;
     if (ata_wait_bsy() != 0) return -1;
     outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_CACHE_FLUSH);
     ata_delay();
     return ata_finish(0);
 }
 
-static int blk_ata_read(blk_dev_t *d, uint32_t lba, uint32_t n, uint8_t *buf)        { (void)d; return ata_read_sectors(lba, n, buf); }
-static int blk_ata_write(blk_dev_t *d, uint32_t lba, uint32_t n, const uint8_t *buf) { (void)d; return ata_write_sectors(lba, n, buf); }
-static int blk_ata_flush(blk_dev_t *d)                                               { (void)d; return ata_flush(); }
+/* Birincil kanalın ilk diski; yoksa NULL */
+blk_dev_t *ata_init(void) {
+    static blk_dev_t dev = { .name = "ata0", .read = ata_read, .write = ata_write, .flush = ata_flush };
 
-blk_dev_t *ata_blk(void) {
-    static blk_dev_t dev = { .name = "ata0", .read = blk_ata_read, .write = blk_ata_write, .flush = blk_ata_flush };
-    dev.sectors = g_ata_sectors;
-    return g_ata_sectors ? &dev : NULL;
+    /* 1. Drive 0 (Master) Seç */
+    outb(ATA_PRIMARY_DRIVE_HEAD, 0xA0);
+    outb(ATA_PRIMARY_SEC_COUNT, 0);
+    outb(ATA_PRIMARY_LBA_LO, 0);
+    outb(ATA_PRIMARY_LBA_MID, 0);
+    outb(ATA_PRIMARY_LBA_HI, 0);
+
+    /* 2. IDENTIFY Komutunu Gönder (0xEC) */
+    outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_IDENTIFY);
+
+    uint8_t status = inb(ATA_PRIMARY_COMMAND_STAT);
+    if (status == 0 || status == 0xFF) {
+        kinfo("ata", "no primary master disk (status 0x%x)", status);
+        return NULL;
+    }
+
+    if (ata_wait_bsy() != 0) {
+        kinfo("ata", "no primary master disk (busy)");
+        return NULL;
+    }
+
+    status = inb(ATA_PRIMARY_COMMAND_STAT);
+    if (status & ATA_SR_ERR) {
+        kerr("ata", "IDENTIFY failed (status 0x%x)", status);
+        return NULL;
+    }
+
+    if (ata_wait_drq() != 0) {
+        kerr("ata", "IDENTIFY: no data");
+        return NULL;
+    }
+
+    /* 3. 256 Word (512 Bayt) IDENTIFY Tamponunu Oku */
+    uint16_t identify_buf[256];
+    for (int i = 0; i < 256; i++) {
+        identify_buf[i] = inw(ATA_PRIMARY_DATA);
+    }
+
+    uint32_t total_sectors = ((uint32_t)identify_buf[61] << 16) | identify_buf[60];
+
+    dev.sectors = total_sectors;
+    kinfo("ata", "disk: %u MB (%u sectors, PIO)", total_sectors / 2048, total_sectors);
+    return total_sectors ? &dev : NULL;
 }
