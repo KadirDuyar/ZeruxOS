@@ -40,6 +40,4 @@ pci_device_t* pci_find_device(uint16_t vendor_id, uint16_t device_id);
 const pci_device_t *pci_get(uint32_t index);      /* sırayla bütün aygıtlar; bitince NULL */
 
 
-void pci_dump_devices(void);
-
 #endif /* PCI_H */

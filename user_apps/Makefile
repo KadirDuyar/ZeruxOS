@@ -17,6 +17,10 @@ FILE_LIB = libc/libfiles.a
 UI_LIB  = libzui/libzui.a
 UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o libzui/jpeg.o libzui/zjpeg.o
 
+# Ses kütüphanesi (WAV/MP3 çözücü, karıştırıcı, sistem sesleri, oynatıcı)
+SND_LIB  = libsound/libsound.a
+SND_OBJS = libsound/zs_wav.o libsound/zs_mp3.o libsound/zs_mix.o libsound/zs_sfx.o libsound/zs_play.o
+
 # ZXAPI Core Objects
 API_SRCS = $(wildcard api/core/*.c) $(wildcard api/memory/*.c) $(wildcard api/process/*.c) $(wildcard api/ipc/*.c) $(wildcard api/io/*.c) $(wildcard api/gui/*.c) $(wildcard api/network/transport/*.c) $(wildcard api/system/*.c)
 API_OBJS = $(API_SRCS:.c=.o)
@@ -50,18 +54,22 @@ $(UI_LIB): $(UI_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(UI_LIB) linker.ld
+$(SND_LIB): $(SND_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(UI_LIB) $(SND_LIB) linker.ld
 
 bin/%.elf: bin/%.o $(RUNTIME)
-	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(FILE_LIB) $(NET_LIB) -o $@
+	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(FILE_LIB) $(NET_LIB) -o $@
 
 define APP_RULE
 bin/$(1).elf: $(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)) $(RUNTIME)
-	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
+	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
 endef
 $(foreach a,$(APP_DIRS),$(eval $(call APP_RULE,$(a))))
 
 clean:
-	rm -f apps/*/*.o apps/*/*.d libc/*.a libc/*.d libzui/*.a libzui/*.d libzui/*.o bin/*.d api/*/*.d api/*/*/*.d libc/*.o bin/*.o bin/*.elf api/core/*.o api/memory/*.o api/process/*.o api/ipc/*.o api/io/*.o api/gui/*.o api/network/transport/*.o api/system/*.o
+	rm -f apps/*/*.o apps/*/*.d libc/*.a libc/*.d libzui/*.a libzui/*.d libzui/*.o libsound/*.a libsound/*.d libsound/*.o bin/*.d api/*/*.d api/*/*/*.d libc/*.o bin/*.o bin/*.elf api/core/*.o api/memory/*.o api/process/*.o api/ipc/*.o api/io/*.o api/gui/*.o api/network/transport/*.o api/system/*.o
 
--include $(wildcard libc/*.d libzui/*.d bin/*.d apps/*/*.d api/*/*.d api/*/*/*.d)
+-include $(wildcard libc/*.d libzui/*.d libsound/*.d bin/*.d apps/*/*.d api/*/*.d api/*/*/*.d)

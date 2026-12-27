@@ -728,7 +728,7 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
 
 1. [ ] Sprite animasyonu: PNG/BMP kareleri belirli aralıkla
 2. [ ] Sessiz MJPEG (AVI kapsayıcı), küçük çözünürlük; kare süresi ölçülerek
-3. [ ] HDA ses sürücüsü (ALC662): PCM çıkış, DMA halka tamponu; ardından WAV çalar
+3. [x] HDA ses sürücüsü (ALC662): PCM çıkış, DMA halka tamponu; ardından WAV çalar
 4. [ ] Ses/görüntü eşitleme: ses saati esas, görüntü kare atlar ya da bekler
 5. [ ] MPEG-1/MPEG-4 veya VP8. i3-540'ta hız ancak ölçülerek söylenebilir.
 6. [ ] Intel HD (Ironlake) sürücüsü: mod ayarı, VSync, donanımsal kopyalama (uzun vade)
@@ -1198,3 +1198,30 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [ ] ★ Çalışırken takılan SATA disk görülmez; NCQ, SMART, 512 bayt olmayan sektör, 2 TB üstü yok
 - [ ] ★ FAT32 bölümü 32 MB: küme sayısı (64 480) FAT32 için gereken 65 525'in altında, başka sistemler onu FAT16 sanabilir.
       Bölüm büyütülmeli (mkfat32.py, boot.asm)
+
+---
+
+## 31. Ses (2026-12-27)
+
+- [x] ★★★ `hda.c` + `hda_codec.c`: Intel HD Audio, yalnızca çalma (48 kHz, 16 bit, stereo). Çıkış yolu codec'in kendisinden
+      okunur; karta özel tablo yok (dışarıda yazdırıldı, incelenip uyarlandı)
+- [x] ★★ `pcm.c`: tek yeni sistem çağrısı (61). Aygıtı aynı anda tek program açar, program ölürse aygıt boşalır
+- [x] ★★ `libsound` (program tarafında): WAV, MP3 (MPEG 1/2/2.5), hız çevirme, 16 ses karıştırma, dosyasız sistem sesleri
+- [x] Müzik uygulaması, `ses` ve `sound` komutları; gezgin ve masaüstü `.mp3` / `.wav` açar; açılış, kapanış ve hata sesleri
+- [x] `make run SOUND=...`, `make run MUSIC="a.mp3"`, `make test-ses`, `boot.cfg`: `sound=0`
+- [x] Denetim: 47 ayrı MP3 türünde ffmpeg ile fark 1 örnek biriminin altında; 5000 bozuk dosyada bellek hatası ve sızıntı yok.
+      QEMU'dan kaydedilen açılış ve kapanış sesi, üretilen sesle örnek örnek aynı
+- [x] Kali: `make test` 706/0 (AHCI ile 704/0, ping düzeltmesinden önce), `test-ses` 25/25, `test-usb` 37/37, `test-net` 37/37, `test-lan` 77/77, `test-ahci` 20/20,
+      `test-fault` geçti
+
+**Kalanlar**
+
+- [ ] ★★★ **Gerçek H55 kartta dene:** açılış günlüğünde `hda Realtek ALC662` satırı görünmeli. Ses yoksa `sound all` çıktısı gerekir.
+      ALC662 şimdiye kadar yalnızca veri sayfasına göre yazılmış bir modelle denendi
+- [ ] ★★ Ses servisi: müzik çalarken sistem sesleri şimdilik susar, aygıt tek programındır. Bütün programların sesini tek süreç
+      karıştırmalı; genel ses düzeyi ve üst çubuktaki ses simgesi de orada olur
+- [ ] ★ Mikrofon / hat girişi, HDMI sesi, 5.1 çıkış, kulaklık takılınca hoparlörü kapatma
+- [ ] ★ OGG, FLAC, AAC açılmaz; MP3 etiketleri (sanatçı, kapak) gösterilmez
+- [x] Terminal ve telnette `ping` yanıt satırları ile `ls-pci` listesi görünmüyordu: ağ katmanı ve PCI sürücüsü doğrudan seri
+      porta yazıyordu. Artık ikisi de komutun çıktısına yazar
+- [ ] ★ `ping` satırları terminalde komut bitince toplu görünür; tek tek akması için `/live/ctl` çıktısı parça parça okunabilmeli

@@ -208,8 +208,15 @@ ile haritalar. Süreç ölürse veya çökerse `vmm_free_dir()` paylaşılan çe
 | 58 | `ZX_SYS_KILL` | `pid`; kendi çocuğu değilse `ZX_CAP_PROCESS` ister | 0 / `-ESRCH` / `-EPERM` |
 | 59 | `ZX_SYS_SEC` | `ZX_SEC_GET` ya da `ZX_SEC_DROP`, bırakılacak `ZX_CAP_*` | kalan yetkiler / `-errno` |
 | 60 | `ZX_SYS_UMOUNT` | `path` (`/disk/usb0`); `ZX_CAP_FILES` ister | 0 / `-EBUSY` (açık dosya var) / `-errno` |
+| 61 | `ZX_SYS_PCM_OPEN` | yok | fd / `-ENOENT` (ses aygıtı yok) / `-EBUSY` (başka program çalıyor) |
 
 Yeni güvenlik işlemleri yeni numara almaz, `ZX_SYS_SEC`'e alt komut olarak eklenir.
+
+### Ses (`ZX_SYS_PCM_OPEN`)
+
+Dönen fd'ye 48 000 Hz, 16 bit işaretli, stereo örnek yazılır (kare = 4 bayt: sol, sağ). Kuyruk yaklaşık 150 ms'dir; doluysa `write`
+bekler. `poll` + `POLLOUT`: en az 1024 kare beklemeden yazılabilir. `close` sıradaki sesin çalınmasını kesmez. Yetki istemez.
+Dosya çözme ve karıştırma kernel'de değildir: `zsound.h`, `zsplay.h` (libsound).
 
 ### Olay türleri (`struct zx_event`)
 

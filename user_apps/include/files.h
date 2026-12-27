@@ -40,9 +40,10 @@ int files_move(const char *from, const char *to);        /* başka diskse kopyal
 int files_free_name(const char *dir, const char *name, char *out);
 
 
-/* Açma: sayfa Aurora'da, resim Resim Görüntüleyici'de, metin düzenleyicide, .elf kendisi, klasör ve kalanı gezginde */
+/* Açma: sayfa Aurora'da, resim Resim Görüntüleyici'de, ses Müzik'te, metin düzenleyicide, .elf kendisi, klasör ve kalanı gezginde */
 #define FILES_APP_DIR "/disk/fat0/bin/"
 int  files_is_image(const char *name);                          /* png, jpg, jpeg, bmp */
+int  files_is_audio(const char *name);                          /* mp3, wav */
 const char *files_app(const char *name);                 /* gezginden başka program açıyorsa yolu, yoksa NULL */
 int         files_open(const char *path);                /* pid | -1 */
 int         files_edit(const char *path);                /* türü ne olursa olsun düzenleyicide */

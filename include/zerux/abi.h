@@ -112,6 +112,7 @@
 
 /* ── Diskler ────────────────────────────────────────────────────────────── */
 #define ZX_SYS_UMOUNT       60   /* (yol)  USB belleği güvenle ayır; ZX_CAP_FILES -> 0 | -EBUSY: açık dosya var */
+#define ZX_SYS_PCM_OPEN     61   /* ()     48 kHz 16 bit stereo ses çıkışı, tek açan -> fd | -ENOENT: aygıt yok | -EBUSY */
 #define ZX_SYS_MAX          64
 
 /* ── Hata kodları (Linux errno değerleriyle birebir) ───────────────────── */

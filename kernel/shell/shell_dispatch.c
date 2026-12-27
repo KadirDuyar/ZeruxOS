@@ -144,6 +144,7 @@ static const shell_command_t g_commands[] = {
     { "edit",        cmd_edit,        "Simple in-terminal text editor" },
     { "ls-pci",      cmd_lspci,       "Dump discovered PCI devices" },
     { "lsusb",       cmd_lsusb,       "List USB devices" },
+    { "sound",       cmd_sound,       "Show the sound device (sound all: every codec part)" },
     { "mount",       cmd_mount,       "List mounted disks" },
     { "umount",      cmd_umount,      "Detach a USB stick before removing it (umount /disk/usb0)" },
     { "run",         cmd_run,         "Execute user ELF binary (e.g. run /disk/fat0/bin/hello.elf)" },

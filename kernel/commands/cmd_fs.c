@@ -10,6 +10,7 @@
 #include "blk.h"
 #include "fat32.h"
 #include "usb.h"
+#include "hda.h"
 #include "zerux/abi.h"
 #include "pci.h"
 #include "elf.h"
@@ -273,9 +274,20 @@ int cmd_lsusb(int argc, char **argv, char *out, uint32_t max) {
     return 0;
 }
 
+int cmd_sound(int argc, char **argv, char *out, uint32_t max) {
+    if (!hda_present()) { cmd_printf(out, max, "  no sound device\n"); return -1; }
+    hda_dump(out, max, argc > 1 && kstrcmp(argv[1], "all") == 0);
+    cmd_printf(out, max, "  %u ms played, %u ms queued, %u late writes, %u interrupts\n", hda_pcm_played() / (HDA_RATE / 1000),
+               hda_pcm_queued() / (HDA_RATE / 1000), hda_pcm_underruns(), hda_irq_count());
+    return 0;
+}
+
 int cmd_lspci(int argc, char **argv, char *out, uint32_t max) {
-    (void)argc; (void)argv; (void)out; (void)max;
-    pci_dump_devices();
+    (void)argc; (void)argv;
+    const pci_device_t *p;
+    for (uint32_t i = 0; (p = pci_get(i)) != NULL; i++)
+        cmd_printf(out, max, "  %02x:%02x.%u  %04x:%04x  class %02x.%02x\n", p->bus, p->device, p->function,
+                   p->vendor_id, p->device_id, p->class_id, p->subclass_id);
     return 0;
 }
 

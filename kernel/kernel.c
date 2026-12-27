@@ -48,6 +48,7 @@
 #include "userfs.h"
 #include "shell.h"
 #include "usb.h"
+#include "hda.h"
 #include "pci.h"
 #include "net.h"
 #include "vbe.h"
@@ -261,7 +262,8 @@ void kernel_main(boot_info_t *boot_info) {
     print_boot_summary();
 
     kthread_create(klogd_thread, "klogd");
-    usb_init();                   /* aygıt belleğini haritalar: ilk kullanıcı görevinden önce olmalı */
+    usb_init();                   /* usb ve hda aygıt belleğini haritalar: ilk kullanıcı görevinden önce olmalı */
+    hda_init();
     shell_init();
     start_user_init();
 

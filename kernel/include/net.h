@@ -135,8 +135,10 @@ bool net_parse_ip(const char *ip_str, uint8_t *ip_out);
 /* Returns current local IP */
 void net_get_ip(uint8_t *ip_out);
 
-/* ICMP Echo: count paket yollar, saniyede bir; Ctrl+C erken bitirir.
- * false = hedefe ARP ile ulaşılamadı. */
-bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32_t *received);
+/* ICMP Echo: count paket yollar, saniyede bir; Ctrl+C erken bitirir. Her paketin sonucu geldiği
+ * anda report'a verilir (NULL olabilir). false = hedefe ARP ile ulaşılamadı. */
+typedef struct { uint32_t seq, bytes, ttl, ms; } ping_reply_t;       /* bytes 0: yanıt gelmedi */
+typedef void (*ping_report_t)(void *ctx, const ping_reply_t *r);
+bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32_t *received, ping_report_t report, void *ctx);
 
 #endif /* NET_H */

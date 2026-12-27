@@ -178,7 +178,8 @@ def test_telnet(rep, port):
     t.expect("zerux:/# ")
     rep.check(len(out) > 1000 and "ZeruX" in out, "telnet: uzun cikti (dmesg)", f"{len(out)} karakter")
     out = t.command(f"ping {HERE} 2", 20)
-    rep.check("2 received" in out, "telnet: ping (ag gecidi)", repr(out[-200:]))
+    rep.check(f"from {HERE}: icmp_seq=1 " in out and "icmp_seq=2 " in out and "2 received" in out,
+              "telnet: ping (ag gecidi), yanit satirlariyla", repr(out[-300:]))
 
     others = [Telnet(port) for _ in range(2)]
     rep.check(all([o.login(PASSWORD) for o in others]), "telnet: 3 es zamanli oturum")

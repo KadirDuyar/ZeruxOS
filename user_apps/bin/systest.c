@@ -1103,7 +1103,7 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "agpanel", "aurora", "init", "desktop", "editor" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "ses", "muzik", "agpanel", "aurora", "init", "desktop", "editor" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");

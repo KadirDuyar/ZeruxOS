@@ -130,6 +130,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
 | PNG / JPEG / BMP | ✅ | Sıfırdan DEFLATE + PNG; baseline ve progressive JPEG, EXIF yönü. Program tarafında çözülür |
 | USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma. Gerçek kartta henüz denenmedi |
+| Ses | ✅ | Intel HD Audio (H55 + ALC662, QEMU); WAV ve MP3, Müzik uygulaması, sistem sesleri |
 | Depolama | ✅ | SATA (AHCI, DMA) ve ATA/IDE (PIO); açılış diskini kendisi bulur, öteki disklere dokunmaz |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |
 | FTP | ✅ | Ring 3 istemci + sunucu |
@@ -969,9 +970,10 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 |---|---|
 | `/disk/fat0/users/system/` | oturumdaki kullanıcının klasörü (`$HOME`; kullanıcı adı `$USER` = `system`) |
 | `/disk/fat0/users/system/desktop/` | masaüstünde görünen dosyalar |
+| `/disk/fat0/users/system/muzik/` | Müzik uygulamasının açtığı klasör |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
-Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `muzik.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 
@@ -1276,9 +1278,9 @@ Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `ze
 **Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. init servis olarak başlatır; kapanırsa
 yeniden açılır, açık pencereler etkilenmez.
 
-- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Güvenlik duvarı · Görev Yöneticisi. Tık açar, öne getirir ya da
+- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Güvenlik duvarı · Görev Yöneticisi. Tık açar, öne getirir ya da
   küçültür; açık programın altında nokta vardır. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır
-  (Dosyalar, Aurora, Resimler).
+  (Dosyalar, Aurora, Metin Düzenleyici, Resimler, Müzik).
 - **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ simgesi, saat, yeniden başlat, kapat.
   Son ikisi 3 sn içinde ikinci bir tık ister.
 - **Simgeler:** kullanıcının `desktop` klasörünün (`/disk/fat0/users/system/desktop`) içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
@@ -1300,10 +1302,14 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Görev Yöneticisi | `/bin/taskmgr.elf` | `taskmgr test` |
 | Masaüstü | `/bin/desktop.elf` | `desktop test` |
 | Metin Düzenleyici | `/bin/editor.elf` | `editor test` |
+| Müzik | `/bin/muzik.elf` | `muzik test` |
 | Resim Görüntüleyici | `/bin/resim.elf` | `resim test` |
 | Terminal | `/bin/terminal.elf` | `terminal test` |
 
-Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
+Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.MP3` ve `.WAV` dosyalarını Müzik ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
+
+**Müzik** (`muzik [dosya]`): klasördeki parçaları listeler, bitince sıradakine geçer. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı
+ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan: `ses dosya.mp3 [0-100]`.
 
 **Metin Düzenleyici** (`editor [dosya]`): Ctrl+N yeni, O aç, S kaydet, Shift+S farklı kaydet, Z / Y geri al / yinele, X / C / V, A tümü,
 F bul (F3 sonraki, Shift+F3 önceki), G satıra git. Shift+oklar ve fare sürüklemesi seçer, çift tık sözcüğü seçer. En çok 1 MB; ikili
@@ -1324,6 +1330,7 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 | **Diskler** | `disk.c` | Diskleri tarar, BIOS'un açtığı diski imzası ve bölüm tablosuyla bulup `/disk/fat0` yapar |
 | **AHCI (SATA)** | `ahci.c` | DMA, LBA48, BIOS'tan devralma, hatada yeniden deneme, bağlantı sıfırlandıysa aynı disk mi denetimi |
 | **ATA/IDE** | `ata.c` | PIO modu, IDENTIFY (0xEC), BSY/DRQ timeout'lu bekleme, floating bus tespiti (0xFF) |
+| **HD Audio** | `hda.c` · `hda_codec.c` · `pcm.c` | Yalnızca çalma: 48 kHz, 16 bit, stereo. Aşağıda ayrıntılı |
 | **PCI** | `pci.c` | `0xCF8`/`0xCFC` konfigürasyon alanı, 32 cihaz tablosu, sınıf bazlı arama |
 | **RTC** | `rtc.c` | CMOS'tan gerçek tarih/saat, taskbar saatini besler |
 | **Serial (COM1)** | `serial.c` | 38400 baud 8N1, kendi `serial_printf`'i (`%s %d %u %x %p %b`) |
@@ -1349,6 +1356,20 @@ usb_hub.c   usb_msc.c → blk.c → fat32.c   usb_hid.c → keyboard / mouse    
 
 `lsusb` aygıtları, `mount` bağlı diskleri gösterir. Sorun çıkarsa `cfg/boot.cfg` içine `usb=0` yazmak USB'yi bütünüyle kapatır;
 klavye ve fareyi o zaman BIOS'un PS/2 öykünmesi sürdürür ("Legacy USB" açık olmalı).
+
+### 10.2 Ses
+
+```
+ses · muzik  →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)      program
+                    write()                                            sistem çağrısı 61
+                pcm.c → hda.c → hda_codec.c                            kernel: hazır örnekleri karta taşır
+```
+
+- Bozuk bir MP3 yalnızca onu açan programı etkiler; kernel ses dosyası görmez
+- Aygıtı aynı anda tek program kullanır; ikincisi "aygıtı başka program kullanıyor" hatası alır
+- Program geç kalırsa eski ses yinelenmez, kısa bir sessizlik duyulur
+- Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `ses` satırı; istemiyorsanız `never`), kapanış, hata
+- `sound` bulunan çıkışları gösterir, `sound all` kartın bütün parçalarını döker. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
 
 ---
 
@@ -1416,6 +1437,7 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `mount` | `mount` | Bağlı diskler |
 | `umount` | `umount /disk/usb0` | USB belleği güvenle ayırır; açık dosya varsa reddeder |
 | `lsusb` | `lsusb` | USB aygıtları: denetleyici, port, hız, sürücü |
+| `sound` | `sound [all]` | Ses aygıtı: çıkışlar, çalınan süre, gecikmeler |
 | `ls-pci` | `ls-pci` | PCI cihaz dökümü |
 | `run` | `run <yol>` | `run /disk/fat0/bin/hello.elf` |
 
@@ -1655,6 +1677,7 @@ make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
 make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
 make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk sektör
 make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
+make test-ses    # ses: kütüphane, bozuk dosyalar, QEMU'dan çıkan sesin ölçümü (hoparlörden ses çıkmaz); başka testlerle aynı anda çalıştırmayın, işlemci yetmezse ses kesilir
 make test-usb    # QEMU'da USB 2.0 ve 1.1: bellek, hub, klavye, fare, takma/çıkarma; USB=ehci ya da USB=uhci tek yarısı
 make test-net    # bu bilgisayardan ZeruX'a telnet ve FTP ile bağlanır (çıktı: build/test-net.log)
 make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, kesmede hata...) ve verimi ölçer; FAULT=3 tek senaryo
@@ -1669,6 +1692,7 @@ make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, k
 | `test-net` (`tools/test_net.py`) | Telnet ve FTP, dışarıdan ve standart istemciyle; web yönetiminin kapalı olduğu |
 | `test-lan` (`tools/test_lan.py`) | NAT olmadan aynı Ethernet üzerinde DHCP, ARP, HTTP, FTP, telnet, DNS ve güvenlik duvarı; `dnsmasq`, `curl`, `nmap` ister |
 | `test-ahci` (`tools/test_ahci.py`) | SATA: üç disk ve bir CD arasından açılış diskini bulma, ötekilere yazmama, 3 MB veri, okunamayan sektör |
+| `test-ses` (`tools/test_ses.py`) | WAV/MP3 çözücü ve 2000 bozuk dosya (ASan, UBSan), ALC662 modeli, QEMU'nun kaydettiği sesin aslıyla karşılaştırılması |
 | `test-usb` (`tools/test_usb.py`) | USB bellek (yazma, geri okuma, kopyalama sürerken çekme), hub, eşlikçiye devir, klavye, fare |
 
 İlk üçü çalışan sistemde konsol komutu olarak da kullanılabilir.
@@ -1754,6 +1778,9 @@ device_add usb-storage,bus=ehci.0,drive=usbdisk,id=bellek
 
 QEMU kapalıyken belleğe Kali'den dosya koymak için: `sudo mount -o loop usb.img /mnt`, iş bitince `sudo umount /mnt`.
 
+Ses, bilgisayarda PulseAudio ya da PipeWire varsa hoparlörden duyulur (`make run SOUND=none` kapatır). Müzik denemek için:
+`make run MUSIC="sarki.mp3;kayit.wav"` dosyaları Müzik uygulamasının klasörüne koyar.
+
 `make run*` hedefleri `zerux.img`'yi değil kopyasını (`zerux-run.img`) açar: sistem çalışırken yapılan `make` açık diski bozmaz.
 
 ### İlk Adımlar
@@ -1814,7 +1841,7 @@ zerux/
 │   │                           firewall
 │   ├── drivers/                vbe · framebuffer · surface · gfx2d · dirty_rect
 │   │                           png · inflate · bmp · font8x16.h
-│   │                           blk · disk · ahci · ata · pci · rtl8139 · rtl8168
+│   │                           blk · disk · ahci · ata · hda · pcm · pci · rtl8139 · rtl8168
 │   │                           usb · ehci · uhci · usb_hub · usb_msc · usb_hid
 │   │                           keyboard · mouse · timer · rtc · serial · klog
 │   ├── gui/                    window · compositor
@@ -1831,6 +1858,7 @@ zerux/
 │   ├── include/                syscall.h · stdio.h · string.h · dirent.h · ftp_common.h
 │   ├── api/                    ZXAPI — core · memory · process · ipc · io
 │   │                           gui · network · system
+│   ├── libsound/               ses kütüphanesi → libsound.a
 │   ├── libzui/                 arayüz kütüphanesi → libzui.a
 │   ├── apps/                   desktop · explorer · aurora · terminal · taskmgr · firewall ... (çok dosyalı)
 │   └── bin/                    hello · merhaba · ls · cat · echo · clear

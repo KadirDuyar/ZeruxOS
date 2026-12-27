@@ -31,6 +31,9 @@ TELNET_PORT ?= 2323
 # Boşsa ZeruX ilk açılışta rastgele parola üretir (cat /disk/fat0/cfg/login.cfg).
 TELNET_LOGIN ?=
 
+# İmaja konacak müzik (Müzik uygulamasının klasörüne): make run MUSIC="a.mp3;b.wav"
+MUSIC ?=
+
 # Disk düzeni (sektör): 0 boot, 1-4 boot2, 5.. kernel, FAT_LBA.. FAT32 bölümü.
 # FAT_LBA: fat32.c + boot.asm, KERNEL_MAX: boot2.asm (KERNEL_SECTORS * 512) ile aynı olmalı.
 FAT_LBA    := 2048
@@ -46,7 +49,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
 	$(BUILD_DIR)/blk.o $(BUILD_DIR)/disk.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
-	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o \
+	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/hda.o $(BUILD_DIR)/hda_codec.o $(BUILD_DIR)/pcm.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
 	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
 	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/irq_asm.o $(BUILD_DIR)/timer.o \
@@ -63,7 +66,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb user_apps_build
+.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -116,8 +119,8 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BOOT2_BIN)   of=$(DISK_IMAGE) bs=512 seek=1   conv=notrunc status=none
 	dd if=$(BUILD_DIR)/kernel.bin  of=$(DISK_IMAGE) bs=512 seek=5   conv=notrunc status=none
 	dd if=/dev/urandom   of=$(DISK_IMAGE) bs=1 seek=440 count=4 conv=notrunc status=none   # disk imzasi (disk.c)
-	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" python3 tools/mkfat32.py; \
-	else ZERUX_LOGIN="$(TELNET_LOGIN)" python tools/mkfat32.py; fi
+	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" python3 tools/mkfat32.py; \
+	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" python tools/mkfat32.py; fi
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 
 user_apps_build:
@@ -141,8 +144,12 @@ ifeq ($(filter $(DISK),ide ahci),)
 $(error DISK=$(DISK): ide ya da ahci olmali)
 endif
 
+# Ses kartı. Bilgisayarda PulseAudio/PipeWire varsa hoparlörden duyulur. Örnek: make run SOUND=none, SOUND=alsa
+SOUND ?= $(shell [ -S "$${XDG_RUNTIME_DIR:-/run/user/$$(id -u)}/pulse/native" ] && echo pa || echo none)
+QEMU_SOUND = -audiodev $(1),id=ses -device intel-hda -device hda-output,audiodev=ses
+
 QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 $(QEMU_$(DISK)) -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
-	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1
+	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1 $(call QEMU_SOUND,$(SOUND))
 
 # QEMU'nun kendi NAT ağı: ek kurulum ve root yetkisi gerekmez
 run: $(DISK_IMAGE)
@@ -177,7 +184,7 @@ run-tap: $(DISK_IMAGE)
 	$(QEMU_RUN) -netdev tap,id=n1,ifname=tap0,script=no,downscript=no
 
 clean:
-	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img zerux-ahci.img
+	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img zerux-ahci.img zerux-ses.img
 	$(MAKE) -C user_apps clean
 
 # =============================================================================
@@ -199,7 +206,7 @@ test: $(DISK_IMAGE)
 	@timeout $(TEST_TIMEOUT) qemu-system-i386 $(QEMU_$(DISK)) -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
 		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16 \
 		-serial file:$(BUILD_DIR)/test.log -debugcon file:$(BUILD_DIR)/test-debug.log -netdev user,id=n1 -device rtl8139,netdev=n1 \
-		-device isa-debug-exit,iobase=0xf4,iosize=0x04; \
+		-device isa-debug-exit,iobase=0xf4,iosize=0x04 $(call QEMU_SOUND,none); \
 	python3 tools/test_report.py $(BUILD_DIR)/test.log $$?
 
 # =============================================================================
@@ -259,6 +266,14 @@ test-usb: $(DISK_IMAGE)
 test-ahci: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-ahci.img
 	python3 tools/test_ahci.py zerux-ahci.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-ses — ses: kütüphane (bozuk dosyalar dahil), ALC662 modeli, QEMU'dan çıkan ses
+# =============================================================================
+# Hoparlörden ses çıkmaz: QEMU sesi dosyaya yazar. Çıktı: build/test-ses*.log
+test-ses: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-ses.img
+	python3 tools/test_ses.py zerux-ses.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
 
 # =============================================================================
 # make test-fault — dayaniklilik (hata enjeksiyonu) ve verim olcumu

@@ -183,8 +183,14 @@ static void dialog_open(int kind) {
     dialog_draw();
 }
 
+int shell_sound(const char *name) {
+    const char *av[] = { BIN_DIR "ses.elf", name, 0 };
+    return spawn(av[0], av);
+}
+
 void shell_error(const char *what) {
     snprintf(g_msg, sizeof(g_msg), "%s: %s", what, strerror(errno));
+    shell_sound("hata");
     dialog_open(DLG_ERROR);
 }
 

@@ -49,7 +49,7 @@ void    bar_tick(int wins_changed);
 void    bar_reaped(int pid);             /* çocuk bitti: ağ paneli kapanmış olabilir */
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
-#define DOCK_APPS 7
+#define DOCK_APPS 8
 #define DOCK_H    84                     /* pencere yüksekliği; altta 8 piksel boşluk */
 #define DOCK_CELL 64
 #define DOCK_PAD  12
@@ -65,6 +65,7 @@ zui_surface_t *dock_small(int app);      /* 20x20 simge */
 
 /* ── main.c ─────────────────────────────────────────────────────────────── */
 void shell_error(const char *what);      /* errno'yu pencerede gösterir */
+int  shell_sound(const char *name);      /* sistem sesi (ses.elf); beklemez: pid | -1 */
 void shell_dock_menu(int app, int32_t x, int32_t y);
 
 #endif /* DK_SHELL_H */

@@ -738,7 +738,7 @@ void net_ipv4_send(const uint8_t *target_ip, uint8_t protocol, const uint8_t *pa
  */
 #define PING_ID 0x1337
 static volatile uint32_t g_ping_received = 0;   /* net_ping()'in gönderdiklerine gelen yanıtlar */
-static volatile uint32_t g_ping_last_seq = 0;   /* yanıtı gelen en son sıra numarası */
+static ping_reply_t g_ping_reply;               /* gelen en son yanıt (kesmeler kapalıyken okunur, yazılır) */
 
 /* Bu makinenin kendisi: 127.0.0.0/8 veya kendi adresimiz */
 static bool ip_is_local(uint32_t ip) { return ip == g_local_ip || (ip >> 24) == 127; }
@@ -805,18 +805,11 @@ void icmp_receive(const ipv4_hdr_t *ipv4, const icmp_hdr_t *icmp, uint32_t len) 
         kfree(reply_payload);
     } else if (icmp->type == 0 && icmp->code == 0 && ntohs(icmp->identifier) == PING_ID &&
                len >= sizeof(icmp_hdr_t) + sizeof(uint32_t)) { /* Echo Reply */
+        uint32_t sent_at = *(const uint32_t *)((const uint8_t *)icmp + sizeof(icmp_hdr_t)), now = timer_get_uptime_ms();
+        uint32_t fl = irq_save();
         g_ping_received++;
-        g_ping_last_seq = ntohs(icmp->sequence);
-        uint32_t from = ntohl(ipv4->src_ip);
-        if (ip_is_local(from)) from = g_ping_target;      /* 127.0.0.1'e ping, 127.0.0.1 görünsün */
-        uint32_t *payload_ptr = (uint32_t*)((uint8_t*)icmp + sizeof(icmp_hdr_t));
-        uint32_t send_time = *payload_ptr;
-        uint32_t recv_time = timer_get_uptime_ms();
-        uint32_t rtt = (recv_time >= send_time) ? (recv_time - send_time) : 0;
-        
-        serial_printf("%u bytes from %d.%d.%d.%d: icmp_seq=%u ttl=%u time=%u ms\n", len,
-            (from >> 24) & 0xFF, (from >> 16) & 0xFF, (from >> 8) & 0xFF, from & 0xFF,
-            ntohs(icmp->sequence), ipv4->ttl, rtt);
+        g_ping_reply = (ping_reply_t){ ntohs(icmp->sequence), len, ipv4->ttl, now >= sent_at ? now - sent_at : 0 };
+        irq_restore(fl);
     }
 }
 
@@ -855,7 +848,14 @@ bool net_parse_ip(const char *ip_str, uint8_t *ip_out) {
  * =============================================================================
  */
 
-bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32_t *received) {
+static ping_reply_t ping_last(void) {
+    uint32_t fl = irq_save();
+    ping_reply_t r = g_ping_reply;
+    irq_restore(fl);
+    return r;
+}
+
+bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32_t *received, ping_report_t report, void *ctx) {
     uint32_t dst = ((uint32_t)target_ip[0] << 24) | ((uint32_t)target_ip[1] << 16) |
                    ((uint32_t)target_ip[2] << 8) | target_ip[3];
     *sent = *received = 0;
@@ -876,7 +876,7 @@ bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32
 
     g_ping_target   = dst;
     g_ping_received = 0;
-    g_ping_last_seq = 0;
+    g_ping_reply    = (ping_reply_t){ 0 };
     shell_interrupt_requested = false;
 
     uint32_t seq = 0;
@@ -896,12 +896,16 @@ bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32
         net_ipv4_send(target_ip, 1, pkt, sizeof(pkt));
 
         /* Saniyede bir paket; sonuncunun yanıtı gelince beklemeden bit */
+        ping_reply_t r = { 0 };
         for (int w = 0; w < 100 && !shell_interrupt_requested; w++) {
-            if (seq == count && g_ping_last_seq == seq) break;
+            if (r.seq != seq) {
+                r = ping_last();
+                if (r.seq == seq && report) report(ctx, &r);
+            }
+            if (seq == count && r.seq == seq) break;
             task_sleep_ms(10);
         }
-        if (g_ping_last_seq != seq && !shell_interrupt_requested)
-            serial_printf("Request timeout for icmp_seq=%u\n", seq);
+        if (r.seq != seq && !shell_interrupt_requested && report) report(ctx, &(ping_reply_t){ .seq = seq });
     }
 
     *sent = seq;

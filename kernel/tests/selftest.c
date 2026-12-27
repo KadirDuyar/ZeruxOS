@@ -35,6 +35,8 @@
 #include "fat32.h"
 #include "blk.h"
 #include "usb.h"
+#include "hda.h"
+#include "pcm.h"
 #include "pipe.h"
 #include "sync.h"
 #include "elf.h"
@@ -85,6 +87,15 @@ static bool bytes_eq(const void *a, const void *b, uint32_t n) {
     const uint8_t *x = a, *y = b;
     for (uint32_t i = 0; i < n; i++) if (x[i] != y[i]) return false;
     return true;
+}
+
+static bool has_text(const char *s, const char *what) {
+    for (; *s; s++) {
+        uint32_t i = 0;
+        while (what[i] && s[i] == what[i]) i++;
+        if (!what[i]) return true;
+    }
+    return false;
 }
 
 static uint32_t str_len(const char *s) { uint32_t n = 0; while (s[n]) n++; return n; }
@@ -572,6 +583,38 @@ static void ram_format(uint8_t *d) {
         put_le(d + (10 + k * 4) * 512 + 4, 0x0FFFFFFF, 4);
         put_le(d + (10 + k * 4) * 512 + 8, 0x0FFFFFFF, 4);
     }
+}
+
+/* Sessizlik çalar. Açılış sesi sürüyor olabilir: aygıtın boşalması beklenir */
+static void test_sound(void) {
+    int32_t fd = pcm_open();
+    for (int i = 0; i < 100 && fd == -ZX_EBUSY; i++) { task_sleep_ms(100); fd = pcm_open(); }
+    if (!hda_present()) { check(fd == -ZX_ENOENT && !hda_pcm_write((const int16_t *)&fd, 1), "aygit yok: acma reddedilir"); return; }
+    if (!check(fd >= 0, "aygit acildi")) return;
+    check(pcm_open() == -ZX_EBUSY, "ikinci acan reddedilir");
+
+    int16_t *zero = kzalloc(4800 * 4);
+    uint32_t irqs = hda_irq_count(), start = hda_pcm_played(), late = hda_pcm_underruns(), t = timer_get_uptime_ms();
+    bool ok = zero != NULL;
+    for (int i = 0; i < 5 && ok; i++) ok = vfs_write(fd, zero, 4800 * 4) == 4800 * 4;
+    t = timer_get_uptime_ms() - t;
+    check(ok && t >= 250 && t < 1500, "500 ms ses: yazan, kuyruk bosaldikca ilerliyor");
+    check(hda_irq_count() > irqs && hda_pcm_underruns() == late, "kesmeler geliyor, ses kesilmedi");
+    for (int i = 0; i < 100 && hda_pcm_queued(); i++) task_sleep_ms(20);
+    check(hda_pcm_queued() == 0 && hda_pcm_played() - start == 24000, "butun kareler calindi");
+
+    uint32_t fl = irq_save(), put = 0;
+    for (uint32_t k; zero && (k = hda_pcm_write(zero, 4800)); ) put += k;
+    ok = put > HDA_QUEUE_MAX - 1024 && put < HDA_QUEUE_MAX + 1024 && hda_pcm_space() < 1024;     /* dolarken DMA da ilerler */
+    hda_pcm_stop();
+    ok = ok && hda_pcm_queued() == 0 && hda_pcm_space() == HDA_QUEUE_MAX;
+    irq_restore(fl);
+    check(ok, "dolu kuyruk fazlasini almiyor, durdurma bosaltiyor");
+    if (zero) kfree(zero);
+    vfs_close(fd);
+    fd = pcm_open();
+    check(fd >= 0, "kapatinca yeniden acilir");
+    if (fd >= 0) vfs_close(fd);
 }
 
 static void test_blk(void) {
@@ -1207,15 +1250,23 @@ static void test_arp(void) {
 }
 
 static void test_ping(void) {
-    note("ping satirlari bilerek uretiliyor");
+    note("asagidaki ping satirlari bilerek uretiliyor");
     const uint8_t lo[4] = { 127, 0, 0, 1 };
     uint8_t self[4];
     net_get_ip(self);
     uint32_t sent = 0, got = 0;
-    check(net_ping(lo, 2, &sent, &got) && sent == 2 && got == 2, "127.0.0.1 yanit veriyor");
-    check(net_ping(self, 1, &sent, &got) && sent == 1 && got == 1, "kendi adresimiz yanit veriyor");
+    check(net_ping(lo, 2, &sent, &got, NULL, NULL) && sent == 2 && got == 2, "127.0.0.1 yanit veriyor");
+    check(net_ping(self, 1, &sent, &got, NULL, NULL) && sent == 1 && got == 1, "kendi adresimiz yanit veriyor");
 
-    char *argv[] = { "ping", "127.0.0.1", NULL };
+    char *argv[] = { "ping", "127.0.0.1", NULL }, *one[] = { "ping", "127.0.0.1", "2", NULL };
+    static char out[512];
+    out[0] = '\0';
+    cmd_ping(3, one, out, sizeof(out));
+    check(has_text(out, "from 127.0.0.1: icmp_seq=1 ") && has_text(out, "icmp_seq=2 ") && has_text(out, "2 received"),
+          "yanit satirlari komutun ciktisinda (terminal ve telnet gorur)");
+    out[0] = '\0';
+    cmd_lspci(1, one, out, sizeof(out));
+    check(has_text(out, "00:00.0  8086:"), "ls-pci listesi de komutun ciktisinda");
     uint32_t t0 = timer_get_uptime_ms();
     check(cmd_ping(2, argv, NULL, 0) == 0 && timer_get_uptime_ms() - t0 < 10000,
           "konsolda sayi verilmeden de kendiliginden biter");
@@ -1603,6 +1654,7 @@ static const test_group_t g_groups[] = {
     { "disk",     test_disk     },
     { "blok",     test_blk      },
     { "usb",      test_usb      },
+    { "ses",      test_sound    },
     { "fat32",    test_fat32    },
     { "adlar",    test_names    },
     { "elf",      test_elf      },

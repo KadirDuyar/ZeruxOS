@@ -18,6 +18,7 @@
 #include "framebuffer.h"
 #include "task.h"
 #include "scheduler.h"
+#include "pcm.h"
 #include "vfs.h"
 #include "fat32.h"
 #include "pipe.h"
@@ -905,6 +906,19 @@ static int32_t sys_umount_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     return r < 0 ? r : fat32_unmount(path);
 }
 
+/* SYS_PCM_OPEN (61): () -> fd */
+static int32_t sys_pcm_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+    (void)a1; (void)a2; (void)a3;
+    task_t *curr = task_get_current();
+    if (!curr) return -ZX_ESRCH;
+    int slot = fd_slot_alloc(curr, 0);
+    if (slot < 0) return slot;
+    int32_t kfd = pcm_open();
+    if (kfd < 0) return kfd;
+    curr->fds[slot] = kfd;
+    return slot;
+}
+
 /* SYS_RENAME (57): (oldpath, newpath) */
 static int32_t sys_rename_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
@@ -1093,6 +1107,7 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_RMDIR]   = sys_rmdir_handler;
     syscall_table[ZX_SYS_RENAME]  = sys_rename_handler;
     syscall_table[ZX_SYS_UMOUNT]  = sys_umount_handler;
+    syscall_table[ZX_SYS_PCM_OPEN] = sys_pcm_open_handler;
     syscall_table[ZX_SYS_KILL]    = sys_kill_handler;
     syscall_table[ZX_SYS_SEC]     = sys_sec_handler;
     syscall_table[ZX_SYS_GETPPID] = sys_getppid_handler;

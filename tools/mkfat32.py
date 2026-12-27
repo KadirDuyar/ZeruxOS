@@ -183,6 +183,7 @@ PICTURES = [                                         # görev çubuğu 20x20, ma
     ("explorer.png",  "dosyaYönetici.png",      64, 64),
     ("firewall.png",  "firewall.png",           64, 64),
     ("resim.png",     "ResimGörüntüleyici.png", 64, 64),
+    ("muzik.png",     "zerux_muzik.png",        64, 64),
     ("editor.png",    "zerux_duzenleyici.png",  64, 64),
     ("ag.png",        "zerux_ag.png",           64, 64),
     ("shutdown.png",  "Kapat.png",              20, 20),
@@ -202,6 +203,10 @@ def build():
         "notes.txt": b"Bu disk FAT32'dir; Windows ve Linux'ta da acilir.\n",
         "index.html": open("web/index.html", "rb").read(),
     }
+    music = os.environ.get("ZERUX_MUSIC", "").split(";")          # make MUSIC="a.mp3;b.wav"
+    music = {os.path.basename(p).lower(): open(p, "rb").read() for p in music if p}
+    if music:
+        root["users"] = {"system": {"muzik": music}}
     for name, src, w, h in PICTURES:
         try:
             root[name] = picture(os.path.join("assets", src), w, h)

@@ -151,12 +151,21 @@ static void toggle_show_desktop(void) {
     for (int i = 0; i < wins_count(); i++) zwin_minimize(wins_at(i)->id, any);
 }
 
+#define GOODBYE_MS 3000                  /* kapanış sesi 2,1 sn; takılırsa kapanmayı engellemesin */
+
+/* Kapanış sesini bitene kadar bekler (ses aygıtı yoksa program hemen biter) */
+static void goodbye(void) {
+    int pid = shell_sound("kapanis"), st;
+    for (int t = 0; pid > 0 && t < GOODBYE_MS && wait_nohang(pid, &st) == 0; t += 50) sleep(50);
+}
+
 static void click(int32_t x, int32_t y) {
     int hit = bar_hit(g_bar.surf.w, wins_count(), x, y);
     if (hit == HIT_SHUTDOWN || hit == HIT_RESTART) {
         /* Yanlışlıkla kapanmasın: ilk tık onay ister, ikincisi yapar */
         if (g_armed != hit) { g_armed = hit; g_armed_ms = uptime_ms(); return; }
         g_armed = HIT_NONE;
+        goodbye();
         if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error("Kapatılamadı");
         return;
     }

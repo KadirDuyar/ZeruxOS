@@ -567,8 +567,9 @@ static int self_test(void) {
     app_check(view_open(T "/ZKLASOR/b.txt") == 0 && view_active(), "explorer: metin onizleme aciliyor");
     view_close();
     app_check(files_app("logo.png") && files_app("a.bmp") && !files_app("a.bin") && !missing(files_app("logo.png")) &&
-              !strcmp(files_app("index.html"), files_app("A.HTM")) && !missing(files_app("index.html")),
-              "explorer: resimler Resim Goruntuleyici'ye, sayfalar Aurora'ya yonleniyor");
+              !strcmp(files_app("index.html"), files_app("A.HTM")) && !missing(files_app("index.html")) &&
+              !missing(files_app("a.MP3")) && !strcmp(files_app("a.MP3"), files_app("b.wav")),
+              "explorer: resimler Resim Goruntuleyici'ye, sesler Muzik'e, sayfalar Aurora'ya yonleniyor");
     app_check(files_create(T "/bos.txt") == 0 && has(T "/bos.txt", "") && files_create(T "/bos.txt") < 0 && errno == EEXIST,
               "explorer: yeni dosya olusur, var olan silinmez");
 

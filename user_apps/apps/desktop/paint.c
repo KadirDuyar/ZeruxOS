@@ -80,6 +80,13 @@ void art_draw(zui_surface_t *s, int32_t x, int32_t y, const icon_t *k) {
         zui_fill_round_rect(s, x + 4, y + 6, 40, 36, 5, t->bg_deep);
         zui_draw_round_rect(s, x + 4, y + 6, 40, 36, 5, t->ok);
         zui_draw_text_over(s, x + 10, y + 15, ">_", t->ok);
+    } else if (files_is_audio(k->name)) {
+        page(s, x, y, t->text, t->border);
+        zui_fill_circle(s, x + 18, y + 31, 4, t->accent);         /* nota */
+        zui_fill_circle(s, x + 30, y + 28, 4, t->accent);
+        zui_fill_rect(s, x + 20, y + 13, 3, 18, t->accent);
+        zui_fill_rect(s, x + 32, y + 10, 3, 18, t->accent);
+        for (int32_t i = 0; i < 15; i++) zui_fill_rect(s, x + 20 + i, y + 13 - i / 5, 1, 4, t->accent);
     } else if (files_is_image(k->name)) {
         zui_fill_round_rect(s, x + 3, y + 7, 42, 34, 3, t->text);
         zui_fill_rect(s, x + 6, y + 10, 36, 28, mix(t->accent, t->bg_deep, 120));

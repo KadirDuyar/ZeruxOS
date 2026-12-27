@@ -8,6 +8,7 @@
  * =============================================================================
  */
 
+#include "hda.h"
 #include "isr.h"
 #include "idt.h"
 #include "serial.h"
@@ -272,6 +273,7 @@ void kernel_panic(const char *reason, registers_t *regs) {
         if (t) serial_printf("  task   : pid=%u '%s'\n", t->pid, t->name);
     }
     serial_printf("  Sistem durduruldu.\n");
+    hda_pcm_stop();                /* yoksa halkadaki son 170 ms sonsuza dek yinelenir */
     selftest_on_panic();   /* test modunda QEMU'yu hata koduyla kapatır, aksi halde etkisiz */
 
     panic_screen(reason, regs, t);

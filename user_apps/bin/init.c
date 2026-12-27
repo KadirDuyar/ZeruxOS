@@ -56,7 +56,9 @@ static const char DEFAULT_CFG[] =
     "# telnetd: tek uzaktan yonetim yolu; kullanici/parola cfg/login.cfg dosyasinda\n"
     "# httpd:   yalnizca web dosyalari (yonetim yok);  ftpd: login.cfg ile giris\n"
     "# desktop: simgeler, dock ve ust cubuk (satir silinse de baslar; kapatmak icin never)\n"
+    "# ses:     acilis sesi (istemiyorsaniz never)\n"
     DESKTOP_LINE "\n"
+    "ses       once      /disk/fat0/bin/ses.elf acilis\n"
     "telnetd   always    /disk/fat0/bin/telnetd.elf 23\n"
     "httpd     never     /disk/fat0/bin/httpd.elf   80\n"
     "ftpd      never     /disk/fat0/bin/ftpd.elf\n";

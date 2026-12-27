@@ -117,6 +117,7 @@ int   pipe(int fds[2]);
 int   unlink(const char *path);
 int   mkdir(const char *path);
 int   rmdir(const char *path);
+int   pcm_open(void);                  /* ses çıkışı (48 kHz, 16 bit, stereo); ENOENT: aygıt yok, EBUSY: başkası çalıyor */
 int   umount(const char *path);        /* USB belleği güvenle ayır; açık dosya varsa EBUSY */
 int   rename(const char *from, const char *to);   /* hedef varsa EEXIST, başka diskse EXDEV */
 int   chdir(const char *path);

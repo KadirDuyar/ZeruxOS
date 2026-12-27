@@ -178,17 +178,3 @@ pci_device_t* pci_find_device(uint16_t vendor_id, uint16_t device_id) {
 }
 
 const pci_device_t *pci_get(uint32_t index) { return index < g_pci_device_count ? &g_pci_devices[index] : 0; }
-
-void pci_dump_devices(void) {
-    serial_printf("--- System PCI Devices ---\n");
-    for (uint32_t i = 0; i < g_pci_device_count; i++) {
-        pci_device_t *p = &g_pci_devices[i];
-        char vhex[8], dhex[8];
-        itoa_hex(p->vendor_id, vhex);
-        itoa_hex(p->device_id, dhex);
-        
-        serial_printf(" Bus %u Dev %u Func %u | Vendor: 0x%s Device: 0x%s | Class: %u Subclass: %u\n",
-                      p->bus, p->device, p->function, vhex, dhex, p->class_id, p->subclass_id);
-    }
-    serial_printf("--------------------------\n");
-}

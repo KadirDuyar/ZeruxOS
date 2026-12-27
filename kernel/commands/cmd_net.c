@@ -48,6 +48,15 @@ int cmd_dhcp(int argc, char **argv, char *out, uint32_t max) {
     return 0;
 }
 
+typedef struct { const uint8_t *ip; char *out; uint32_t max; } ping_out_t;
+
+static void ping_line(void *ctx, const ping_reply_t *r) {
+    const ping_out_t *p = ctx;
+    if (!r->bytes) { cmd_printf(p->out, p->max, "Request timeout for icmp_seq=%u\n", r->seq); return; }
+    cmd_printf(p->out, p->max, "%u bytes from %d.%d.%d.%d: icmp_seq=%u ttl=%u time=%u ms\n", r->bytes,
+               p->ip[0], p->ip[1], p->ip[2], p->ip[3], r->seq, r->ttl, r->ms);
+}
+
 int cmd_ping(int argc, char **argv, char *out, uint32_t max) {
     if (argc < 2) {
         cmd_printf(out, max, "Usage: ping <ip or hostname> [count]\n");
@@ -72,7 +81,8 @@ int cmd_ping(int argc, char **argv, char *out, uint32_t max) {
         for (const char *p = argv[2]; *p >= '0' && *p <= '9' && n < 1000; p++) n = n * 10 + (uint32_t)(*p - '0');
         if (n > 0) count = n;
     }
-    if (!net_ping(ip, count, &sent, &received)) {
+    ping_out_t to = { ip, out, max };
+    if (!net_ping(ip, count, &sent, &received, ping_line, &to)) {
         cmd_printf(out, max, "Destination Host Unreachable\n");
         return -1;
     }
