@@ -87,7 +87,7 @@ void art_draw(zui_surface_t *s, int32_t x, int32_t y, const icon_t *k) {
         for (int32_t i = 0; i < 12; i++) zui_fill_rect(s, x + 18 - i, y + 26 + i, 2 * i + 1, 1, t->ok);
         for (int32_t i = 0; i < 8; i++)  zui_fill_rect(s, x + 32 - i, y + 30 + i, 2 * i + 1, 1, mix(t->ok, t->bg_deep, 90));
     } else {
-        int web = files_app(k->name) != 0;
+        int web = path_has_ext(k->name, "html") || path_has_ext(k->name, "htm");
         page(s, x, y, t->text, t->border);
         for (int32_t i = 0; i < 5; i++) zui_fill_rect(s, x + 13, y + 10 + i * 6, i == 4 ? 12 : 22, 2, t->border);
         if (web) {

@@ -40,10 +40,11 @@ int files_move(const char *from, const char *to);        /* başka diskse kopyal
 int files_free_name(const char *dir, const char *name, char *out);
 
 
-/* Açma: sayfa Aurora'da, resim Resim Görüntüleyici'de, .elf kendisi, klasör ve kalanı gezginde */
+/* Açma: sayfa Aurora'da, resim Resim Görüntüleyici'de, metin düzenleyicide, .elf kendisi, klasör ve kalanı gezginde */
 #define FILES_APP_DIR "/disk/fat0/bin/"
 const char *files_app(const char *name);                 /* gezginden başka program açıyorsa yolu, yoksa NULL */
 int         files_open(const char *path);                /* pid | -1 */
+int         files_edit(const char *path);                /* türü ne olursa olsun düzenleyicide */
 
 /* Ortak pano: paths satır satır tam yollar. Yalnızca ZX_CAP_FILES olan programlar erişebilir. */
 #define FILES_CLIP_MAX 16384

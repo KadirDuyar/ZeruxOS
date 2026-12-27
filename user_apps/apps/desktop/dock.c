@@ -21,6 +21,7 @@
 const struct dock_app DOCK_APP[DOCK_APPS] = {
     { "Dosyalar",         "explorer.elf", "/disk/fat0/explorer.png", 1 },
     { "Aurora",           "aurora.elf",   "/disk/fat0/aurora.png", 1 },
+    { "Metin Düzenleyici", "editor.elf",  "/disk/fat0/editor.png", 1 },
     { "Terminal",         "terminal.elf", "/disk/fat0/terminal.png", 0 },
     { "Resimler",         "resim.elf",    "/disk/fat0/resim.png", 1 },
     { "Güvenlik duvarı",  "firewall.elf", "/disk/fat0/firewall.png", 0 },

@@ -966,7 +966,7 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 | `/disk/fat0/users/system/desktop/` | masaüstünde görünen dosyalar |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
-Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `ag.png`, `boot.png`, `shutdown.png`, `restart.png`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 
@@ -1266,12 +1266,12 @@ struct window {
 | Metin / sönük metin | `0xE4EEF7` · `0x8FA9C0` |
 | Başarı / uyarı / hata | `0x3DDC97` · `0xFFC857` · `0xFF6B81` |
 
-Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `zerux_logo.png`, `zerux_terminal.png`, `zerux_gorevler.png`.
+Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `zerux_logo.png`, `zerux_terminal.png`, `zerux_gorevler.png`, `zerux_duzenleyici.png`.
 
 **Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. init servis olarak başlatır; kapanırsa
 yeniden açılır, açık pencereler etkilenmez.
 
-- **Dock** (altta): Dosyalar · Aurora · Terminal · Resimler · Güvenlik duvarı · Görev Yöneticisi. Tık açar, öne getirir ya da
+- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Güvenlik duvarı · Görev Yöneticisi. Tık açar, öne getirir ya da
   küçültür; açık programın altında nokta vardır. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır
   (Dosyalar, Aurora, Resimler).
 - **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ simgesi, saat, yeniden başlat, kapat.
@@ -1279,7 +1279,7 @@ yeniden açılır, açık pencereler etkilenmez.
 - **Simgeler:** kullanıcının `desktop` klasörünün (`/disk/fat0/users/system/desktop`) içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
   seçer, çift tık açar. Sürüklenen simgeler ızgaraya oturur; klasörün üstüne bırakılırsa içine taşınır (aynı ad varsa ezmez).
   Yerler `/disk/fat0/data/desktop/icons.cfg` dosyasındadır.
-- **Sağ tık:** yeni klasör, yeni metin dosyası, yapıştır, sırala; simgede aç, kopyala, kes, yeniden adlandır, sil, özellikler.
+- **Sağ tık:** yeni klasör, yeni metin dosyası, yapıştır, sırala; simgede aç, düzenle, kopyala, kes, yeniden adlandır, sil, özellikler.
 - **Tuşlar:** oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc. Pano Dosya Gezgini ile ortaktır.
 
 ### 9.10 GUI Uygulamaları
@@ -1294,10 +1294,16 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Güvenlik Duvarı | `/bin/firewall.elf` | `firewall test` |
 | Görev Yöneticisi | `/bin/taskmgr.elf` | `taskmgr test` |
 | Masaüstü | `/bin/desktop.elf` | `desktop test` |
+| Metin Düzenleyici | `/bin/editor.elf` | `editor test` |
 | Resim Görüntüleyici | `/bin/resim.elf` | `resim test` |
 | Terminal | `/bin/terminal.elf` | `terminal test` |
 
-Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.HTM` dosyalarını Aurora ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`).
+Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
+
+**Metin Düzenleyici** (`editor [dosya]`): Ctrl+N yeni, O aç, S kaydet, Shift+S farklı kaydet, Z / Y geri al / yinele, X / C / V, A tümü,
+F bul (F3 sonraki, Shift+F3 önceki), G satıra git. Shift+oklar ve fare sürüklemesi seçer, çift tık sözcüğü seçer. En çok 1 MB; ikili
+dosyayı açmaz. Windows satır sonu ve BOM korunur. Kaydederken önce `<ad>~` yazılır, sonra yerine konur. `bin` ve `cfg` dosyaları
+okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 
 ---
 
@@ -1850,7 +1856,7 @@ zerux:/# ps
 zerux:/# meminfo
 
 # Grafik masaüstünde:
-#   Alttaki dock'tan Dosyalar / Aurora / Terminal / Resimler /
+#   Alttaki dock'tan Dosyalar / Aurora / Metin Düzenleyici / Terminal / Resimler /
 #   Güvenlik duvarı / Görev Yöneticisi uygulamalarını aç
 
 # Uzaktan bağlan (başka bir terminalde):

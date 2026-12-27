@@ -49,7 +49,7 @@ void    bar_tick(int wins_changed);
 void    bar_reaped(int pid);             /* çocuk bitti: ağ paneli kapanmış olabilir */
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
-#define DOCK_APPS 6
+#define DOCK_APPS 7
 #define DOCK_H    84                     /* pencere yüksekliği; altta 8 piksel boşluk */
 #define DOCK_CELL 64
 #define DOCK_PAD  12

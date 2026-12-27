@@ -99,7 +99,7 @@ geçerlidir. `execve` maskeyi yeniden hesaplar ama asla büyütmez; yetki ekleye
 | `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | init, terminal, telnetd, desktop |
 | `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | init, terminal, telnetd, desktop |
 | `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı | init, terminal, telnetd, desktop |
-| `ZX_CAP_FILES` | `/disk/fat0` içinde her yere yazma, başka programların veri klasörü | + ftpd, explorer, abitest, cat, ls, wget, ftp |
+| `ZX_CAP_FILES` | `/disk/fat0` içinde her yere yazma, başka programların veri klasörü | + ftpd, explorer, editor, abitest, cat, ls, wget, ftp |
 
 Listede olmayan programın (Aurora, httpd, wget, gezgin...) hiçbir yetkisi yoktur; izinsiz istek `-EPERM` alır ve
 loga `audit` etiketiyle yazılır (saniyede en çok 10 satır). `boot.cfg` içinde `security=log` reddetmeden yalnızca yazar.

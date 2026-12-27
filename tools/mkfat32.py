@@ -183,6 +183,7 @@ PICTURES = [                                         # görev çubuğu 20x20, ma
     ("explorer.png",  "dosyaYönetici.png",      64, 64),
     ("firewall.png",  "firewall.png",           64, 64),
     ("resim.png",     "ResimGörüntüleyici.png", 64, 64),
+    ("editor.png",    "zerux_duzenleyici.png",  64, 64),
     ("ag.png",        "zerux_ag.png",           64, 64),
     ("shutdown.png",  "Kapat.png",              20, 20),
     ("restart.png",   "YenidenBaşlat.png",      20, 20),

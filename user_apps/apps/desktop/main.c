@@ -24,7 +24,7 @@
 #define SYNC_MS   2000
 
 enum { DRAG_NONE, DRAG_PRESS, DRAG_ICONS, DRAG_BAND };
-enum { M_OPEN = 1, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_ARRANGE, M_REFRESH,
+enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_ARRANGE, M_REFRESH,
        M_DOCK_NEW, M_DOCK_HIDE };
 enum { DLG_NEWDIR, DLG_NEWFILE, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_ERROR };
 
@@ -339,6 +339,7 @@ static void menu_icons(int32_t x, int32_t y) {
     menu_close();
     zui_menu_init(&g_menu);
     zui_menu_add(&g_menu, M_OPEN, "Aç", 0);
+    zui_menu_add(&g_menu, M_EDIT, "Düzenle", n != 1 || icons_at(g_cur)->is_dir);
     zui_menu_add_sep(&g_menu);
     zui_menu_add(&g_menu, M_COPY, "Kopyala", disk && n == 1);
     zui_menu_add(&g_menu, M_CUT, "Kes", disk && n == 1);
@@ -379,6 +380,9 @@ static void command(int id) {
     switch (id) {
         case M_OPEN:
             for (int i = 0, n = 0; i < icons_count() && n < 8; i++) if (icons_at(i)->sel) { open_icon(i); n++; }
+            break;
+        case M_EDIT:
+            if (g_cur >= 0 && (icons_path(g_cur, last) < 0 || files_edit(last) < 0)) shell_error("Düzenleyici");
             break;
         case M_COPY:    if (copy_selected(0) < 0) shell_error("Pano"); break;
         case M_CUT:     if (copy_selected(1) < 0) shell_error("Pano"); break;

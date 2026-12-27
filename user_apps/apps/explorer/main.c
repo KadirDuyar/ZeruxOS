@@ -27,7 +27,7 @@
 #define HIST_MAX 32
 
 enum { B_BACK, B_FWD, B_UP, B_REFRESH, B_COUNT };
-enum { M_OPEN = 1, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH };
+enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH };
 enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_NEWFILE };
 
 static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
@@ -245,6 +245,7 @@ static void menu_open(int32_t x, int32_t y) {
     zui_menu_init(&g_menu);
     if (g_sel >= 0) {
         zui_menu_add(&g_menu, M_OPEN, "Aç", 0);
+        zui_menu_add(&g_menu, M_EDIT, "Düzenle", files_at(g_sel)->is_dir);
         zui_menu_add_sep(&g_menu);
         zui_menu_add(&g_menu, M_COPY, "Kopyala", 0);
         zui_menu_add(&g_menu, M_CUT, "Kes", 0);
@@ -264,6 +265,11 @@ static void menu_open(int32_t x, int32_t y) {
 static void command(int id) {
     switch (id) {
         case M_OPEN:    open_selected(); break;
+        case M_EDIT: {
+            char path[ZX_PATH_MAX];
+            if (selected_path(path) < 0 || files_edit(path) < 0) set_error("Düzenleyici");
+            break;
+        }
         case M_COPY:    clip_set(0); break;
         case M_CUT:     clip_set(1); break;
         case M_PASTE:   paste(); break;
@@ -496,7 +502,7 @@ static int self_test(void) {
               "explorer: /live dosyasi kopyalanir, aygit kopyalanmaz");
     app_check(view_open(T "/ZKLASOR/b.txt") == 0 && view_active(), "explorer: metin onizleme aciliyor");
     view_close();
-    app_check(files_app("logo.png") && files_app("a.bmp") && !files_app("a.txt") && !missing(files_app("logo.png")) &&
+    app_check(files_app("logo.png") && files_app("a.bmp") && !files_app("a.bin") && !missing(files_app("logo.png")) &&
               !strcmp(files_app("index.html"), files_app("A.HTM")) && !missing(files_app("index.html")),
               "explorer: resimler Resim Goruntuleyici'ye, sayfalar Aurora'ya yonleniyor");
     app_check(files_create(T "/bos.txt") == 0 && has(T "/bos.txt", "") && files_create(T "/bos.txt") < 0 && errno == EEXIST,

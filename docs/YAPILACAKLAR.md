@@ -1084,7 +1084,7 @@ curl, ftplib, telnet, nmap ve ping doğrudan ZeruX'un adresine bağlanır. `sudo
 
 **Kalanlar**
 
-- [ ] ★★ Metin düzenleyici yok: masaüstünde oluşturulan metin dosyası yalnızca görüntülenebiliyor
+- [x] ★★ Metin düzenleyici yok: masaüstünde oluşturulan metin dosyası yalnızca görüntülenebiliyor
 - [ ] ★★ Gezgin penceresi ile masaüstü arasında sürükle-bırak (iki program arasında bırakma protokolü ister); şimdilik Ctrl+C / Ctrl+V
 - [ ] ★ Çöp kutusu: silinen dosya geri alınamıyor
 - [ ] ★ Dock'a program ekleme / çıkarma ve sıra değiştirme (bugün liste programın içinde)
@@ -1111,3 +1111,20 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [x] Kali: `make test` 628/0, `test-net` 37/37, `test-lan` 77/77, `test-fault` 8/8, heap artışı 0
 - [ ] ★★ İkinci hesap: `users/<ad>` oluşturma, giriş ekranı, başkasının klasörünü okumaya da kapatma (18.5 adım 4)
 - [ ] ★ Telnet ve FTP parolasındaki kullanıcı adı (`cfg/login.cfg`) ile `system` aynı hesap olmalı
+
+---
+
+## 27. Metin düzenleyici (2026-12-27)
+
+- [x] ★★ `user_apps/apps/editor/` → `editor.elf`: metin motoru (`doc.c`, penceresiz sınanır), dosya seçme kutusu, pencere
+- [x] Geri al / yinele, seçim, ortak pano, bul, satıra git, satır numarası, girintiyi sürdürme, Türkçe harfler
+- [x] Kaydedilmemiş belge ve üzerine yazma sorulur; yarım kalan kayıt eski dosyayı bozmaz; CRLF ve BOM korunur
+- [x] Dock, masaüstü ve gezgine bağlandı: metin dosyaları çift tıkla, diğerleri sağ tık → Düzenle ile açılır
+- [x] Kali: `make test` 644/0, `test-net` 37/37, `test-lan` 77/77, `test-fault` 8/8, heap artışı 0; pencere ekran görüntüsüyle denendi
+
+**Kalanlar**
+
+- [ ] ★★ Diske yazmak yavaş: QEMU'da 1 MB yazmak 10,5 s, okumak 0,7 s. `fat32.c` her sektörü önce okuyor, tek tek yazıyor ve
+      `ata_write_sector` her sektörden sonra disk önbelleğini boşaltıyor. Çözüm: tam sektörde okumayı atlamak, bitişik sektörleri tek
+      komutla yazmak, önbelleği işlem sonunda bir kez boşaltmak (kayıt sırası bozulmadan)
+- [ ] ★ Düzenleyicide bul-değiştir ve satır kaydırma (uzun satırı alta bölme) yok

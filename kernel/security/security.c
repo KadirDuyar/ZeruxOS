@@ -30,6 +30,7 @@ static const struct { const char *name; uint32_t caps; } g_programs[] = {
     { "agpanel.elf",  ZX_CAP_NETWORK },
     { "ftpd.elf",     ZX_CAP_SECRETS | ZX_CAP_FILES },
     { "explorer.elf", ZX_CAP_FILES },
+    { "editor.elf",   ZX_CAP_FILES },
     { "abitest.elf",  ZX_CAP_FILES },
     /* Bunlar yalnızca terminal ve telnetten çalışınca geçerli olur */
     { "cat.elf",      ZX_CAP_SECRETS | ZX_CAP_FILES },
