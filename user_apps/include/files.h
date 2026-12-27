@@ -20,6 +20,9 @@ typedef struct {
 
 /* Klasör içeriği: önce klasörler, sonra dosyalar, ikisi de ada göre sıralı */
 int              files_list(const char *dir);
+/* Listeyi yeniden sıralar; klasörler hep öndedir. Aynı boydakiler ada göre */
+enum { FILES_BY_NAME, FILES_BY_SIZE, FILES_BY_TYPE };
+void             files_sort(int key, int descending);
 int              files_count(void);
 const ex_file_t *files_at(int i);
 int              files_index(const char *name);          /* yoksa -1 */

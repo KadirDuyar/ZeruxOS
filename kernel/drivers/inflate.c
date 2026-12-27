@@ -29,7 +29,7 @@ typedef struct {
  * length exist; symbol[] lists the symbols in canonical order. */
 typedef struct {
     int16_t count[MAXBITS + 1];
-    int16_t symbol[MAXLCODES]; /* big enough for either literal/length or distance use */
+    int16_t symbol[FIXLCODES]; /* the fixed table has 288 symbols, two more than a dynamic one */
 } inf_huffman_t;
 
 /* ── Bit-level input ─────────────────────────────────────────────────── */

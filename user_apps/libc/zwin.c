@@ -107,6 +107,10 @@ int zwin_get_mouse(struct zx_mouse_state *out) {
     return zw_ret(syscall3(ZX_SYS_WIN_GET, -1, ZX_WIN_GET_MOUSE, (int)out));
 }
 
+int zwin_grab(const struct zx_grab *g) {
+    return zw_ret(syscall3(ZX_SYS_WIN_GET, -1, ZX_WIN_GET_PIXELS, (int)g));
+}
+
 int zwin_get_focused(void) {
     return zw_ret(syscall3(ZX_SYS_WIN_GET, -1, ZX_WIN_GET_FOCUSED, 0));
 }

@@ -13,33 +13,46 @@
 #include "klog.h"
 #include "pci.h"
 #include "timer.h"
+#include <stddef.h>
 #include "zerux/abi.h"
 
 #define MAX_DISKS   8u
 #define BOOT_SECTOR 0x7C00u              /* BIOS açılış diskinin ilk sektörünü buraya okudu; hâlâ orada */
 #define DISK_ID     440u                 /* disk imzası (Makefile rastgele yazar) ve bölüm tablosu */
 
+#define LIST_PARTS  12u
+
 static blk_dev_t *g_disk[MAX_DISKS];
+/* Bölümler açılışta bir kez okunur: aynı kanaldaki sistem diskiyle sonradan çakışmasın */
+static struct { blk_part_t part[LIST_PARTS]; const char *fs[LIST_PARTS]; int n; } g_list[MAX_DISKS];
 static uint32_t   g_disks;
 static blk_dev_t *g_system;
 
 void disk_add(blk_dev_t *d) {
-    if (g_disks < MAX_DISKS) g_disk[g_disks++] = d;
-    else kwarn("disk", "%s ignored: too many disks", d->name);
+    if (g_disks < MAX_DISKS) {
+        g_list[g_disks].n = blk_partitions(d, g_list[g_disks].part, LIST_PARTS);
+        for (int i = 0; i < g_list[g_disks].n; i++) g_list[g_disks].fs[i] = blk_fs_name(d, g_list[g_disks].part[i].start);
+        g_disk[g_disks++] = d;
+    } else kwarn("disk", "%s ignored: too many disks", d->name);
 }
 
 blk_dev_t *disk_system(void) { return g_system; }
 
+const blk_dev_t *disk_get(uint32_t i) { return i < g_disks ? g_disk[i] : NULL; }
+
+const char *disk_part(uint32_t disk, uint32_t i, uint32_t *mb) {
+    if (disk >= g_disks || (int)i >= g_list[disk].n) return NULL;
+    *mb = g_list[disk].part[i].sectors / 2048;
+    return g_list[disk].fs[i];
+}
+
 void disk_init(void) {
     const pci_device_t *p;
-    int ide = 0;
     for (uint32_t i = 0; (p = pci_get(i)); i++) {
         if (p->class_id != 0x01) continue;
-        if (p->subclass_id == 0x01) ide = 1;
+        if (p->subclass_id == 0x01) ata_probe(p);
         if (p->subclass_id == 0x06 && p->prog_if == 0x01) ahci_probe(p);
     }
-    blk_dev_t *d = ide ? ata_init() : NULL;
-    if (d) disk_add(d);
 }
 
 static int is_boot_disk(blk_dev_t *d) {

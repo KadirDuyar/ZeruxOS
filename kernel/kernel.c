@@ -18,6 +18,7 @@
  * =============================================================================
  */
 
+#include "acpi.h"
 #include "vga.h"
 #include "serial.h"
 #include "klog.h"
@@ -249,6 +250,7 @@ void kernel_main(boot_info_t *boot_info) {
     /* 6. Kesmeleri aç, servisleri başlat */
     cpu_sti();
     smp_init();
+    acpi_init();
     vmm_guard_null();             /* ACPI taraması BIOS veri alanını okudu; artık gerekmez */
     net_start_daemon();
     net_load_config();            /* DHCP keşfi burada başlar; yanıtı netd işler */

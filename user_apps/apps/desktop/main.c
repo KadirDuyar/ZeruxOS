@@ -5,7 +5,7 @@
  * Masaüstü penceresi: kullanıcının desktop klasöründekiler ($HOME/desktop) simge olarak görünür.
  *   Fare:   tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan seçer, simge sürüklenir
  *           (boşluğa: yer değiştirir, klasöre: içine taşır, dock'a: o programla açar)
- *   Tuşlar: oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc
+ *   Tuşlar: oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc; PrtSc ekran görüntüsü (Alt ile öndeki pencere)
  * Dock ve üst çubuk ayrı dosyalardadır; hepsi aynı döngüde döner.
  *
  *   desktop         login.elf oturum açılınca başlatır; çıkış kodu 0 = oturum kapatıldı
@@ -566,7 +566,11 @@ static void key(const struct zx_event *ev) {
 static void on_event(const struct zx_event *ev) {
     struct zx_mouse_state m;
     switch (ev->type) {
-        case ZX_EV_KEY_DOWN: key(ev); break;
+        case ZX_EV_KEY_DOWN:
+            if (ev->a != ZX_KEY_PRTSC) key(ev);
+            else if (shot_take((ev->mods & ZX_MOD_ALT) != 0) < 0) shell_error(tr("Screenshot"));
+            else shell_sound("notify");
+            break;
         case ZX_EV_MOUSE_DOWN:
             if (g_drag != DRAG_NONE) break;
             menu_close();
@@ -702,6 +706,11 @@ static int self_test(void) {
               dock_wanted(1, 1, 1, 0) && !dock_wanted(1, 1, 0, 0), "desktop: dock pencerenin onunden cekilir, alt kenarda geri gelir");
     app_check(mix(0x000000, 0xFFFFFF, 0) == 0 && mix(0x102030, 0x102030, 128) <= 0x102030 && mix(0, 0xFFFFFF, 255) >= 0xFEFEFE,
               "desktop: renk karisimi tasmaz");
+    struct zx_rect in = { -20, 700, 100, 200 }, off = { 1100, 10, 50, 50 };
+    uint32_t dot = 0;
+    struct zx_grab bad_grab = { { 0, 0, 5000, 1 }, (uint32_t)&dot }, kernel_grab = { { 0, 0, 1, 1 }, 0x100000 };
+    app_check(shot_clip(&in, 1024, 768) && !in.x && in.w == 80 && in.h == 68 && !shot_clip(&off, 1024, 768) && zwin_grab(&bad_grab) < 0 &&
+              zwin_grab(&kernel_grab) < 0, "desktop: ekran goruntusu ekranin disina ve kernel bellegine tasmaz");
     path_home("desktop", p);
     int home = !strncmp(p, "/disk/fat0/users/", 17) && !strcmp(path_name(p), "desktop") && there(p);
     path_home("", p);

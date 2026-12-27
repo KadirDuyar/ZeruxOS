@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """
-ZeruX OS — "make test-ahci": SATA (AHCI) diskler.
+ZeruX OS — "make test-ahci": SATA (AHCI) ve IDE diskler, bilgisayarı kapatma.
 
 Kullanım: test_ahci.py <disk imajı> <FAT başlangıç sektörü> <build dizini> <bellek>
 
-İki makine aynı anda açılır:
+İki makine aynı anda, üçüncüsü onlardan sonra açılır:
   secim   aynı denetleyicide yabancı bir FAT32 disk, boş disk, CD sürücü ve ZeruX diski
   hata    hedef makine gibi q35; disk bazı sektörlerde hata verir (QEMU blkdebug)
+  ide     BIOS'ta SATA'nın "IDE" kipi: ZeruX ikinci kanalda; birinci kanalda 200 GB'lık bölümlü disk
 Yazılan dosyalar bu bilgisayarda, ZeruX'un kodu kullanılmadan okunup karşılaştırılır.
 """
 import http.server
 import os
+import re
 import shutil
 import struct
 import sys
@@ -64,6 +66,52 @@ def test_errors(rep, m):
     t.command("cp /disk/fat0/gecici.txt /disk/fat0/yeni.txt")
     rep.check("gecici-tamam" in t.command("cat /disk/fat0/yeni.txt") and "disk lost" not in m.log(), "hata: bozuk sektorden sonra diske yaziliyor")
     t.close()
+
+
+def make_big(path):
+    """200 GB (seyrek): NTFS, 137 GB'ın ötesinde genişletilmiş bölüm içinde ext4 ve FAT32"""
+    gb = 1 << 21
+
+    def table(f, at, *parts):
+        f.seek(at * 512 + 446)
+        for kind, start, count in parts:
+            f.write(struct.pack("<B3xB3xII", 0, kind, start, count))
+        f.seek(at * 512 + 510)
+        f.write(b"\x55\xAA")
+
+    with open(path, "wb") as f:
+        f.truncate(200 * gb * 512)
+        table(f, 0, (0x07, 2048, 10 * gb), (0x05, 150 * gb, 40 * gb))
+        table(f, 150 * gb, (0x83, 2048, 20 * gb), (0x05, 30 * gb, 10 * gb))
+        table(f, 180 * gb, (0x0C, 2048, 5 * gb))
+        for at, data in ((2048 * 512 + 3, b"NTFS    "), ((150 * gb + 2048) * 512 + 1080, b"\x53\xEF"), ((180 * gb + 2048) * 512 + 82, b"FAT32   ")):
+            f.seek(at)
+            f.write(data)
+
+
+def test_ide(rep, m, image, offset, clean):
+    log = m.log()
+    rep.check("disk     ata" in log and "port 0x170.0" in log, "ide: ikinci kanaldaki diskten acildi")
+    t = Telnet(m.port)
+    if not rep.check(t.login(PASSWORD), "ide: telnet girisi"):
+        return
+    out = t.command("lsblk")
+    rep.check(re.search(r"ata\d +204800 MB +QEMU HARDDISK", out) and "(system disk)" in out, "ide: birinci kanaldaki 200 GB disk bulundu", repr(out))
+    rep.check(re.search(r"part 1 +10240 MB +NTFS.*part 2 +20480 MB +ext2/3/4.*part 3 +5120 MB +FAT32", out, re.S),
+              "ide: bolumler ve 137 GB otesi okunuyor", repr(out))
+    rep.check("not a disk" in log, "ide: CD surucu atlandi")
+    rep.check("8086:" in t.command("lspci"), "ide: lspci")
+    t.command("cp /disk/fat0/bin/ls.elf /disk/fat0/kopya.bin", 30)
+    rep.check("acpi   power off: port 0x604" in log, "kapat: ACPI tablolarindan kapatma bilgisi okundu")
+    t.send("shutdown\r\n")
+    for _ in range(100):
+        if m.qemu.poll() is not None:
+            break
+        time.sleep(0.1)
+    rep.check(m.qemu.poll() is not None, "kapat: shutdown makineyi kapatti")
+    m.stop()
+    rep.check(read_fat(image, offset, "kopya.bin"), "kapat: kapanmadan once dosya diske indi")
+    rep.check(complaints(image, offset, m.build) == clean, "ide: fsck.fat yeni bir hata bulmadi")
 
 
 def plant(image, offset, name, text):
@@ -131,6 +179,12 @@ def main():
               f"file.inject-error.0.event=read_aio,file.inject-error.0.sector={once},file.inject-error.0.once=on,"
               f"file.inject-error.1.event=read_aio,file.inject-error.1.sector={bad},file.inject-error.1.once=off",
               "-device", "ide-hd,drive=d0,bus=ide.0,rerror=report,werror=report"]
+    third, big = image + ".3", os.path.join(build, "ide_200gb.img")
+    shutil.copyfile(image, third)
+    make_big(big)
+    ide = ["-drive", f"if=none,id=z,format=raw,file={third}", "-device", "ide-hd,drive=z,bus=ide.1,unit=0,bootindex=1",
+           "-device", "ide-cd,bus=ide.1,unit=1",
+           "-drive", f"if=none,id=b,format=raw,file={big}", "-device", "ide-hd,drive=b,bus=ide.0,unit=0"]
     machines = [Machine("secim", image, build, mem, [], disks, "ahci"), Machine("hata", second, build, mem, [], broken, "ahci")]
     tests = [lambda m: test_choice(rep, m, image, offset, url, before, clean), lambda m: test_errors(rep, m)]
 
@@ -146,11 +200,16 @@ def main():
         th.start()
     for th in threads:
         th.join()
+    try:
+        machines.append(Machine("ide", third, build, mem, [], ide, "ahci"))
+        run(machines[-1], lambda m: test_ide(rep, m, third, offset, clean))
+    except OSError as e:
+        rep.check(False, "ide: makine acilmadi", str(e))
     for m in machines:
         m.stop()
         rep.check(not any(x in m.log() for x in ("KERNEL PANIC", "kernel oops", "process fault")), f"{m.name}: panic, oops veya cokme yok",
                   f"bkz. {m.serial}")
-    for p in (second, foreign, blank):
+    for p in (second, third, big, foreign, blank):
         os.unlink(p)
     rep.line(f"=== SONUC: {rep.passed}/{rep.passed + rep.failed} AHCI testi basarili ===")
     return 1 if rep.failed else 0

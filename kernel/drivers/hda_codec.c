@@ -30,6 +30,13 @@
 #define V4_COEF_INDEX  0x5
 #define V4_GET_COEF    0xC
 
+#define V_GET_STREAM   0xF06
+#define V_GET_GPIO     0xF15
+#define V_GET_GPIO_EN  0xF16
+#define V_GET_GPIO_DIR 0xF17
+#define V4_GET_FORMAT  0xA
+#define V4_GET_AMP     0xB
+
 #define P_VENDOR       0x00
 #define P_REVISION     0x02
 #define P_SUBNODES     0x04
@@ -278,7 +285,17 @@ void hda_codec_dump(hda_codec_t *c, char *out, uint32_t max, int all) {
                    in < 0 ? "jack state unknown" : in ? "plugged in" : "empty");
         for (uint32_t k = 0; k < p->len; k++) cmd_printf(out, max, " %02x", p->nid[k]);
         cmd_printf(out, max, "\n");
+        /* Codec'in kendisinden geri okunur: ayar gerçekten yerleşmiş mi? (yükselteç: çıkış/seçili giriş, 80 = sessiz) */
+        for (uint32_t k = 0; all && k < p->len; k++) {
+            uint8_t nid = p->nid[k];
+            cmd_printf(out, max, "    %02x power %02x amp %02x/%02x", nid, verb(c, nid, V_GET_POWER, 0) & 0xFF,
+                       verb4(c, nid, V4_GET_AMP, 0xA000) & 0xFF, verb4(c, nid, V4_GET_AMP, 0x2000u | p->sel[k]) & 0xFF);
+            if (k + 1 == p->len) cmd_printf(out, max, " stream %02x format %04x", verb(c, nid, V_GET_STREAM, 0) & 0xFF, verb4(c, nid, V4_GET_FORMAT, 0) & 0xFFFF);
+            cmd_printf(out, max, "\n");
+        }
     }
+    if (all) cmd_printf(out, max, "  gpio data %02x enable %02x direction %02x, codec power %02x\n", verb(c, c->afg, V_GET_GPIO, 0) & 0xFF,
+                        verb(c, c->afg, V_GET_GPIO_EN, 0) & 0xFF, verb(c, c->afg, V_GET_GPIO_DIR, 0) & 0xFF, verb(c, c->afg, V_GET_POWER, 0) & 0xFF);
     for (uint32_t i = 0; all && i < c->count; i++) {
         const hda_widget_t *w = &c->w[i];
         uint8_t nid = (uint8_t)(c->first + i);

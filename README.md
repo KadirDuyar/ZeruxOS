@@ -1297,6 +1297,8 @@ yeniden açılır, açık pencereler etkilenmez.
   Yerler `/disk/fat0/data/desktop/icons.cfg` dosyasındadır.
 - **Sağ tık:** yeni klasör, yeni metin dosyası, yapıştır, sırala; simgede aç, düzenle, kopyala, kes, yeniden adlandır, sil, özellikler.
 - **Tuşlar:** oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc. Pano Dosya Gezgini ile ortaktır.
+- **Ekran görüntüsü:** PrtSc bütün ekranı, Alt+PrtSc öndeki pencereyi kullanıcının `pictures` klasörüne PNG olarak kaydeder
+  (`screenshot-yıl-ay-gün-saat.png`). Giriş ekranında çalışmaz; başka programlar ekranı okuyamaz (`ZX_CAP_UI_SYSTEM`).
 
 ### 9.10 GUI Uygulamaları
 
@@ -1502,7 +1504,7 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `echo` | `echo <metin...>` | Argümanları basar |
 | `version` | `version` | OS sürümünü yazar |
 | `date` | `date` | CMOS/RTC tarih-saati |
-| `dmesg` | `dmesg` | klog halka tamponunu döker |
+| `dmesg` | `dmesg [boot]` | Son log satırları; `boot`: açılışın satırları |
 | `reboot` | `reboot` | 8042 üzerinden reset (`outb(0x64, 0xFE)`) |
 | `shutdown` | `shutdown` | ACPI: `outw(0x604, 0x2000)` + `outw(0xB004, 0x2000)` |
 
@@ -1533,7 +1535,8 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `umount` | `umount /disk/usb0` | USB belleği güvenle ayırır; açık dosya varsa reddeder |
 | `lsusb` | `lsusb` | USB aygıtları: denetleyici, port, hız, sürücü |
 | `sound` | `sound [all\|0-100\|mute\|unmute]` | Ses düzeyi ve aygıtı: çıkışlar, çalınan süre, gecikmeler |
-| `ls-pci` | `ls-pci` | PCI cihaz dökümü |
+| `lspci` | `lspci` | PCI cihaz dökümü (`ls-pci` de aynı) |
+| `lsblk` | `lsblk` | SATA/IDE diskler, bölümleri ve dosya sistemleri |
 | `run` | `run <yol>` | `run /disk/fat0/bin/hello.elf` |
 
 CWD yardımcıları: `path_join()` · `resolve_path()` · `is_fat32_cwd()` · `is_user_cwd()` · `fat32_cwd_cluster()` — shell hem FAT32 hem userfs bağlamını ayırt eder.
@@ -1545,7 +1548,9 @@ CWD yardımcıları: `path_join()` · `resolve_path()` · `is_fat32_cwd()` · `i
 | `ifconfig` | `ifconfig` | IP, MAC, gateway, netmask |
 | `dhcp` | `dhcp` | `dhcp_discover()` tetikler |
 | `ping` | `ping <ip\|host> [sayı]` | ICMP echo (varsayılan 4 paket); hostname verilirse DNS çözer, `127.0.0.1` ve kendi adresi loopback ile yanıtlanır |
-| `netstat` | `netstat` | Aktif soketler ve istatistikler |
+| `ss` | `ss` | Dinleyen portlar ve bağlantılar: hangi program (pid) ve hangi kullanıcı |
+| `who` | `who` | Kim bağlı: bilgisayarın başındaki, telnet ve FTP oturumları, adresleriyle |
+| `netstat` | `netstat` | `ss` çıktısı ve ağ sayaçları |
 | `host` | `host <ad> [sunucu[:port]]` | DNS çözümlemesi (program: `host.elf`) |
 | `wget` | `wget <url> [dosya]` | HTTP indirici (program: `wget.elf`); `-` ekrana yazar, yönlendirme ve chunked destekler |
 | `tcp` | `tcp <ip> <port>` | Ham TCP bağlantı testi |
@@ -1782,6 +1787,7 @@ make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk 
 make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
 make test-ses    # ses: kütüphane, bozuk dosyalar, QEMU'dan çıkan sesin ölçümü (hoparlörden ses çıkmaz); başka testlerle aynı anda çalıştırmayın, işlemci yetmezse ses kesilir
 make test-usb    # QEMU'da USB 2.0 ve 1.1: bellek, hub, klavye, fare, takma/çıkarma; USB=ehci ya da USB=uhci tek yarısı
+python3 tools/test_uzak.py ADRES  # gerçek makinede çalışan ZeruX'u ağdan dener; hesap ve parolayı sorar
 make test-net    # bu bilgisayardan ZeruX'a telnet ve FTP ile bağlanır (çıktı: build/test-net.log)
 make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, kesmede hata...) ve verimi ölçer; FAULT=3 tek senaryo
 ```

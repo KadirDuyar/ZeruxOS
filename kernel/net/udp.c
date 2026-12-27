@@ -25,7 +25,6 @@ typedef struct {
 static udp_listener_entry_t g_listeners[MAX_UDP_LISTENERS];
 
 /* Kullanıcı alanı soketleri. Paketleri netd iş parçacığı kuyruğa koyar. */
-#define MAX_UDP_SOCKETS 32
 #define UDP_RXQ_MAX     16      /* okunmayan paket sınırı: fazlası düşer (UDP'de olağan) */
 
 typedef struct udp_dgram {
@@ -322,4 +321,13 @@ int udp_sock_poll(int id, short events) {
     udp_sock_t *s = udp_sock(id);
     if (!s) return POLLERR;
     return ((s->head ? POLLIN : 0) | POLLOUT) & events;
+}
+
+bool udp_sock_info(int id, uint16_t *port, uint32_t *peer_ip, uint16_t *peer_port) {
+    const udp_sock_t *s = udp_sock(id);
+    if (!s || !s->port) return false;
+    *port = s->port;
+    *peer_ip = s->peer_ip;
+    *peer_port = s->peer_port;
+    return true;
 }

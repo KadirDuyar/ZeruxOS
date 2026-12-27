@@ -18,6 +18,7 @@
 #include "pci.h"
 #include "pmm.h"
 #include "ports.h"
+#include "shell_cmd.h"
 #include "vmm.h"
 #include <stddef.h>
 
@@ -360,7 +361,18 @@ const char *hda_output(uint32_t i, int *plugged) {
     return hda_codec_output_kind(&g_codec, i);
 }
 
-void     hda_dump(char *out, uint32_t max, int all) { if (g_ready) hda_codec_dump(&g_codec, out, max, all); }
+void hda_dump(char *out, uint32_t max, int all) {
+    if (!g_ready) return;
+    hda_codec_dump(&g_codec, out, max, all);
+    if (!all) return;
+    uint32_t fl = irq_save();
+    uint32_t loud = 0;                                             /* halkada sıfırdan farklı kare: DMA'nın çalacağı ses */
+    for (uint32_t i = 0; i < HDA_RING_FRAMES; i++) loud += ((volatile uint32_t *)g_ring)[i] != 0;
+    irq_restore(fl);
+    cmd_printf(out, max, "  dma: %s, stream %u, ctl %08x, format %04x, at %u / %u, ring %u frames of sound, gain %u, gcap %04x%s\n",
+               g_running ? "running" : "stopped", g_sd, r32(sd(SD_CTL)), r16(sd(SD_FMT)), r32(sd(SD_LPIB)), RING_BYTES, loud, g_gain, r16(R_GCAP),
+               g_immediate ? ", immediate commands" : "");
+}
 
 /* ── Açılış ─────────────────────────────────────────────────────────────── */
 

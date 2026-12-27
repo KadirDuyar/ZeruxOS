@@ -6,6 +6,8 @@
 
 #include "shell_cmd.h"
 #include "version.h"
+#include "acpi.h"
+#include "libc.h"
 #include "vfs.h"
 #include "ports.h"
 #include "rtc.h"
@@ -63,17 +65,28 @@ int cmd_date(int argc, char **argv, char *out, uint32_t max) {
     return 0;
 }
 
+/* dmesg: en son satırlar | dmesg boot: açılışın satırları. cmd_printf'in 1 KB'lık sınırına takılmasın diye doğrudan yazılır */
 int cmd_dmesg(int argc, char **argv, char *out, uint32_t max) {
-    (void)argc; (void)argv;
-    char *buf = (char*)kmalloc(16384);
-    if (buf) {
-        uint32_t len = klog_dump(buf, 16383);
-        buf[len] = '\0';
-        cmd_printf(out, max, "%s\n", buf);
-        kfree(buf);
+    uint32_t at = 0, len;
+    while (at < max && out[at]) at++;
+    if (at + 2 > max) return -1;
+    max -= at + 2;                       /* satır sonu ve '\0' */
+    if (argc > 1 && !kstrcmp(argv[1], "boot")) {
+        const char *boot = klog_boot(&len);
+        if (len > max) len = max;
+        for (uint32_t i = 0; i < len; i++) out[at + i] = boot[i];
+    } else if (argc > 1) {
+        cmd_printf(out, max, "Usage: dmesg [boot]\n");
+        return -1;
     } else {
-        cmd_printf(out, max, "dmesg: out of memory\n");
+        len = klog_dump(out + at, max);
+        uint32_t cut = 0;                /* yarım kalan ilk satır gösterilmez */
+        if (len == max) { while (cut < len && out[at + cut] != '\n') cut++; cut++; }
+        for (uint32_t i = cut; i < len; i++) out[at + i - cut] = out[at + i];
+        len -= cut < len ? cut : len;
     }
+    out[at + len] = '\n';
+    out[at + len + 1] = '\0';
     return 0;
 }
 
@@ -133,17 +146,21 @@ int cmd_reboot(int argc, char **argv, char *out, uint32_t max) {
     fw_config_wait();
     fat32_sync_all();
     outb(0x64, 0xFE);
-    while (1) { /* Wait for CPU reset */ }
-    return 0;
+    task_sleep_ms(200);
+    acpi_reset();                        /* klavye denetleyicisi olmayan anakart */
+    outb(0xCF9, 0x02);
+    outb(0xCF9, 0x06);
+    task_sleep_ms(200);
+    cmd_printf(out, max, "This machine cannot be restarted by software; use the reset button.\n");
+    return -1;
 }
 
-/* Yalnızca sanal makine portları bilinir. Gerçek donanımda kapatma ACPI
- * (FADT + _S5) ister; o yazılana kadar kullanıcı güç düğmesini kullanır. */
 void system_poweroff(void) {
     fw_config_wait();
     klog_flush_to_disk();
     fat32_sync_all();
-    outw(0x604, 0x2000);  /* QEMU */
+    acpi_poweroff();
+    outw(0x604, 0x2000);  /* ACPI tablosu olmayan QEMU */
     outw(0xB004, 0x2000); /* Bochs / eski QEMU */
     outw(0x4004, 0x3400); /* VirtualBox */
     task_sleep_ms(500);

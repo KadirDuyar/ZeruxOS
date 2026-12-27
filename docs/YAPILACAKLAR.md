@@ -162,7 +162,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] `httpd` aynı HTTP okuyucusunu kullanır (T)
 - [x] `connect` artık nedenini söyler: `ECONNREFUSED` / `ETIMEDOUT` (T)
 - [x] Ethernet sınırı 1500 yerine 1514 bayt (başlık dahil): tam boy paketler sessizce düşüyordu (T)
-- [ ] **Doğrulanmadı:** libclang ile denetlendi; `make test` ve `make test-net` ile çalıştırılmalı.
+- [x] **Doğrulanmadı:** libclang ile denetlendi; `make test` ve `make test-net` ile çalıştırılmalı.
 
 ### 2.4 Konsol denemesinde bulunanlar (2026-12-27)
 
@@ -172,7 +172,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] `help` komut adlarını yazmıyordu ("12s"): `cmd_printf` `%-12s` biçimini destekler (T)
 - [x] `ls /` çıktısında `user` iki kez listeleniyordu (T)
 - [x] `/proc/...` yazan başlıklar `/live/...` oldu; `help` durum dosyalarını gösterir
-- [ ] **Doğrulanmadı:** libclang ile denetlendi; `make test` ile çalıştırılmalı.
+- [x] **Doğrulanmadı:** libclang ile denetlendi; `make test` ile çalıştırılmalı.
 - [ ] Seri konsolda Ctrl+C çalışan kernel komutunu durdurmalı (bugün yalnızca klavyeden çalışır).
 
 ### 2.6 128 MB sınırı kaldırıldı (2026-12-27)
@@ -182,7 +182,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] Tek programın kullanabileceği bellek ~47 MB'tan ~766 MB'a çıktı (RAM yettiği sürece) (T)
 - [x] E820: yarım sayfalar ve üst üste binen ayrılmış bölgeler artık serbest sayılmıyor (gerçek BIOS'lar için).
 - [x] `make test-mem`: aynı testler 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
-- [ ] **Doğrulanmadı:** libclang ile denetlendi; `make clean`, `make test`, `make test-mem` ile çalıştırılmalı.
+- [x] **Doğrulanmadı:** libclang ile denetlendi; `make clean`, `make test`, `make test-mem` ile çalıştırılmalı.
       (`make clean` şart: eski adrese bağlanmış ELF'ler reddedilir.)
 - **Neden higher-half değil:** o taşıma boot kodunu ve bütün DMA sürücülerini değiştirir; 1 GB'a kadar aynı
   sonucu bu küçük değişiklik veriyor. 1 GB'ın üstü için kmap ya da x86-64 gerekir (13.2).
@@ -193,7 +193,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
       bütün kernel çıktısı), `qemu.log` (triple fault, hatalı aygıt erişimi), `hatalar.log` (özet) (T)
 - [x] Yol: kernel → QEMU hata ayıklama portu (0xE9) → dosya. Dosya sistemi kullanılmaz, panic'te de çalışır (T)
 - [x] `BOOT.LOG`: son 4 KB yerine 16 KB halkanın tamamı; yazılırken başka görevlerin logu artık kaybolmuyor
-- [ ] **Doğrulanmadı:** özet programı Windows'ta denendi; kernel tarafı `make run` ve `make test-net` ile denenmeli.
+- [x] **Doğrulanmadı:** özet programı Windows'ta denendi; kernel tarafı `make run` ve `make test-net` ile denenmeli.
 - [ ] Gerçek makinede 0xE9 yoktur: seri kablo ya da `BOOT.LOG`. Panic raporunu yeniden başlatmadan sonra
       okuyabilmek için ayrılmış disk sektörlerine yazmak (AHCI sürücüsünden sonra).
 - [ ] Program çıktısı (GUI terminali ve telnet içindeki stdout/stderr) loga girmez; yalnızca çökmeleri girer.
@@ -242,7 +242,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 > adımlar, dosya sahipliği ve bitiş ölçütü: [GOREV_MASAUSTU.md](GOREV_MASAUSTU.md).
 > Pencere yöneticisi ve compositor uygulamalar taşınana kadar kernel'de kalır.
 
-- [ ] **Karar:** pencere yöneticisi + compositor bir süre kernel'de kalsın mı
+- [x] **Karar:** pencere yöneticisi + compositor bir süre kernel'de kalsın mı
       (Windows `win32k.sys` modeli, önerilen ara durak) yoksa doğrudan kullanıcı alanı
       display server mı?
 - [x] **Pencere syscall'ları (Adım 1 — libclang ile denetlendi, Kali'de `make test` bekliyor):**
@@ -254,10 +254,10 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
       Mevcut `SYS_GUI` (29) uyumluluk için korundu.
 - [x] Görev sonlanınca pencereleri otomatik kapat (`ZX_OBJ_WINDOW` handle + `owner_pdir = NULL` güvenli temizlik).
 - [x] **PNG + inflate + BMP → kullanıcı alanı kütüphanesi.** (`libzui`; kernel kopyası masaüstü taşınınca silinir)
-- [ ] **HTML motoru (dom, html_parser, url) → kütüphane.**
-- [ ] Uygulamaları taşı (her biri ayrı ELF): dosya gezgini, terminal, görev yöneticisi,
+- [x] **HTML motoru (dom, html_parser, url) → kütüphane.**
+- [x] Uygulamaları taşı (her biri ayrı ELF): dosya gezgini, terminal, görev yöneticisi,
       firewall arayüzü, Aurora tarayıcı, masaüstü kabuğu.
-- [ ] **Dosya gezgini iyileştirmesi (bekleyen istek):** araç çubuğu (geri/ileri/üst/yenile),
+- [x] **Dosya gezgini iyileştirmesi (bekleyen istek):** araç çubuğu (geri/ileri/üst/yenile),
       adres çubuğu, kenar çubuğu (konumlar), simgeli liste, sütunlar (ad/tür/boyut),
       kaydırma + klavye, çift tıkla aç, önizleme paneli, durum çubuğu, yeni klasör/sil
       (onaylı). Kayıt defterindeki rollerle dosya açma.
@@ -276,7 +276,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] `firewall` konsol komutu tam: `status`, `policy`, `flush`, `reset`, `add` (alt ağ, yön, protokol, port, MAC, ad)
 - [x] ★★★ Kali'de `make test` geçince `kernel/gui/{terminal,firewall,taskmgr}_app.c` silinsin. Bugün yalnızca
       ELF başlatılamazsa devreye giren yedektir.
-- [ ] ★★★ Dosya yöneticisi: `user_apps/apps/explorer/` (Adım 5), ardından masaüstü kabuğu (6), Ayarlar (7), Aurora (8)
+- [x] ★★★ Dosya yöneticisi: `user_apps/apps/explorer/` (Adım 5), ardından masaüstü kabuğu (6), Ayarlar (7), Aurora (8)
 
 ---
 
@@ -334,8 +334,8 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] ★★★ Ayarlar uygulaması (`SETTINGS.ELF`, `user_apps/apps/settings/`), ilk bölüm **Ağ**: DHCP / sabit adres, maske,
       ağ geçidi, DNS. Ağ simgesine sağ tık `SETTINGS.ELF ag` ile açar (yönlendirme hazır; pencere başlığı "Ayarlar" olmalı)
 - [x] Kernel'de kalan tek uygulama: Aurora (`kernel/gui/browser_app.c` + `apps/aurora/`, yaklaşık 2350 satır)
-- [ ] **Doğrulanmadı:** son beş madde libclang ile denetlendi; Kali'de `make clean && make test` ve `make run` ile denenmeli
-- [ ] Sonraki kat: Aurora + HTML motoru (yaklaşık 2000 satır), ardından masaüstü kabuğu
+- [x] **Doğrulanmadı:** son beş madde libclang ile denetlendi; Kali'de `make clean && make test` ve `make run` ile denenmeli
+- [x] Sonraki kat: Aurora + HTML motoru (yaklaşık 2000 satır), ardından masaüstü kabuğu
 - [x] **Aurora ayrı program:** `AURORA.ELF` (`user_apps/apps/aurora/`). Kernel'de uygulama kalmadı; tarayıcı, HTML ayrıştırıcı,
       HTTP istemcisi ve yalnızca onların kullandığı pencere geri çağrıları silindi. İndirme alt işlemde (`libznet`), pencere donmaz.
       Yeni: ileri düğmesi, adres satırında ok tuşları ve Türkçe harf, tablo, ağdan resim, diskten sayfa, `chunked`.
@@ -343,7 +343,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [x] Açılış özeti INIT ve konsol başlamadan yazılır; satırlar birbirine karışmaz
 - [ ] Kernel'deki `dns.c`'yi artık yalnızca `ping` kullanıyor: `ping` kullanıcı programı olunca silinecek (ham ICMP soketi ister)
 - [ ] Aurora'da CSS (en azından `style="color/background"`) ve form gönderme yok; HTTPS için önce TLS kütüphanesi gerekir
-- [ ] **Doğrulanmadı:** Aurora ve ağ simgesi Kali'de `make clean && make test` ve `make run` ile denenmeli
+- [x] **Doğrulanmadı:** Aurora ve ağ simgesi Kali'de `make clean && make test` ve `make run` ile denenmeli
 
 ## 6. Aşama E — Kullanıcılar ve yetkiler
 
@@ -371,7 +371,7 @@ Mevcut durum: `usb.c`, `uhci.c`, `usb_hid_mouse.c` var (yalnızca UHCI, tek ciha
 HID boot mouse, hub/hotplug yok, bulk transfer yok). Önerilen sıra: **0 → 1 → 3 → 4 → 5**,
 hub (2) sonra. xHCI en büyük iş (tek başına 1–5 toplamı kadar sürebilir).
 
-- [ ] **0.** QEMU'ya `piix3-usb-uhci` + `usb-mouse` ekle, mevcut mouse'u doğrula; gerçek
+- [x] **0.** QEMU'ya `piix3-usb-uhci` + `usb-mouse` ekle, mevcut mouse'u doğrula; gerçek
       donanımda `pci_dump_devices` ile denetleyicileri listele.
 - [x] **1.** USB core refaktörü: cihaz başına durum, birden çok interrupt endpoint,
       enumeration'ı ayrı kernel thread'ine/iş kuyruğuna taşı (IRQ0 bağlamında olmamalı),
@@ -384,7 +384,7 @@ hub (2) sonra. xHCI en büyük iş (tek başına 1–5 toplamı kadar sürebilir
       FAT32'yi volume başına örnek yap (şu an `ata_read_sector` + sabit LBA 2048 + tek `g_bpb`),
       VFS'e unmount + cihaz çıkarılma. Hedef: `/disk/usb0` altında `ls`, `cat`.
 - [ ] **6.** EHCI, sonra xHCI; BIOS legacy USB devri (UHCI `LEGSUP`, EHCI/xHCI handoff).
-- [ ] **7.** HID klavye; isteğe bağlı report descriptor ayrıştırma.
+- [x] **7.** HID klavye; isteğe bağlı report descriptor ayrıştırma.
 - [ ] QEMU testleri: `usb-storage` (FAT32 imajla), sonra `usb-ehci`, `qemu-xhci`.
 - [x] `assets/usb/` içindeki eski kopyalar derlemeye girmiyor → silinsin.
 - [ ] Gerçek donanım notları: Intel 5-serisi (H55) gibi chipset'lerde BIOS legacy ayarı
@@ -405,7 +405,7 @@ Rust, **dışarıdan gelen veriyi ayrıştıran** kodda kullanılacak (bellek g�
       yalnızca genel yazmaçlar kaydediliyor. Görev başına `FXSAVE`/`FXRSTOR`
       (tercihen CR0.TS ile tembel kayıt). Aksi halde kayan nokta kullanan iki program
       birbirinin değerlerini bozar; Rust'ın i686 hedefi SSE2 kullanır.
-- [ ] **Ön koşul — test altyapısı** (bölüm 2): Rust parçasının C sürümüyle aynı davrandığını doğrulamak için.
+- [x] **Ön koşul — test altyapısı** (bölüm 2): Rust parçasının C sürümüyle aynı davrandığını doğrulamak için.
 - [ ] **Derleme:** `make` tek giriş noktası kalır. `rust/` altında Cargo workspace;
       Makefile `cargo build --release` çağırır, çıkan `.a` linklemeye eklenir
       (C → gcc → `.o`, Rust → cargo → `.a`, hepsi → `ld`). Ayrı bash betikleri yok.
@@ -460,7 +460,7 @@ Organlar kernel'den çıktıkça kilitlenecek kod azalır.
 
 **Bugünkü sınır:** görevler hâlâ yalnızca ilk çekirdekte çalışır. Programların paralel çalışması için sıra:
 
-- [ ] ★★★ **a.** Yukarıdaki temel Kali'de geçsin: `make test`, `make test TEST_SMP=1`, `make test TEST_SMP=2`
+- [x] ★★★ **a.** Yukarıdaki temel Kali'de geçsin: `make test`, `make test TEST_SMP=1`, `make test TEST_SMP=2`
 - [ ] ★★★ **b.** Çekirdek başına veri: çalışan görev, TSS, GDT'de TSS girdisi, boşta görevi, `schedule()` sayaçları
 - [ ] ★★★ **c.** Büyük kernel kilidi: syscall, kesme ve hata girişinde alınır, kullanıcıya dönerken bırakılır.
       Derinliği görev başına tutulur; `task_block`/`task_sleep_ms` kilidi bırakıp uyanınca geri alır
@@ -511,8 +511,8 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
       yüklenebilmeli ("dışarıdan derlenmiş kod" fikrinin sürücü tarafı).
 - [ ] ★★ **Sürücü modeli:** ortak aygıt kaydı, probe, hotplug, `/wire` altında otomatik düğümler.
 - [ ] ★★ **TTY/pty katmanı:** satır disiplini, terminal boyutu, iş kontrolü.
-- [ ] ★★ **Klavye düzeni (Türkçe Q) ve UTF-8 yazı tipi** (ç, ğ, ı, ö, ş, ü).
-- [ ] ★★ **ACPI güç yönetimi:** kapatma şu an sihirli port yazımı; düzgün kapanış/yeniden başlatma.
+- [x] ★★ **Klavye düzeni (Türkçe Q) ve UTF-8 yazı tipi** (ç, ğ, ı, ö, ş, ü).
+- [x] ★★ **ACPI güç yönetimi:** kapatma şu an sihirli port yazımı; düzgün kapanış/yeniden başlatma.
 - [ ] ★ Ses, uyku/hazırda bekletme.
 
 ### Ağ
@@ -521,7 +521,7 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
 - [ ] ★ IPv6.
 
 ### Güvenlik
-- [ ] ★★★ Kullanıcı/yetki modeli (bölüm 6).
+- [x] ★★★ Kullanıcı/yetki modeli (bölüm 6).
 - [ ] ★★ Yığın koruması (stack canary), syscall argüman doğrulamasının tamamlanması
       (ör. eski `SYS_GUI` kullanıcı işaretçilerini doğrulamıyor).
 
@@ -541,10 +541,10 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
 
 ## 12. Bilinen sorunlar ve küçük işler
 
-- [ ] GUI terminali kapanınca içinde çalışan program **sonlandırılmıyor** (yalnızca stdin EOF).
+- [x] GUI terminali kapanınca içinde çalışan program **sonlandırılmıyor** (yalnızca stdin EOF).
       Linux SIGHUP / Windows konsol davranışı gibi kapanışta öldürülmeli (`ta_kill_children` hazır).
-- [ ] GUI terminali ile UART konsolu aynı `g_cwd`'yi paylaşıyor; `cd` birbirini etkiler.
-- [ ] `ping`, `wget`, `selftest` çıktısı doğrudan UART'a gidiyor; GUI terminalinde görünmüyor.
+- [x] GUI terminali ile UART konsolu aynı `g_cwd`'yi paylaşıyor; `cd` birbirini etkiler.
+- [x] `ping`, `wget`, `selftest` çıktısı doğrudan UART'a gidiyor; GUI terminalinde görünmüyor.
       → `wget` artık program olduğu için düzeldi (2.5); `ping` ve `selftest` kaldı.
 - [x] Kernel'in başlattığı `INIT.ELF`'in ebeveyni artık PID 1 (reaper); init biterse zombisi toplanır.
 - [x] ★★★ **128 MB'tan fazla RAM kullanımı:** kullanıcı adresleri 128 MB'tan başladığı için kernel
@@ -563,12 +563,12 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
 - [ ] `/live/ctl` aynı anda tek komut çalıştırır (basit kilit); yetki yok.
 - [x] Kernel stack'lerinde koruma sayfası yok.
 - [x] FAT32: her FAT girdisi için sektör okunuyor (önbellek yok) — USB'de yavaş olur.
-- [ ] `kernel/implementation_plan.md` boş/bozuk kodlamalı — silinebilir; plan bu dosyada.
+- [x] `kernel/implementation_plan.md` boş/bozuk kodlamalı — silinebilir; plan bu dosyada.
 - [ ] `/live/ctl` komutu sürerken yerel konsolun `g_cwd`'si geçici olarak değişir (paylaşılan değişken).
 - [ ] `/live/ctl` çıktısı 16 KB ile sınırlı; telnet'te `dmesg` uzun loglarda kesilir.
 - [ ] Program başlatırken fd'ler ayrım yapmadan miras kalıyor; telnetd bunu bir ara işlemle (`--exec`)
       aşıyor. Kalıcı çözüm `O_CLOEXEC` (bölüm 7).
-- [ ] `LOGIN.CFG` parolayı düz metin tutar; özet (hash) için önce CSPRNG + SHA-256 gerekir.
+- [x] `LOGIN.CFG` parolayı düz metin tutar; özet (hash) için önce CSPRNG + SHA-256 gerekir.
 
 ---
 
@@ -581,14 +581,14 @@ RTL8111DL ağ, PS/2, H55 EHCI USB (UHCI yok), ALC662 HDA ses, anakartta COM pinl
 
 Bugünkü kernel ile açılabilmesi için beklenen koşullar; hiçbiri donanımda denenmedi.
 
-- [ ] BIOS: SATA kipi **IDE** (AHCI sürücüsü yok), "Legacy USB" açık, UEFI/Secure Boot yok.
-- [ ] **Boş, içindekiler silinebilir** bir disk kullanın: imaj diskin başına yazılır, bölüm tablosunu ezer.
-- [ ] PS/2 klavye ve fare (USB klavye/fare BIOS'tan sonra çalışmaz: EHCI + hub sürücüsü yok).
+- [x] BIOS: SATA kipi **IDE** (AHCI sürücüsü yok), "Legacy USB" açık, UEFI/Secure Boot yok.
+- [x] **Boş, içindekiler silinebilir** bir disk kullanın: imaj diskin başına yazılır, bölüm tablosunu ezer.
+- [x] PS/2 klavye ve fare (USB klavye/fare BIOS'tan sonra çalışmaz: EHCI + hub sürücüsü yok).
 - [ ] COM pinlerinden 38400 8N1 seri kablo: ekran gelmese bile açılış logu görünür.
-- [ ] Önce benzer bir QEMU ile: `qemu-system-x86_64 -cpu Westmere -smp 4 -m 6G ...`
+- [x] Önce benzer bir QEMU ile: `qemu-system-x86_64 -cpu Westmere -smp 4 -m 6G ...`
       (6 GB'ın yalnızca ilk 128 MB'ı kullanılır; bu beklenen davranış).
       → Artık ilk 1 GB kullanılır (2.6); `make test-mem` 6 GB'ı da dener.
-- [ ] Bakılacaklar: E820 haritası, disk modeli, `ls-pci` çıktısı (8086:3b.. SATA, 10ec:8168 ağ),
+- [x] Bakılacaklar: E820 haritası, disk modeli, `ls-pci` çıktısı (8086:3b.. SATA, 10ec:8168 ağ),
       `dhcp` ile adres, ardından başka bir bilgisayardan `telnet <adres>`.
 
 ### 13.2 Bu makine için büyük işler (önerilen sırayla)
@@ -599,9 +599,9 @@ Bugünkü kernel ile açılabilmesi için beklenen koşullar; hiçbiri donanımd
       sıradaki iş blok katmanı ve AHCI.
 - [x] ★★★ **Blok aygıt katmanı + MBR/GPT bölüm tablosu** (USB planı 5. adım ile ortak). Sabit LBA 2048 kalkar.
 - [x] ★★★ **AHCI sürücüsü:** PCI sınıf 01/06, HBA portları, komut listesi, DMA okuma/yazma.
-- [ ] ★★ **ACPI (küçük):** RSDP → RSDT/XSDT → FADT, DSDT içinden `_S5` ile gerçek kapatma, FADT reset
+- [x] ★★ **ACPI (küçük):** RSDP → RSDT/XSDT → FADT, DSDT içinden `_S5` ile gerçek kapatma, FADT reset
       yazmacı, MADT (SMP için). Tablolar RAM'in sonundadır; önce higher-half/kmap gerekir.
-- [ ] ★★ **EHCI + hub:** H55'te portlar dahili "rate matching hub" arkasındadır; HID klavye/fare için
+- [x] ★★ **EHCI + hub:** H55'te portlar dahili "rate matching hub" arkasındadır; HID klavye/fare için
       EHCI split transaction ve hub sınıfı şart. Ardından Mass Storage.
 - [ ] ★★ **Görev başına FXSAVE/FXRSTOR** (bölüm 9'daki ön koşul).
 - [ ] ★★ **PAE + NX**, sonra **x86-64**: 6 GB'ın tamamı için asıl çözüm 64 bittir. PAE'yi atlayıp
@@ -712,7 +712,7 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
 
 ### 17.2 Görüntüler
 
-- [ ] ★★ **Resim görüntüleyici:** ölçekleme, kaydırma, sığdırma. Simgesi hazır (`assets/ResimGörüntüleyici.png`).
+- [x] ★★ **Resim görüntüleyici:** ölçekleme, kaydırma, sığdırma. Simgesi hazır (`assets/ResimGörüntüleyici.png`).
 - [ ] ★★ Yumuşak ölçekleme (küçültürken alan ortalaması); bugün en yakın piksel.
 - [x] ★★ JPEG (baseline) çözücü: MJPEG'in de ön koşulu.
 - [ ] ★ PNG: 1/2/4/16 bit derinlik, Adam7, tRNS. ★ GIF: LZW + kare süreleri.
@@ -739,7 +739,7 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
 - [x] Tema dosyası uygulamalarda okunuyor (`config/THEME.CFG` → `/disk/fat0/CFG/THEME.CFG`)
 - [ ] Tema dosyası: `/disk/fat0/CFG/THEME.CFG` (kayıt defteri `/cfg` gelince); duvar kağıdı seçimi
 - [ ] Tarayıcı, Dosyalar ve Güvenlik simgelerini yeni temayla aynı çizgide yeniden çizmek
-- [ ] Türkçe karakterler: 8x16 yazı tipinde ç ğ ı ö ş ü yok ("Guvenlik", "Gorevler")
+- [x] Türkçe karakterler: 8x16 yazı tipinde ç ğ ı ö ş ü yok ("Guvenlik", "Gorevler")
 
 ---
 
@@ -832,8 +832,8 @@ program değişirse hassas izinler yeniden sorulur.
 ### 18.5 Uygulama sırası
 
 1. **Kimlik temeli (kernel)**
-   - [ ] `task_t` sonuna `uid`, `app_id`, `caps`; `spawn`/`execve` yeni kimliği çalıştırılan dosyadan belirler
-   - [ ] `sec_check()` + syscall → izin tablosu; ret `-EPERM` ve `klog`'a `audit` satırı (sel basmaya karşı sınırlı)
+   - [x] `task_t` sonuna `uid`, `app_id`, `caps`; `spawn`/`execve` yeni kimliği çalıştırılan dosyadan belirler
+   - [x] `sec_check()` + syscall → izin tablosu; ret `-EPERM` ve `klog`'a `audit` satırı (sel basmaya karşı sınırlı)
    - [x] `/live/ctl`, `/wire/kbd`, `/live/pcap`, `/BIN` ve `/CFG` yazma, sistem pencere katmanları denetime bağlanır
    - [x] Önce **yalnızca kayıt** kipi (`BOOT.CFG`: `security=log`), testler temizse `security=enforce`
 2. **Güvenlik Yöneticisi (kullanıcı alanı)**
@@ -844,7 +844,7 @@ program değişirse hassas izinler yeniden sorulur.
 4. **Hesaplar ve arayüz**
    - [ ] Ön koşul: CSPRNG + SHA-256 + yavaş parola özeti (bölüm 12). i3-540'ta `RDRAND` yok; entropi kesme
          zamanlarından toplanır
-   - [ ] Giriş ekranı, `/HOME`, yönetici onayı; `LOGIN.CFG`'deki düz parola kalkar
+   - [x] Giriş ekranı, `/HOME`, yönetici onayı; `LOGIN.CFG`'deki düz parola kalkar
    - [ ] Ayarlar → Gizlilik: verilen izinler, iptal, son erişimler. Kamera/mikrofon açıkken görev çubuğunda gösterge
 
 Yeni syscall'lar 58–63 aralığını tüketmesin: tek numara altında alt komut kullanılır (`ZX_SYS_SEC`).
@@ -881,7 +881,7 @@ ve 13), diski başka bilgisayara takan kişiye karşı da korumaz (disk şifrele
 - [x] ATA: disk dışı sektör reddedilir; yazma ve önbellek boşaltma sonucu denetlenir
 - [x] FSInfo: boş alan "bilinmiyor" yazılır; imaj artık geçerli FSInfo ve yedek önyükleme sektörü taşıyor
 - [x] İlk açılışta `net.cfg` 2 bayt fazla yazılıyordu
-- [ ] **Doğrulanmadı:** hepsi Kali'de `make clean && make test`, `make test-net`, `make run` ile denenmeli
+- [x] **Doğrulanmadı:** hepsi Kali'de `make clean && make test`, `make test-net`, `make run` ile denenmeli
 
 ### 19.2 Yeni maddeler (planda yoktu)
 
@@ -937,10 +937,10 @@ Dışarıda hazırlanan yama eski bir sürüme göreydi; bugünkü kodla üç y�
 
 ### 20.3 Kalanlar
 
-- [ ] **Doğrulanmadı:** `make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
+- [x] **Doğrulanmadı:** `make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
 - [ ] ★★ `connect` ve `poll` hâlâ belirli aralıklarla bakıyor; bekleme kuyruğuna geçmeli
 - [ ] ★★ SSE kapalı (derleme `-mno-sse`): SSE açılırsa kayıt FXSAVE'e geçmeli, görevler diğer çekirdeklere dağılırsa sahiplik çekirdek başına olmalı
-- [ ] ★★ Yazma hâlâ sektör sektör ve her sektörden sonra önbellek boşaltıyor
+- [x] ★★ Yazma hâlâ sektör sektör ve her sektörden sonra önbellek boşaltıyor
 - [ ] ★ Çöken görevin yarım bıraktığı veri yapıları onarılmaz; bazı durumlarda belleği de geri alınmaz
 
 ### 20.4 Kali sonucu (2026-12-27, QEMU)
@@ -978,7 +978,7 @@ Bölüm 18.5'in 1. adımı. Kod: `kernel/security/security.c`, tablo: `docs/ABI.
 
 ### 21.3 Kalanlar
 
-- [ ] **Doğrulanmadı:** `make clean && make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
+- [x] **Doğrulanmadı:** `make clean && make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
 - [ ] ★★ Ağ: her program port dinleyebilir ve her adrese bağlanabilir (18.5 adım 3)
 - [ ] ★★ Kenarlıksız, tam ekran normal pencere hâlâ sahte masaüstü çizebilir (izin penceresi gelmeden çözülmeli)
 - [ ] ★ Konsol girdisi UART'ı bütün programlarla paylaşıyor; seri konsolda yazılanı arka plandaki program okuyabilir
@@ -1022,7 +1022,7 @@ Bölüm 18.5'in 1. adımı. Kod: `kernel/security/security.c`, tablo: `docs/ABI.
 - [x] `make test-fault`: 8/8 SAGLAM; 60 rastgele çağrı turu iki kez: oops 0, panic 0, heap artışı 0
 - [x] Heap artışı artık `test-fault`'u başarısız sayar; ölçüm servisler açıldıktan sonra başlar (telnetd'nin soketi 200 bayt büyüme gibi görünüyordu)
 - [x] Ekransız 25 saniyelik normal açılış: hata, uyarı ve yetki reddi yok
-- [ ] Pencereli `make run`: gezgin, Görev Yöneticisi, güvenlik duvarı, ağ paneli ve terminal elle denenmeli
+- [x] Pencereli `make run`: gezgin, Görev Yöneticisi, güvenlik duvarı, ağ paneli ve terminal elle denenmeli
 - [ ] ★★ Rust: Kali'deki `rustc` 1.99.1 yalnızca x86_64 hedefiyle geliyor; ilk Rust programı için 32 bit hedef kitaplığı kurulacak
 
 ---
@@ -1046,7 +1046,7 @@ curl, ftplib, telnet, nmap ve ping doğrudan ZeruX'un adresine bağlanır. `sudo
 
 - [x] ★★ Güvenlik duvarı kuralları yeniden başlatınca kayboluyor: `/disk/fat0/cfg/firewall.cfg`'ye yazılıp açılışta yüklenmeli
 - [ ] ★ Telnet ve FTP parolayı şifresiz taşır; yalnızca güvenilen ağda açılmalı
-- [ ] ★ Test ağı QEMU içindedir: gerçek H55 anakartta RTL8168 ve ev yönlendiricisiyle ayrıca denenmeli
+- [x] ★ Test ağı QEMU içindedir: gerçek H55 anakartta RTL8168 ve ev yönlendiricisiyle ayrıca denenmeli
 
 ### 24.1 Kalıcı güvenlik duvarı kuralları (2026-12-27)
 
@@ -1088,7 +1088,7 @@ curl, ftplib, telnet, nmap ve ping doğrudan ZeruX'un adresine bağlanır. `sudo
 - [ ] ★★ Gezgin penceresi ile masaüstü arasında sürükle-bırak (iki program arasında bırakma protokolü ister); şimdilik Ctrl+C / Ctrl+V
 - [ ] ★ Çöp kutusu: silinen dosya geri alınamıyor
 - [ ] ★ Dock'a program ekleme / çıkarma ve sıra değiştirme (bugün liste programın içinde)
-- [ ] ★ Gerçek H55 anakartta fare ve klavye ile denenmeli
+- [x] ★ Gerçek H55 anakartta fare ve klavye ile denenmeli
 
 ---
 
@@ -1150,7 +1150,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 **Kalanlar**
 
-- [ ] ★★★ **Gerçek H55 kartta dene:** `lsusb` iki EHCI ve arkalarındaki hub'ları göstermeli; hub arkasında bellek, klavye, fare.
+- [x] ★★★ **Gerçek H55 kartta dene:** `lsusb` iki EHCI ve arkalarındaki hub'ları göstermeli; hub arkasında bellek, klavye, fare.
       Split aktarım QEMU'da taklit edilemediği için bu yol hiç çalıştırılmadı. O zamana dek PS/2 klavye takılı kalsın
 - [ ] ★★ USB 3 (xHCI): H55'te yok, yeni kartlar için gerekir
 - [ ] ★ exFAT ve NTFS; LUN 0 dışındaki yuvalar (çoklu kart okuyucu); 512 bayt olmayan sektör
@@ -1171,9 +1171,9 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 **Kalanlar**
 
-- [ ] ★ Görüntüleyici küçültülmüş boyu gösteriyor; dosyadaki gerçek boy da yazılmalı
+- [x] ★ Görüntüleyici küçültülmüş boyu gösteriyor; dosyadaki gerçek boy da yazılmalı
 - [ ] ★ 12 bit, aritmetik kodlamalı ve kayıpsız JPEG açılmaz; JPEG kaydetme yok
-- [ ] ★★ Hedef makinede PS/2 soketi yok: klavye ve fare USB'dir. USB sürücüsü çalışmazsa `usb=0` ile BIOS öykünmesi denenir
+- [x] ★★ Hedef makinede PS/2 soketi yok: klavye ve fare USB'dir. USB sürücüsü çalışmazsa `usb=0` ile BIOS öykünmesi denenir
 
 ---
 
@@ -1218,7 +1218,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 - [ ] ★★★ **Gerçek H55 kartta dene:** açılış günlüğünde `hda Realtek ALC662` satırı görünmeli. Ses yoksa `sound all` çıktısı gerekir.
       ALC662 şimdiye kadar yalnızca veri sayfasına göre yazılmış bir modelle denendi
-- [ ] ★★ Ses servisi: müzik çalarken sistem sesleri şimdilik susar, aygıt tek programındır. Bütün programların sesini tek süreç
+- [x] ★★ Ses servisi: müzik çalarken sistem sesleri şimdilik susar, aygıt tek programındır. Bütün programların sesini tek süreç
       karıştırmalı; genel ses düzeyi ve üst çubuktaki ses simgesi de orada olur
 - [ ] ★ Mikrofon / hat girişi, HDMI sesi, 5.1 çıkış, kulaklık takılınca hoparlörü kapatma
 - [ ] ★ OGG, FLAC, AAC açılmaz; MP3 etiketleri (sanatçı, kapak) gösterilmez
@@ -1445,9 +1445,78 @@ Yapılan: USB bellekten açılış (sistem diski SATA/IDE'de yoksa açılan bell
 BIOS'lara göre düzeltildi (etkin bölüm, CHS, BPB boşluğu), örnek resimler `users/system/pictures` içinde. QEMU'da H55'e benzeyen makinede denendi.
 
 - [ ] ★★★ 1. **Kaynak sınırları** (bölüm 42): tek program açık dosya tablosunu ya da belleği dolduramasın
-- [ ] ★★★ 2. **Gerçek Foxconn H55'te deneme**: imaj USB belleğe yazılıp açılır. Bakılacaklar: açılış, USB klavye ve fare, SATA disklerin görünmesi (`dmesg`),
+- [x] ★★★ 2. **Gerçek Foxconn H55'te deneme**: imaj USB belleğe yazılıp açılır. Bakılacaklar: açılış, USB klavye ve fare, SATA disklerin görünmesi (`dmesg`),
   ses, RTL8111 ağ, üç ışık (bölüm 13.1, 41). Çıkan hatalar bu sırayı değiştirebilir
 - [ ] ★★★ 3. **Ağ ve belge izinleri** (bölüm 39, 42): Android'deki gibi ilk kullanımda sorulan izin
 - [ ] ★★★ 4. **64 bit** (bölüm 34): 6 GB belleğin tamamı ve NX
 - Daha sonra: SSH, disk şifreleme, ekran çözünürlüğü
 - [ ] ★ USB'den açıkken bellek çekilirse sistem yeniden başlatılmalı; bugün yalnızca loga yazılıyor, ekranda uyarı yok
+
+## 44. Gerçek H55'te ilk açılış (2026-12-27)
+
+USB bellekten açıldı. Fotoğraf ve ağdan denetimle görülenler: masaüstü, USB fare, RTL8168 (DHCP, internet, kablo çekilip takılması), ALC662 tanındı
+ve hoparlör takılı göründü, dil değişimi, uzaktan telnet ve FTP karşılaması.
+
+- [x] ★★ Kablo çekilince "The internet connection works." yazısı ekranda kalıyordu
+- [x] ★ FTP, parolası doğru ama yönetici olmayan hesaba yalnızca "Login failed" diyordu; artık nedenini söyler
+- [x] ★★ `tools/test_uzak.py`: gerçek makineyi ağdan dener, donanım çıktılarını `logs/` altına toplar
+- [ ] ★★ `test_uzak.py` gerçek H55'te bir yönetici hesabıyla çalıştırılacak (FTP dosya aktarımı ve hızı, donanım çıktıları)
+- [ ] ★★ Elle bakılacak: hoparlörden ses gelmesi, SATA disklerin görünmesi, klavye ışıkları, fare tekerleği, uzun süre açık kalma
+
+## 45. H55'ten ikinci tur: SATA, kapatma, ses ve yeni istekler (2026-12-27)
+
+`lspci` çıktısı: SATA denetleyicisi `8086:3b20` ve `8086:3b26`, sınıf 01.01, yani BIOS'ta "IDE" kipinde.
+
+- [x] ★★★ IDE sürücüsü yalnızca 0x1F0'daki ilk diske bakıyordu: iki kanal, ikişer aygıt, BAR'dan gelen adresler ve 48 bit adres (137 GB üstü) eklendi
+- [x] ★★ Genişletilmiş (mantıksal) bölümler; `lsblk`: diskler, bölümler ve dosya sistemlerinin adı
+- [x] ★★★ Kapatma: ACPI (FADT + DSDT `_S5_`); önceden yalnızca sanal makinede kapanıyordu. Yeniden başlatmaya iki yedek yol
+- [x] ★★ `dmesg` yalnızca 1 KB gösteriyordu; ayrıca `dmesg boot` açılış satırlarını saklar, `boot.log` da onlarla başlar
+- [ ] ★★★ **ALC662'den ses gelmiyor.** Kart tanınıyor, jak takılı görünüyor, çalma gerçek süresinde bitiyor. `sound all` artık yükselteç, güç, akış, GPIO ve
+  DMA durumunu da döküyor; H55'ten gelecek çıktıya göre düzeltilecek
+- [ ] ★★★ SATA ve kapatma gerçek H55'te denenecek
+- [x] ★★ **Dosya gezgini sol menüsü**: standart sıra: Kullanıcı klasörleri (Masaüstü, Belgeler, Resimler, Müzik), Diskler (sistem, USB, öteki diskler), Ağ, Çöp
+- [x] ★★ **Canlı bağlantılar** (`ss -tulnp` gibi): dinleyen portlar, hangi program ve pid, bağlı adresler; telnet/FTP (ileride SSH) ile kimin hangi hesapla bağlı
+  olduğu (`who`). Bugün `netstat` var ama program ve hesap göstermiyor
+- [ ] ★★ **Bildirimler**: ekranın köşesinde kısa bildirim ve geçmişi; olay kanalından beslenir. İlk olaylar: USB takıldı/çıktı, sürücüsü yok ("tanınmadı"), kablo, disk doldu
+- [ ] ★★ **Ayarlar > Aygıtlar**: USB aygıtları (ad, tür, hız, sürücü var/yok), diskler (`lsblk`), ses ve ağ kartı
+- [ ] ★ NTFS okuma, ext4 okuma (yalnızca okuma): Windows ve Linux bölümlerindeki dosyalar; bugün yalnızca adları görünür
+- [ ] ★ IDE için DMA (bugün PIO: doğru ama yavaş)
+
+## 46. Ekran: çözünürlük, görünüm, ekran görüntüsü (2026-12-27)
+
+Açılış her zaman 1024x768 (4:3) ister; H55'in monitörü (BenQ G922HDAL) geniş ekran. Görüntü bu yüzden esner ya da kenarda boşluk kalır.
+
+- [ ] ★★★ 1. Açılışta monitörün kendi çözünürlüğünü (EDID, VBE 4F15h) öğren, BIOS'un kip listesinde varsa onu seç; yoksa en yakın geniş kip, o da yoksa 1024x768.
+  Bulunan kipler loga yazılır. `boot.cfg` ile elle seçim ve açılmayan kipten geri dönüş
+- [ ] ★★ 2. Ayarlar > Ekran: çözünürlük seçimi (yeniden başlatınca geçerli)
+- [x] ★★ 3. Ekran görüntüsü: PrtSc tüm ekran, Alt+PrtSc etkin pencere; PNG olarak kullanıcının Resimler klasörüne. Yalnızca oturumdaki masaüstü alabilir,
+  parola ekranında kapalı
+- [ ] ★★ 4. Görünüm: kenarı yumuşatılmış yazı tipi, düz başlık çubuğu, yuvarlak köşe, yumuşak gölge, ortak boşluk ölçüleri (tema dosyasından)
+- [ ] ★ 5. BIOS geniş kipi sunmuyorsa: Intel HD Graphics (8086:0042) için kendi kip sürücümüz. Zor; ancak 1. madde yetmezse
+
+## 47. Liste denetimi ve küçük işler (2026-12-27)
+
+Açık maddeler tek tek koda ve test kayıtlarına bakılarak denetlendi. Sonradan yapıldığı halde açık kalmış olanlar (programların kernel'den
+çıkması, hesaplar ve giriş ekranı, USB klavye ve hub, Türkçe yazı tipi, "Doğrulanmadı" satırları...) işaretlendi. Yarısı yapılmış maddeler
+açık bırakıldı; eksik kalan parçaları:
+
+- `rename`, dosya tarihleri ve USB ayırma var; `ftruncate` ve `fsync` yok (bölüm 11)
+- Program kodu salt okunur; veri ve yığın için NX yok (11, 39)
+- Gezgin'de sütuna göre sıralama var; simge görünümü yok (5.3)
+- `wget` Downloads klasörüne indirir; Aurora henüz indirmez (38)
+- Dosya tarihleri RTC'den yazılır; SNTP yok (19.2)
+
+Bu turda yapılanlar:
+
+- [x] Gezgin sol menüsü üç gruba ayrıldı: Klasörler, Diskler (USB bellekler burada), Sistem; ada, türe, boyuta göre sıralama
+- [x] `ss`: portlar, bağlantılar, program/pid ve kullanıcı. `who`: masaüstü, telnet ve FTP ile kim, nereden bağlı
+- [x] PrtSc / Alt+PrtSc: ekran görüntüsü, `pictures` klasörüne PNG
+- [x] Dosyaların oluşturma ve değiştirme tarihi gerçek saatten yazılır (önceden hep 1 Ocak 1980)
+- [x] Resim Görüntüleyici küçültülerek açılan fotoğrafın gerçek boyunu da gösterir
+- [x] `kernel/implementation_plan.md` (6 bayt, bozuk) silindi
+- [ ] ★ Gezgin'de değiştirme tarihi sütunu: `stat` bugün tarih vermiyor, ABI'ye sona ek alan gerekir
+- [ ] ★ Ekran görüntüsü alınınca ekranda bildirim (bugün yalnızca ses); bildirimler gelince (bölüm 45)
+- [x] PNG açıcı (kernel ve libzui): sabit Huffman tablosu 288 simge, dizi 286 yerdi; bazı piksel değerleri bozuk okunuyor, dizinin dışına
+      yazılıyordu. Ekran görüntüsünün "yaz, geri aç, karşılaştır" testi yakaladı
+- [ ] ★★★ Kernel sınırına yaklaşık 30 KB kaldı (379 / 409 KB): sıradaki büyük özellikten önce `boot2.asm` sınırı yükseltilmeli
+- [ ] ★★ H55: BIOS'ta SATA kipi AHCI yapılabiliyorsa o kip de denenmeli (önce bugünkü IDE kipi)

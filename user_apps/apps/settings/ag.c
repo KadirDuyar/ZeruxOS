@@ -33,8 +33,20 @@ static void init(void) {
 }
 
 static void refresh(void) {
+    int link = g_net.link, up = g_net.up;
     net_info(&g_net);
+    if (link != g_net.link || up != g_net.up) g_note = "";   /* eski sınamanın sonucu artık geçerli değil */
     g_admin = (sec_caps() & ZX_CAP_NETWORK) != 0;
+}
+
+int net_note_test(void) {
+    refresh();
+    g_note = "x";
+    refresh();
+    int kept = g_note[0] != 0;
+    g_net.link = !g_net.link;                                /* kablo çekilmiş ya da takılmış gibi */
+    refresh();
+    return kept && !g_note[0];
 }
 
 /* Sabit adres kutuları; otomatikte form boştur */

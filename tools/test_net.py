@@ -241,7 +241,7 @@ def add_account(t, name, kind, password):
     return ok and "password changed" in out and password not in out
 
 
-def test_accounts(rep, port, ftp_port):
+def test_accounts(rep, port, ftp_port, data_port):
     """Hesaplar uzaktan: parolasız giremez, standart hesap yalnızca kendi işini yapar"""
     ali, ayse = secrets.token_hex(6), secrets.token_hex(6)
     admin = Telnet(port)
@@ -299,16 +299,27 @@ def test_accounts(rep, port, ftp_port):
         rep.check("not an administrator" in t.command("sudo whoami") and "permission denied" in t.command("sudo reboot"), "sudo: standart hesaba parola bile sormaz")
     t.close()
     results = []
-    for user, password in (("ali", ali), ("ayse", ayse)):
+    for user, password in (("ali", ali), ("ali", "yanlis"), ("ayse", ayse)):
         ftp = ftplib.FTP()
         ftp.connect(HOST, ftp_port, timeout=30)
         try:
             ftp.login(user, password)
-            results.append(True)
-        except ftplib.error_perm:
-            results.append(False)
+            results.append("girdi")
+        except ftplib.error_perm as e:
+            results.append("standart" if "not an administrator" in str(e) else "red")
         ftp.close()
-    rep.check(results == [False, True], "hesap: ftp'ye yalnizca yonetici girer", str(results))
+    rep.check(results == ["standart", "red", "girdi"], "hesap: ftp'ye yalnizca yonetici girer, neden soylenir", str(results))
+
+    import test_uzak                             # gerçek makinede kullanılan araç; burada iki dilde denenir
+    ForwardedFTP.data_port = data_port
+    for lang in ("tr", "en"):
+        admin.command(f"config language {lang}")
+        rep.line(f"[TEST] test_uzak.py, dil {lang}")
+        test_uzak.check_telnet(rep, port, "ali", ali)
+        rep.check(not test_uzak.check_ftp(rep, ftp_port, "ali", ali, ForwardedFTP), "uzak araci: standart hesabin ftp reddi")
+        if rep.check(test_uzak.check_ftp(rep, ftp_port, "ayse", ayse, ForwardedFTP), "uzak araci: yonetici ftp ile dosya tasir"):
+            test_uzak.clean(rep, port, "ayse", ayse)
+    test_uzak.hardware(rep, port, "ayse", ayse)
     admin.command("config user del ayse")
     t = Telnet(port)
     rep.check("ayse" not in admin.command("config user") and not t.login(ayse, "ayse"), "hesap: silinen hesap giremez")
@@ -477,6 +488,12 @@ def test_client(rep, telnet_port, ftp_port, data_port):
             ftp.data_port = data_port
             ftp.connect(HOST, ftp_port, timeout=30)
             ftp.login(USER, PASSWORD)
+            if name == "web1.bin":
+                out = t.command("who")
+                rep.check(re.search(rf"{USER} +telnet +\S+:\d+", out) and re.search(rf"{USER} +ftp +\S+:\d+", out), "who: telnet ve FTP ile baglananlar", repr(out))
+                out = t.command("ss")
+                rep.check(re.search(r"LISTEN +0 \*:23 .*telnetd\.elf/\d+", out) and re.search(r"ESTABLISHED .*ftpd\.elf/\d+ +" + USER, out),
+                          "ss: portun programi ve kullanicisi", repr(out))
             back = io.BytesIO()
             try:
                 ftp.retrbinary(f"RETR {name}", back.write)
@@ -485,6 +502,7 @@ def test_client(rep, telnet_port, ftp_port, data_port):
             ftp.quit()
             rep.check(back.getvalue() == WEB_DATA, f"istemci: wget {path} 200000 bayt birebir geldi",
                       f"{len(back.getvalue())} bayt; {out[-200:]!r}")
+        rep.check(re.search(rf"{USER} +ftp", t.command("who")) is None, "who: kapanan FTP oturumu gorunmez")
         t.command(f"wget {base}/yok /disk/fat0/web3.bin", 20)
         out = t.command("ls /disk/fat0")
         rep.check("web1.bin" in out and "web3.bin" not in out, "istemci: wget 404 dosya birakmaz", repr(out[-300:]))
@@ -548,7 +566,7 @@ def main():
         if rep.check(wait_boot(telnet_port, qemu), "acilis: telnet servisi disaridan yanit veriyor", f"bkz. {serial}"):
             for name, test, ports in (("telnet", test_telnet, (telnet_port,)), ("ftp", test_ftp, (ftp_port, data_port)),
                                       ("istemci", test_client, (telnet_port, ftp_port, data_port)),
-                                      ("hesap", test_accounts, (telnet_port, ftp_port)), ("ayar", test_settings, (telnet_port,))):
+                                      ("hesap", test_accounts, (telnet_port, ftp_port, data_port)), ("ayar", test_settings, (telnet_port,))):
                 try:
                     test(rep, *ports)
                 except (OSError, EOFError, ftplib.Error) as e:

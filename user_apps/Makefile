@@ -19,7 +19,7 @@ SYS_LIB = libc/libsysinfo.a
 ACC_LIB = libc/libhesap.a
 # Arayüz kütüphanesi (tema, widget, PNG/JPEG/BMP, Türkçe yazı tipi)
 UI_LIB  = libzui/libzui.a
-UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o libzui/jpeg.o libzui/zjpeg.o
+UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o libzui/pngsave.o libzui/jpeg.o libzui/zjpeg.o
 
 # Ses kütüphanesi (WAV/MP3 çözücü, karıştırıcı, sistem sesleri, oynatıcı)
 SND_LIB  = libsound/libsound.a

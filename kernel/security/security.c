@@ -221,6 +221,7 @@ void sec_set_identity(task_t *t, const char *path, const task_t *launcher) {
     if (launcher && launcher->is_user && !suid) caps &= launcher->caps;
     t->caps = caps;
     copy_text(t->app, sizeof(t->app), path);
+    t->client[0] = '\0';
     if (launcher != t) copy_text(t->user, sizeof(t->user), launcher && launcher->is_user ? launcher->user : KENV_USER);
 }
 

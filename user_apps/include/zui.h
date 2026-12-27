@@ -54,6 +54,7 @@ typedef struct {
     int32_t   pitch;       /* satır başına piksel */
     int32_t   clip_x, clip_y, clip_w, clip_h;
     int       owns_pixels; /* 1 = zui_image_destroy() free() eder */
+    int32_t   file_w, file_h; /* küçültülerek açılan resmin dosyadaki boyu; yoksa 0 */
 } zui_surface_t;
 
 void zui_surface_wrap(zui_surface_t *s, uint32_t *pixels, int32_t w, int32_t h, int32_t pitch);
@@ -97,6 +98,7 @@ zui_surface_t *zui_png_load_mem(const uint8_t *data, uint32_t len);
 zui_surface_t *zui_bmp_load(const char *path);
 zui_surface_t *zui_bmp_load_mem(const uint8_t *data, uint32_t len);
 zui_surface_t *zui_jpeg_load_mem(const uint8_t *data, uint32_t len);      /* bellek azsa küçültülmüş açar */
+int            zui_png_save(const char *path, const zui_surface_t *s);     /* RGB; 0 | -1 (errno), yarım dosya kalmaz */
 zui_surface_t *zui_image_load(const char *path);                          /* imzaya göre PNG/JPEG/BMP */
 zui_surface_t *zui_image_load_mem(const uint8_t *data, uint32_t len);
 void zui_image_draw(zui_surface_t *dst, int32_t x, int32_t y, const zui_surface_t *img);

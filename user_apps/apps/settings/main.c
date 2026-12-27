@@ -233,6 +233,7 @@ static int self_test(void) {
     app_check(plain && up_event(&up) == 2 && g_asking && up_event(&ch) == 2 && g_pass.len == 1 && up_event(&esc) == 2 && !g_asking && !g_pass.len,
               "settings: yonetici olarak acma yalnizca yoneticide, parola kutusu");
     app_check(ok, "settings: butun bolumler ciziliyor");
+    app_check(net_note_test(), "settings: kablo degisince eski baglanti sonucu silinir");
 
     static form_t f;
     struct zx_event ev = { .type = ZX_EV_KEY_DOWN, .a = ZX_KEY_TAB }, a = { .type = ZX_EV_KEY_DOWN, .a = 'a', .b = 'a' }, enter = { .type = ZX_EV_KEY_DOWN, .a = ZX_KEY_ENTER };

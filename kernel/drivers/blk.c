@@ -62,6 +62,39 @@ static int gpt_partitions(blk_dev_t *d, blk_part_t *out, uint32_t max) {
     return (int)n;
 }
 
+static int is_extended(uint8_t type) { return type == 0x05 || type == 0x0F || type == 0x85; }
+
+/* Genişletilmiş bölümün içindekiler: her birinin başında bir sonrakini gösteren küçük bir tablo durur.
+ * Zincir yalnızca ileri gidebilir: bozuk disk açılışı sonsuz döngüye sokamaz. */
+static uint32_t logical_partitions(blk_dev_t *d, blk_part_t *out, uint32_t n, uint32_t max, uint32_t base) {
+    uint8_t s[BLK_SECTOR];
+    for (uint32_t at = 0; n < max; ) {
+        if (base + at < base || blk_read(d, base + at, 1, s) != 0 || s[510] != 0x55 || s[511] != 0xAA) break;
+        const uint8_t *e = s + 446, *link = s + 462;
+        if (e[4] && !is_extended(e[4])) n = add_part(d, out, n, max, base + at + le32(e + 8), le32(e + 12));
+        uint32_t next = is_extended(link[4]) ? le32(link + 8) : 0;
+        if (next <= at) break;
+        at = next;
+    }
+    return n;
+}
+
+const char *blk_fs_name(blk_dev_t *d, uint32_t start) {
+    static const struct { uint16_t at; const char *sig, *name; } FS[] = {
+        { 82, "FAT32   ", "FAT32" }, { 54, "FAT1", "FAT16" }, { 3, "NTFS    ", "NTFS" }, { 3, "EXFAT   ", "exFAT" },
+        { 2 * 512 + 56, "\x53\xEF", "ext2/3/4" }, { 7 * 512 + 502, "SWAPSPACE2", "swap" },
+    };
+    uint8_t s[BLK_SECTOR];
+    for (uint32_t i = 0, have = 0xFFFFFFFFu; i < sizeof(FS) / sizeof(FS[0]); i++) {
+        uint32_t sector = FS[i].at / BLK_SECTOR, k = 0;
+        if (sector != have && blk_read(d, start + sector, 1, s) != 0) break;
+        have = sector;
+        while (FS[i].sig[k] && s[FS[i].at % BLK_SECTOR + k] == (uint8_t)FS[i].sig[k]) k++;
+        if (!FS[i].sig[k]) return FS[i].name;
+    }
+    return "-";
+}
+
 int blk_partitions(blk_dev_t *d, blk_part_t *out, uint32_t max) {
     uint8_t s[BLK_SECTOR];
     uint32_t n = 0;
@@ -73,7 +106,8 @@ int blk_partitions(blk_dev_t *d, blk_part_t *out, uint32_t max) {
     for (int i = 0; i < 4 && table; i++) {
         const uint8_t *e = s + 446 + i * 16;
         if (e[4] == 0xEE) return gpt_partitions(d, out, max);
-        if (e[4]) n = add_part(d, out, n, max, le32(e + 8), le32(e + 12));
+        if (is_extended(e[4])) n = logical_partitions(d, out, n, max, le32(e + 8));
+        else if (e[4]) n = add_part(d, out, n, max, le32(e + 8), le32(e + 12));
     }
     if (!n) {
         out[0].start = 0;

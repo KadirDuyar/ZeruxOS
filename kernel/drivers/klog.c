@@ -11,6 +11,7 @@
 static char     g_klog_buf[KLOG_BUF_SIZE];
 static uint32_t g_klog_head = 0;      /* bir sonraki yazımın gideceği konum */
 static uint32_t g_klog_total = 0;     /* şimdiye kadar yazılan toplam bayt (taşma tespiti için) */
+static char     g_klog_boot[KLOG_BUF_SIZE];     /* ilk satırlar: halka sarınca donanım bilgisi kaybolmasın */
 
 /* QEMU/Bochs hata ayıklama portu (-debugcon). Buraya yazılan bayt doğrudan ana
  * bilgisayardaki dosyaya gider; sürücü, kesme ya da bekleme gerektirmediği için
@@ -27,9 +28,15 @@ void klog_init(void) {
 void klog_putchar(char c) {
     if (g_debugcon) outb(DEBUGCON_PORT, (uint8_t)c);
 
+    if (g_klog_total < KLOG_BUF_SIZE) g_klog_boot[g_klog_total] = c;
     g_klog_buf[g_klog_head] = c;
     g_klog_head = (g_klog_head + 1) % KLOG_BUF_SIZE;
-    g_klog_total++;
+    if (++g_klog_total == 0) g_klog_total = KLOG_BUF_SIZE;     /* 4 GB sonra başa dönmesin */
+}
+
+const char *klog_boot(uint32_t *len) {
+    *len = g_klog_total < KLOG_BUF_SIZE ? g_klog_total : KLOG_BUF_SIZE;
+    return g_klog_boot;
 }
 
 uint32_t klog_dump(char *out, uint32_t max_len) {
@@ -148,9 +155,20 @@ void klog_flush_to_disk(void) {
     int fd = vfs_open(PATH, 0);
     if (fd < 0) return;
 
-    /* Halkanın tamamı; önceki açılıştan kalan daha uzun dosyanın sonu karışmasın */
+    /* Açılışın satırları, sonra halkada kalanlar; ikisi örtüşüyorsa yinelenmez */
     static char dump_tmp[KLOG_BUF_SIZE];
-    uint32_t dump_len = klog_dump(dump_tmp, sizeof(dump_tmp));
-    if (vfs_truncate(fd) == 0 && vfs_write(fd, dump_tmp, dump_len) == (int32_t)dump_len) s_written = total;
+    static const char GAP[] = "\n[...]\n";
+    uint32_t boot_len, more = total > KLOG_BUF_SIZE ? total - KLOG_BUF_SIZE : 0;
+    const char *boot = klog_boot(&boot_len);
+    if (more > KLOG_BUF_SIZE) more = KLOG_BUF_SIZE;
+    /* Yalnızca ilk kez boşaltılır (önceki açılışın dosyası); sonra yerinde yazılır, içerik hiç kısalmaz.
+     * Böylece tam yazarken elektrik kesilirse eldeki log kaybolmaz */
+    int ok = (s_written || vfs_truncate(fd) == 0) && vfs_write(fd, (const uint8_t *)boot, boot_len) == (int32_t)boot_len;
+    if (ok && total > 2 * KLOG_BUF_SIZE) ok = vfs_write(fd, (const uint8_t *)GAP, sizeof(GAP) - 1) > 0;
+    if (ok && more) {
+        uint32_t n = klog_dump(dump_tmp, more);
+        ok = vfs_write(fd, (const uint8_t *)dump_tmp, n) == (int32_t)n;
+    }
+    if (ok) s_written = total;
     vfs_close(fd);
 }

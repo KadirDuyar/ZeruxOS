@@ -78,6 +78,7 @@ int sec_data_dir(char *out, int size) {
 }
 int sec_user(char *out, int size)             { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_USER, (int)out, size)) < 0 ? -1 : 0; }
 int sec_login(const char *user, int keep)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_LOGIN, (int)user, keep)); }
+int sec_client(const char *user)              { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_CLIENT, (int)user)); }
 int sec_attempt(const char *user, int ok)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_ATTEMPT, (int)user, ok)); }
 int sec_owner(const char *path, char out[ZX_USER_MAX]) { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_OWNER, (int)path, (int)out)); }
 int sec_drop(int caps)                        { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_DROP, caps)); }

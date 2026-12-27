@@ -24,6 +24,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <zerux/abi.h>
+#include "net.h"
 #include "window.h"
 #include "surface.h"
 #include "framebuffer.h"
@@ -444,6 +445,21 @@ int32_t sys_win_get_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
             out->buttons = (mouse_left_btn ? ZX_BTN_LEFT : 0u) |
                            (mouse_right_btn ? ZX_BTN_RIGHT : 0u) |
                            (mouse_middle_btn ? ZX_BTN_MIDDLE : 0u);
+            return 0;
+        }
+        case ZX_WIN_GET_PIXELS: {
+            if (!u_ok_r(curr, arg3, sizeof(struct zx_grab))) return -ZX_EFAULT;
+            int r = sec_check(ZX_CAP_UI_SYSTEM, "screenshot");
+            if (r < 0) return r;
+            const gfx_surface_t *scr = fb_get_screen_surface();
+            if (!scr) return -ZX_EIO;
+            struct zx_grab g = *(const struct zx_grab *)arg3;
+            int32_t sw = (int32_t)scr->width, sh = (int32_t)scr->height;
+            if (g.rect.x < 0 || g.rect.y < 0 || g.rect.w <= 0 || g.rect.h <= 0 || g.rect.x >= sw || g.rect.y >= sh ||
+                g.rect.w > sw - g.rect.x || g.rect.h > sh - g.rect.y) return -ZX_EINVAL;
+            if (!u_ok_w(curr, g.pixels, (uint32_t)g.rect.w * (uint32_t)g.rect.h * 4u)) return -ZX_EFAULT;
+            for (int32_t y = 0; y < g.rect.h; y++)
+                kmemcpy((uint32_t *)g.pixels + y * g.rect.w, scr->pixels + (uint32_t)(g.rect.y + y) * scr->pitch + g.rect.x, (uint32_t)g.rect.w * 4u);
             return 0;
         }
         case ZX_WIN_GET_FOCUSED:

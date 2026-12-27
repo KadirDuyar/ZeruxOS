@@ -180,8 +180,12 @@ static void draw(void) {
     zui_fill_rect(s, 0, fy, s->w, 1, t->border);
     if (!g_pics)     snprintf(line, sizeof(line), "%s", g_dir);
     else if (!g_img) snprintf(line, sizeof(line), "%s   %d / %d", g_pic[g_cur], g_cur + 1, g_pics);
-    else snprintf(line, sizeof(line), "%s   %d x %d   %%%d   %d / %d", g_pic[g_cur], g_img->w, g_img->h,
-                  zoom_now(), g_cur + 1, g_pics);
+    else {
+        char small[48] = "";
+        if (g_img->file_w) snprintf(small, sizeof(small), tr(" (opened at %d x %d)"), g_img->w, g_img->h);
+        snprintf(line, sizeof(line), "%s   %d x %d%s   %%%d   %d / %d", g_pic[g_cur], g_img->file_w ? g_img->file_w : g_img->w,
+                 g_img->file_w ? g_img->file_h : g_img->h, small, zoom_now(), g_cur + 1, g_pics);
+    }
     zui_draw_text_clipped(s, 10, fy + 5, s->w - 20, line, t->text_dim, 0, t->panel);
     zui_win_present(&g_win);
 }
@@ -278,6 +282,26 @@ static int self_test(void) {
     wrote = fd >= 0 && write(fd, g_jpeg_base, JPEG_BASE_LEN) == JPEG_BASE_LEN;
     if (fd >= 0) close(fd);
     app_check(wrote && open_file(path) == 0 && g_img && g_img->w == 24 && g_img->h == 16 && !g_alpha, "viewer: JPEG dosyasi acildi");
+    unlink(path);
+
+    /* PNG yazıcı: düz alan, geçiş ve gürültü; açılınca piksel piksel aynı olmalı */
+    strcpy(strrchr(path, '.'), ".png");
+    zui_surface_t *pic = zui_image_create(317, 203), *back = 0;
+    uint32_t seed = 1, same = 0;
+    for (int32_t i = 0; pic && i < pic->w * pic->h; i++) {
+        seed = seed * 1103515245u + 12345u;
+        int32_t px = i % pic->w, py = i / pic->w;
+        pic->pixels[i] = 0xFF000000u | (py < 60 ? 0x203040u : py < 130 ? (uint32_t)(px * 0x010101 / 2 + py) : seed >> 8);
+    }
+    if (pic && zui_png_save(path, pic) == 0) back = zui_image_load(path);
+    for (int32_t i = 0; back && i < pic->w * pic->h; i++) same += back->pixels[i] == pic->pixels[i];
+    struct stat st;
+    app_check(back && back->w == 317 && back->h == 203 && same == 317u * 203u, "viewer: yazilan PNG acilinca piksel piksel ayni");
+    zui_fill_rect(pic, 0, 0, 317, 203, 0x203040);
+    app_check(zui_png_save(path, pic) == 0 && stat(path, &st) == 0 && st.st_size < 4096 && zui_png_save("/yok/a.png", pic) < 0,
+              "viewer: duz resim kucuk yazilir, yazilamayan yer hata verir");
+    zui_image_destroy(pic);
+    zui_image_destroy(back);
     unlink(path);
     app_check(open_file(HOME_DIR "/yok.png") < 0 && open_file("logo.png") < 0, "viewer: olmayan dosya ve eksik yol reddedilir");
     return g_apptest_fail + jpeg_test() != 0;

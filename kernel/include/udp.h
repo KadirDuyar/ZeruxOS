@@ -39,7 +39,9 @@ bool udp_expects(uint32_t ip, uint16_t port, uint16_t local_port);
 
 /* ── Kullanıcı alanı UDP soketleri (socket.c kullanır) ─────────────────────
  * Adresler ve portlar makine bayt sırasındadır. Hata: -errno (zerux/abi.h). */
+#define MAX_UDP_SOCKETS 32
 int  udp_sock_open(void);
+bool udp_sock_info(int id, uint16_t *port, uint32_t *peer_ip, uint16_t *peer_port);      /* bağlanmamış ya da boş yer: false */
 void udp_sock_close(int id);
 int  udp_sock_bind(int id, uint16_t port);                       /* 0: boş bir port seç */
 int  udp_sock_connect(int id, uint32_t ip, uint16_t port);       /* yalnızca bu adresle konuş */

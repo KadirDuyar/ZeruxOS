@@ -319,10 +319,6 @@ int connect(int sockfd, const struct sockaddr *addr, uint32_t addrlen) {
     return sock->ops->connect(sock, addr, addrlen);
 }
 
-int recv(int sockfd, void *buf, size_t len, int flags) {
-    (void)flags; /* Handled via node->flags or recvmsg if passed */
-    return vfs_read(sockfd, buf, len);
-}
 
 /* UDP soketi | NULL */
 static struct socket *dgram_socket(int sockfd) {
@@ -345,4 +341,12 @@ int recvfrom(int sockfd, void *buf, size_t len, uint32_t *ip, uint16_t *port, bo
 int close(int sockfd) {
     vfs_close(sockfd);
     return 0;
+}
+
+int socket_index(int fd, int *type) {
+    vfs_node_t *node = fd >= 0 ? vfs_get_node(fd) : NULL;
+    const struct socket *sock = node && node->ops == &g_socket_ops ? (const struct socket *)node->device_data : NULL;
+    if (!sock) return -1;
+    *type = sock->type;
+    return (int)(uint32_t)sock->sk;
 }

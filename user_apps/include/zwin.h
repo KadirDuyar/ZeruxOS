@@ -33,6 +33,7 @@ int zwin_set_layer(int win_id, uint32_t layer);
 int zwin_get_screen(struct zx_screen_info *out);
 int zwin_get_mouse(struct zx_mouse_state *out);
 int zwin_get_focused(void);
+int zwin_grab(const struct zx_grab *g);              /* ekranın kopyası; ZX_CAP_UI_SYSTEM */
 int zwin_get_info(int win_id, struct zx_win_info *out);
 int zwin_list(struct zx_win_info *out, int max_count);
 

@@ -194,9 +194,11 @@ static void handle_session(int ctrl) {
             ftp_send_line(ctrl, "331 Password required");
         } else if (!strcmp(line, "PASS")) {
             hesap_t h;                              /* servis bütün diski açar: standart hesap giremez */
-            authed = hesap_remote(user, arg) == 1 && hesap_find(user, &h) == 0 && h.rol != ROL_KULLANICI;
+            int known = hesap_remote(user, arg) == 1;
+            authed = known && hesap_find(user, &h) == 0 && h.rol != ROL_KULLANICI;
+            sec_client(authed ? user : "");
             if (!authed) sleep(1000);               /* parola denemelerini yavaslat */
-            ftp_send_line(ctrl, authed ? "230 Logged in" : "530 Login failed");
+            ftp_send_line(ctrl, authed ? "230 Logged in" : known ? "530 This account is not an administrator: FTP is for administrators only" : "530 Login failed");
         } else if (!strcmp(line, "QUIT")) {
             ftp_send_line(ctrl, "221 Goodbye");
             return;
@@ -255,6 +257,7 @@ int main(void) {
         int c = accept(ctrl_listen, 0, 0);
         if (c < 0) { sleep(50); continue; }
         handle_session(c);
+        sec_client("");
         close(c);
     }
 }

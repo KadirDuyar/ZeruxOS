@@ -9,6 +9,7 @@
  * çalışmadan önce de çağrılabilir; süre bu yüzden saatle değil boş port okuyarak ölçülür.
  */
 #include "ahci.h"
+#include "ata.h"
 #include "disk.h"
 #include "klog.h"
 #include "pmm.h"
@@ -142,12 +143,6 @@ static int issue(drive_t *d, uint8_t cmd, uint32_t lba, uint32_t count, uint32_t
     return (r[IS] & IS_ERRORS) || (r[TFD] & TFD_FAIL) ? -1 : 0;
 }
 
-static uint32_t id_sectors(const volatile uint16_t *id, uint8_t *lba48) {
-    *lba48 = (id[83] & 0xC400) == 0x4400;
-    if (!*lba48) return id[60] | (uint32_t)id[61] << 16;
-    return id[102] || id[103] ? 0xFFFFFFFFu : id[100] | (uint32_t)id[101] << 16;   /* 2 TB'ın sonrası kullanılmaz */
-}
-
 /* Hatadan sonra: motoru yeniden başlat, gerekiyorsa bağlantıyı sıfırla. Bağlantı sıfırlandıysa
  * porttaki hâlâ aynı disk mi? Değilse yazmak başka bir diski bozardı. */
 static int recover(drive_t *d, int reset) {
@@ -159,7 +154,7 @@ static int recover(drive_t *d, int reset) {
     if (start(r) != 0) return -1;
     if (!reset) return 0;
     uint8_t lba48;
-    if (issue(d, ATA_IDENTIFY, 0, 0, 512, 5000) != 0 || id_sectors(d->mem->id, &lba48) != d->blk.sectors) return -1;
+    if (issue(d, ATA_IDENTIFY, 0, 0, 512, 5000) != 0 || ata_id_sectors(d->mem->id, &lba48) != d->blk.sectors) return -1;
     for (int i = 0; i < 10; i++) if (d->mem->id[10 + i] != d->serial[i]) return -1;
     return 0;
 }
@@ -199,17 +194,6 @@ static int drive_write(blk_dev_t *b, uint32_t lba, uint32_t n, const uint8_t *bu
 static int drive_flush(blk_dev_t *b) {
     drive_t *d = b->priv;
     return command(d, d->lba48 ? ATA_FLUSH48 : ATA_FLUSH28, 0, 0, 30000);
-}
-
-/* IDENTIFY metinleri: her 16 bitte iki harf, büyük uçlu, sonu boşluk */
-static void id_text(char *out, const volatile uint16_t *w, uint32_t words) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < words * 2; i++) {
-        char c = (char)(i & 1 ? w[i / 2] : w[i / 2] >> 8);
-        out[i] = c >= ' ' && c <= '~' ? c : ' ';
-        if (out[i] != ' ') n = i + 1;
-    }
-    out[n] = '\0';
 }
 
 /* Porttaki aygıt bir disk mi? NULL: evet, IDENTIFY verisi d->mem->id'de | neden */
@@ -252,7 +236,7 @@ static void port_init(volatile uint32_t *r, uint32_t port, int spin_up) {
 
     const volatile uint16_t *id = d->mem->id;
     const char *why = identify(d);
-    uint32_t sectors = why ? 0 : id_sectors(id, &d->lba48);
+    uint32_t sectors = why ? 0 : ata_id_sectors(id, &d->lba48);
     if (!why && (id[106] & 0xD000) == 0x5000) why = "sector size is not 512 bytes";
     if (!why && !sectors) why = "disk has no sectors";
     if (why) {
@@ -266,10 +250,10 @@ static void port_init(volatile uint32_t *r, uint32_t port, int spin_up) {
     }
     r[SERR] = r[SERR];
     for (int i = 0; i < 10; i++) d->serial[i] = id[10 + i];
-    id_text(d->model, &id[27], 20);
+    ata_id_text(d->model, &id[27], 20);
     copy(d->name, "sata0", 6);
     d->name[4] = (char)('0' + g_drives++);
-    d->blk = (blk_dev_t){ .name = d->name, .sectors = sectors, .read = drive_read, .write = drive_write, .flush = drive_flush, .priv = d };
+    d->blk = (blk_dev_t){ .name = d->name, .model = d->model, .sectors = sectors, .read = drive_read, .write = drive_write, .flush = drive_flush, .priv = d };
     uint32_t gen = r[SSTS] >> 4 & 0xF;
     kinfo("ahci", "%s: %s, %u MB, port %u, %s", d->name, d->model, sectors / 2048, port, speed[gen < 4 ? gen : 0]);
     disk_add(&d->blk);

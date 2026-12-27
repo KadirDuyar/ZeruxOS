@@ -33,6 +33,7 @@ typedef struct {
 } page_t;
 
 extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE, PAGE_SECURITY, PAGE_LANG;
+int net_note_test(void);                  /* ag.c: açık sayfa sınaması */
 
 /* Ad solda, değer sağda bir satır; sonraki satırın y'si */
 int32_t row(zui_surface_t *s, int32_t y, const char *name, const char *value);

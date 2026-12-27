@@ -30,6 +30,7 @@
 #include "klog.h"
 #include "cpu.h"
 #include "wait.h"
+#include "rtc.h"
 #include "libc.h"
 #include "zerux/abi.h"
 
@@ -678,12 +679,28 @@ static int dir_add(vol_t *v, uint32_t dir, const char *name, fat32_dir_entry_t e
     return dir_put(v, dir, slot, n + 1, set);
 }
 
+/* FAT biçiminde tarih << 16 | saat. Saat ayarsızsa FAT'in en eski günü (1980-01-01) */
+uint32_t fat32_stamp(const rtc_time_t *t) {
+    if (t->year < 1980 || t->year > 2107 || t->month < 1 || t->month > 12 || t->day < 1 || t->day > 31 || t->hour > 23 ||
+        t->minute > 59 || t->second > 59) return ((1u << 5) | 1u) << 16;
+    return ((t->year - 1980u) << 9 | (uint32_t)t->month << 5 | t->day) << 16 | (uint32_t)t->hour << 11 | (uint32_t)t->minute << 5 | t->second / 2u;
+}
+
+static void stamp_now(fat32_dir_entry_t *e) {
+    rtc_time_t now;
+    rtc_read_time(&now);
+    uint32_t s = fat32_stamp(&now);
+    e->write_date = (uint16_t)(s >> 16);
+    e->write_time = (uint16_t)s;
+}
+
 static int update_entry(vol_t *v, fat32_real_file_t *f) {
     dir_item_t it;
     f->changed = 0;
     int r = dir_find(v, f->entry_dir_cluster, f->name, 0, &it);
     if (r <= 0) return -ZX_EIO;
     it.e.file_size = f->size;
+    stamp_now(&it.e);
     set_cluster(&it.e, f->first_cluster);
     return dir_put(v, f->entry_dir_cluster, it.slot + it.count - 1, 1, &it.e);
 }
@@ -893,7 +910,9 @@ static int make_nl(vol_t *v, uint32_t dir, const char *name, int is_dir) {
     fat32_dir_entry_t e;
     for (int i = 0; i < 32; i++) ((uint8_t *)&e)[i] = 0;
     e.attr = is_dir ? FAT_ATTR_DIRECTORY : FAT_ATTR_ARCHIVE;
-    e.creation_date = e.write_date = (1 << 5) | 1;
+    stamp_now(&e);
+    e.creation_date = e.write_date;
+    e.creation_time = e.write_time;
     set_cluster(&e, c);
     if (is_dir) {
         fat32_dir_entry_t dots[2] = { e, e };

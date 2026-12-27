@@ -123,6 +123,7 @@ typedef struct task {
     uint32_t            caps;               /* ZX_CAP_* (kullanıcı işlemi; bkz. security.h) */
     char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */
     char                user[ZX_USER_MAX];  /* oturumun kullanıcısı; başlatandan miras */
+    char                client[ZX_USER_MAX];  /* servis kime hizmet ediyor (ZX_SEC_CLIENT); miras kalmaz */
 } task_t;
 
 /* Public API Bildirimleri */

@@ -89,6 +89,7 @@ int cmd_mount(int argc, char **argv, char *out, uint32_t max);
 int cmd_umount(int argc, char **argv, char *out, uint32_t max);
 int cmd_sound(int argc, char **argv, char *out, uint32_t max);
 int cmd_lsusb(int argc, char **argv, char *out, uint32_t max);
+int cmd_lsblk(int argc, char **argv, char *out, uint32_t max);
 int cmd_lspci(int argc, char **argv, char *out, uint32_t max);
 int cmd_run(int argc, char **argv, char *out, uint32_t max);
 
@@ -97,6 +98,8 @@ int cmd_ifconfig(int argc, char **argv, char *out, uint32_t max);
 int cmd_dhcp(int argc, char **argv, char *out, uint32_t max);
 int cmd_ping(int argc, char **argv, char *out, uint32_t max);
 int cmd_netstat(int argc, char **argv, char *out, uint32_t max);
+int cmd_ss(int argc, char **argv, char *out, uint32_t max);
+int cmd_who(int argc, char **argv, char *out, uint32_t max);
 int cmd_tcp(int argc, char **argv, char *out, uint32_t max);
 int cmd_tcpdump(int argc, char **argv, char *out, uint32_t max);
 int cmd_firewall(int argc, char **argv, char *out, uint32_t max);

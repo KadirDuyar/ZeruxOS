@@ -27,6 +27,7 @@ zui_surface_t *zui_image_create(int32_t w, int32_t h) {
     s->h = h;
     s->pitch = w;
     s->owns_pixels = 1;
+    s->file_w = s->file_h = 0;
     zui_reset_clip(s);
     return s;
 }
@@ -112,7 +113,7 @@ typedef struct {
 
 typedef struct {
     int16_t count[MAXBITS + 1];
-    int16_t symbol[MAXLCODES];
+    int16_t symbol[FIXLCODES];       /* sabit tablo 288 simgedir: dinamik tablodan 2 fazla */
 } inf_huff_t;
 
 static int32_t inf_bits(inf_state_t *s, int32_t need) {

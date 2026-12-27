@@ -15,4 +15,8 @@ int        disk_mount_usb(blk_dev_t *d); /* d açılış diski ise /disk/fat0 ya
 int        disk_wait_usb(uint32_t ms);   /* usbd açılış belleğini bulana kadar bekler: 0 | -errno */
 blk_dev_t *disk_system(void);            /* yoksa NULL */
 
+/* SATA/IDE diskleri, sırayla; bitince NULL. Bölümler: dosya sisteminin adı (tanınmazsa "-") ve boyu */
+const blk_dev_t *disk_get(uint32_t i);
+const char *disk_part(uint32_t disk, uint32_t i, uint32_t *mb);
+
 #endif /* DISK_H */

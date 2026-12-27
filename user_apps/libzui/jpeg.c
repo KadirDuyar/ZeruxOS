@@ -43,6 +43,12 @@ zui_surface_t *zui_jpeg_load_mem(const uint8_t *data, uint32_t len) {
     s->w = s->pitch = (int32_t)img.width;
     s->h = (int32_t)img.height;
     s->owns_pixels = 1;
+    s->file_w = s->file_h = 0;
+    if (img.width * img.height < img.orig_width * img.orig_height) {
+        int turned = (img.width > img.height) != (img.orig_width > img.orig_height);     /* EXIF yönü uygulanmış */
+        s->file_w = (int32_t)(turned ? img.orig_height : img.orig_width);
+        s->file_h = (int32_t)(turned ? img.orig_width : img.orig_height);
+    }
     zui_reset_clip(s);
     return s;
 }

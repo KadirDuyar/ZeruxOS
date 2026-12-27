@@ -3,9 +3,10 @@
  * =============================================================================
  * Kullanım:  wget <url> [dosya]      dosya "-" ise içerik ekrana yazılır
  *
- * Ad verilmezse URL'nin son parçası kullanılır. Kök dizin ("/") salt okunur
- * olduğundan oradayken dosya /disk/fat0'a kaydedilir. Yarım kalan dosya silinir.
+ * Ad verilmezse URL'nin son parçası kullanılır. Kök dizin ("/") salt okunur olduğundan oradayken
+ * dosya kullanıcının downloads klasörüne kaydedilir. Yarım kalan dosya silinir.
  */
+#include "files.h"
 #include "http.h"
 #include "lang.h"
 #include "net.h"
@@ -78,7 +79,12 @@ int main(int argc, char **argv) {
         if (query) *query = '\0';
         const char *name = strrchr(path, '/') + 1;
         if (strlen(name) > 100) name = "";
-        const char *dir = (getcwd(cwd, sizeof(cwd)) && !strcmp(cwd, "/")) ? "/disk/fat0/" : "";
+        char dir[PATH_MAX] = "";
+        if (getcwd(cwd, sizeof(cwd)) && !strcmp(cwd, "/")) {
+            path_home("downloads", dir);
+            mkdir(dir);
+            strcat(dir, "/");
+        }
         snprintf(out.path, sizeof(out.path), "%s%s", dir, *name ? name : "index.html");
         clean(out.path);
     }

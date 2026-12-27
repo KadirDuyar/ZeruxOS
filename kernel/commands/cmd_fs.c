@@ -8,6 +8,7 @@
 #include "shell_cmd.h"
 #include "vfs.h"
 #include "blk.h"
+#include "disk.h"
 #include "fat32.h"
 #include "usb.h"
 #include "hda.h"
@@ -294,6 +295,23 @@ int cmd_sound(int argc, char **argv, char *out, uint32_t max) {
     hda_dump(out, max, argc > 1 && kstrcmp(argv[1], "all") == 0);
     cmd_printf(out, max, "  %u ms played, %u ms queued, %u late writes, %u interrupts\n", hda_pcm_played() / (HDA_RATE / 1000),
                hda_pcm_queued() / (HDA_RATE / 1000), hda_pcm_underruns(), hda_irq_count());
+    return 0;
+}
+
+/* Diskler ve bölümleri. Yalnızca FAT32 açılabilir; ötekilerin adı bilinir, içi okunmaz */
+int cmd_lsblk(int argc, char **argv, char *out, uint32_t max) {
+    (void)argc; (void)argv;
+    const blk_dev_t *d;
+    const char *fs;
+    uint32_t mb;
+    for (uint32_t i = 0; (d = disk_get(i)); i++) {
+        cmd_printf(out, max, "  %s  %u MB  %s%s\n", d->name, d->sectors / 2048, d->model ? d->model : "", d == disk_system() ? "  (system disk)" : "");
+        for (uint32_t k = 0; (fs = disk_part(i, k, &mb)); k++) cmd_printf(out, max, "    part %u  %7u MB  %s\n", k + 1, mb, fs);
+    }
+    char path[16];
+    blk_dev_t v;
+    for (uint32_t i = 0; fat32_volume(i, path, sizeof(path), &v) >= 0; i++)
+        if (path[0]) cmd_printf(out, max, "  %s  open as %s  %u MB\n", v.name, path, fat32_size_mb(path));
     return 0;
 }
 

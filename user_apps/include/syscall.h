@@ -142,6 +142,7 @@ int   sec_data_dir(char *out, int size);   /* programın kendi klasörü; yoksa 
 int   sec_user(char *out, int size);       /* işlemin kullanıcısı; 0 | -1 */
 int   sec_login(const char *user, int keep);   /* kimliği değiştirir (hesap.h: hesap_login). Kalan yetkiler | -1 */
 int   sec_attempt(const char *user, int ok);   /* parola denemesi: beklenecek ms | -1; bkz. ZX_SEC_ATTEMPT */
+int   sec_client(const char *user);            /* servis: "who" bu adı gösterir; "" = kimse */
 int   sec_owner(const char *path, char out[ZX_USER_MAX]);
 int   sec_drop(int caps);                  /* kalan yetkileri döndürür */
 

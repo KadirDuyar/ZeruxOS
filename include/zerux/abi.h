@@ -104,6 +104,7 @@
 #define ZX_SEC_USER         4    /* (buf, size): işlemin kullanıcısı -> uzunluk */
 #define ZX_SEC_ATTEMPT      5    /* (ad, tamam): parola denemesi. 0: denenebilir (sayılır), >0: beklenecek ms; tamam=1 sayacı siler. ZX_CAP_USERS */
 #define ZX_SEC_OWNER        6    /* (yol, char ad[ZX_USER_MAX]): dosyanın sahibi -> 0 */
+#define ZX_SEC_CLIENT       7    /* (ad): servis şu an bu kullanıcıya hizmet ediyor ("" = kimseye); yalnızca "who" gösterir. ZX_CAP_USERS */
 #define ZX_USER_MAX         16   /* a-z 0-9 _ - ; sondaki '\0' dahil */
 
 #define ZX_CAP_CONTROL      0x01 /* /live/ctl: her kernel komutu (kill, reboot, rm...) */
@@ -281,6 +282,7 @@ struct zx_pollfd {
 #define ZX_WIN_GET_LIST        3   /* win_id = max_count, arg = struct zx_win_info * -> sayı */
 #define ZX_WIN_GET_MOUSE       4   /* win_id = -1, arg = struct zx_mouse_state * */
 #define ZX_WIN_GET_FOCUSED     5   /* win_id = -1, arg = 0 -> odaktaki id veya -1 */
+#define ZX_WIN_GET_PIXELS      6   /* win_id = -1, arg = const struct zx_grab * : ekranın kopyası. ZX_CAP_UI_SYSTEM */
 
 /* Olay türleri */
 #define ZX_EV_NONE             0
@@ -321,6 +323,7 @@ struct zx_pollfd {
 #define ZX_KEY_PGDN            0x108
 #define ZX_KEY_INSERT          0x109
 #define ZX_KEY_DELETE          0x10A
+#define ZX_KEY_PRTSC           0x10B   /* yalnızca masaüstü penceresine gider */
 #define ZX_KEY_F1              0x111
 #define ZX_KEY_F2              0x112
 #define ZX_KEY_F3              0x113
@@ -383,6 +386,11 @@ struct zx_screen_info {
     uint32_t bpp;
     uint32_t titlebar_h;
     uint32_t taskbar_h;            /* üst kenarda ayrılmış yükseklik */
+};
+
+struct zx_grab {
+    struct zx_rect rect;           /* ekranın içinde olmalı */
+    uint32_t pixels;               /* w * h piksel yazılacak adres (0x00RRGGBB) */
 };
 
 struct zx_mouse_state {

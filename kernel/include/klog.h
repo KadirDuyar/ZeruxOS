@@ -37,7 +37,10 @@ void klog_putchar(char c);
 /* Logs the ring buffer to `out`. Returns the number of bytes written. */
 uint32_t klog_dump(char *out, uint32_t max_len);
 
-/* dmesg halkasını /disk/fat0/var/log/boot.log dosyasına yazar */
+/* Açılıştan beri ilk KLOG_BUF_SIZE bayt; halka sarsa da durur */
+const char *klog_boot(uint32_t *len);
+
+/* Açılış satırlarını ve dmesg halkasını /disk/fat0/var/log/boot.log dosyasına yazar */
 void klog_flush_to_disk(void);
 
 /* ── Seviyeli günlük ─────────────────────────────────────────────────────── */

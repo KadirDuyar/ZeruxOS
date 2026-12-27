@@ -13,6 +13,7 @@ void zui_surface_wrap(zui_surface_t *s, uint32_t *pixels, int32_t w, int32_t h, 
     s->h = h;
     s->pitch = pitch;
     s->owns_pixels = 0;
+    s->file_w = s->file_h = 0;
     zui_reset_clip(s);
 }
 

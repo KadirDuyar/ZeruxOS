@@ -110,4 +110,7 @@ struct task;
 int      fat32_lock_held_by(const struct task *t);
 void     fat32_release_locks_of(struct task *t);
 
+#include "rtc.h"
+uint32_t fat32_stamp(const rtc_time_t *t);       /* tarih << 16 | saat */
+
 #endif /* FAT32_H */

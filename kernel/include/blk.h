@@ -15,7 +15,7 @@
 #define BLK_MAX_PART 16u
 
 typedef struct blk_dev {
-    const char *name;
+    const char *name, *model;            /* model bilinmiyorsa NULL */
     uint32_t    sectors;
     int       (*read)(struct blk_dev *d, uint32_t lba, uint32_t n, uint8_t *buf);
     int       (*write)(struct blk_dev *d, uint32_t lba, uint32_t n, const uint8_t *buf);
@@ -34,5 +34,8 @@ int blk_flush(blk_dev_t *d);
 /* Dosya sistemi bulunabilecek yerler: bölümler (MBR birincil ya da GPT); hiç yoksa
  * diskin tamamı. Diskin dışına taşan kayıtlar atlanır. Sayı | -1 (okunamadı) */
 int blk_partitions(blk_dev_t *d, blk_part_t *out, uint32_t max);
+
+/* start'taki dosya sisteminin adı ("FAT32", "NTFS", "ext2/3/4"...), tanınmazsa "-" */
+const char *blk_fs_name(blk_dev_t *d, uint32_t start);
 
 #endif /* BLK_H */

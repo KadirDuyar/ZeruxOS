@@ -51,12 +51,14 @@ struct socket {
     void *file; /* pointer to vfs_node */
 };
 
+/* fd bir soketse protokol tablosundaki sırası, değilse -1. type: SOCK_STREAM | SOCK_DGRAM */
+int socket_index(int fd, int *type);
+
 int socket(int domain, int type, int protocol);
 int bind(int sockfd, const struct sockaddr *addr, uint32_t addrlen);
 int listen(int sockfd, int backlog);
 int accept(int sockfd, struct sockaddr *addr, uint32_t *addrlen);
 int connect(int sockfd, const struct sockaddr *addr, uint32_t addrlen);
-int recv(int sockfd, void *buf, size_t len, int flags);
 int close(int sockfd);
 
 /* Yalnızca SOCK_DGRAM. Adresler makine bayt sırasında; ip = port = 0: connect() adresi */

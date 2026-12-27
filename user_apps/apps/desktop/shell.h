@@ -6,6 +6,7 @@
  *   icons.c   simgelerin yeri ve seçimi (çizimsiz)
  *   bar.c     üst çubuk: açık pencereler, kullanıcı, ağ, ses, saat, kapat
  *   dock.c    alttaki uygulama çekmecesi
+ *   shot.c    ekran görüntüsü (PrtSc)
  *   wins.c    açık pencereler ve hangi programa ait oldukları
  *   paint.c   duvar kağıdı, saydam yüzeyler, dosya simgeleri
  */
@@ -50,6 +51,10 @@ void    bar_tick(int wins_changed);
 void    bar_settings(const char *page);  /* Ayarlar'ı o bölümde açar */
 void    bar_save_sound(void);            /* düzey değiştiyse sonraki açılış için saklar */
 void    bar_reaped(int pid, int status); /* çocuk bitti: ağ ya da ses paneli kapanmış, Ayarlar'ı istemiş olabilir */
+
+/* ── shot.c ─────────────────────────────────────────────────────────────── */
+int shot_take(int window);               /* window: yalnızca öndeki pencere. 0 | -1 */
+int shot_clip(struct zx_rect *r, int32_t sw, int32_t sh);
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
 #define DOCK_APPS 9

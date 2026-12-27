@@ -78,6 +78,7 @@ static uint32_t map_extended_key(uint8_t sc) {
         case 0x51: return ZX_KEY_PGDN;
         case 0x52: return ZX_KEY_INSERT;
         case 0x53: return ZX_KEY_DELETE;
+        case 0x37: return ZX_KEY_PRTSC;
         default:   return ZX_KEY_NONE;
     }
 }
@@ -86,6 +87,7 @@ static uint32_t map_fn_key(uint8_t sc) {
     if (sc >= 0x3B && sc <= 0x44) return ZX_KEY_F1 + (uint32_t)(sc - 0x3B);
     if (sc == 0x57) return ZX_KEY_F11;
     if (sc == 0x58) return ZX_KEY_F12;
+    if (sc == 0x54) return ZX_KEY_PRTSC;                  /* PS/2: Alt basılıyken */
     return ZX_KEY_NONE;
 }
 
@@ -203,6 +205,7 @@ void keyboard_feed(uint8_t scancode) {
     } else if (ext) {
         if (sc == 0x1C) ch = '\n';                        /* sayı takımının Enter ve / tuşları */
         else if (sc == 0x35) ch = '/';
+        else code = map_extended_key(sc);
     } else {
         code = map_fn_key(sc);
         if (code == ZX_KEY_NONE) ch = layout_char(sc);

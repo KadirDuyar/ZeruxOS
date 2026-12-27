@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ZeruX OS — "make test-ekran": panik ekranı, klavye ışıkları, fare tekerleği.
+ZeruX OS — "make test-ekran": panik ekranı, klavye ışıkları, fare tekerleği, ekran görüntüsü.
 
 Kullanım: test_ekran.py <disk imajı> <FAT başlangıç sektörü> <build dizini> <bellek>
 
@@ -15,8 +15,10 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 
 from test_net import PASSWORD, Report, Telnet, free_port, make_image, wait_boot
+from test_usb import read_fat
 
 SERVICES = "telnetd always /disk/fat0/bin/telnetd.elf 23"
 LOCK = threading.Lock()                          # make_image ortam değişkenlerini okur
@@ -25,6 +27,7 @@ LOCK = threading.Lock()                          # make_image ortam değişkenle
 class Machine:
     def __init__(self, name, base, fat_lba, build, mem, extra, **env):
         self.name, self.build, self.port = name, build, free_port()
+        self.fat = fat_lba * 512
         self.image, self.serial = f"{base}.{name}", os.path.join(build, f"test-ekran-{name}.log")
         shutil.copy(base, self.image)
         with LOCK:
@@ -153,6 +156,68 @@ def test_panic(rep, m, pcap, shots):
     rep.check(m.log().count("*** KERNEL PANIC") == 1, f"{n}: tek rapor")
 
 
+def png_pixels(data):
+    """(en, boy, RGB baytları): ZeruX'un yazdığı 8 bit RGB PNG. Yapısı ya da CRC'si bozuksa ValueError"""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("imza")
+    at, packed, size = 8, b"", None
+    while at < len(data):
+        n, kind = struct.unpack_from(">I4s", data, at)
+        body = data[at + 8:at + 8 + n]
+        if struct.unpack_from(">I", data, at + 8 + n)[0] != zlib.crc32(kind + body):
+            raise ValueError(f"CRC {kind}")
+        if kind == b"IHDR":
+            size = struct.unpack(">II", body[:8])
+        packed += body if kind == b"IDAT" else b""
+        at += 12 + n
+    raw, (w, h) = zlib.decompress(packed), size
+    out, up = bytearray(), bytearray(w * 3)
+    for y in range(h):
+        kind, row = raw[y * (w * 3 + 1)], bytearray(raw[y * (w * 3 + 1) + 1:(y + 1) * (w * 3 + 1)])
+        for i in range(w * 3):
+            row[i] = (row[i] + (up[i] if kind == 2 else row[i - 3] if i > 2 else 0)) & 255
+        out += row
+        up = row
+    return w, h, bytes(out)
+
+
+def test_shot(rep, m):
+    """PrtSc: dosya diskten okunur, QEMU'nun gördüğü ekranla karşılaştırılır"""
+    n, shots = m.name, []
+    t = Telnet(m.port)                                                   # ilk oturum açık terminal programını bekliyor
+    if not rep.check(t.login(PASSWORD), f"{n}: ikinci oturum"):
+        return
+    pictures = "/disk/fat0/users/system/pictures"
+    for i, key in enumerate(("print", "alt-print")):
+        w, h, screen = m.screen()
+        m.ask(f"sendkey {key}")
+        names = []
+        for _ in range(40):
+            time.sleep(0.5)
+            names = [x for x in t.command(f"ls {pictures}").replace("\r", " ").replace("\n", " ").split() if x.startswith("screenshot-")]
+            if len(names) > i:
+                break
+        if not rep.check(len(names) == i + 1, f"{n}: {key} dosya olusturdu", str(names)):
+            return
+        time.sleep(2.5)                                                  # yazma bitsin
+        new = [x for x in names if x not in shots][0]
+        shots.append(new)
+        t.command(f"cp {pictures}/{new} /disk/fat0/shot{i}.png", 30)
+        time.sleep(2.5)
+        try:
+            pw, ph, pixels = png_pixels(read_fat(m.image, m.fat, f"shot{i}.png") or b"")
+        except (ValueError, struct.error, zlib.error) as e:
+            rep.check(False, f"{n}: {key} PNG saglam", repr(e))
+            return
+        if i == 0:
+            same = sum(a == b for a, b in zip(pixels[::7], screen[::7])) / max(1, len(screen[::7]))
+            rep.check((pw, ph) == (w, h) and same > 0.98, f"{n}: PNG ekranla ayni", f"{pw}x{ph}, %{same * 100:.1f}")
+        else:
+            row = pixels[:pw * 3]
+            rep.check(pw < w and ph < h and screen.find(row[30:-30]) >= 0, f"{n}: Alt+PrtSc yalnizca ondeki pencere", f"{pw}x{ph}")
+    t.close()
+
+
 def test_wheel(rep, m):
     n = m.name
     if not rep.check(wait_boot(m.port, m.qemu), f"{n}: acilis", f"bkz. {m.serial}"):
@@ -186,6 +251,7 @@ def test_wheel(rep, m):
     time.sleep(0.5)
     m.ask("mouse_move -8 0")
     rep.check(m.settled(bottom) == up, f"{n}: hareketten sonra paket sirasi kaymadi")
+    test_shot(rep, m)
     t.close()
 
 

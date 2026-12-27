@@ -396,6 +396,14 @@ void wm_release_owner_windows(int32_t owner_pid) {
     irq_restore(fl);
 }
 
+static int32_t desktop_window(void) {
+    for (int i = 0; i < WM_MAX_WINDOWS; i++) {
+        const window_t *w = &g_windows[i];
+        if (w->id != -1 && w->is_user && w->visible && w->layer == ZX_WIN_LAYER_DESKTOP) return i;
+    }
+    return -1;
+}
+
 bool wm_has_user_layer(uint32_t layer) {
     for (int i = 0; i < WM_MAX_WINDOWS; i++) {
         window_t *w = &g_windows[i];
@@ -948,22 +956,19 @@ void wm_update(void) {
     g_prev_right  = right;
     g_prev_middle = middle;
 
-    /* Odaktaki pencereye klavye olaylarını yönlendir */
+    /* Tuşlar odaktaki pencereye gider; ekran görüntüsü tuşu her zaman masaüstünündür */
     int32_t focused = wm_get_focused();
-    if (focused >= 0 && g_windows[focused].is_user) {
-        kbd_event_t kev;
-        while (keyboard_get_event(&kev)) {
-            struct zx_event ev = { 0 };
-            ev.type = kev.pressed ? ZX_EV_KEY_DOWN : ZX_EV_KEY_UP;
-            ev.a    = (int32_t)kev.code;
-            ev.b    = (int32_t)kev.ch;
-            ev.mods = kev.mods;
-            wm_push_event(focused, &ev);
-        }
-        while (keyboard_has_char()) keyboard_getchar();
-    } else {
-        while (keyboard_has_char()) keyboard_getchar();
-        kbd_event_t kev;
-        while (keyboard_get_event(&kev)) {}
+    if (focused >= 0 && !g_windows[focused].is_user) focused = -1;
+    kbd_event_t kev;
+    while (keyboard_get_event(&kev)) {
+        int32_t to = kev.code == ZX_KEY_PRTSC ? desktop_window() : focused;
+        if (to < 0) continue;
+        struct zx_event ev = { 0 };
+        ev.type = kev.pressed ? ZX_EV_KEY_DOWN : ZX_EV_KEY_UP;
+        ev.a    = (int32_t)kev.code;
+        ev.b    = (int32_t)kev.ch;
+        ev.mods = kev.mods;
+        wm_push_event(to, &ev);
     }
+    while (keyboard_has_char()) keyboard_getchar();
 }

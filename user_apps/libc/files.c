@@ -58,6 +58,30 @@ static int before(const ex_file_t *a, const ex_file_t *b) {
     return strcasecmp(a->name, b->name) < 0;
 }
 
+static int compare(const ex_file_t *a, const ex_file_t *b, int key) {
+    if (key == FILES_BY_SIZE && a->size != b->size) return a->size < b->size ? -1 : 1;
+    if (key == FILES_BY_TYPE && !a->is_dir) {
+        const char *x = strrchr(a->name, '.'), *y = strrchr(b->name, '.');
+        int r = strcasecmp(x ? x : "", y ? y : "");
+        if (r) return r;
+    }
+    return strcasecmp(a->name, b->name);
+}
+
+void files_sort(int key, int descending) {
+    for (int i = 1; i < g_count; i++) {
+        ex_file_t f = g_file[i];
+        int k = i;
+        for (; k > 0; k--) {
+            const ex_file_t *p = &g_file[k - 1];
+            int r = compare(&f, p, key);
+            if (f.is_dir != p->is_dir ? p->is_dir : (descending ? -r : r) >= 0) break;
+            g_file[k] = *p;
+        }
+        g_file[k] = f;
+    }
+}
+
 int files_list(const char *dir) {
     int fd = open(dir, O_RDONLY);
     if (fd < 0) return -1;

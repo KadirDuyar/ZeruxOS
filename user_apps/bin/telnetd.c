@@ -456,6 +456,7 @@ static int session(char **argv) {
     send_opt(DO, OPT_SGA);
     out_str(tr("\nZeruX - remote access\nWarning: telnet is not encrypted; use it only on a network you trust.\n\n"));
     if (!do_login(peer, who)) { close(g_sock); return 0; }
+    sec_client(who);
     if (hesap_login(who) < 0) { out_str(tr("Cannot open the session.\n")); close(g_sock); return 1; }
     if (hesap_me(&me) < 0 || me.rol != ROL_SYSTEM) sec_drop(ZX_CAP_UI_SYSTEM);    /* uzaktan kapatma: sudo reboot */
 

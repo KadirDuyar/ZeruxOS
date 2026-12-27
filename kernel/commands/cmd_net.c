@@ -7,11 +7,16 @@
 #include "shell_cmd.h"
 #include "net.h"
 #include "tcp.h"
+#include "udp.h"
+#include "socket.h"
+#include "task.h"
 #include "dhcp.h"
 #include "dns.h"
 #include "firewall.h"
 #include "kheap.h"
 #include "libc.h"
+
+#define FTP_PORT 2121                /* denetim bağlantısı; user_apps/include/ftp_common.h */
 
 int cmd_ifconfig(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
@@ -92,26 +97,108 @@ int cmd_ping(int argc, char **argv, char *out, uint32_t max) {
     return received ? 0 : -1;
 }
 
-static void print_endpoint(char *out, uint32_t max, uint32_t ip, uint16_t port) {
-    cmd_printf(out, max, "  %d.%d.%d.%d:%u", (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF, port);
+/* Metni doldurarak yazar: sütunlar hizalı kalsın */
+static void print_col(char *out, uint32_t max, const char *s, int width) {
+    int n = (int)kstrlen(s);
+    cmd_printf(out, max, " %s", s);
+    for (; n < width; n++) cmd_printf(out, max, " ");
 }
 
-int cmd_netstat(int argc, char **argv, char *out, uint32_t max) {
+static void print_endpoint(char *out, uint32_t max, uint32_t ip, uint16_t port) {
+    char text[32] = "";
+    if (!ip && !port) kstrcpy(text, "*");
+    else if (!ip) cmd_printf(text, sizeof(text), "*:%u", port);
+    else cmd_printf(text, sizeof(text), "%d.%d.%d.%d:%u", (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF, port);
+    print_col(out, max, text, 21);
+}
+
+/* Soketi açık tutan program; birden çoksa en eskisi (servis, oturumdan önce başlar) */
+static const task_t *socket_owner(int type, int index) {
+    task_t *head = task_get_list_head(), *t = head;
+    const task_t *found = NULL;
+    if (t) do {
+        for (int i = 0; t->is_user && t->state != TASK_STATE_ZOMBIE && i < TASK_MAX_FDS; i++) {
+            int kind = 0;
+            if (t->fds[i] < 0 || socket_index(t->fds[i], &kind) != index || kind != type) continue;
+            if (!found || t->pid < found->pid) found = t;
+        }
+        t = t->next;
+    } while (t != head);
+    return found;
+}
+
+static const char *program_name(const task_t *t) {
+    const char *name = t->app;
+    for (const char *p = t->app; *p; p++) if (*p == '/') name = p + 1;
+    return *name ? name : t->name;
+}
+
+static void print_owner(char *out, uint32_t max, int type, int index) {
+    const task_t *t = socket_owner(type, index);
+    if (t) cmd_printf(out, max, " %s/%u  %s", program_name(t), t->pid, t->client[0] ? t->client : t->user);
+    cmd_printf(out, max, "\n");
+}
+
+/* ss: dinleyen ve bağlı soketler, sahibi olan program ve kullanıcı */
+int cmd_ss(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
     static const char *const state[] = {
         "CLOSED", "LISTEN", "SYN_SENT", "SYN_RECV", "ESTABLISHED", "FIN_WAIT1", "FIN_WAIT2",
         "CLOSE_WAIT", "CLOSING", "LAST_ACK", "TIME_WAIT"
     };
-    cmd_printf(out, max, "Active TCP sockets (proto, recv-q, local, remote, state)\n");
+    cmd_printf(out, max, "Net  State       Recv-Q Local address         Remote address        Program/pid  User\n");
     for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
         const tcp_socket_t *s = &g_tcp_sockets[i];
         if (!s->active || s->state == TCP_STATE_CLOSED) continue;
-        cmd_printf(out, max, "tcp %5u", (uint32_t)s->rx_len);
+        cmd_printf(out, max, "tcp ");
+        print_col(out, max, (uint32_t)s->state < sizeof(state) / sizeof(state[0]) ? state[s->state] : "?", 11);
+        cmd_printf(out, max, " %6u", (uint32_t)s->rx_len);
         print_endpoint(out, max, s->state == TCP_STATE_LISTEN ? 0 : g_local_ip, s->local_port);
         print_endpoint(out, max, s->remote_ip, s->remote_port);
-        cmd_printf(out, max, "  %s\n", (uint32_t)s->state < sizeof(state) / sizeof(state[0]) ? state[s->state] : "?");
+        print_owner(out, max, SOCK_STREAM, i);
     }
+    uint16_t port, peer_port;
+    uint32_t peer;
+    for (int i = 0; i < MAX_UDP_SOCKETS; i++) {
+        if (!udp_sock_info(i, &port, &peer, &peer_port)) continue;
+        cmd_printf(out, max, "udp  -                -");
+        print_endpoint(out, max, 0, port);
+        print_endpoint(out, max, peer, peer_port);
+        print_owner(out, max, SOCK_DGRAM, i);
+    }
+    return 0;
+}
 
+/* who: bilgisayarın başındaki oturum ve uzaktan bağlananlar */
+int cmd_who(int argc, char **argv, char *out, uint32_t max) {
+    (void)argc; (void)argv;
+    cmd_printf(out, max, " User            Service      From\n");
+    task_t *head = task_get_list_head(), *t = head;
+    if (t) do {
+        if (t->is_user && t->state != TASK_STATE_ZOMBIE && !kstrcmp(program_name(t), "desktop.elf")) {
+            print_col(out, max, t->user, 15);
+            print_col(out, max, "desktop", 12);
+            cmd_printf(out, max, " this computer\n");
+        }
+        t = t->next;
+    } while (t != head);
+    for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
+        const tcp_socket_t *s = &g_tcp_sockets[i];
+        const task_t *o = s->active && s->state == TCP_STATE_ESTABLISHED ? socket_owner(SOCK_STREAM, i) : NULL;
+        if (!o) continue;
+        const char *name = program_name(o);
+        bool ftp = !kstrcmp(name, "ftpd.elf") && s->local_port == FTP_PORT;
+        if (!ftp && kstrcmp(name, "telnetd.elf")) continue;
+        print_col(out, max, o->client[0] ? o->client : "(signing in)", 15);
+        print_col(out, max, ftp ? "ftp" : "telnet", 12);
+        print_endpoint(out, max, s->remote_ip, s->remote_port);
+        cmd_printf(out, max, "\n");
+    }
+    return 0;
+}
+
+int cmd_netstat(int argc, char **argv, char *out, uint32_t max) {
+    cmd_ss(argc, argv, out, max);
     cmd_printf(out, max, "\nNetwork Statistics:\n");
     extern uint32_t g_net_rx_packets, g_net_rx_bytes, g_net_tx_packets, g_net_tx_bytes, g_net_rx_dropped;
     cmd_printf(out, max, "  RX packets: %u  bytes: %u  dropped: %u\n", g_net_rx_packets, g_net_rx_bytes, g_net_rx_dropped);

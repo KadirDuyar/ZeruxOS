@@ -20,6 +20,8 @@
 #include "selftest.h"
 #include "shell_cmd.h"
 #include "boot_cfg.h"
+#include "acpi.h"
+#include "ata.h"
 #include "cpu.h"
 #include "ports.h"
 #include "serial.h"
@@ -648,7 +650,38 @@ static void test_sound(void) {
     if (fd >= 0) vfs_close(fd);
 }
 
+/* H55'in ikinci SATA denetleyicisi gibi: portları BAR'dan okunan IDE. QEMU'da böyle bir PCI kartı yoktur;
+ * "make test" aynı portlara (0x1E8, 0x3EE) ISA IDE takar, PCI kaydı burada uydurulur */
+static void test_fat_stamp(void) {
+    rtc_time_t a = { .second = 58, .minute = 34, .hour = 21, .day = 27, .month = 12, .year = 2026 };
+    rtc_time_t bad = { .day = 0, .month = 13, .year = 2026 }, old = { .day = 1, .month = 1, .year = 1970 };
+    check(fat32_stamp(&a) == (0x5D9Bu << 16 | (21u << 11 | 34u << 5 | 29u)) && fat32_stamp(&bad) == 0x210000 && fat32_stamp(&old) == 0x210000,
+          "FAT32: dosya tarihi; bozuk saat 1980 olur");
+}
+
+static void test_ata_native(void) {
+    if (!boot_cfg_int("test", 0)) return;
+    pci_device_t p = { .bus = 0, .device = 31, .function = 7, .class_id = 1, .subclass_id = 1, .prog_if = 0x8F, .bar0 = 0x1E9, .bar1 = 0x3ED };
+    uint32_t n = 0;
+    while (disk_get(n)) n++;
+    ata_probe(&p);
+    blk_dev_t *d = (blk_dev_t *)disk_get(n);
+    uint8_t *s = kmalloc(1024);
+    uint32_t mb;
+    if (check(d && s && !disk_get(n + 1), "IDE: portlari BAR'dan gelen denetleyicide bir disk bulundu")) {
+        bool ok = blk_read(d, 0, 2, s) == 0 && s[510] == 0x55 && s[511] == 0xAA && s[512] == 'R' && s[513] == 'R' && !kstrcmp(disk_part(n, 0, &mb), "FAT32");
+        uint32_t last = d->sectors - 1;
+        for (int i = 0; i < 512; i++) s[i] = (uint8_t)(i * 7);
+        ok = ok && blk_write(d, last, 1, s) == 0 && blk_flush(d) == 0 && blk_read(d, last, 1, s + 512) == 0;
+        for (int i = 0; i < 512 && ok; i++) ok = s[512 + i] == (uint8_t)(i * 7);
+        check(ok, "IDE: o diskte okuma, yazma ve bolum tanima");
+    }
+    if (s) kfree(s);
+}
+
 static void test_blk(void) {
+    test_ata_native();
+    test_fat_stamp();
     ramdisk_t ram = { kmalloc(RAM_SECTORS * 512), 0, 0, 0 };
     blk_dev_t dev = { .name = "ram", .sectors = RAM_SECTORS, .read = ram_read, .write = ram_write, .flush = ram_flush, .priv = &ram };
     uint8_t *data = kmalloc(60000), *back = kmalloc(60000);
@@ -662,6 +695,22 @@ static void test_blk(void) {
     check(blk_partitions(&dev, p, BLK_MAX_PART) == 1 && p[0].start == 8 && p[0].sectors == 512, "MBR: gecerli bolum bulundu, taranlar atlandi");
     check(blk_read(&dev, RAM_SECTORS - 1, 2, back) < 0 && blk_read(&dev, 0xFFFFFFFFu, 2, back) < 0 && blk_read(&dev, 0, 0, back) < 0 &&
           blk_write(&dev, RAM_SECTORS, 1, back) < 0 && !ram.writes, "disk disina istek aygita ulasmaz");
+
+    /* Genişletilmiş bölüm 300'de: içinde 302 ve 312'de iki bölüm; ikinci tablo başa dönen bir bağ taşır */
+    put_part(ram.d, 1, 0x05, 300, 30);
+    put_part(ram.d, 2, 0, 0, 0);
+    put_part(ram.d, 3, 0, 0, 0);
+    for (uint32_t i = 300 * 512; i < 313 * 512; i++) ram.d[i] = 0;
+    put_part(ram.d + 300 * 512, 0, 0x07, 2, 6);
+    put_part(ram.d + 300 * 512, 1, 0x05, 10, 10);
+    put_part(ram.d + 310 * 512, 0, 0x83, 2, 5);
+    put_part(ram.d + 310 * 512, 1, 0x05, 10, 10);
+    for (uint32_t s = 300; s <= 310; s += 10) { ram.d[s * 512 + 510] = 0x55; ram.d[s * 512 + 511] = 0xAA; }
+    for (int i = 0; i < 8; i++) ram.d[302 * 512 + 3 + i] = (uint8_t)"NTFS    "[i];
+    check(blk_partitions(&dev, p, BLK_MAX_PART) == 3 && p[1].start == 302 && p[1].sectors == 6 && p[2].start == 312 && p[2].sectors == 5,
+          "MBR: genisletilmis bolumun icindekiler bulundu, dongu izlenmedi");
+    check(!kstrcmp(blk_fs_name(&dev, 8), "FAT32") && !kstrcmp(blk_fs_name(&dev, 302), "NTFS") && !kstrcmp(blk_fs_name(&dev, 312), "-"),
+          "bolumlerin dosya sistemi taniniyor");
 
     for (uint32_t i = 0; i < 4 * 512; i++) ram.d[i] = 0;
     put_part(ram.d, 0, 0xEE, 1, 0xFFFFFFFFu);
@@ -1328,7 +1377,35 @@ static void test_ping(void) {
           "yanit satirlari komutun ciktisinda (terminal ve telnet gorur)");
     out[0] = '\0';
     cmd_lspci(1, one, out, sizeof(out));
-    check(has_text(out, "00:00.0  8086:"), "ls-pci listesi de komutun ciktisinda");
+    char *net[] = { "ss", NULL };
+    out[0] = '\0';
+    cmd_ss(1, net, out, sizeof(out));
+    check(has_text(out, "Program/pid"), "ss: baslik");
+    out[0] = '\0';
+    cmd_who(1, net, out, sizeof(out));
+    check(has_text(out, "Service"), "who: baslik");
+    out[0] = '\0';
+    cmd_lspci(1, one, out, sizeof(out));
+    check(has_text(out, "00:00.0  8086:"), "lspci listesi de komutun ciktisinda");
+    char *boot[] = { "dmesg", "boot", NULL };
+    char *log = kmalloc(16384);
+    if (check(log, "bellek")) {
+        log[0] = '\0';
+        cmd_dmesg(2, boot, log, 16384);
+        check(has_text(log, " devices found") && has_text(log, "disk     "), "dmesg boot: acilisin satirlari duruyor");
+        for (int i = 0; i < 40; i++) kdbg("test", "dmesg satiri %d", i);
+        kdbg("test", "dmesg son satir");
+        log[0] = '\0';
+        cmd_dmesg(1, boot, log, 16384);
+        int len = 0;
+        while (log[len]) len++;
+        check(len > 2000 && has_text(log, "dmesg satiri 0") && has_text(log, "dmesg son satir"), "dmesg: cikti 1 KB'ta kesilmiyor, son satirlar geliyor");
+        log[0] = '\0';
+        cmd_dmesg(1, boot, log, 300);
+        for (len = 0; log[len]; len++) { }
+        check(len < 300 && log[0] == '[' && has_text(log, "dmesg son satir"), "dmesg: kucuk tamponda da en son satirlar");
+        kfree(log);
+    }
     uint32_t t0 = timer_get_uptime_ms();
     check(cmd_ping(2, argv, NULL, 0) == 0 && timer_get_uptime_ms() - t0 < 10000,
           "konsolda sayi verilmeden de kendiliginden biter");
@@ -1430,6 +1507,8 @@ static void test_keyboard(void) {
                e[0].code == ZX_KEY_UP && e[1].code == ZX_KEY_HOME && e[2].ch == '+' && e[3].ch == '-';
     bool pause = TYPE(0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5, 0x48, 0xC8) == 1 && e[0].ch == '8' && !(keyboard_get_mods() & ZX_MOD_CTRL);
     bool ctrl = TYPE(0x1D, 0x20, 0xA0, 0x9D) == 1 && e[0].code == 'd' && e[0].ch == 4;
+    bool shot = TYPE(0xE0, 0x2A, 0xE0, 0x37, 0xE0, 0xB7, 0xE0, 0xAA) == 1 && e[0].code == ZX_KEY_PRTSC && !e[0].ch &&
+                TYPE(0x38, 0x54, 0xD4, 0xB8) == 1 && e[0].code == ZX_KEY_PRTSC && (e[0].mods & ZX_MOD_ALT);
     bool us = !keyboard_set_layout("yok") && keyboard_set_layout("us") && TYPE(0x17, 0x97, 0x27, 0xA7) == 2 &&
               e[0].ch == 'i' && e[1].ch == ';';
 
@@ -1437,6 +1516,7 @@ static void test_keyboard(void) {
     keyboard_sync_leds();
     while (keyboard_has_char()) keyboard_getchar();
     irq_restore(fl);
+    check(shot, "klavye: PrtSc ve Alt+PrtSc");
     check(tr && upper, "Turkce Q: harfler ve buyuk I/noktali I, konsola UTF-8");
     check(caps && altgr, "Caps Lock yalniz harflere, AltGr @ ve {");
     check(arrows, "ok tuslari (sahte Shift ile birlikte)");
@@ -1620,6 +1700,21 @@ static void smp_t_count(void *arg) {
         g_t_sum = g_t_sum + 1;             /* kilitsiz olsaydı artışlar kaybolurdu */
         spin_unlock_irqrestore(&g_t_lock, fl);
     }
+}
+
+static void test_acpi(void) {
+    uint8_t typ[2] = { 9, 9 };
+    static const uint8_t H55[] = { 0x10, 0x00, 0x08, '\\', '_', 'S', '5', '_', 0x12, 0x0A, 0x04, 0x0A, 0x07, 0x0A, 0x07, 0x00, 0x00 };
+    static const uint8_t ZERO[] = { 0x08, '_', 'S', '5', '_', 0x12, 0x06, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00 };
+    static const uint8_t WIDE[] = { 0x08, '_', 'S', '5', '_', 0x12, 0x4A, 0x01, 0x02, 0x0A, 0x05, 0x01, 0x00, 0x00, 0x00 };
+    static const uint8_t REF[]  = { 0x70, '_', 'S', '5', '_', 0x12, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    bool ok = acpi_parse_s5(H55, sizeof(H55), typ) == 0 && typ[0] == 7 && typ[1] == 7;
+    ok = ok && acpi_parse_s5(ZERO, sizeof(ZERO), typ) == 0 && typ[0] == 0 && typ[1] == 1;
+    ok = ok && acpi_parse_s5(WIDE, sizeof(WIDE), typ) == 0 && typ[0] == 5 && typ[1] == 1;
+    check(ok, "ACPI: kapali durumun kodu DSDT'den okunuyor");
+    ok = acpi_parse_s5(REF, sizeof(REF), typ) < 0;
+    for (uint32_t n = 0; n < 11; n++) ok = ok && acpi_parse_s5(ZERO, n < 10 ? n : 0, typ) < 0;
+    check(ok, "ACPI: baglanti ve yarim tablo reddedilir");
 }
 
 static void test_smp(void) {
@@ -1814,6 +1909,7 @@ static const test_group_t g_groups[] = {
     { "fpu",      test_fpu      },
     { "sync",     test_sync     },
     { "smp",      test_smp      },
+    { "acpi",     test_acpi     },
     { "oops",     test_oops     },
     { "vfs",      test_vfs      },
     { "pipe",     test_pipe     },

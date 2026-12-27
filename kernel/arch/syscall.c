@@ -1006,6 +1006,15 @@ static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
         int r = sec_check(ZX_CAP_USERS, "password attempt");
         return r < 0 ? r : sec_attempt((const char *)a2, a3 == 1, timer_get_uptime_ms());
     }
+    if (a1 == ZX_SEC_CLIENT) {
+        int32_t n = strnlen_user(curr, (const char *)a2, ZX_USER_MAX);
+        if (n < 0) return -ZX_EFAULT;
+        int r = sec_check(ZX_CAP_USERS, "client name");
+        if (r < 0) return r;
+        kmemcpy(curr->client, (const char *)a2, (uint32_t)n);
+        curr->client[n] = '\0';
+        return 0;
+    }
     if (a1 == ZX_SEC_OWNER) {
         char path[ZX_PATH_MAX], owner[ZX_USER_MAX];
         if (!user_writable(curr, a3, ZX_USER_MAX)) return -ZX_EFAULT;

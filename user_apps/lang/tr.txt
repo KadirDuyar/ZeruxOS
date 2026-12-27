@@ -142,7 +142,6 @@ Delete all	Hepsini sil
 Delete the account %s?	%s hesabı silinsin mi?
 Delete?	Silinsin mi?
 Desktop	Masaüstü
-Devices	Aygıtlar
 Directory not empty	Klasör boş değil
 Disk encryption	Disk şifreleme
 DNS server	DNS sunucusu
@@ -330,7 +329,6 @@ Reset counters	Sayaçları sıfırla
 Restart	Yeniden başlat
 Restart: click again	Yeniden başlat: tekrar tıkla
 Result too large	Sonuç çok büyük
-Root	Kök dizin
 Rule added.	Kural eklendi.
 Rule count	Kural sayısı
 Rule deleted.	Kural silindi.
@@ -510,3 +508,10 @@ Your password	Parolanız
 ZeruX Firewall	ZeruX Güvenlik Duvarı
 ZeruX Task Manager	ZeruX Görev Yöneticisi
 ZeruX Terminal - 'help' lists the commands, Ctrl+C stops a program\n	ZeruX Terminal - 'help' komutları listeler, Ctrl+C programı durdurur\n
+Screenshot	Ekran görüntüsü
+Folders	Klasörler
+Drives	Diskler
+System disk	Sistem diski
+All files	Bütün dosyalar
+Type	Tür
+ (opened at %d x %d)	 (%d x %d açıldı)
