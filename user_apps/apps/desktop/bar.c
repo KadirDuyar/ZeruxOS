@@ -2,15 +2,15 @@
  * ZeruX OS — Masaüstü: üst çubuk
  * File: user_apps/apps/desktop/bar.c
  * =============================================================================
- * [logo ZeruX OS] | [açık pencereler ...]     ağ simgesi | saat/tarih | yeniden başlat | kapat
+ * [logo ZeruX OS] | [açık pencereler ...]     ağ, ses | saat/tarih | yeniden başlat | kapat
  * Çizim ve tıklama aynı yerleşim hesabını kullanır.
  */
 #include "shell.h"
 #include "kctl.h"
 #include "stdio.h"
 #include "string.h"
-#include "sys/stat.h"
 #include "syscall.h"
+#include "sysinfo.h"
 
 #define BTN_Y    4
 #define BTN_H    28
@@ -18,17 +18,20 @@
 #define WIN_MAX  168                     /* bir pencere düğmesinin en büyük genişliği */
 #define CLOCK_W  96
 #define NET_W    40
+#define SND_W    36
 #define ARM_MS   3000                    /* kapatma ikinci tıkı bu süre içinde bekler */
 
 static zui_window_t   g_bar;
 static zui_surface_t *g_logo, *g_net, *g_rst, *g_off;
-static int            g_hover = HIT_NONE, g_armed = HIT_NONE, g_armed_ms, g_up, g_net_pid;
+static int            g_hover = HIT_NONE, g_armed = HIT_NONE, g_armed_ms, g_up;
+static sound_info_t   g_snd, g_saved;    /* g_saved: cfg/sound.cfg'deki düzey */
 static uint16_t       g_time[7];         /* yıl, ay, gün, saat, dakika, saniye, ms */
 
 static int32_t off_x(int32_t sw)   { return sw - 36; }
 static int32_t rst_x(int32_t sw)   { return sw - 70; }
 static int32_t clock_x(int32_t sw) { return rst_x(sw) - 6 - CLOCK_W; }
-static int32_t net_x(int32_t sw)   { return clock_x(sw) - NET_W; }
+static int32_t snd_x(int32_t sw)   { return clock_x(sw) - SND_W; }
+static int32_t net_x(int32_t sw)   { return snd_x(sw) - NET_W; }
 
 /* Az pencerede geniş, çok pencerede hepsi sığacak kadar dar */
 int32_t bar_button(int32_t sw, int i, int n, int32_t *w) {
@@ -42,7 +45,8 @@ int bar_hit(int32_t sw, int n, int32_t x, int32_t y) {
     if (y < 0 || y >= BAR_H || x < 0) return HIT_NONE;
     if (x >= off_x(sw)) return HIT_SHUTDOWN;
     if (x >= rst_x(sw)) return HIT_RESTART;
-    if (x >= net_x(sw) && x < clock_x(sw)) return HIT_NET;
+    if (x >= snd_x(sw) && x < clock_x(sw)) return HIT_SOUND;
+    if (x >= net_x(sw) && x < snd_x(sw)) return HIT_NET;
     if (x < WIN_X0 - 8) return HIT_LOGO;
     for (int i = 0; i < n; i++) {
         int32_t w, bx = bar_button(sw, i, n, &w);
@@ -110,6 +114,9 @@ static void draw(void) {
         blend_rect(s, gx, 8, 20, 20, t->bg_deep, 150);
         for (int32_t i = 0; i < 2; i++) zui_draw_line(s, gx + 1 + i, 26, gx + 17 + i, 9, t->error);
     }
+    int32_t vx = snd_x(sw);
+    if (g_hover == HIT_SOUND) zui_fill_round_rect(s, vx, BTN_Y, SND_W - 4, BTN_H, 4, t->raised);
+    zui_draw_speaker(s, vx + 6, 8, sound_waves(&g_snd), sound_waves(&g_snd) < 0 ? t->text_dim : t->accent_hi);
     if (g_armed != HIT_NONE) {
         const char *ask = g_armed == HIT_SHUTDOWN ? "Kapat: tekrar tıkla" : "Yeniden başlat: tekrar tıkla";
         int32_t w = zui_text_width(ask) + 12;
@@ -131,18 +138,37 @@ static void draw(void) {
 
 /* ── Olaylar ────────────────────────────────────────────────────────────── */
 
-/* Sol tık paneli açar, ikincisi kapatır; sağ tık ayarlar bölümünü açar */
-static void net_click(int settings) {
-    if (g_net_pid > 0) { kill_pid(g_net_pid); if (!settings) return; }
-    const char *av[] = { BIN_DIR "agpanel.elf", settings ? "ayarlar" : 0, 0 };
-    const char *set[] = { BIN_DIR "settings.elf", "ag", 0 };
-    struct stat st;
-    if (settings && stat(set[0], &st) == 0) { spawn(set[0], set); return; }
-    g_net_pid = spawn(av[0], av);
-    if (g_net_pid < 0) shell_error("Ağ paneli açılamadı");
+/* Simgelerin panelleri. Sol tık açar, ikincisi kapatır; sağ tık Ayarlar'ın o bölümünü açar */
+static struct { int hit, pid; const char *panel, *page; } g_tray[] = {
+    { HIT_NET,   0, BIN_DIR "agpanel.elf",  "ag" },
+    { HIT_SOUND, 0, BIN_DIR "sespanel.elf", "ses" },
+};
+#define TRAY ((int)(sizeof(g_tray) / sizeof(g_tray[0])))
+
+static void tray_click(int hit, int settings) {
+    int was = 0;
+    for (int i = 0; i < TRAY; i++) {                         /* aynı yerde açılırlar: öteki de kapanır */
+        if (g_tray[i].pid <= 0) continue;
+        kill_pid(g_tray[i].pid);
+        was |= g_tray[i].hit == hit;
+    }
+    for (int i = 0; i < TRAY; i++) {
+        if (g_tray[i].hit != hit || (was && !settings)) continue;
+        const char *av[] = { settings ? BIN_DIR "settings.elf" : g_tray[i].panel, settings ? g_tray[i].page : 0, 0 };
+        int pid = spawn(av[0], av);
+        if (pid < 0) shell_error(settings ? "Ayarlar açılamadı" : "Panel açılamadı");
+        else if (!settings) g_tray[i].pid = pid;
+    }
 }
 
-void bar_reaped(int pid) { if (pid == g_net_pid) g_net_pid = 0; }
+void bar_reaped(int pid) { for (int i = 0; i < TRAY; i++) if (pid == g_tray[i].pid) g_tray[i].pid = 0; }
+
+/* Ses düzeyi değiştiyse bir sonraki açılış için sakla */
+static void save_sound(void) {
+    if (g_snd.volume == g_saved.volume && g_snd.mute == g_saved.mute) return;
+    sound_save(&g_snd);
+    g_saved = g_snd;
+}
 
 /* Görünen pencere varsa hepsini küçült, yoksa hepsini geri getir */
 static void toggle_show_desktop(void) {
@@ -155,6 +181,8 @@ static void toggle_show_desktop(void) {
 
 /* Kapanış sesini bitene kadar bekler (ses aygıtı yoksa program hemen biter) */
 static void goodbye(void) {
+    sound_info(&g_snd);
+    save_sound();
     int pid = shell_sound("kapanis"), st;
     for (int t = 0; pid > 0 && t < GOODBYE_MS && wait_nohang(pid, &st) == 0; t += 50) sleep(50);
 }
@@ -170,20 +198,9 @@ static void click(int32_t x, int32_t y) {
         return;
     }
     g_armed = HIT_NONE;
-    if (hit == HIT_NET)  net_click(0);
+    if (hit == HIT_NET || hit == HIT_SOUND) tray_click(hit, 0);
     if (hit == HIT_LOGO) toggle_show_desktop();
     if (hit >= 0 && hit < wins_count()) wins_click(hit);
-}
-
-/* /live/netstats içindeki "up":1 */
-static int net_up(void) {
-    char text[512];
-    int fd = open("/live/netstats", O_RDONLY), n = 0, r;
-    if (fd < 0) return 0;
-    while (n < (int)sizeof(text) - 1 && (r = read(fd, text + n, (int)sizeof(text) - 1 - n)) > 0) n += r;
-    close(fd);
-    text[n] = '\0';
-    return strstr(text, "\"up\":1") != 0;
 }
 
 int bar_open(int32_t sw) {
@@ -195,6 +212,8 @@ int bar_open(int32_t sw) {
     g_logo = zui_png_load("/disk/fat0/logo.png");
     g_rst = zui_png_load("/disk/fat0/restart.png");
     g_off = zui_png_load("/disk/fat0/shutdown.png");
+    sound_info(&g_snd);
+    g_saved = g_snd;
     bar_tick(1);
     return zwin_set_visible(g_bar.id, 1);
 }
@@ -205,18 +224,28 @@ void bar_tick(int dirty) {
     static int net_ms = -10000;
     int now = uptime_ms();
     while (zui_win_poll(&g_bar, &ev, 0) == 1) {
+        int hit = bar_hit(g_bar.surf.w, 0, ev.x, ev.y);
+        if (ev.type == ZX_EV_MOUSE_WHEEL && hit == HIT_SOUND && sound_volume(g_snd.volume + (ev.a > 0 ? 5 : -5)) == 0) {
+            sound_info(&g_snd);
+            dirty = 1;
+        }
         if (ev.type != ZX_EV_MOUSE_DOWN) continue;
         if (ev.a == ZX_BTN_LEFT) { click(ev.x, ev.y); dirty = 1; }
-        else if (ev.a == ZX_BTN_RIGHT && bar_hit(g_bar.surf.w, 0, ev.x, ev.y) == HIT_NET) net_click(1);
+        else if (ev.a == ZX_BTN_RIGHT && (hit == HIT_NET || hit == HIT_SOUND)) tray_click(hit, 1);
     }
     /* Fare çubuktan çıkınca olay gelmez: vurguyu konumdan hesapla */
     int hover = zwin_get_mouse(&m) == 0 ? bar_hit(g_bar.surf.w, wins_count(), m.x, m.y) : HIT_NONE;
     if (hover != g_hover) { g_hover = hover; dirty = 1; }
     if (g_armed != HIT_NONE && now - g_armed_ms > ARM_MS) { g_armed = HIT_NONE; dirty = 1; }
     if (now - net_ms >= 1000) {
-        int up = net_up();
+        net_info_t net;
+        sound_info_t was = g_snd;
         net_ms = now;
-        if (up != g_up) { g_up = up; dirty = 1; }
+        net_info(&net);
+        if (net.up != g_up) { g_up = net.up; dirty = 1; }
+        sound_info(&g_snd);
+        if (sound_waves(&g_snd) != sound_waves(&was)) dirty = 1;
+        if (g_snd.volume == was.volume && g_snd.mute == was.mute) save_sound();       /* bir saniyedir oynanmıyor */
     }
     uint16_t t[7];
     if (syscall2(ZX_SYS_TIME, 1, (int)t) == 0 && t[5] != g_time[5]) { memcpy(g_time, t, sizeof(t)); dirty = 1; }

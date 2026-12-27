@@ -27,6 +27,7 @@ const struct dock_app DOCK_APP[DOCK_APPS] = {
     { "Müzik",            "muzik.elf",    "/disk/fat0/muzik.png", 1 },
     { "Güvenlik duvarı",  "firewall.elf", "/disk/fat0/firewall.png", 0 },
     { "Görev Yöneticisi", "taskmgr.elf",  "/disk/fat0/taskmgr.png", 0 },
+    { "Ayarlar",          "settings.elf", "/disk/fat0/ayarlar.png", 0 },
 };
 
 static zui_window_t   g_dock, g_tip;

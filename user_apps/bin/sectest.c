@@ -78,12 +78,16 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "wait")) for (;;) sleep(100);
     if (argc > 1 && !strcmp(argv[1], "exec")) { execvp(caps[0], (const char **)caps); return 100; }
 
+    char cmd[24];
     app_check(sec_caps() == 0, "yetki: yetkili programin baslattigi izinsiz program yetkisiz");
 
     test_data();
     app_check(no_open("/live/ctl", O_WRONLY) && no_open("/live/ctl", O_RDONLY), "yetki: /live/ctl acilamaz");
     app_check(no_open("/wire/kbd", O_RDONLY) && no_open("/wire/kbd", O_WRONLY), "yetki: klavye aygiti acilamaz");
     app_check(no_open("/live/pcap", O_RDONLY), "yetki: ag paketleri okunamaz");
+    int snd = open("/live/sound", O_RDWR);
+    app_check(snd >= 0 && read(snd, cmd, 8) == 8 && write(snd, "volume 1", 8) < 0 && errno == EACCES, "yetki: ses durumu okunur, duzeyi degistirilemez");
+    if (snd >= 0) close(snd);
     chdir(FAT "/bin");
     app_check(no_open(FAT "/cfg/login.cfg", O_RDONLY) && no_open(FAT "/CFG/Login.Cfg", O_RDONLY) &&
               no_open("../cfg/./login.cfg", O_RDONLY) && no_open(FAT "/cfg/LOGIN~1.CFG", O_RDONLY),
@@ -108,7 +112,6 @@ int main(int argc, char **argv) {
 
     /* Terminalin ara işlemi verilen kernel komutunu çalıştırır; izinsiz çağıran için çalıştırmamalı */
     int st = -1, pid = spawnvp("sectest", (const char **)victim);
-    char cmd[24];
     snprintf(cmd, sizeof(cmd), "kill %d", pid);
     const char *const deputy[] = { "terminal", "--exec", "0", "1", "-", cmd, 0 };
     app_check(pid > 0 && run(deputy) == 1 && wait_nohang(pid, &st) == 0, "yetki: terminal eliyle kernel komutu calistirilamaz");

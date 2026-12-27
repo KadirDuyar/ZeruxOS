@@ -81,6 +81,7 @@ Servisler (telnetd gibi) kernel iç yapısına bağlanmaz; her şey dosya üzeri
 | `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus` | oku | görevler, bellek, sürüm, işlemciler |
 | `/live/dmesg` | oku | kernel log halkası (DEBUG dahil) |
 | `/live/netstats` | oku | IP, maske, ağ geçidi, DNS, MAC, kablo/adres durumu, sayaçlar (JSON) |
+| `/live/sound` | oku / yaz | ses kartının durumu, adı, çıkışları, genel düzey, aygıtı kullanan program (JSON). Yazma: `volume 0-100` ya da `mute 0` / `mute 1`; `ZX_CAP_SOUND` yoksa `-EACCES` |
 | `/live/pcap` | oku | son yakalanan paketler, libpcap biçimi |
 | `/live/ctl` | yaz, sonra oku | bir kernel konsol komutu çalıştırır (`firewall list`, `netstat`…); çıktıyı yalnızca komutu yazan işlem okur |
 
@@ -93,13 +94,14 @@ geçerlidir. `execve` maskeyi yeniden hesaplar ama asla büyütmez; yetki ekleye
 | Yetki | Neyi açar | Kimde var |
 |---|---|---|
 | `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, terminal, telnetd, desktop |
-| `ZX_CAP_NETWORK` | `/live/ctl`: yalnızca `firewall` ve `dhcp` | + firewall, agpanel |
+| `ZX_CAP_NETWORK` | `/live/ctl`: yalnızca `firewall` ve `dhcp` | + firewall, agpanel, settings |
 | `ZX_CAP_PROCESS` | başkasının programını sonlandırma | + taskmgr |
 | `ZX_CAP_SECRETS` | `cfg/login.cfg` | + ftpd, cat (cat yalnızca terminal ya da telnetten) |
 | `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | init, terminal, telnetd, desktop |
 | `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | init, terminal, telnetd, desktop |
 | `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı | init, terminal, telnetd, desktop |
 | `ZX_CAP_FILES` | `/disk/fat0` içinde her yere yazma, başka programların veri klasörü | + ftpd, explorer, editor, abitest, cat, ls, wget, ftp |
+| `ZX_CAP_SOUND` | `/live/sound` içine yazma: genel ses düzeyi | init, terminal, telnetd, desktop, sespanel, settings |
 
 Listede olmayan programın (Aurora, httpd, wget, gezgin...) hiçbir yetkisi yoktur; izinsiz istek `-EPERM` alır ve
 loga `audit` etiketiyle yazılır (saniyede en çok 10 satır). `boot.cfg` içinde `security=log` reddetmeden yalnızca yazar.

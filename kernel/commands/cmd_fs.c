@@ -11,6 +11,7 @@
 #include "fat32.h"
 #include "usb.h"
 #include "hda.h"
+#include "pcm.h"
 #include "zerux/abi.h"
 #include "pci.h"
 #include "elf.h"
@@ -275,7 +276,21 @@ int cmd_lsusb(int argc, char **argv, char *out, uint32_t max) {
 }
 
 int cmd_sound(int argc, char **argv, char *out, uint32_t max) {
-    if (!hda_present()) { cmd_printf(out, max, "  no sound device\n"); return -1; }
+    if (argc > 1 && kstrcmp(argv[1], "all") != 0) {
+        char set[16] = "volume ";
+        uint32_t n = 7;
+        for (const char *p = argv[1]; *p && n < sizeof(set) - 1; p++) set[n++] = *p;
+        if (pcm_control(!kstrcmp(argv[1], "mute") ? "mute 1" : !kstrcmp(argv[1], "unmute") ? "mute 0" : set) < 0) {
+            cmd_printf(out, max, "Usage: sound [all | 0-100 | mute | unmute]\n");
+            return -1;
+        }
+    }
+    cmd_printf(out, max, "  volume %u%s\n", pcm_volume(), pcm_muted() ? ", muted" : "");
+    if (!hda_present()) {
+        cmd_printf(out, max, "  no sound device%s\n", hda_state() == HDA_OFF ? " (sound=0 in boot.cfg)" : hda_state() == HDA_FAILED ?
+                   " (card found but not usable, see dmesg)" : "");
+        return -1;
+    }
     hda_dump(out, max, argc > 1 && kstrcmp(argv[1], "all") == 0);
     cmd_printf(out, max, "  %u ms played, %u ms queued, %u late writes, %u interrupts\n", hda_pcm_played() / (HDA_RATE / 1000),
                hda_pcm_queued() / (HDA_RATE / 1000), hda_pcm_underruns(), hda_irq_count());

@@ -183,6 +183,7 @@ PICTURES = [                                         # görev çubuğu 20x20, ma
     ("explorer.png",  "dosyaYönetici.png",      64, 64),
     ("firewall.png",  "firewall.png",           64, 64),
     ("resim.png",     "ResimGörüntüleyici.png", 64, 64),
+    ("ayarlar.png",   "zerux_ayarlar.png",      64, 64),
     ("muzik.png",     "zerux_muzik.png",        64, 64),
     ("editor.png",    "zerux_duzenleyici.png",  64, 64),
     ("ag.png",        "zerux_ag.png",           64, 64),
@@ -204,6 +205,9 @@ def build():
         "index.html": open("web/index.html", "rb").read(),
     }
     music = os.environ.get("ZERUX_MUSIC", "").split(";")          # make MUSIC="a.mp3;b.wav"
+    for p in filter(None, music):
+        if not os.path.isfile(p):
+            sys.exit(f"HATA: MUSIC dosyasi yok: {p}\n      Dosyayi {os.getcwd()} klasorune koyun ya da tam yolunu yazin; muziksiz: make run")
     music = {os.path.basename(p).lower(): open(p, "rb").read() for p in music if p}
     if music:
         root["users"] = {"system": {"muzik": music}}

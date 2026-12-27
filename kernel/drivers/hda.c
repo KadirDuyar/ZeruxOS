@@ -79,6 +79,8 @@ static bdl_t    *g_bdl;
 static uint32_t  g_sd;                         /* ilk çıkış akışının sırası */
 static int       g_use_irq, g_immediate, g_dead, g_ready;
 static hda_codec_t g_codec;
+static int       g_state = HDA_NO_CARD;
+static uint32_t  g_gain = 32768;
 
 /* Kare cinsinden zaman çizgisi; DMA her başladığında ikisi de 0'dan sayar.
  * Halkadaki yer = değer % HDA_RING_FRAMES */
@@ -256,6 +258,8 @@ static void hda_irq(registers_t *regs) {
 
 /* ── PCM arayüzü ────────────────────────────────────────────────────────── */
 
+static uint16_t scaled(int16_t v) { return (uint16_t)((v * (int32_t)g_gain) >> 15); }
+
 uint32_t hda_pcm_write(const int16_t *frames, uint32_t n) {
     if (!g_ready || !frames) return 0;
     uint32_t fl = irq_save();
@@ -268,7 +272,7 @@ uint32_t hda_pcm_write(const int16_t *frames, uint32_t n) {
     if (n > room) n = room;
     for (uint32_t i = 0; i < n; i++)
         ((volatile uint32_t *)g_ring)[(g_w + i) & (HDA_RING_FRAMES - 1)] =
-            (uint16_t)frames[i * 2] | ((uint32_t)(uint16_t)frames[i * 2 + 1] << 16);
+            scaled(frames[i * 2]) | ((uint32_t)scaled(frames[i * 2 + 1]) << 16);
     g_w += n;
     g_total += n;
     if (!g_running && queued() >= START_AT) dma_start();
@@ -324,6 +328,16 @@ uint32_t hda_pcm_underruns(void)            { return g_underruns; }
 uint32_t hda_irq_count(void)                { return g_irqs; }
 void     hda_set_notify(void (*fn)(void))   { g_notify = fn; }
 int      hda_present(void)                  { return g_ready; }
+int      hda_state(void)                    { return g_ready ? HDA_READY : g_state; }
+const char *hda_name(void)                  { return g_ready ? hda_codec_name(g_codec.vendor) : ""; }
+void     hda_set_gain(uint32_t q15)         { g_gain = q15 > 32768 ? 32768 : q15; }
+
+const char *hda_output(uint32_t i, int *plugged) {
+    if (!g_ready || i >= g_codec.nout) return NULL;
+    *plugged = hda_codec_plugged(&g_codec, g_codec.out[i].nid[0]);
+    return hda_codec_output_kind(&g_codec, i);
+}
+
 void     hda_dump(char *out, uint32_t max, int all) { if (g_ready) hda_codec_dump(&g_codec, out, max, all); }
 
 /* ── Açılış ─────────────────────────────────────────────────────────────── */
@@ -412,13 +426,14 @@ static int try_controller(const pci_device_t *p) {
 
 int hda_init(void) {
     if (g_ready) return 0;
-    if (!boot_cfg_int("sound", 1)) { kinfo("hda", "disabled in boot.cfg"); return -1; }
+    if (!boot_cfg_int("sound", 1)) { g_state = HDA_OFF; kinfo("hda", "disabled in boot.cfg"); return -1; }
 
     /* Takılı bir ekran kartının HDMI sesi de aynı sınıftadır: analog çıkışı olan ilk denetleyici */
     const pci_device_t *dev;
     uint32_t *page = NULL;
     for (uint32_t i = 0; (dev = pci_get(i)); i++) {
         if (dev->class_id != 0x04 || dev->subclass_id != 0x03) continue;
+        g_state = HDA_FAILED;                                      /* kart var; hazır olunca g_ready geçerlidir */
         if (!page && !(page = dma_alloc(3 * VMM_PAGE_SIZE))) { kerr("hda", "out of memory"); return -1; }
         g_corb = page;
         g_rirb = page + 0x200;                                     /* 0x800 bayt */

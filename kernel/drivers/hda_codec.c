@@ -262,16 +262,19 @@ const char *hda_codec_name(uint32_t vendor) {
     return "HD Audio";
 }
 
+static const char *const devs[] = { "line-out", "speaker", "headphone", "cd", "spdif-out", "hdmi", "modem", "modem",
+                                    "line-in", "aux", "mic", "phone", "spdif-in", "digital", "-", "other" };
+
+const char *hda_codec_output_kind(hda_codec_t *c, uint32_t i) { return devs[CFG_DEV(widget(c, c->out[i].nid[0])->config)]; }
+
 void hda_codec_dump(hda_codec_t *c, char *out, uint32_t max, int all) {
     static const char *const types[] = { "dac", "adc", "mixer", "select", "pin", "power", "knob" };
-    static const char *const devs[] = { "line-out", "speaker", "headphone", "cd", "spdif-out", "hdmi", "modem", "modem",
-                                        "line-in", "aux", "mic", "phone", "spdif-in", "digital", "-", "other" };
     cmd_printf(out, max, "  codec %u: %s  id %08x  rev %08x  board %08x%s\n", c->addr, hda_codec_name(c->vendor),
                c->vendor, c->revision, c->subsystem, c->guessed ? "  (no pin info from BIOS)" : "");
     for (uint32_t i = 0; i < c->nout; i++) {
         const hda_path_t *p = &c->out[i];
         int in = hda_codec_plugged(c, p->nid[0]);
-        cmd_printf(out, max, "  output %u: %s, %s, path", i, devs[CFG_DEV(widget(c, p->nid[0])->config)],
+        cmd_printf(out, max, "  output %u: %s, %s, path", i, hda_codec_output_kind(c, i),
                    in < 0 ? "jack state unknown" : in ? "plugged in" : "empty");
         for (uint32_t k = 0; k < p->len; k++) cmd_printf(out, max, " %02x", p->nid[k]);
         cmd_printf(out, max, "\n");

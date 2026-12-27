@@ -22,6 +22,15 @@
 int      hda_init(void);
 int      hda_present(void);
 
+/* Ayarlar ve 'sound' komutu için: aygıt neden yok, adı, çıkışları */
+enum { HDA_READY, HDA_NO_CARD, HDA_OFF, HDA_FAILED };              /* OFF: boot.cfg sound=0 */
+int         hda_state(void);
+const char *hda_name(void);
+/* i. çıkışın türü ("line-out", "speaker"...), yoksa NULL. plugged: 1 takılı, 0 boş, -1 bilinmiyor */
+const char *hda_output(uint32_t i, int *plugged);
+/* Genel ses çarpanı, 32768 = olduğu gibi. Kuyruktakileri değiştirmez: ~150 ms sonra duyulur */
+void        hda_set_gain(uint32_t q15);
+
 /* Sıraya en çok n kare koyar, konan kare sayısını döndürür (0 = yer yok).
  * İki periyot (43 ms) birikince ya da hda_pcm_start() ile çalma başlar. Veri zamanında
  * gelmezse sessizlik çalınır, eski ses yinelenmez. */

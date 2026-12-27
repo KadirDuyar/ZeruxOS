@@ -120,6 +120,10 @@ void zui_win_present(zui_window_t *w);
 void zui_win_present_rect(zui_window_t *w, int32_t x, int32_t y, int32_t rw, int32_t rh);
 int  zui_win_poll(zui_window_t *w, struct zx_event *ev, int32_t timeout_ms);
 
+/* Üst çubuktaki bir simgenin altında açılan panel: başlıksız, sağ üstte */
+int  zui_popup_open(zui_window_t *w, const char *title, int32_t cw, int32_t ch);
+int  zui_popup_dismissed(const zui_window_t *w, const struct zx_event *ev);   /* Esc, odak kaybı, dışına tık; ev NULL olabilir */
+
 /* ── Bileşen durumları ──────────────────────────────────────────────────── */
 #define ZUI_STATE_NORMAL   0x00
 #define ZUI_STATE_HOVER    0x01
@@ -132,6 +136,12 @@ int zui_pt_in(int32_t px, int32_t py, int32_t x, int32_t y, int32_t w, int32_t h
 void zui_draw_panel(zui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h, int focused);
 void zui_draw_scrollbar(zui_surface_t *s, int32_t x, int32_t y, int32_t h,
                         int32_t total, int32_t visible, int32_t offset);
+
+/* Yatay ayar çubuğu: y, 6 piksellik izin üstüdür. zui_slider_at fare x'ini 0..max değere çevirir */
+void     zui_draw_slider(zui_surface_t *s, int32_t x, int32_t y, int32_t w, uint32_t value, uint32_t max, int enabled);
+uint32_t zui_slider_at(int32_t mx, int32_t x, int32_t w, uint32_t max);
+/* 20x20 hoparlör; waves 0-2, -1: üstü çizili */
+void     zui_draw_speaker(zui_surface_t *s, int32_t x, int32_t y, int waves, uint32_t color);
 
 /* Tek satırlık UTF-8 metni düzenler: harf ekleme, sol/sağ/Home/End, Backspace/Delete.
  * cap, sondaki '\0' dahil tampon boyu. Dönüş: 1 = değişti, 0 = tuş ilgisiz */

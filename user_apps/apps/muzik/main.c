@@ -127,13 +127,6 @@ static uint32_t position(void) {                  /* binde */
 
 static int32_t vol_x(void) { return g_win.surf.w - PAD - VOL_W; }
 
-static void slider(zui_surface_t *s, const zui_theme_t *t, int32_t x, int32_t y, int32_t w, uint32_t value, uint32_t max) {
-    int32_t at = (int32_t)((uint32_t)w * value / max);
-    zui_fill_round_rect(s, x, y, w, 6, 3, t->raised);
-    if (at > 5) zui_fill_round_rect(s, x, y, at, 6, 3, t->accent);
-    zui_fill_circle(s, x + at, y + 3, 6, t->accent_hi);
-}
-
 static void draw(void) {
     const zui_theme_t *t = zui_theme_get();
     zui_surface_t *s = &g_win.surf;
@@ -149,11 +142,11 @@ static void draw(void) {
                  g_p.type == ZS_MP3 ? "MP3" : "WAV", g_p.rate);
         zui_draw_text_clipped(s, PAD, 31, s->w - 2 * PAD, line, t->text_dim, 0, t->panel);
     }
-    slider(s, t, PAD, SEEK_Y, s->w - 2 * PAD, position(), 1000);
+    zui_draw_slider(s, PAD, SEEK_Y, s->w - 2 * PAD, position(), 1000, 1);
     g_btn[B_PLAY].label = g_p.paused || !zs_player_active(&g_p) ? "Çal" : "Duraklat";
     for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
     zui_draw_text_over(s, vol_x() - 36, BTN_Y + 6, "Ses", t->text_dim);
-    slider(s, t, vol_x(), BTN_Y + 11, VOL_W, g_p.volume, 100);
+    zui_draw_slider(s, vol_x(), BTN_Y + 11, VOL_W, g_p.volume, 100, 1);
     zui_fill_rect(s, 0, HEAD_H - 1, s->w, 1, t->border);
 
     zui_fill_rect(s, 0, HEAD_H, s->w, s->h - HEAD_H, t->bg_deep);
@@ -194,10 +187,6 @@ static void seek_by(int seconds) {
     if (total) seek(at <= 0 ? 0 : (uint32_t)(at * 1000 / total));
 }
 
-static uint32_t along(int32_t x, int32_t x0, int32_t w, uint32_t max) {
-    return x <= x0 ? 0 : x >= x0 + w ? max : (uint32_t)(x - x0) * max / (uint32_t)w;
-}
-
 static int on_key(const struct zx_event *ev) {
     switch (ev->a) {
         case ZX_KEY_PGUP:  step(-1); return 1;
@@ -223,8 +212,8 @@ static int on_event(const struct zx_event *ev) {
         if (ev->y >= SEEK_Y - 7 && ev->y < SEEK_Y + 14 && g_p.fd >= 0 && g_p.total_ms) g_drag = DRAG_SEEK;
         else if (ev->y >= BTN_Y && ev->x >= vol_x() - 7) g_drag = DRAG_VOL;
     }
-    if (g_drag == DRAG_SEEK) g_drag_at = along(ev->x, PAD, w - 2 * PAD, 1000);
-    if (g_drag == DRAG_VOL)  zs_player_volume(&g_p, along(ev->x, vol_x(), VOL_W, 100));
+    if (g_drag == DRAG_SEEK) g_drag_at = zui_slider_at(ev->x, PAD, w - 2 * PAD, 1000);
+    if (g_drag == DRAG_VOL)  zs_player_volume(&g_p, zui_slider_at(ev->x, vol_x(), VOL_W, 100));
     if (g_drag) {
         if (ev->type == ZX_EV_MOUSE_UP) { if (g_drag == DRAG_SEEK) seek(g_drag_at); g_drag = DRAG_NONE; }
         return 1;
@@ -273,7 +262,7 @@ static int self_test(void) {
     unlink(b);
     app_check(tracks_load(dir) == 0 && play_track(0) < 0 && open_file("/disk/fat0/yok.mp3") < 0, "muzik: bos liste ve olmayan dosya");
     clock_text(text, sizeof(text), 125999);
-    app_check(!strcmp(text, "2:05") && along(5, 10, 100, 1000) == 0 && along(60, 10, 100, 1000) == 500 && along(500, 10, 100, 1000) == 1000,
+    app_check(!strcmp(text, "2:05") && zui_slider_at(5, 10, 100, 1000) == 0 && zui_slider_at(60, 10, 100, 1000) == 500 && zui_slider_at(500, 10, 100, 1000) == 1000,
               "muzik: sure yazisi ve cubuk hesabi");
     zs_player_free(&g_p);
     return g_apptest_fail != 0;

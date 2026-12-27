@@ -108,7 +108,8 @@
 #define ZX_CAP_MONITOR      0x20 /* /wire/kbd, /live/pcap: tuşları ve ağı izleme */
 #define ZX_CAP_UI_SYSTEM    0x40 /* görev çubuğu ve masaüstü katmanı */
 #define ZX_CAP_FILES        0x80 /* bütün disklerde her yere yazma, başka programların veri klasörü */
-#define ZX_CAP_ALL          0xFF
+#define ZX_CAP_SOUND        0x100 /* /live/sound: genel ses düzeyi */
+#define ZX_CAP_ALL          0x1FF
 
 /* ── Diskler ────────────────────────────────────────────────────────────── */
 #define ZX_SYS_UMOUNT       60   /* (yol)  USB belleği güvenle ayır; ZX_CAP_FILES -> 0 | -EBUSY: açık dosya var */

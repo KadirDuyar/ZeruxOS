@@ -7,7 +7,9 @@
  */
 #include "pcm.h"
 #include "hda.h"
+#include "libc.h"
 #include "poll.h"
+#include "task.h"
 #include "vfs.h"
 #include "wait.h"
 #include "zerux/abi.h"
@@ -16,7 +18,8 @@
 #define STUCK_MAX 100                    /* 20 ms'lik beklemeler: 2 sn ilerleme yoksa aygıt durmuştur */
 
 static wait_queue_head_t g_wait;
-static int g_open;
+static int g_open, g_volume = 100, g_mute;
+static char g_app[32];                  /* aygıtı açan program */
 
 static void on_space(void) { wake_up_all(&g_wait); }             /* sürücünün kesmesinden */
 
@@ -55,6 +58,26 @@ int32_t pcm_open(void) {
     int32_t fd = vfs_alloc_fd(&g_node, ZX_O_WRONLY);
     if (fd < 0) return -ZX_ENFILE;
     hda_set_notify(on_space);
+    const char *path = task_get_current()->app, *name = path;
+    while (*path) if (*path++ == '/') name = path;
+    uint32_t i = 0;                      /* /live/sound içindeki tırnaklı metni bozmasın */
+    for (; name[i] && i < sizeof(g_app) - 1; i++) g_app[i] = name[i] <= ' ' || name[i] == '"' || name[i] == '\\' ? '_' : name[i];
+    g_app[i] = '\0';
     g_open = 1;
     return fd;
+}
+
+int         pcm_volume(void) { return g_volume; }
+int         pcm_muted(void)  { return g_mute; }
+const char *pcm_app(void)    { return g_open ? g_app : ""; }
+
+/* "volume 0-100" | "mute 0|1". Karesel eğri: kulağa düzgün gelir, libsound ile aynıdır */
+int pcm_control(const char *cmd) {
+    int volume = !kstrncmp(cmd, "volume ", 7), v = 0, n = 0;
+    if (!volume && kstrncmp(cmd, "mute ", 5)) return -ZX_EINVAL;
+    for (cmd += volume ? 7 : 5; *cmd >= '0' && *cmd <= '9' && n < 4; cmd++, n++) v = v * 10 + (*cmd - '0');
+    if (!n || *cmd || v > (volume ? 100 : 1)) return -ZX_EINVAL;
+    if (volume) g_volume = v; else g_mute = v;
+    hda_set_gain(g_mute ? 0 : (uint32_t)(g_volume * g_volume) * 32768u / 10000u);
+    return 0;
 }

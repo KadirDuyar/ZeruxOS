@@ -136,3 +136,27 @@ int zui_textbox_event(zui_textbox_t *tb, const struct zx_event *ev) {
     }
     return 0;
 }
+
+void zui_draw_slider(zui_surface_t *s, int32_t x, int32_t y, int32_t w, uint32_t value, uint32_t max, int enabled) {
+    const zui_theme_t *t = zui_theme_get();
+    int32_t at = (int32_t)((uint32_t)w * (value > max ? max : value) / max);
+    zui_fill_round_rect(s, x, y, w, 6, 3, t->raised);
+    if (at > 5) zui_fill_round_rect(s, x, y, at, 6, 3, enabled ? t->accent : t->border);
+    zui_fill_circle(s, x + at, y + 3, 6, enabled ? t->accent_hi : t->text_dim);
+}
+
+uint32_t zui_slider_at(int32_t mx, int32_t x, int32_t w, uint32_t max) {
+    return mx <= x ? 0 : mx >= x + w ? max : (uint32_t)(mx - x) * max / (uint32_t)w;
+}
+
+void zui_draw_speaker(zui_surface_t *s, int32_t x, int32_t y, int waves, uint32_t color) {
+    zui_fill_rect(s, x + 1, y + 7, 4, 7, color);
+    for (int32_t i = 0; i < 6; i++) zui_fill_rect(s, x + 5 + i, y + 7 - i, 1, 7 + 2 * i, color);
+    for (int k = 0; k < waves; k++)
+        for (int32_t r = 5 + 4 * k, dy = -r * 7 / 10; dy <= r * 7 / 10; dy++) {
+            int32_t dx = r;
+            while (dx * dx > r * r - dy * dy) dx--;
+            zui_fill_rect(s, x + 9 + dx, y + 10 + dy, 2, 1, color);
+        }
+    if (waves < 0) for (int32_t i = 0; i < 2; i++) zui_draw_line(s, x + 1 + i, y + 18, x + 17 + i, y + 1, zui_theme_get()->error);
+}

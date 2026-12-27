@@ -656,6 +656,7 @@ static int self_test(void) {
     bx = bar_button(1024, ZX_WIN_MAX - 1, ZX_WIN_MAX, &w);
     hit = hit && w > 8 && bar_hit(1024, ZX_WIN_MAX, bx + w - 1, 10) == ZX_WIN_MAX - 1;
     app_check(hit && bar_hit(1024, 0, 1010, 10) == HIT_SHUTDOWN && bar_hit(1024, 0, 970, 10) == HIT_RESTART &&
+              bar_hit(1024, 0, 830, 10) == HIT_SOUND && bar_hit(1024, 0, 800, 10) == HIT_NET &&
               bar_hit(1024, 0, 20, 10) == HIT_LOGO && bar_hit(1024, 0, 20, BAR_H) == HIT_NONE, "desktop: ust cubuk dugmeleri");
     int apps = 1;
     for (int i = 0; i < DOCK_APPS; i++) {

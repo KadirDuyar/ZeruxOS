@@ -24,6 +24,7 @@
 #include "stdlib.h"
 #include "syscall.h"
 #include "apptest.h"
+#include "sysinfo.h"
 #include "zwin.h"
 
 #define CFG_DIR   "/disk/fat0/cfg"
@@ -196,6 +197,7 @@ int main(int argc, char **argv) {
     printf("[init] ZeruX service manager (pid %d)\n", getpid());
     ensure_default_cfg();
     load_config();
+    sound_load();                                                              /* açılış sesinden önce */
 
     /* Masaüstünü bilmeyen eski services.cfg ekranı boş bırakmasın */
     int listed = 0;

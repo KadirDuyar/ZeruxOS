@@ -21,7 +21,7 @@
 #include "serial.h"
 #include "cpu.h"
 
-#define PROCFS_MAX_ENTRIES 8
+#define PROCFS_MAX_ENTRIES 9
 
 static vfs_node_t g_proc_nodes[PROCFS_MAX_ENTRIES];
 static struct dirent g_proc_dirents[PROCFS_MAX_ENTRIES];
@@ -295,6 +295,45 @@ static int32_t proc_netstats_read(vfs_node_t *node, uint32_t offset, uint32_t si
 }
 
 /* =============================================================================
+ * /live/sound — ses aygıtı (JSON). Yazma: "volume 0-100" | "mute 0|1", ZX_CAP_SOUND ister
+ * =============================================================================
+ */
+#include "hda.h"
+#include "pcm.h"
+static int32_t proc_sound_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    static const char *const state[] = { "ready", "none", "off", "error" };
+    char text[512];
+    pbuf_t b = { text, 0, sizeof(text) };
+    pb_str(&b, "{\"state\":\"");     pb_str(&b, state[hda_state()]);
+    pb_str(&b, "\", \"name\":\"");   pb_str(&b, hda_name());
+    pb_str(&b, "\", \"volume\":");   pb_u32(&b, (uint32_t)pcm_volume());
+    pb_str(&b, ", \"mute\":");       pb_u32(&b, (uint32_t)pcm_muted());
+    pb_str(&b, ", \"app\":\"");      pb_str(&b, pcm_app());
+    pb_str(&b, "\", \"outputs\":\"");
+    const char *kind;
+    int in;
+    for (uint32_t i = 0; (kind = hda_output(i, &in)); i++) {
+        pb_str(&b, i ? ";" : "");
+        pb_str(&b, kind);
+        pb_str(&b, in < 0 ? ":?" : in ? ":1" : ":0");
+    }
+    pb_str(&b, "\"}\n");
+    return proc_slice(text, b.len, offset, size, buffer);
+}
+
+static int32_t proc_sound_write(vfs_node_t *node, uint32_t offset, uint32_t size, const uint8_t *buffer) {
+    (void)node; (void)offset;
+    char cmd[16];
+    uint32_t n = 0;
+    while (n < size && n < sizeof(cmd) - 1 && buffer[n] != '\n') { cmd[n] = (char)buffer[n]; n++; }
+    cmd[n] = '\0';
+    if (sec_check(ZX_CAP_SOUND, "sound level") < 0) return -ZX_EACCES;
+    int r = pcm_control(cmd);
+    return r < 0 ? r : (int32_t)size;
+}
+
+/* =============================================================================
  * /live/pcap — son yakalanan paketler, libpcap dosya biçiminde (Wireshark açar)
  * =============================================================================
  */
@@ -424,6 +463,7 @@ static vfs_node_ops_t g_proc_cpus_ops     = { .read = proc_cpus_read };
 static vfs_node_ops_t g_proc_version_ops  = { .read = proc_version_read };
 static vfs_node_ops_t g_proc_dmesg_ops    = { .read = proc_dmesg_read };
 static vfs_node_ops_t g_proc_netstats_ops = { .read = proc_netstats_read };
+static vfs_node_ops_t g_proc_sound_ops    = { .read = proc_sound_read, .write = proc_sound_write };
 static vfs_node_ops_t g_proc_pcap_ops     = { .read = proc_pcap_read };
 static vfs_node_ops_t g_proc_ctl_ops      = { .read = proc_ctl_read, .write = proc_ctl_write };
 
@@ -434,6 +474,7 @@ static const struct { const char *name; vfs_node_ops_t *ops; } g_proc_table[PROC
     { "cpus",     &g_proc_cpus_ops },
     { "dmesg",    &g_proc_dmesg_ops },
     { "netstats", &g_proc_netstats_ops },
+    { "sound",    &g_proc_sound_ops },
     { "pcap",     &g_proc_pcap_ops },
     { "ctl",      &g_proc_ctl_ops },
 };
@@ -484,5 +525,5 @@ void procfs_init(void) {
         g_proc_dirents[i].ino = (uint32_t)(i + 1);
     }
     vfs_register_mount("/live", &g_procfs_root);
-    kdbg("vfs", "/live: tasks meminfo version dmesg netstats pcap ctl");
+    kdbg("vfs", "/live: tasks meminfo version dmesg netstats sound pcap ctl");
 }

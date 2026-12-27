@@ -1,0 +1,45 @@
+/* =============================================================================
+ * ZeruX OS — Ağ ve ses durumu, genel ses düzeyi (libsysinfo.a)
+ * File: user_apps/include/sysinfo.h
+ * =============================================================================
+ * Üst çubuk, paneller ve Ayarlar aynı bilgiyi buradan okur (/live/netstats, /live/sound).
+ */
+#ifndef _SYSINFO_H
+#define _SYSINFO_H
+
+#include "net.h"
+
+typedef struct {
+    char ip[NET_IP_TEXT], mask[NET_IP_TEXT], gateway[NET_IP_TEXT], dns[NET_IP_TEXT];
+    char mac[20], nic[16];
+    int  link, up, dhcp;
+    unsigned rx_packets, tx_packets, rx_dropped;
+} net_info_t;
+
+int         net_info(net_info_t *v);                         /* 0 | -1 */
+int         net_info_parse(const char *json, net_info_t *v);
+const char *net_state_text(const net_info_t *v);
+
+#define SOUND_OUTPUTS 6
+typedef struct {
+    char state[8];                       /* "ready" | "none" | "off" | "error" */
+    char name[32], app[32];              /* kart; aygıtı şu an kullanan program ya da "" */
+    int  ready, volume, mute, outputs;
+    struct { char kind[12]; int plugged; } out[SOUND_OUTPUTS];   /* plugged: 1 takılı, 0 boş, -1 bilinmiyor */
+} sound_info_t;
+
+int         sound_info(sound_info_t *v);                     /* 0 | -1 */
+int         sound_info_parse(const char *json, sound_info_t *v);
+const char *sound_state_text(const sound_info_t *v);         /* kart adı ya da neden ses olmadığı */
+const char *sound_output_text(const char *kind);
+int         sound_waves(const sound_info_t *v);              /* zui_draw_speaker için: -1 sessiz ya da aygıt yok */
+
+/* Bütün programların sesini etkiler; ZX_CAP_SOUND ister. 0 | -1 */
+int         sound_volume(int volume);                        /* 0-100, sınırlara çekilir */
+int         sound_mute(int on);
+
+/* cfg/sound.cfg: init açılışta yükler, masaüstü değişince kaydeder (ZX_CAP_SYSFILES) */
+int         sound_save(const sound_info_t *v);
+int         sound_load(void);
+
+#endif /* _SYSINFO_H */

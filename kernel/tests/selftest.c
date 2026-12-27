@@ -586,7 +586,20 @@ static void ram_format(uint8_t *d) {
 }
 
 /* Sessizlik çalar. Açılış sesi sürüyor olabilir: aygıtın boşalması beklenir */
+static void test_volume(void) {
+    int vol = pcm_volume(), mute = pcm_muted();
+    static const char *const BAD[] = { "volume 101", "volume ", "volume -1", "volume 5x", "mute 2", "volume 99999999999", "", "ses" };
+    bool ok = pcm_control("volume 40") == 0 && pcm_control("mute 1") == 0;
+    for (uint32_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) ok = ok && pcm_control(BAD[i]) == -ZX_EINVAL;
+    check(ok && pcm_volume() == 40 && pcm_muted() == 1, "ses duzeyi ayarlaniyor, bozuk komut bir sey degistirmiyor");
+    char set[16] = "volume ";
+    set[7] = (char)('0' + vol / 100); set[8] = (char)('0' + vol / 10 % 10); set[9] = (char)('0' + vol % 10);
+    check(pcm_control(set) == 0 && pcm_control(mute ? "mute 1" : "mute 0") == 0 && pcm_volume() == vol && pcm_muted() == mute,
+          "onceki ses duzeyi geri geldi");
+}
+
 static void test_sound(void) {
+    test_volume();
     int32_t fd = pcm_open();
     for (int i = 0; i < 100 && fd == -ZX_EBUSY; i++) { task_sleep_ms(100); fd = pcm_open(); }
     if (!hda_present()) { check(fd == -ZX_ENOENT && !hda_pcm_write((const int16_t *)&fd, 1), "aygit yok: acma reddedilir"); return; }

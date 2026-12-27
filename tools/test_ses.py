@@ -130,6 +130,15 @@ def test_commands(rep, m, out, work):
     other.close()
     time.sleep(1.5)
     t.command("ses bildirim 100", 20)
+    time.sleep(1)
+    rep.check("volume 50" in t.command("sound 50"), "komut: genel ses duzeyi 50")
+    t.command("ses bildirim 100", 20)
+    time.sleep(1)
+    rep.check("muted" in t.command("sound mute"), "komut: sessiz")
+    t.command("ses bildirim 100", 20)
+    time.sleep(3)                                       # masaüstü değişikliği bir saniye sonra saklar
+    text = t.command("cat /disk/fat0/cfg/sound.cfg")
+    rep.check("volume 50" in text and "mute 1" in text, "komut: ses duzeyi sonraki acilis icin saklandi", repr(text))
     rep.check(" 0 late writes" in t.command("sound"), "komut: hicbir ses kesilmedi")
     t.close()
     time.sleep(1)
@@ -137,11 +146,12 @@ def test_commands(rep, m, out, work):
 
     s = wav(out)
     seg = [x for x in segments(s) if x[1] - x[0] > 2400]
-    if not rep.check(len(seg) == 4, "komut: kayitta beklenen 4 ses var", str([round((b - a) / RATE, 2) for a, b in seg])):
+    if not rep.check(len(seg) == 5, "komut: kayitta beklenen 5 ses var, sessizde calinan duyulmuyor", str([round((b - a) / RATE, 2) for a, b in seg])):
         return
-    for k, name in ((0, "acilis"), (3, "bildirim")):
-        d = difference(s[seg[k][0]:seg[k][1]], wav(os.path.join(work, name + ".wav")))
-        rep.check(d <= 8, f"komut: '{name}' ornek ornek ayni (en buyuk fark {d})")
+    for k, name, gain, what in ((0, "acilis", 32768, "ornek ornek ayni"), (3, "bildirim", 32768, "ornek ornek ayni"),
+                                (4, "bildirim", 8192, "ses 50 iken dortte bir genlikte")):
+        d = difference(s[seg[k][0]:seg[k][1]], [v * gain >> 15 for v in wav(os.path.join(work, name + ".wav"))])
+        rep.check(d <= 8, f"komut: '{name}' {what} (en buyuk fark {d})")
     check_tone(rep, s, seg[1], "komut: MP3")
     rep.check((seg[2][1] - seg[2][0]) / RATE < 1.95, "komut: oldurulen program sustu, aygit bosaldi",
               f"{(seg[2][1] - seg[2][0]) / RATE:.2f} sn")
@@ -214,6 +224,14 @@ def main():
         rep.check(not any(x in m.log() for x in ("KERNEL PANIC", "kernel oops", "process fault")), f"{m.name}: panic, oops veya cokme yok",
                   f"bkz. {m.serial}")
     os.unlink(second)
+
+    again = Machine("yeniden", image, build, mem, ["-audiodev", "none,id=ses", "-device", "intel-hda", "-device", "hda-output,audiodev=ses"], None, "ses")
+    try:                                                # aynı disk: 'komut' makinesinin bıraktığı düzey
+        t = Telnet(again.port) if wait_boot(again.port, again.qemu) else None
+        text = t.command("cat /live/sound") if t and t.login(PASSWORD) else ""
+        rep.check('"volume":50, "mute":1' in text, "yeniden: ses duzeyi yeniden acilista korundu", repr(text))
+    finally:
+        again.stop()
     rep.line(f"=== SONUC: {rep.passed}/{rep.passed + rep.failed} ses testi basarili ===")
     return 1 if rep.failed else 0
 

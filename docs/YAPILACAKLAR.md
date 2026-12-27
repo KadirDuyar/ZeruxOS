@@ -1225,3 +1225,20 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [x] Terminal ve telnette `ping` yanıt satırları ile `ls-pci` listesi görünmüyordu: ağ katmanı ve PCI sürücüsü doğrudan seri
       porta yazıyordu. Artık ikisi de komutun çıktısına yazar
 - [ ] ★ `ping` satırları terminalde komut bitince toplu görünür; tek tek akması için `/live/ctl` çıktısı parça parça okunabilmeli
+
+---
+
+## 32. Ses düzeyi ve Ayarlar uygulaması (2026-12-27)
+
+- [x] ★★★ Genel ses düzeyi ve sessiz: sürücüde uygulanır, bütün programlara işler. `/live/sound` + yeni yetki `ZX_CAP_SOUND`
+- [x] ★★ Üst çubukta ses simgesi: sol tık paneli, sağ tık Ayarlar'ı açar, tekerlek düzeyi değiştirir. Aygıt yoksa ya da sessizse üstü çizili
+- [x] ★★ Aygıt durumu: hazır / bulunamadı / boot.cfg ile kapalı / var ama çalışmıyor; jakların takılı olup olmadığı, aygıtı kullanan program
+- [x] ★★★ Ayarlar uygulaması (`settings.elf`): *Ağ* ve *Ses* bölümleri, tek pencere, dock'ta
+- [x] Düzey `cfg/sound.cfg` içinde saklanır, açılış sesinden önce yüklenir
+- [x] `make run MUSIC=...` dosyası yoksa anlaşılır hata
+
+**Kalanlar**
+
+- [ ] ★★★ Ayarlar / Ağ: sabit IP, maske, ağ geçidi ve DNS girmek. Kernel şimdilik yalnızca DHCP bilir
+- [ ] ★★ Ayarlar: görünüm (tema, duvar kağıdı), klavye düzeni, saat, servisler, kullanıcı ve program yetkileri bölümleri
+- [ ] ★ Klavyedeki ses tuşları; program başına ses düzeyi (ses servisiyle birlikte, bkz. 31)

@@ -4,7 +4,7 @@
  * =============================================================================
  *   main.c    masaüstü penceresi: simgeler, seçim, sürükleme, menü, iletişim kutusu
  *   icons.c   simgelerin yeri ve seçimi (çizimsiz)
- *   bar.c     üst çubuk: açık pencereler, ağ, saat, kapat
+ *   bar.c     üst çubuk: açık pencereler, ağ, ses, saat, kapat
  *   dock.c    alttaki uygulama çekmecesi
  *   wins.c    açık pencereler ve hangi programa ait oldukları
  *   paint.c   duvar kağıdı, saydam yüzeyler, dosya simgeleri
@@ -41,15 +41,15 @@ int          wins_covering(int32_t x, int32_t y);               /* noktayı ört
 
 /* ── bar.c ──────────────────────────────────────────────────────────────── */
 #define BAR_H 36
-enum { HIT_NONE = -1, HIT_LOGO = 100, HIT_NET, HIT_RESTART, HIT_SHUTDOWN };         /* 0..: pencere düğmesi */
+enum { HIT_NONE = -1, HIT_LOGO = 100, HIT_NET, HIT_SOUND, HIT_RESTART, HIT_SHUTDOWN };         /* 0..: pencere düğmesi */
 int32_t bar_button(int32_t sw, int i, int n, int32_t *w);        /* i. düğmenin x'i */
 int     bar_hit(int32_t sw, int n, int32_t x, int32_t y);
 int     bar_open(int32_t sw);
 void    bar_tick(int wins_changed);
-void    bar_reaped(int pid);             /* çocuk bitti: ağ paneli kapanmış olabilir */
+void    bar_reaped(int pid);             /* çocuk bitti: ağ ya da ses paneli kapanmış olabilir */
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
-#define DOCK_APPS 8
+#define DOCK_APPS 9
 #define DOCK_H    84                     /* pencere yüksekliği; altta 8 piksel boşluk */
 #define DOCK_CELL 64
 #define DOCK_PAD  12

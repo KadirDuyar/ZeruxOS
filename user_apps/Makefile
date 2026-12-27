@@ -13,6 +13,8 @@ LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o li
 NET_LIB = libc/libznet.a
 # Dosya işlemleri (gezgin ve masaüstü)
 FILE_LIB = libc/libfiles.a
+# Ağ ve ses durumu, genel ses düzeyi (/live/netstats, /live/sound)
+SYS_LIB = libc/libsysinfo.a
 # Arayüz kütüphanesi (tema, widget, PNG/JPEG/BMP, Türkçe yazı tipi)
 UI_LIB  = libzui/libzui.a
 UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o libzui/jpeg.o libzui/zjpeg.o
@@ -50,6 +52,10 @@ $(FILE_LIB): libc/files.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
+$(SYS_LIB): libc/sysinfo.o
+	rm -f $@
+	$(AR) rcs $@ $^
+
 $(UI_LIB): $(UI_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
@@ -58,14 +64,14 @@ $(SND_LIB): $(SND_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(UI_LIB) $(SND_LIB) linker.ld
+RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(SYS_LIB) $(UI_LIB) $(SND_LIB) linker.ld
 
 bin/%.elf: bin/%.o $(RUNTIME)
-	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(FILE_LIB) $(NET_LIB) -o $@
+	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(SYS_LIB) $(FILE_LIB) $(NET_LIB) -o $@
 
 define APP_RULE
 bin/$(1).elf: $(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)) $(RUNTIME)
-	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
+	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(SYS_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
 endef
 $(foreach a,$(APP_DIRS),$(eval $(call APP_RULE,$(a))))
 

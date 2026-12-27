@@ -53,6 +53,7 @@ void hda_codec_setup(hda_codec_t *c, uint8_t tag);
 /* 1 = takılı, 0 = boş, -1 = jak bunu bildiremiyor */
 int  hda_codec_plugged(hda_codec_t *c, uint8_t nid);
 const char *hda_codec_name(uint32_t vendor);
+const char *hda_codec_output_kind(hda_codec_t *c, uint32_t i);     /* "line-out", "speaker"... */
 
 /* Metin olarak: çıkış yolları; all: bütün parçalar */
 void hda_codec_dump(hda_codec_t *c, char *out, uint32_t max, int all);

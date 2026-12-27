@@ -309,3 +309,20 @@ int zui_win_poll(zui_window_t *w, struct zx_event *ev, int32_t timeout_ms) {
     }
     return r;
 }
+
+int zui_popup_open(zui_window_t *w, const char *title, int32_t cw, int32_t ch) {
+    struct zx_screen_info scr;
+    if (zwin_get_screen(&scr) < 0) return -1;
+    return zui_win_open(w, title, (int32_t)scr.width - cw - 8, (int32_t)scr.taskbar_h + 6, cw, ch,
+                        ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_RESIZE, ZX_WIN_LAYER_NORMAL);
+}
+
+/* Masaüstüne tıklamak odağı değiştirmez; bu yüzden fareye de bakılır. Üst çubuk hariç:
+ * simgeye ikinci tıkta paneli masaüstü kapatır, burada da kapansaydı yeniden açılırdı. */
+int zui_popup_dismissed(const zui_window_t *w, const struct zx_event *ev) {
+    struct zx_screen_info scr;
+    struct zx_mouse_state m;
+    if (ev) return ev->type == ZX_EV_CLOSE || (ev->type == ZX_EV_FOCUS && !ev->a) || (ev->type == ZX_EV_KEY_DOWN && ev->a == ZX_KEY_ESC);
+    return zwin_get_mouse(&m) == 0 && m.buttons && zwin_get_screen(&scr) == 0 && m.y >= (int32_t)scr.taskbar_h &&
+           !zui_pt_in(m.x, m.y, (int32_t)scr.width - w->surf.w - 8, (int32_t)scr.taskbar_h + 6, w->surf.w, w->surf.h);
+}

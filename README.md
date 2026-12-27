@@ -973,7 +973,7 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 | `/disk/fat0/users/system/muzik/` | Müzik uygulamasının açtığı klasör |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
-Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `muzik.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `muzik.png`, `ayarlar.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 
@@ -1278,10 +1278,11 @@ Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `ze
 **Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. init servis olarak başlatır; kapanırsa
 yeniden açılır, açık pencereler etkilenmez.
 
-- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Güvenlik duvarı · Görev Yöneticisi. Tık açar, öne getirir ya da
+- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Güvenlik duvarı · Görev Yöneticisi · Ayarlar. Tık açar, öne getirir ya da
   küçültür; açık programın altında nokta vardır. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır
   (Dosyalar, Aurora, Metin Düzenleyici, Resimler, Müzik).
-- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ simgesi, saat, yeniden başlat, kapat.
+- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ ve ses simgeleri, saat, yeniden başlat, kapat.
+  Ağ ve ses simgesine sol tık paneli, sağ tık Ayarlar'ı açar; ses simgesinin üstünde tekerlek düzeyi değiştirir.
   Son ikisi 3 sn içinde ikinci bir tık ister.
 - **Simgeler:** kullanıcının `desktop` klasörünün (`/disk/fat0/users/system/desktop`) içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
   seçer, çift tık açar. Sürüklenen simgeler ızgaraya oturur; klasörün üstüne bırakılırsa içine taşınır (aynı ad varsa ezmez).
@@ -1296,6 +1297,7 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Uygulama | Program | Kendi testi |
 |---|---|---|
 | Ağ Durumu paneli | `/bin/agpanel.elf` | `agpanel test` |
+| Ayarlar | `/bin/settings.elf` | `settings test` |
 | Aurora tarayıcı | `/bin/aurora.elf` | `aurora test` |
 | Dosya Gezgini | `/bin/explorer.elf` | `explorer test` |
 | Güvenlik Duvarı | `/bin/firewall.elf` | `firewall test` |
@@ -1304,9 +1306,14 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Metin Düzenleyici | `/bin/editor.elf` | `editor test` |
 | Müzik | `/bin/muzik.elf` | `muzik test` |
 | Resim Görüntüleyici | `/bin/resim.elf` | `resim test` |
+| Ses paneli | `/bin/sespanel.elf` | `sespanel test` |
 | Terminal | `/bin/terminal.elf` | `terminal test` |
 
 Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.MP3` ve `.WAV` dosyalarını Müzik ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
+
+**Ayarlar** (`settings [ag|ses]`): *Ağ* bağlantı bilgilerini gösterir, DHCP'den yeni adres ister, bağlantıyı sınar. *Ses* genel düzeyi
+ve sessizi değiştirir; kartın bulunup bulunmadığını, jakların takılı olup olmadığını ve aygıtı kullanan programı gösterir. Yeni bölüm
+eklemek için `user_apps/apps/settings/settings.h` yeterlidir.
 
 **Müzik** (`muzik [dosya]`): klasördeki parçaları listeler, bitince sıradakine geçer. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı
 ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan: `ses dosya.mp3 [0-100]`.
@@ -1369,7 +1376,8 @@ ses · muzik  →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)     
 - Aygıtı aynı anda tek program kullanır; ikincisi "aygıtı başka program kullanıyor" hatası alır
 - Program geç kalırsa eski ses yinelenmez, kısa bir sessizlik duyulur
 - Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `ses` satırı; istemiyorsanız `never`), kapanış, hata
-- `sound` bulunan çıkışları gösterir, `sound all` kartın bütün parçalarını döker. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
+- Genel ses düzeyi sürücüde uygulanır, bütün programları etkiler ve `cfg/sound.cfg` içinde saklanır. Değiştirmek `ZX_CAP_SOUND` ister
+- `sound` bulunan çıkışları gösterir, `sound 50`, `sound mute`, `sound unmute` düzeyi değiştirir, `sound all` kartın bütün parçalarını döker. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
 
 ---
 
@@ -1437,7 +1445,7 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `mount` | `mount` | Bağlı diskler |
 | `umount` | `umount /disk/usb0` | USB belleği güvenle ayırır; açık dosya varsa reddeder |
 | `lsusb` | `lsusb` | USB aygıtları: denetleyici, port, hız, sürücü |
-| `sound` | `sound [all]` | Ses aygıtı: çıkışlar, çalınan süre, gecikmeler |
+| `sound` | `sound [all\|0-100\|mute\|unmute]` | Ses düzeyi ve aygıtı: çıkışlar, çalınan süre, gecikmeler |
 | `ls-pci` | `ls-pci` | PCI cihaz dökümü |
 | `run` | `run <yol>` | `run /disk/fat0/bin/hello.elf` |
 

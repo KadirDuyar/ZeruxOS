@@ -29,6 +29,8 @@ static const struct { const char *name; uint32_t caps; } g_programs[] = {
     { "taskmgr.elf",  ZX_CAP_PROCESS },
     { "firewall.elf", ZX_CAP_NETWORK },
     { "agpanel.elf",  ZX_CAP_NETWORK },
+    { "sespanel.elf", ZX_CAP_SOUND },
+    { "settings.elf", ZX_CAP_NETWORK | ZX_CAP_SOUND },
     { "ftpd.elf",     ZX_CAP_SECRETS | ZX_CAP_FILES },
     { "explorer.elf", ZX_CAP_FILES },
     { "editor.elf",   ZX_CAP_FILES },
@@ -43,7 +45,7 @@ static const struct { const char *name; uint32_t caps; } g_programs[] = {
 
 static const char *const g_cap_names[] = {
     "system.control", "network.admin", "process.control", "secrets", "system.files", "input.monitor", "ui.system",
-    "files.all",
+    "files.all", "sound.control",
 };
 
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
