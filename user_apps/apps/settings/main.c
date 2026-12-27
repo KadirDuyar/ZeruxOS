@@ -2,7 +2,7 @@
  * ZeruX OS — Ayarlar
  * File: user_apps/apps/settings/main.c
  * =============================================================================
- * settings [ag|ses|kullanici|uzak]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
+ * settings [ag|ses|kullanici|uzak|guvenlik|dil]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
  * settings --yonetici BOLUM   sudo eliyle, system olarak: soldaki "Yönetici olarak" düğmesi başlatır
  * settings test       penceresiz denetim (systest çağırır)
  * settings dns        bağlantı sınaması: çıkış kodu 0 = ad çözüldü (Ağ bölümü başlatır, pencere donmasın diye)
@@ -14,20 +14,21 @@
 #include "errno.h"
 #include "hesap.h"
 #include "net.h"
+#include "lang.h"
 #include "string.h"
 #include "syscall.h"
 #include "sysinfo.h"
 
-#define TITLE   "Ayarlar"
+#define TITLE   tr("Settings")
 #define BIN_DIR "/disk/fat0/bin/"
 #define NAV_W   150
 #define NAV_H   36
-#define PAGES_N 5
+#define PAGES_N 6
 
-static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS, &PAGE_REMOTE, &PAGE_SECURITY };
+static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS, &PAGE_REMOTE, &PAGE_SECURITY, &PAGE_LANG };
 
 static zui_window_t g_win;
-static int          g_page, g_child;
+static int          g_page, g_child, g_reopen;
 static void       (*g_done)(int);
 static char         g_wish[ZX_PATH_MAX];                     /* ikinci kopyanın istediği bölümü yazdığı dosya */
 
@@ -54,6 +55,8 @@ void status(zui_surface_t *s, uint32_t color, const char *text) {
 void note(zui_surface_t *s, const char *text, uint32_t color) {
     zui_draw_text_clipped(s, PAGE_X, 360, PAGE_W, text, color, 0, 0);
 }
+
+void reopen(void) { g_reopen = 1; }
 
 int run_child(const char *program, const char *arg, void (*done)(int)) {
     char path[64];
@@ -89,14 +92,14 @@ static void draw(void) {
             zui_fill_round_rect(s, 8, y, NAV_W - 16, NAV_H - 4, 4, t->raised);
             zui_fill_rect(s, 8, y + 6, 3, NAV_H - 16, t->accent_hi);
         }
-        zui_draw_text_over(s, 22, y + 8, PAGES[i]->title, i == g_page ? t->white : t->text);
+        zui_draw_text_over(s, 22, y + 8, tr(PAGES[i]->title), i == g_page ? t->white : t->text);
     }
     if (g_can_up) {
         if (g_asking) zui_textbox_draw(s, &g_pass);
         zui_draw_text_clipped(s, 10, WIN_H - 98, NAV_W - 14, g_up_note, t->warn, 0, 0);
         zui_button_draw(s, &g_up);
     }
-    zui_draw_text_over(s, PAGE_X, 16, PAGES[g_page]->title, t->accent_hi);
+    zui_draw_text_over(s, PAGE_X, 16, tr(PAGES[g_page]->title), t->accent_hi);
     zui_fill_rect(s, PAGE_X, 40, s->w - PAGE_X - 16, 1, t->border);
     PAGES[g_page]->draw(s);
     zui_win_present(&g_win);
@@ -142,8 +145,8 @@ static int take_wish(void) {
 static void up_init(void) {
     hesap_t me;
     g_can_up = hesap_me(&me) == 0 && me.rol == ROL_YONETICI;
-    zui_button_init(&g_up, 0, 8, WIN_H - 42, NAV_W - 16, 30, "Yönetici olarak", 0);
-    zui_textbox_init(&g_pass, 8, WIN_H - 76, NAV_W - 16, 28, "Parolanız");
+    zui_button_init(&g_up, 0, 8, WIN_H - 42, NAV_W - 16, 30, tr("As administrator"), 0);
+    zui_textbox_init(&g_pass, 8, WIN_H - 76, NAV_W - 16, 28, tr("Your password"));
     g_pass.secret = 1;
 }
 
@@ -151,12 +154,12 @@ static void up_start(void) {
     char line[HESAP_PASS_MAX + 2];
     const char *av[] = { "sudo", "-n", "settings", "--yonetici", PAGES[g_page]->id, 0 };
     if (g_root > 0) return;
-    if (g_pass.len >= HESAP_PASS_MAX) { g_up_note = "Parola yanlış"; return; }
+    if (g_pass.len >= HESAP_PASS_MAX) { g_up_note = tr("Wrong password"); return; }
     snprintf(line, sizeof(line), "%s\n", g_pass.text);
     zui_textbox_set(&g_pass, "");
     g_root = hesap_sudo(line, av);
     memset(line, 0, sizeof(line));
-    g_up_note = g_root > 0 ? "Bekleyin..." : "Açılamadı";
+    g_up_note = g_root > 0 ? tr("Please wait...") : tr("Cannot open");
 }
 
 /* 1 = yeniden çiz, 2 = bölüm görmesin */
@@ -183,7 +186,7 @@ static int up_poll(void) {
     static struct zx_win_info w[ZX_WIN_MAX];
     int st;
     if (g_root <= 0) return 0;
-    if (wait_nohang(g_root, &st) == g_root) { g_root = 0; g_up_note = "Parola yanlış"; return 1; }
+    if (wait_nohang(g_root, &st) == g_root) { g_root = 0; g_up_note = tr("Wrong password"); return 1; }
     for (int i = 0, n = zwin_list(w, ZX_WIN_MAX); i < n; i++) if (w[i].owner_pid == g_root) return -1;
     return 0;
 }
@@ -259,8 +262,10 @@ int main(int argc, char **argv) {
 
     unlink(g_wish);
     zui_theme_load_cfg(ZUI_THEME_PATH);
-    if (zui_win_open(&g_win, root ? TITLE " (system)" : TITLE, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, WIN_W, WIN_H, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("settings: pencere acilamadi: %s\n", strerror(errno));
+    char title[ZX_WIN_TITLE_MAX];
+    snprintf(title, sizeof(title), root ? "%s (system)" : "%s", TITLE);
+    if (zui_win_open(&g_win, title, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, WIN_W, WIN_H, 0, ZX_WIN_LAYER_NORMAL) < 0) {
+        printf("settings: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, WIN_W, WIN_H);
@@ -284,9 +289,14 @@ int main(int argc, char **argv) {
         dirty |= up;
         if (g_child > 0 && wait_nohang(g_child, &st) == g_child) { g_child = 0; g_done(st); dirty = 1; }
         if (uptime_ms() - last >= 1000) { last = uptime_ms(); take_wish(); PAGES[g_page]->refresh(); dirty = 1; }
+        if (g_reopen) break;
         if (dirty) draw();
     }
 done:
     zui_win_close(&g_win);
+    if (g_reopen) {                                          /* dil değişti: bütün metinler baştan */
+        const char *av[] = { "settings", root ? "--yonetici" : PAGE_LANG.id, root ? PAGE_LANG.id : 0, 0 };
+        execv(BIN_DIR "settings.elf", av);
+    }
     return 0;
 }

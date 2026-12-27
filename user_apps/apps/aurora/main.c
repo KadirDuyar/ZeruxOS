@@ -12,6 +12,7 @@
 #include "dom.h"
 #include "errno.h"
 #include "fetch.h"
+#include "lang.h"
 #include "layout.h"
 #include "net.h"
 #include "stdlib.h"
@@ -130,19 +131,19 @@ static void show_error(const char *url, const char *title, const char *why) {
     static char page[2 * URL_MAX + 512], safe[2 * URL_MAX];
     escape(url, safe, sizeof(safe));
     int n = snprintf(page, sizeof(page), "<title>%s</title><h1>%s</h1><p>%s</p><p><code>%s</code></p>"
-                     "<p>Yenilemek için F5.</p>", title, title, why, safe);
+                     "<p>%s</p>", title, title, why, safe, tr("Press F5 to reload."));
     show(html_parse(page, (uint32_t)n), url);
     snprintf(g_msg, sizeof(g_msg), "%s", title);
 }
 
 static const char *net_reason(int e) {
     switch (e) {
-        case ENOENT:          return "Sunucu adı bulunamadı. Adresi denetleyin.";
-        case ECONNREFUSED:    return "Sunucu bağlantıyı reddetti.";
-        case ETIMEDOUT:       return "Sunucu yanıt vermedi (zaman aşımı).";
-        case EPROTONOSUPPORT: return "HTTPS henüz desteklenmiyor; yalnızca http:// sayfaları açılır.";
-        case EINVAL:          return "Adres geçersiz.";
-        case EPROTO:          return "Sunucunun yanıtı bozuk ya da yarım.";
+        case ENOENT:          return tr("Server name not found. Check the address.");
+        case ECONNREFUSED:    return tr("The server refused the connection.");
+        case ETIMEDOUT:       return tr("The server did not respond (timed out).");
+        case EPROTONOSUPPORT: return tr("HTTPS is not supported yet; only http:// pages can be opened.");
+        case EINVAL:          return tr("Invalid address.");
+        case EPROTO:          return tr("The server's response is damaged or incomplete.");
         default:              return strerror(e);
     }
 }
@@ -157,10 +158,10 @@ static int has_ext(const char *url, const char *ext) {
 
 static void show_body(const char *url, const char *body, int len) {
     for (int i = 0; i < len && i < 512; i++)
-        if (!body[i]) { show_error(url, "Gösterilemiyor", "Bu dosya bir web sayfası ya da metin değil."); return; }
+        if (!body[i]) { show_error(url, tr("Cannot display"), tr("This file is not a web page or text.")); return; }
     int text = has_ext(url, "TXT") || has_ext(url, "CFG") || has_ext(url, "LOG") || has_ext(url, "MD");
     dom_doc_t *d = text ? html_from_text(body, (uint32_t)len) : html_parse(body, (uint32_t)len);
-    if (!d) { show_error(url, "Sayfa açılamadı", strerror(ENOMEM)); return; }
+    if (!d) { show_error(url, tr("Cannot open page"), strerror(ENOMEM)); return; }
     g_msg[0] = '\0';
     show(d, url);
 }
@@ -177,12 +178,12 @@ static void open_local(const char *url) {
     struct stat st;
     disk_path(url, path);
     int fd = open(path, O_RDONLY), n = 0, r = 0;
-    if (fd < 0 || fstat(fd, &st) < 0) { r = errno; if (fd >= 0) close(fd); show_error(url, "Dosya açılamadı", strerror(r)); return; }
+    if (fd < 0 || fstat(fd, &st) < 0) { r = errno; if (fd >= 0) close(fd); show_error(url, tr("Cannot open file"), strerror(r)); return; }
     char *buf = 0;
     if (S_ISDIR(st.st_mode)) errno = EISDIR;
     else if (st.st_size > FETCH_MAX) errno = ERANGE;
     else buf = malloc((size_t)st.st_size + 1);
-    if (!buf) { r = errno; close(fd); show_error(url, "Dosya açılamadı", strerror(r)); return; }
+    if (!buf) { r = errno; close(fd); show_error(url, tr("Cannot open file"), strerror(r)); return; }
     while (n < (int)st.st_size && (r = read(fd, buf + n, (int)st.st_size - n)) > 0) n += r;
     close(fd);
     show_body(url, buf, n);
@@ -190,16 +191,16 @@ static void open_local(const char *url) {
 }
 
 static void open_home(void) {
-    static const char HOME[] =
-        "<title>Başlangıç</title><h1>Aurora</h1><p>ZeruX web tarayıcısı. Adres çubuğuna bir adres yazıp Enter'a basın.</p>"
-        "<ul><li><a href=\"/index.html\">Özellik testi sayfası</a> (diskten)<li><a href=\"/notes.txt\">notes.txt</a> (düz metin)"
-        "<li><a href=\"http://example.com/\">example.com</a> (internet bağlantısı gerekir)</ul>"
-        "<h3>Kısayollar</h3><table><tr><th>Tuş</th><th>İşlev</th></tr><tr><td>Ctrl+L</td><td>Adres çubuğu</td></tr>"
-        "<tr><td>F5</td><td>Yenile</td></tr><tr><td>Alt+Sol, Alt+Sağ</td><td>Geri, ileri</td></tr>"
-        "<tr><td>Esc</td><td>Yüklemeyi durdur</td></tr></table>"
-        "<p><small>HTTPS, CSS ve JavaScript desteklenmez.</small></p>";
+    const char *home = tr(
+        "<title>Start</title><h1>Aurora</h1><p>The ZeruX web browser. Type an address in the address bar and press Enter.</p>"
+        "<ul><li><a href=\"/index.html\">Feature test page</a> (from the disk)<li><a href=\"/notes.txt\">notes.txt</a> (plain text)"
+        "<li><a href=\"http://example.com/\">example.com</a> (needs an internet connection)</ul>"
+        "<h3>Shortcuts</h3><table><tr><th>Key</th><th>Action</th></tr><tr><td>Ctrl+L</td><td>Address bar</td></tr>"
+        "<tr><td>F5</td><td>Reload</td></tr><tr><td>Alt+Left, Alt+Right</td><td>Back, forward</td></tr>"
+        "<tr><td>Esc</td><td>Stop loading</td></tr></table>"
+        "<p><small>HTTPS, CSS and JavaScript are not supported.</small></p>");
     g_msg[0] = '\0';
-    show(html_parse(HOME, sizeof(HOME) - 1), HOME_URL);
+    show(html_parse(home, strlen(home)), HOME_URL);
 }
 
 static void stop(void) {
@@ -207,7 +208,7 @@ static void stop(void) {
     fetch_cancel();
     if (g_job == JOB_IMAGE) g_imgs = IMGS_MAX;      /* kalan resimler de istenmesin */
     g_job = JOB_NONE;
-    snprintf(g_msg, sizeof(g_msg), "Durduruldu.");
+    snprintf(g_msg, sizeof(g_msg), tr("Stopped."));
 }
 
 static void go(const char *url, int how) {
@@ -219,7 +220,7 @@ static void go(const char *url, int how) {
     if (!strncmp(to, "about:", 6)) open_home();
     else if (url_is_local(to)) open_local(to);
     else if (fetch_start(to) == 0) g_job = JOB_PAGE;
-    else show_error(to, "Sayfa açılamadı", strerror(errno));
+    else show_error(to, tr("Cannot open page"), strerror(errno));
 }
 
 static void go_history(int step) {
@@ -232,7 +233,7 @@ static void go_history(int step) {
 static void go_link(const dom_node_t *a) {
     char to[URL_MAX];
     if (a->attr[0] == '#') return;
-    if (url_resolve(g_url, a->attr, to) < 0) snprintf(g_msg, sizeof(g_msg), "Bu bağlantı açılamıyor.");
+    if (url_resolve(g_url, a->attr, to) < 0) snprintf(g_msg, sizeof(g_msg), tr("This link cannot be opened."));
     else go(to, GO_NEW);
 }
 
@@ -288,13 +289,13 @@ static int work(void) {
             if (g_img_node->img) relayout();
         } else if (st >= 300) {
             char why[64];
-            snprintf(why, sizeof(why), "Sunucu %d yanıtını verdi.", st);
-            show_error(fetch_url(), st == 404 ? "Sayfa bulunamadı" : "Sayfa açılamadı", why);
+            snprintf(why, sizeof(why), tr("The server answered with status %d."), st);
+            show_error(fetch_url(), st == 404 ? tr("Page not found") : tr("Cannot open page"), why);
         } else if (e && !len) {
-            show_error(fetch_url(), "Sayfa açılamadı", net_reason(e));
+            show_error(fetch_url(), tr("Cannot open page"), net_reason(e));
         } else {
             show_body(fetch_url(), body, len);
-            if (e) snprintf(g_msg, sizeof(g_msg), "Sayfa yarım kaldı: %s", net_reason(e));
+            if (e) snprintf(g_msg, sizeof(g_msg), tr("The page is incomplete: %s"), net_reason(e));
         }
         next_image();
         return 1;
@@ -306,11 +307,11 @@ static int work(void) {
 
 static void place_bar(void) {
     static const struct { const char *label; int32_t w; } B[B_COUNT] = {
-        { "<", 30 }, { ">", 30 }, { "Yenile", 68 }, { "Ev", 36 },
+        { "<", 30 }, { ">", 30 }, { TR_N("Refresh"), 68 }, { TR_N("Home"), 36 },
     };
     int32_t x = 8;
     for (int i = 0; i < B_COUNT; i++) {
-        zui_button_init(&g_btn[i], i, x, 6, B[i].w, 28, B[i].label, 0);
+        zui_button_init(&g_btn[i], i, x, 6, B[i].w, 28, tr(B[i].label), 0);
         x += B[i].w + 6;
     }
     g_addr.x = x;
@@ -337,7 +338,7 @@ static void draw(void) {
     zui_fill_rect(s, 0, 0, s->w, BAR_H, t->panel);
     enable(B_BACK, g_hist_i > 0);
     enable(B_FWD, g_hist_i + 1 < g_hist_n);
-    g_btn[B_LOAD].label = g_job == JOB_NONE ? "Yenile" : "Durdur";
+    g_btn[B_LOAD].label = g_job == JOB_NONE ? tr("Refresh") : tr("Stop");
     for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
     zui_textbox_draw(s, &g_addr);
 
@@ -345,9 +346,9 @@ static void draw(void) {
     zui_fill_rect(s, 0, fy, s->w, STATUS_H, t->panel);
     zui_fill_rect(s, 0, fy, s->w, 1, t->border);
     if (g_hover && url_resolve(g_url, g_hover->attr, to) == 0) snprintf(line, sizeof(line), "%s", to);
-    else if (g_job == JOB_PAGE)  snprintf(line, sizeof(line), "Yükleniyor... %d KB", fetch_received() / 1024);
-    else if (g_job == JOB_IMAGE) snprintf(line, sizeof(line), "Resimler yükleniyor...");
-    else snprintf(line, sizeof(line), "%s", g_msg[0] ? g_msg : "Hazır");
+    else if (g_job == JOB_PAGE)  snprintf(line, sizeof(line), tr("Loading... %d KB"), fetch_received() / 1024);
+    else if (g_job == JOB_IMAGE) snprintf(line, sizeof(line), tr("Loading images..."));
+    else snprintf(line, sizeof(line), "%s", g_msg[0] ? g_msg : tr("Ready"));
     zui_draw_text_clipped(s, 10, fy + 4, s->w - 20, line, t->text_dim, 0, 0);
     zui_win_present(&g_win);
 }
@@ -576,7 +577,7 @@ static void test_pages(void) {
               "aurora: diskteki sayfa acildi");
     scroll_to(100);
     go(DISK "/yok.htm", GO_NEW);
-    app_check(g_hist_n == 3 && !strcmp(g_doc->title, "Dosya açılamadı"), "aurora: olmayan dosya hata sayfasi gosterir");
+    app_check(g_hist_n == 3 && !strcmp(g_doc->title, tr("Cannot open file")), "aurora: olmayan dosya hata sayfasi gosterir");
     go_history(-1);
     int back = g_hist_i == 1 && g_scroll == 100 && !strcmp(g_url, DISK "/index.html");
     go_history(-1);
@@ -606,7 +607,7 @@ static void test_pages(void) {
     app_check(st == 0, "aurora: sunucu 5 baglantida kapandi");
 
     go("http://127.0.0.1:8084/", GO_NEW);
-    app_check(wait_job() == 0 && fetch_error() == ECONNREFUSED && !strcmp(g_doc->title, "Sayfa açılamadı"), "aurora: kapali sunucu hata sayfasi gosterir");
+    app_check(wait_job() == 0 && fetch_error() == ECONNREFUSED && !strcmp(g_doc->title, tr("Cannot open page")), "aurora: kapali sunucu hata sayfasi gosterir");
     go("https://127.0.0.1/", GO_NEW);
     app_check(wait_job() == 0 && fetch_error() == EPROTONOSUPPORT, "aurora: https bildirilir");
 
@@ -637,12 +638,12 @@ static int self_test(void) {
 int main(int argc, char **argv) {
     char url[URL_MAX];
     if (fetch_is_helper(argc, argv)) return fetch_helper(argv);
-    zui_textbox_init(&g_addr, 0, 0, 0, 0, "Adres yazın: example.com ya da /disk/fat0/index.html");
+    zui_textbox_init(&g_addr, 0, 0, 0, 0, tr("Type an address: example.com or /disk/fat0/index.html"));
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_win_open(&g_win, APP_NAME, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 760, 520, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("aurora: pencere acilamadi: %s\n", strerror(errno));
+        printf("aurora: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 380, 240);

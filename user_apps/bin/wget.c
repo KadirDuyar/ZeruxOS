@@ -7,6 +7,7 @@
  * olduğundan oradayken dosya /disk/fat0'a kaydedilir. Yarım kalan dosya silinir.
  */
 #include "http.h"
+#include "lang.h"
 #include "net.h"
 #include "stdio.h"
 #include "string.h"
@@ -57,14 +58,14 @@ int main(int argc, char **argv) {
     static http_info_t info;
     static out_t out;
     if (argc < 2 || argc > 3) {
-        dprintf(STDERR, "kullanim: wget <url> [dosya]     (dosya \"-\": ekrana yaz)\n");
+        dprintf(STDERR, tr("usage: wget <url> [file]     (file \"-\": write to the screen)\n"));
         return 2;
     }
     out.fd = -1;
     int to_screen = argc == 3 && !strcmp(argv[2], "-");
     if (to_screen) out.fd = STDOUT;
     else if (argc == 3) {
-        if (strlen(argv[2]) >= PATH_MAX) { dprintf(STDERR, "wget: dosya adi cok uzun\n"); return 2; }
+        if (strlen(argv[2]) >= PATH_MAX) { dprintf(STDERR, tr("wget: file name too long\n")); return 2; }
         strcpy(out.path, argv[2]);
     } else {
         char host[HTTP_HOST_MAX], path[HTTP_PATH_MAX], cwd[PATH_MAX];
@@ -94,10 +95,10 @@ int main(int argc, char **argv) {
     }
     if (good) {
         if (to_screen) dprintf(STDERR, "\n");
-        dprintf(STDERR, "wget: %d bayt -> %s\n", info.received, to_screen ? "ekran" : out.path);
+        dprintf(STDERR, tr("wget: %d bytes -> %s\n"), info.received, to_screen ? tr("screen") : out.path);
         return 0;
     }
-    if (r == 0) dprintf(STDERR, "wget: %s: sunucu %d yanitini verdi\n", info.url, info.status);
+    if (r == 0) dprintf(STDERR, tr("wget: %s: the server answered with status %d\n"), info.url, info.status);
     else dprintf(STDERR, "wget: %s: %s\n", info.url[0] ? info.url : argv[1], strerror(e));
     return 1;
 }

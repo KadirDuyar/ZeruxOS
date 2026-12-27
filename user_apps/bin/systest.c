@@ -1011,10 +1011,10 @@ static void tn_send(int s, const char *text) { write_all(s, text, strlen(text));
 
 static int tn_login(int s, const char *password) {
     char line[HESAP_PASS_MAX + 4];
-    if (!tn_expect(s, "kullanici: ", 5000)) return 0;
+    if (!tn_expect(s, "login: ", 5000)) return 0;
     snprintf(line, sizeof(line), "%s\r\n", g_user);
     tn_send(s, line);
-    if (!tn_expect(s, "parola: ", 5000)) return 0;
+    if (!tn_expect(s, "password: ", 5000)) return 0;
     snprintf(line, sizeof(line), "%s\r\n", password);
     tn_send(s, line);
     return tn_expect(s, "zerux:/# ", 5000);
@@ -1023,7 +1023,7 @@ static int tn_login(int s, const char *password) {
 static void test_telnet(void) {
     int s = tn_open();
     if (!check(s >= 0, "telnetd: init servisi baslatmis, port 23 acik")) return;
-    check(tn_expect(s, "kullanici: ", 5000) && strstr(g_resp, "\xFF\xFB\x01") && strstr(g_resp, "\xFF\xFB\x03"),
+    check(tn_expect(s, "login: ", 5000) && strstr(g_resp, "\xFF\xFB\x01") && strstr(g_resp, "\xFF\xFB\x03"),
           "telnetd: secenek pazarligi (WILL ECHO, WILL SGA)");
     write_all(s, "\xFF\xFD\x63", 3);                       /* DO 99: bilinmeyen seçenek */
     check(tn_expect(s, "\xFF\xFC\x63", 5000), "telnetd: bilinmeyen secenek reddedilir (WONT)");
@@ -1031,12 +1031,12 @@ static void test_telnet(void) {
     int ok = 1;
     for (int i = 0; i < 3; i++) {
         tn_send(s, "system\r\n");
-        if (!tn_expect(s, "parola: ", 5000)) ok = 0;
+        if (!tn_expect(s, "password: ", 5000)) ok = 0;
         tn_send(s, "yanlis\r\n");
-        if (!tn_expect(s, "Hatali giris", 5000)) ok = 0;
+        if (!tn_expect(s, "Login failed", 5000)) ok = 0;
     }
     check(ok, "telnetd: yanlis parola reddedilir");
-    check(!tn_expect(s, "kullanici: ", 5000), "telnetd: 3 hatali denemede baglanti kapanir");
+    check(!tn_expect(s, "login: ", 5000), "telnetd: 3 hatali denemede baglanti kapanir");
     close(s);
 
     s = tn_open();
@@ -1087,7 +1087,7 @@ static void test_telnet(void) {
     check(ok && tn_expect(s, "\r\nhala-burada\r\n", 5000), "telnetd: ikinci oturum koptu, birincisi etkilenmedi");
     tn_expect(s, "zerux:/# ", 5000);
     tn_send(s, "exit\r\n");
-    check(tn_expect(s, "Gorusmek uzere", 5000) && !tn_expect(s, "zerux:", 3000), "telnetd: exit baglantiyi kapatir");
+    check(tn_expect(s, "Goodbye", 5000) && !tn_expect(s, "zerux:", 3000), "telnetd: exit baglantiyi kapatir");
     close(s);
 }
 

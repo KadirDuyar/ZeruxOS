@@ -208,7 +208,7 @@ def test_ehci(rep, m, stick, url):
 
     start = time.monotonic()
     out = t.command(f"wget {url} /disk/usb0/veri.bin", 120)
-    rep.check("kaydedildi" in out or "bayt" in out, f"ehci: 3 MB bellege yazildi ({time.monotonic() - start:.1f} sn)", repr(out[-200:]))
+    rep.check("bytes" in out, f"ehci: 3 MB bellege yazildi ({time.monotonic() - start:.1f} sn)", repr(out[-200:]))
     start = time.monotonic()
     out = t.command("cp /disk/usb0/veri.bin /disk/fat0/veri.bin", 120)
     rep.check("cp:" not in out, f"ehci: bellekten diske kopyalandi ({time.monotonic() - start:.1f} sn)", repr(out))
@@ -260,7 +260,7 @@ def test_uhci(rep, m, stick, url):
     rep.check("hub port" in out and "12 Mb/s  storage" in out and "  hub" in out and "  hid" in out,
               "uhci: hub, arkasindaki bellek ve klavye tanindi", repr(out))
     out = t.command(f"wget {url} /disk/usb0/veri.bin", 180)
-    rep.check("kaydedildi" in out or "bayt" in out, "uhci: hub arkasindaki bellege yazildi", repr(out[-200:]))
+    rep.check("bytes" in out, "uhci: hub arkasindaki bellege yazildi", repr(out[-200:]))
     rep.check("can be removed" in t.command("umount /disk/usb0"), "uhci: guvenle cikarildi")
     rep.check(read_fat(*stick, "veri.bin") == DATA, "uhci: dosya bu bilgisayarda bayt bayt ayni")
     ok, text = fsck(*stick, m.build)

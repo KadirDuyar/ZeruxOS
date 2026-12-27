@@ -15,6 +15,7 @@
  * =============================================================================
  */
 #include "stdio.h"
+#include "lang.h"
 #include "syscall.h"
 #include "string.h"
 #include "ftp_common.h"
@@ -43,7 +44,7 @@ static int dial(int port) {
 static int reply(void) {
     char line[LINE_BUF];
     if (ftp_recv_line(g_ctrl, line, sizeof(line)) < 0) {
-        printf("ftp: sunucu baglantiyi kapatti\n");
+        printf(tr("ftp: the server closed the connection\n"));
         g_lost = 1;
         return 0;
     }
@@ -69,7 +70,7 @@ static int open_data(const char *cmd, const char *arg) {
     if (command(cmd, arg) != 1) return -1;
     int d = dial(FTP_DATA_PORT);
     if (d < 0) {
-        printf("ftp: veri kanali kurulamadi\n");
+        printf(tr("ftp: cannot open the data channel\n"));
         reply();                            /* sunucunun 425 yaniti */
     }
     return d;
@@ -91,15 +92,15 @@ static int cmd_get(const char *remote, const char *local) {
     int d = open_data("RETR", remote);      /* sunucuda yoksa yerel dosyaya dokunma */
     if (d < 0) return -1;
     int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC), r, total = 0, ok = fd >= 0;
-    if (!ok) printf("ftp: %s olusturulamadi: %s\n", path, strerror(errno));
+    if (!ok) printf(tr("ftp: cannot create %s: %s\n"), path, strerror(errno));
     while (ok && (r = read(d, g_buf, sizeof(g_buf))) > 0) {
-        if (write_full(fd, g_buf, r) < 0) { printf("ftp: %s yazilamadi\n", path); ok = 0; }
+        if (write_full(fd, g_buf, r) < 0) { printf(tr("ftp: cannot write %s\n"), path); ok = 0; }
         else total += r;
     }
     close(d);
     if (fd >= 0) close(fd);
     if (reply() != 2) ok = 0;
-    if (ok) printf("%d bayt alindi\n", total);
+    if (ok) printf(tr("%d bytes received\n"), total);
     return ok ? 0 : -1;
 }
 
@@ -117,7 +118,7 @@ static int cmd_put(const char *local, const char *remote) {
     close(fd);
     close(d);
     if (reply() != 2 || r < 0) ok = 0;
-    if (ok) printf("%d bayt gonderildi\n", total);
+    if (ok) printf(tr("%d bytes sent\n"), total);
     return ok ? 0 : -1;
 }
 
@@ -148,17 +149,17 @@ static char *next_word(char *p) {
 int main(int argc, char **argv) {
     uint32_t ip;
     if (argc != 2 || !ftp_parse_ip(argv[1], &ip)) {
-        printf("Kullanim: ftp <sunucu_ip>\nOrnek   : ftp 10.0.2.15\n");
+        printf(tr("Usage  : ftp <server_ip>\nExample: ftp 10.0.2.15\n"));
         return 2;
     }
     g_server = ftp_htonl(ip);
     g_ctrl = dial(FTP_CTRL_PORT);
     if (g_ctrl < 0) {
-        printf("ftp: %s:%d baglanilamadi: %s\n", argv[1], FTP_CTRL_PORT, strerror(errno));
+        printf(tr("ftp: cannot connect to %s:%d: %s\n"), argv[1], FTP_CTRL_PORT, strerror(errno));
         return 1;
     }
     if (reply() != 2) { close(g_ctrl); return 1; }
-    printf("Komutlar: user, pass, ls, pwd, get <uzak> [yerel], put <yerel> [uzak], quit\n");
+    printf(tr("Commands: user, pass, ls, pwd, get <remote> [local], put <local> [remote], quit\n"));
 
     char cmd[LINE_BUF];
     while (!g_lost) {
@@ -180,7 +181,7 @@ int main(int argc, char **argv) {
             ok = (cmd[0] == 'g' ? cmd_get(a, b) : cmd_put(a, b)) == 0;
         }
         else if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) { command("QUIT", ""); break; }
-        else printf("Komutlar: user, pass, ls, pwd, get <uzak> [yerel], put <yerel> [uzak], quit\n");
+        else printf(tr("Commands: user, pass, ls, pwd, get <remote> [local], put <local> [remote], quit\n"));
         if (!ok) g_failed = 1;
     }
     close(g_ctrl);

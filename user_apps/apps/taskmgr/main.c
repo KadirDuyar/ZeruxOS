@@ -9,6 +9,7 @@
 #include "apptest.h"
 #include "string.h"
 #include "syscall.h"
+#include "lang.h"
 #include "zui.h"
 
 #define ROW_H   20
@@ -20,7 +21,7 @@ enum { B_REFRESH, B_KILL, B_COUNT };
 static zui_button_t g_btn[B_COUNT];
 static int  g_sel = -1;                 /* seçili PID (satır değil: liste yenilenince kaymasın) */
 static int  g_scroll;
-static char g_status[96] = "Hazır.";
+static char g_status[96];
 
 static int rows_visible(const zui_surface_t *s) {
     int n = (s->h - LIST_Y - FOOT_H) / ROW_H;
@@ -45,17 +46,17 @@ static void draw(zui_window_t *w) {
     zui_clear(s, t->bg);
     zui_fill_rect(s, 0, 0, s->w, 34, t->panel);
     zui_fill_rect(s, 0, 34, s->w, 1, t->border);
-    snprintf(line, sizeof(line), "%d görev", count);
+    snprintf(line, sizeof(line), tr("%d tasks"), count);
     zui_draw_text_over(s, 12, 9, line, t->accent_hi);
     int ask = tasks_confirm_pending(g_sel, uptime_ms());
-    if (ask) strcpy(line, "init kapanırsa servisler bir daha açılmaz.");
+    if (ask) strcpy(line, tr("If init ends, services will not start again."));
     else tasks_memory(line, sizeof(line));
     zui_draw_text_clipped(s, 12, 42, s->w - 24, line, ask ? t->error : t->text_dim, 0, t->bg);
 
     zui_fill_rect(s, 8, LIST_Y - 24, s->w - 24, 22, t->raised);
     zui_draw_text_over(s, 16, LIST_Y - 21, "PID", t->text);
     zui_draw_text_over(s, 72, LIST_Y - 21, "Program", t->text);
-    zui_draw_text_over(s, s->w - 130, LIST_Y - 21, "Durum", t->text);
+    zui_draw_text_over(s, s->w - 130, LIST_Y - 21, tr("Status"), t->text);
     for (int i = 0; i < vis && g_scroll + i < count; i++) {
         const tm_task_t *k = tasks_at(g_scroll + i);
         int32_t y = LIST_Y + i * ROW_H;
@@ -74,17 +75,17 @@ static void draw(zui_window_t *w) {
     zui_fill_rect(s, 0, fy, s->w, 1, t->border);
     if (g_sel >= 0) g_btn[B_KILL].state &= ~ZUI_STATE_DISABLED;
     else            g_btn[B_KILL].state |= ZUI_STATE_DISABLED;
-    g_btn[B_KILL].label = ask ? "Emin misin?" : "Sonlandır";
+    g_btn[B_KILL].label = ask ? tr("Are you sure?") : tr("End task");
     for (int i = 0; i < B_COUNT; i++) {
         g_btn[i].y = fy + 8;
         zui_button_draw(s, &g_btn[i]);
     }
-    zui_draw_text_clipped(s, 232, fy + 14, s->w - 240, ask ? "Onay için yeniden bas." : g_status, t->text_dim, 0, t->panel);
+    zui_draw_text_clipped(s, 232, fy + 14, s->w - 240, ask ? tr("Press again to confirm.") : g_status, t->text_dim, 0, t->panel);
     zui_win_present(w);
 }
 
 static void refresh(void) {
-    if (tasks_refresh() < 0) strcpy(g_status, "/live/tasks okunamadı");
+    if (tasks_refresh() < 0) strcpy(g_status, "cannot read /live/tasks");
     if (tasks_index(g_sel) < 0) g_sel = -1;         /* seçili görev bitti */
 }
 
@@ -93,9 +94,9 @@ static void kill_selected(void) {
     if (i < 0) return;
     char err[96], name[32];
     strcpy(name, tasks_at(i)->name);
-    if (g_sel == getpid()) snprintf(g_status, sizeof(g_status), "Bu pencerenin kendisi; X ile kapat.");
-    else if (!tasks_confirm(g_sel, name, uptime_ms())) strcpy(g_status, "Hazır.");
-    else if (tasks_kill(g_sel, err, sizeof(err)) == 0) snprintf(g_status, sizeof(g_status), "%s sonlandırıldı.", name);
+    if (g_sel == getpid()) snprintf(g_status, sizeof(g_status), tr("This is the window itself; close it with X."));
+    else if (!tasks_confirm(g_sel, name, uptime_ms())) strcpy(g_status, tr("Ready."));
+    else if (tasks_kill(g_sel, err, sizeof(err)) == 0) snprintf(g_status, sizeof(g_status), tr("%s ended."), name);
     else snprintf(g_status, sizeof(g_status), "%s: %s", name, err);
     refresh();
 }
@@ -128,7 +129,7 @@ static int on_event(zui_window_t *w, const struct zx_event *ev) {
     for (int i = 0; i < B_COUNT; i++) {
         int r = zui_button_event(&g_btn[i], ev);
         if (r) dirty = 1;
-        if (r == 1 && i == B_REFRESH) { refresh(); strcpy(g_status, "Yenilendi."); }
+        if (r == 1 && i == B_REFRESH) { refresh(); strcpy(g_status, tr("Refreshed.")); }
         if (r == 1 && i == B_KILL) kill_selected();
     }
     return dirty;
@@ -163,15 +164,16 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
     if (argc > 1 && !strcmp(argv[1], "wait")) { sleep(10000); return 0; }     /* testin hedefi */
 
+    strcpy(g_status, tr("Ready."));
     zui_theme_load_cfg(ZUI_THEME_PATH);
     zui_window_t win;
-    if (zui_win_open(&win, "ZeruX Görev Yöneticisi", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 560, 420, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("taskmgr: pencere acilamadi: %s\n", strerror(errno));
+    if (zui_win_open(&win, tr("ZeruX Task Manager"), ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 560, 420, 0, ZX_WIN_LAYER_NORMAL) < 0) {
+        printf("taskmgr: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(win.id, 420, 240);
-    zui_button_init(&g_btn[B_REFRESH], B_REFRESH, 12, 0, 96, 28, "Yenile", 0);
-    zui_button_init(&g_btn[B_KILL], B_KILL, 118, 0, 104, 28, "Sonlandır", 1);
+    zui_button_init(&g_btn[B_REFRESH], B_REFRESH, 12, 0, 96, 28, tr("Refresh"), 0);
+    zui_button_init(&g_btn[B_KILL], B_KILL, 118, 0, 104, 28, tr("End task"), 1);
     refresh();
     draw(&win);
 

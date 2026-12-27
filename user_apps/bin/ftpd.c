@@ -61,9 +61,9 @@ static void drop_stale_data(void) {
 static int data_open(int ctrl) {
     if (!g_passive) drop_stale_data();
     g_passive = 0;
-    ftp_send_line(ctrl, "150 Veri baglantisi aciliyor");
+    ftp_send_line(ctrl, "150 Opening data connection");
     int d = readable(g_data_listen, DATA_TIMEOUT) ? accept(g_data_listen, 0, 0) : -1;
-    if (d < 0) ftp_send_line(ctrl, "425 Veri baglantisi kurulamadi");
+    if (d < 0) ftp_send_line(ctrl, "425 Cannot open data connection");
     return d;
 }
 
@@ -85,7 +85,7 @@ static void do_passive(int ctrl, int extended) {
     char line[80];
     drop_stale_data();
     if (extended) {
-        snprintf(line, sizeof(line), "229 Pasif kip (|||%d|)", FTP_DATA_PORT);
+        snprintf(line, sizeof(line), "229 Entering Extended Passive Mode (|||%d|)", FTP_DATA_PORT);
     } else {
         /* PASV adres ister; kernel kendi adresini /live/netstats icinde bildirir */
         char text[320], *p;
@@ -93,13 +93,13 @@ static void do_passive(int ctrl, int extended) {
         if (fd >= 0) close(fd);
         text[n > 0 ? n : 0] = '\0';
         p = strstr(text, "\"ip\":\"");
-        if (!p) { ftp_send_line(ctrl, "425 Yerel adres bilinmiyor, EPSV kullanin"); return; }
+        if (!p) { ftp_send_line(ctrl, "425 Local address unknown, use EPSV"); return; }
         p += 6;
         for (int i = 0; p[i]; i++) {
             if (p[i] == '.') p[i] = ',';
             if (p[i] == '"') { p[i] = '\0'; break; }
         }
-        snprintf(line, sizeof(line), "227 Pasif kip (%s,%d,%d)", p, FTP_DATA_PORT >> 8, FTP_DATA_PORT & 255);
+        snprintf(line, sizeof(line), "227 Entering Passive Mode (%s,%d,%d)", p, FTP_DATA_PORT >> 8, FTP_DATA_PORT & 255);
     }
     g_passive = 1;
     ftp_send_line(ctrl, line);
@@ -107,7 +107,7 @@ static void do_passive(int ctrl, int extended) {
 
 static void do_list(int ctrl, int names_only) {
     int fd = open("/disk/fat0", O_RDONLY);
-    if (fd < 0) { ftp_send_line(ctrl, "550 Dizin acilamadi"); return; }
+    if (fd < 0) { ftp_send_line(ctrl, "550 Cannot open directory"); return; }
     int d = data_open(ctrl);
     if (d < 0) { close(fd); return; }
 
@@ -126,13 +126,13 @@ static void do_list(int ctrl, int names_only) {
     }
     close(fd);
     close(d);
-    ftp_send_line(ctrl, ok ? "226 Aktarim tamamlandi" : "426 Veri baglantisi koptu");
+    ftp_send_line(ctrl, ok ? "226 Transfer complete" : "426 Data connection lost");
 }
 
 static void do_size(int ctrl, const char *path) {
     struct stat st;
     char line[40];
-    if (!is_regular(path, &st)) { ftp_send_line(ctrl, "550 Dosya bulunamadi"); return; }
+    if (!is_regular(path, &st)) { ftp_send_line(ctrl, "550 File not found"); return; }
     snprintf(line, sizeof(line), "213 %u", st.st_size);
     ftp_send_line(ctrl, line);
 }
@@ -140,7 +140,7 @@ static void do_size(int ctrl, const char *path) {
 static void do_retr(int ctrl, const char *path) {
     struct stat st;
     int fd = is_regular(path, &st) ? open(path, O_RDONLY) : -1;
-    if (fd < 0) { ftp_send_line(ctrl, "550 Dosya bulunamadi"); return; }
+    if (fd < 0) { ftp_send_line(ctrl, "550 File not found"); return; }
     int d = data_open(ctrl);
     if (d < 0) { close(fd); return; }
 
@@ -151,7 +151,7 @@ static void do_retr(int ctrl, const char *path) {
     }
     close(fd);
     close(d);
-    ftp_send_line(ctrl, !sent_ok ? "426 Veri baglantisi koptu" : r < 0 ? "451 Dosya okunamadi" : "226 Aktarim tamamlandi");
+    ftp_send_line(ctrl, !sent_ok ? "426 Data connection lost" : r < 0 ? "451 Cannot read file" : "226 Transfer complete");
 }
 
 static void do_stor(int ctrl, const char *path) {
@@ -159,7 +159,7 @@ static void do_stor(int ctrl, const char *path) {
     int d = data_open(ctrl);
     if (d < 0) return;
     int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC);
-    if (fd < 0) { close(d); ftp_send_line(ctrl, "550 Dosya olusturulamadi"); return; }
+    if (fd < 0) { close(d); ftp_send_line(ctrl, "550 Cannot create file"); return; }
 
     static char buf[XFER_BUF];
     int r = 0, disk_ok = 1, timeout = 0;
@@ -170,8 +170,8 @@ static void do_stor(int ctrl, const char *path) {
     }
     close(d);
     close(fd);
-    ftp_send_line(ctrl, !disk_ok ? "452 Diske yazilamadi" :
-                        (timeout || r < 0) ? "426 Veri baglantisi koptu" : "226 Aktarim tamamlandi");
+    ftp_send_line(ctrl, !disk_ok ? "452 Cannot write to disk" :
+                        (timeout || r < 0) ? "426 Data connection lost" : "226 Transfer complete");
 }
 
 /* Bir istemci oturumu: QUIT gelene, baglanti kopana ya da zaman asimina kadar */
@@ -179,10 +179,10 @@ static void handle_session(int ctrl) {
     int authed = 0;
     char user[32] = "", line[LINE_BUF], path[300];
     g_passive = 0;
-    ftp_send_line(ctrl, "220 ZeruX FTP Sunucusuna Hos Geldiniz");
+    ftp_send_line(ctrl, "220 Welcome to the ZeruX FTP server");
 
     for (;;) {
-        if (!readable(ctrl, CTRL_TIMEOUT)) { ftp_send_line(ctrl, "421 Zaman asimi"); return; }
+        if (!readable(ctrl, CTRL_TIMEOUT)) { ftp_send_line(ctrl, "421 Timed out"); return; }
         int n = ftp_recv_line(ctrl, line, sizeof(line));
         if (n < 0) return;
         if (n == 0) continue;
@@ -191,27 +191,27 @@ static void handle_session(int ctrl) {
         if (!strcmp(line, "USER")) {
             authed = 0;
             strncpy(user, arg, sizeof(user));
-            ftp_send_line(ctrl, "331 Sifre gerekli");
+            ftp_send_line(ctrl, "331 Password required");
         } else if (!strcmp(line, "PASS")) {
             hesap_t h;                              /* servis bütün diski açar: standart hesap giremez */
             authed = hesap_remote(user, arg) == 1 && hesap_find(user, &h) == 0 && h.rol != ROL_KULLANICI;
             if (!authed) sleep(1000);               /* parola denemelerini yavaslat */
-            ftp_send_line(ctrl, authed ? "230 Giris basarili" : "530 Giris basarisiz");
+            ftp_send_line(ctrl, authed ? "230 Logged in" : "530 Login failed");
         } else if (!strcmp(line, "QUIT")) {
-            ftp_send_line(ctrl, "221 Gorusuruz");
+            ftp_send_line(ctrl, "221 Goodbye");
             return;
         } else if (!strcmp(line, "SYST")) {
             ftp_send_line(ctrl, "215 UNIX Type: L8 (ZeruX)");
         } else if (!strcmp(line, "NOOP")) {
             ftp_send_line(ctrl, "200 OK");
         } else if (!authed) {
-            ftp_send_line(ctrl, "530 Once giris yapin (USER/PASS)");
+            ftp_send_line(ctrl, "530 Log in first (USER/PASS)");
         } else if (!strcmp(line, "TYPE")) {
-            ftp_send_line(ctrl, "200 Tip ayarlandi (aktarim her zaman ikilidir)");
+            ftp_send_line(ctrl, "200 Type set (transfers are always binary)");
         } else if (!strcmp(line, "PWD")) {
-            ftp_send_line(ctrl, "257 \"/\" guncel dizin");
+            ftp_send_line(ctrl, "257 \"/\" is the current directory");
         } else if (!strcmp(line, "CWD")) {
-            ftp_send_line(ctrl, !strcmp(arg, "/") ? "250 Dizin degistirildi" : "550 Alt dizin desteklenmiyor (sadece /)");
+            ftp_send_line(ctrl, !strcmp(arg, "/") ? "250 Directory changed" : "550 Subdirectories are not supported (only /)");
         } else if (!strcmp(line, "PASV") || !strcmp(line, "EPSV")) {
             do_passive(ctrl, line[0] == 'E');
         } else if (!strcmp(line, "LIST") || !strcmp(line, "NLST")) {
@@ -219,15 +219,15 @@ static void handle_session(int ctrl) {
             g_passive = 0;
         } else if (!strcmp(line, "RETR") || !strcmp(line, "STOR") || !strcmp(line, "SIZE")) {
             const char *name = plain_name(arg);
-            if (!arg[0]) { ftp_send_line(ctrl, "501 Dosya adi gerekli"); continue; }
-            if (!name)   { ftp_send_line(ctrl, "553 Gecersiz dosya adi (alt dizin desteklenmiyor)"); continue; }
+            if (!arg[0]) { ftp_send_line(ctrl, "501 File name required"); continue; }
+            if (!name)   { ftp_send_line(ctrl, "553 Invalid file name (no subdirectories)"); continue; }
             ftp_build_path(path, sizeof(path), name);
             if (line[1] == 'I') { do_size(ctrl, path); continue; }
             if (line[0] == 'R') do_retr(ctrl, path);
             else do_stor(ctrl, path);
             g_passive = 0;                          /* EPSV tek aktarim icindir, basarisiz olsa da */
         } else {
-            ftp_send_line(ctrl, "502 Komut desteklenmiyor");
+            ftp_send_line(ctrl, "502 Command not supported");
         }
     }
 }
@@ -239,7 +239,7 @@ static int listen_on(int port) {
     a.sin_port = ftp_htons((uint16_t)port);
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(s, 4) < 0) {
-        printf("[ftpd] port %d dinlenemiyor: %s\n", port, strerror(errno));
+        printf("[ftpd] cannot listen on port %d: %s\n", port, strerror(errno));
         return -1;
     }
     return s;

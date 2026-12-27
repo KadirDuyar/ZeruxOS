@@ -1717,7 +1717,8 @@ static void test_security(void) {
           "ortak yerler: herkes okur, system yazar; var ve kernel gunlugu kapali");
     check(sec_path_need(SCFG "parola/ali", 0) == ZX_CAP_ACCOUNT && sec_path_need(SCFG "PAROLA", 0) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "parola/ali", 1) == 1 && sec_path_foreign("ali", SCFG "parola/ali", 0) == 1 && !sec_path_foreign(KENV_USER, SCFG "parola/system", 1) &&
           sec_path_foreign("ali", SCFG "parola/veli", 0) == 1 && sec_path_foreign("ali", SCFG "parola/system", 1) == 2 && sec_path_foreign("ali", SCFG "parola", 0) == 1 &&
-          sec_path_need(SCFG "users.cfg", 1) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "Users.cfg", 1) == 1 && !sec_path_need(SCFG "users.cfg", 0),
+          sec_path_need(SCFG "users.cfg", 1) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "Users.cfg", 1) == 1 && !sec_path_need(SCFG "users.cfg", 0) &&
+          !sec_path_need(SCFG "lang.cfg", 0) && sec_path_need(SCFG "lang.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_USERS) && !sec_path_need(SCFG "lang/tr.txt", 0) && sec_path_need(SCFG "lang/tr.txt", 1) == ZX_CAP_SYSFILES && sec_path_need(SCFG "language.cfg", 0),
           "parola ve hesap dosyalari");
     check(sec_path_need(SCFG "uzak.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_NETWORK) && !sec_path_need(SCFG "uzak.cfg", 0) && sec_path_need(SCFG "giris.cfg", 1) == ZX_CAP_ACCOUNT &&
           sec_path_foreign("ali", SCFG "GIRIS.CFG", 1) == 2 && !sec_path_foreign("ali", SCFG "giris.cfg", 0) && !sec_path_foreign(KENV_USER, SCFG "giris.cfg", 1),

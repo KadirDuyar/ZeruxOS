@@ -80,7 +80,7 @@ static int lock_wait(void) {
     char *argv[] = { "conlock", NULL };
     int code = -1;
     while (shell_run_elf("/disk/fat0/bin/conlock.elf", 1, argv, &code) < 0 || code != 0) {
-        serial_printf("Konsol kilitli.\n");
+        serial_printf("The console is locked.\n");
         task_sleep_ms(3000);
         code = -1;
     }
@@ -97,7 +97,7 @@ static void shell_task_entry(void) {
     g_cwd[1] = '\0';
 
     s_shell_backend = 1; /* UART Mode by default */
-    serial_printf("ZeruX kernel console - 'help' komutlari listeler.\n");
+    serial_printf("ZeruX kernel console - 'help' lists the commands.\n");
     lock_wait();
     shell_prompt();
     uint32_t last = timer_get_uptime_ms();

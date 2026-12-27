@@ -10,12 +10,13 @@
  */
 #include "apptest.h"
 #include "errno.h"
+#include "lang.h"
 #include "string.h"
 #include "syscall.h"
 #include "sysinfo.h"
 #include "zui.h"
 
-#define TITLE        "Ses"
+#define TITLE        tr("Sound")
 #define WIDTH    300
 #define HEIGHT   196
 #define SLIDER_X 56
@@ -48,10 +49,10 @@ static void draw(void) {
     zui_draw_text_over(s, SLIDER_X + SLIDER_W + 16, SLIDER_Y - 5, line, on ? t->white : t->text_dim);
 
     if (g_note[0])      snprintf(line, sizeof(line), "%s", g_note);
-    else if (v->app[0]) snprintf(line, sizeof(line), "Kullanan: %s", v->app);
-    else                snprintf(line, sizeof(line), "%s", v->ready ? "Şu an ses çalan program yok" : "");
+    else if (v->app[0]) snprintf(line, sizeof(line), tr("Used by: %s"), v->app);
+    else                snprintf(line, sizeof(line), "%s", v->ready ? tr("No program is playing sound") : "");
     zui_draw_text_clipped(s, 16, 104, s->w - 32, line, g_note[0] ? t->warn : t->text_dim, 0, t->panel);
-    g_btn[B_MUTE].label = v->mute ? "Sesi aç" : "Sessiz";
+    g_btn[B_MUTE].label = v->mute ? tr("Unmute") : tr("Mute");
     for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
     zui_win_present(&g_win);
 }
@@ -60,12 +61,12 @@ static void draw(void) {
 static void set_volume(int volume) {
     int r = sound_volume(volume);
     if (r == 0 && g_snd.mute) r = sound_mute(0);
-    g_note = r < 0 ? "Ses düzeyi değiştirilemedi" : "";
+    g_note = r < 0 ? tr("Cannot change the volume") : "";
     sound_info(&g_snd);
 }
 
 static void toggle_mute(void) {
-    g_note = sound_mute(!g_snd.mute) < 0 ? "Ses düzeyi değiştirilemedi" : "";
+    g_note = sound_mute(!g_snd.mute) < 0 ? tr("Cannot change the volume") : "";
     sound_info(&g_snd);
 }
 
@@ -124,11 +125,11 @@ int main(int argc, char **argv) {
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_popup_open(&g_win, TITLE, WIDTH, HEIGHT) < 0) {
-        printf("sespanel: pencere acilamadi: %s\n", strerror(errno));
+        printf("sespanel: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zui_button_init(&g_btn[B_MUTE], B_MUTE, 16, HEIGHT - 44, 124, 30, "", 0);
-    zui_button_init(&g_btn[B_SETTINGS], B_SETTINGS, WIDTH - 140, HEIGHT - 44, 124, 30, "Ses ayarları", 1);
+    zui_button_init(&g_btn[B_SETTINGS], B_SETTINGS, WIDTH - 140, HEIGHT - 44, 124, 30, tr("Sound settings"), 1);
     sound_info(&g_snd);
     draw();
 

@@ -18,6 +18,8 @@ import os
 import struct
 import sys
 
+import check_lang
+
 SECTORS   = 65536                 # 32 MB
 RESERVED  = 32
 FAT_SIZE  = 512
@@ -149,6 +151,7 @@ def config_files():
         "theme.cfg": open("config/theme.cfg", encoding="ascii").read(),
     }
     files = {name: ("\n".join(text.split(";")) + "\n").encode("ascii") for name, text in texts.items() if text}
+    files["lang"] = {os.path.basename(p): open(p, "rb").read().replace(b"\r\n", b"\n") for p in glob.glob("user_apps/lang/*.txt")}
     if login:                                        # biçim: user_apps/libc/hesap.c
         salt = os.urandom(16)
         files["parola"] = {"system": f"1 8192 {salt.hex()} {hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 8192).hex()}\n".encode()}
@@ -199,14 +202,17 @@ PICTURES = [                                         # görev çubuğu 20x20, ma
 
 def build():
     # user_apps/bin/*.elf kendiliğinden /bin'e girer: yeni program için burada değişiklik gerekmez
+    problems = check_lang.check()                    # çevirisi eksik metinle imaj oluşmaz
+    if problems:
+        sys.exit("HATA: arayuz metinleri (user_apps/include/lang.h):\n  " + "\n  ".join(problems))
     elfs = sorted(glob.glob("user_apps/bin/*.elf"))
     if not elfs:
         print("WARNING: user_apps/bin/ icinde .elf yok; once 'make -C user_apps' calismali")
     root = {
         "bin": {os.path.basename(p): open(p, "rb").read() for p in elfs},
         "cfg": config_files(),
-        "welcome.txt": b"ZeruX OS'e hos geldiniz.\n",
-        "notes.txt": b"Bu disk FAT32'dir; Windows ve Linux'ta da acilir.\n",
+        "welcome.txt": b"Welcome to ZeruX OS.\n",
+        "notes.txt": b"This disk is FAT32; Windows and Linux can open it too.\n",
         "index.html": open("web/index.html", "rb").read(),
     }
     music = os.environ.get("ZERUX_MUSIC", "").split(";")          # make MUSIC="a.mp3;b.wav"

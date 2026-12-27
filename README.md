@@ -1108,7 +1108,7 @@ DNS=192.168.1.1
 
 `GW` boşsa yalnızca yerel ağ, `DNS` boşsa ağ geçidi kullanılır. Geçersiz sabit adres (ağ ya da yayın adresi, kesintili maske, başka
 ağdaki geçit) uygulanmaz: loga yazılır ve DHCP kullanılır. Dosyayı değiştirmenin üç yolu vardır, üçü de aynıdır: Ayarlar → Ağ →
-*Adresi değiştir*, `ayar ag.ip 192.168.1.50` … `ayar ag.adres sabit`, ya da dosyayı düzenleyip `service network restart`.
+*Adresi değiştir*, `ayar net.ip 192.168.1.50` … `ayar net.mode static`, ya da dosyayı düzenleyip `service network restart`.
 
 ### 8.6 Güvenlik Duvarı
 
@@ -1344,7 +1344,7 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 **system'e geçiş yalnızca `sudo` iledir:**
 
 ```
-ayse@zerux:~$ sudo ayar kullanici ekle veli     tek komut (program ya da kernel komutu)
+ayse@zerux:~$ sudo ayar user add veli     tek komut (program ya da kernel komutu)
 ayse@zerux:~$ su                                system terminali açar (sudo -s)
 ayse@zerux:~$ whoami                            oturumun hesabı;  hostname: makinenin adı
 ayse@zerux:~$ ls -l /disk/fat0/bin              izinler ve sahipleri
@@ -1373,23 +1373,31 @@ kopyası ya da aynı adlı başka bir dosya güç kazanmaz.
 
 ```
 ayar                              bütün ayarlar, değerleri ve dosyaları
-ayar ses.duzey 40                 cfg/sound.cfg    (yalnızca şimdilik: echo volume 40 > /live/sound)
-ayar ag.adres sabit|otomatik      cfg/net.cfg
-ayar uzak.telnet evet|hayir       cfg/uzak.cfg     (uzak.ftp de böyle; açık oturumlar da kapanır)
-ayar makine.ad zerux              cfg/hostname.cfg (istemde görünür)
-ayar konsol.parola evet          cfg/console.cfg: seri konsol system parolasını sorar
-ayar giris.otomatik system|-      cfg/giris.cfg    (açılışta parola sormadan açılacak hesap; yalnızca system değiştirir)
-ayar kullanici                    cfg/users.cfg    (hesaplar)
-ayar kullanici ekle ali [yonetici]
-ayar kullanici parola ali         cfg/parola/ali   (yazılan görünmez; boş parola kaldırır, system ve yönetici parolasız kalamaz)
-ayar kullanici tur ali yonetici
-ayar kullanici sil ali            users/ali klasörü yerinde kalır
+ayar sound.volume 40                 cfg/sound.cfg    (yalnızca şimdilik: echo volume 40 > /live/sound)
+ayar net.mode static|auto         cfg/net.cfg
+ayar remote.telnet yes|no         cfg/uzak.cfg     (remote.ftp de böyle; açık oturumlar da kapanır)
+ayar hostname zerux               cfg/hostname.cfg (istemde görünür)
+ayar console.password yes         cfg/console.cfg: seri konsol system parolasını sorar
+ayar login.auto system|-          cfg/giris.cfg    (açılışta parola sormadan açılacak hesap; yalnızca system değiştirir)
+ayar user                         cfg/users.cfg    (hesaplar)
+ayar user add ali [admin]
+ayar user password ali            cfg/parola/ali   (yazılan görünmez; boş parola kaldırır, system ve yönetici parolasız kalamaz)
+ayar user type ali admin
+ayar user del ali                 users/ali klasörü yerinde kalır
+ayar language en|tr               cfg/lang.cfg     (arayüz dili)
 ```
 
-Parola unutulursa: seri konsolda (UART) `rm /disk/fat0/cfg/parola/system`, sonra `ayar kullanici parola system`. Seri bağlantı yoksa disk başka bir
+0.2'deki Türkçe adlar (`ayar ses.duzey 40`, `ayar kullanici ekle ali`, `evet`, `servis durdur ftpd`) hâlâ çalışır.
+
+**Dil.** Arayüz varsayılan olarak İngilizcedir; *Settings > Language* ya da `ayar language tr` bütün sistemi Türkçe yapar. Sonradan
+açılan programlar hemen, masaüstü oturum kapanıp açılınca değişir. Tek komut için: `env LANG=tr ls /yok`. Kernel iletileri, servis kayıtları ve
+FTP yanıtları hep İngilizcedir. Kaynakta metin `tr("Open")` biçimindedir, Türkçesi `user_apps/lang/tr.txt` içindedir; çevirisi unutulan
+metin imaj oluşurken hata verir (`tools/check_lang.py`). Yeni dil: aynı biçimde bir dosya ve `user_apps/libc/lang.c` içindeki `LANGS` tablosuna bir satır.
+
+Parola unutulursa: seri konsolda (UART) `rm /disk/fat0/cfg/parola/system`, sonra `ayar user password system`. Seri bağlantı yoksa disk başka bir
 bilgisayara takılıp aynı dosya silinir; ikinci hesap varken parolasız `system` açılmadığı için `cfg/users.cfg` de silinmelidir.
 
-Seri konsol (UART) varsayılan olarak parola sormaz. *Ayarlar > Güvenlik* ya da `ayar konsol.parola evet` açınca `system` parolasını ister;
+Seri konsol (UART) varsayılan olarak parola sormaz. *Ayarlar > Güvenlik* ya da `ayar console.password yes` açınca `system` parolasını ister;
 10 dakika boş kalınca ya da `lock` yazınca yeniden kilitlenir. Bu ayarı yalnızca `system` değiştirir. Konsol kilitliyken yukarıdaki kurtarma yolu
 için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitliyken de görünür.
 
@@ -1634,7 +1642,7 @@ FTP, kernel'de değil **tamamen Ring 3'te** çalışan iki ELF uygulamasıdır. 
 
 **Sabit veri portu:** Veri kanalı her zaman 2122'dir. Standart istemciler (curl, lftp, Python ftplib) `EPSV` ya da `PASV` yollar ve aynı portu yanıtta görür; ZeruX'in kendi `ftp` programı doğrudan bağlanır. Aktif kip (`PORT`) yoktur.
 
-`ftpd` varsayılan olarak kapalıdır: Ayarlar / Uzak bağlantı ya da `ayar uzak.ftp evet` ile açılır.
+`ftpd` varsayılan olarak kapalıdır: Ayarlar / Uzak bağlantı ya da `ayar remote.ftp yes` ile açılır.
 
 **Veri kanalı akışı:**
 
@@ -1728,14 +1736,14 @@ Telnet **varsayılan olarak kapalıdır**. ZeruX içinde: Kullanıcılar bölüm
 Terminalde aynısı:
 
 ```
-ayar kullanici parola
-ayar uzak.telnet evet
+ayar user password
+ayar remote.telnet yes
 ```
 
 Ayrı bir telnet parolası yoktur: herkes kendi hesabının adı ve parolasıyla girer, kendi yetkileriyle çalışır; sistem işleri `sudo` ister. Parolasız hesap uzaktan giremez.
 Diskte yalnızca parolanın tuzlu özeti durur. Eski sürümden kalan `cfg/login.cfg` artık okunmaz, silebilirsiniz.
 
-`TELNET_LOGIN` ile üretilen imaj masaüstünü parola sormadan açar (`cfg/giris.cfg`); kapatmak için `ayar giris.otomatik -`.
+`TELNET_LOGIN` ile üretilen imaj masaüstünü parola sormadan açar (`cfg/giris.cfg`); kapatmak için `ayar login.auto -`.
 İmaj her `make run` ile yeniden oluşturulur. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
 
 | Özellik | Davranış |

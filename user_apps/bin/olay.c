@@ -2,10 +2,11 @@
  * olay — kernel'in olay kanalını gösterir
  * =============================================================================
  * Kullanım:  olay            yeni olayları geldikçe yazar (Ctrl+C ile çıkılır)
- *            olay gecmis     önce son 64 olayı yazar, sonra beklemeyi sürdürür
+ *            olay history    önce son 64 olayı yazar, sonra beklemeyi sürdürür
  *            olay test       kendini sınar
  */
 #include "apptest.h"
+#include "lang.h"
 #include "stdio.h"
 #include "string.h"
 #include "syscall.h"
@@ -47,8 +48,8 @@ int main(int argc, char **argv) {
     static char buf[2048];
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
     if (argc > 1 && !strcmp(argv[1], "cok")) return crash();
-    int history = argc > 1 && !strcmp(argv[1], "gecmis");
-    if (argc > 1 && !history) { printf("Kullanim: olay [gecmis | test]\n"); return 2; }
+    int history = argc > 1 && (!strcmp(argv[1], "history") || !strcmp(argv[1], "gecmis"));
+    if (argc > 1 && !history) { printf(tr("Usage: olay [history | test]\n")); return 2; }
 
     int fd = event_open(history), n;
     if (fd < 0) { printf("olay: %s\n", strerror(errno)); return 1; }

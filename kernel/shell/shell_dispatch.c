@@ -29,12 +29,12 @@ static int cmd_export(int argc, char **argv, char *out, uint32_t max) {
         while (argv[a][i] && argv[a][i] != '=' && i < (int)sizeof(name) - 1) { name[i] = argv[a][i]; i++; }
         name[i] = '\0';
         if (argv[a][i] != '=') {
-            cmd_printf(out, max, "export: kullanim: export AD=DEGER\n");
+            cmd_printf(out, max, "export: usage: export NAME=VALUE\n");
             return -1;
         }
         int r = kenv_set(name, argv[a] + i + 1);
         if (r < 0) {
-            cmd_printf(out, max, "export: '%s' ayarlanamadi (hata %d)\n", name, -r);
+            cmd_printf(out, max, "export: cannot set '%s' (error %d)\n", name, -r);
             return -1;
         }
     }
@@ -42,7 +42,7 @@ static int cmd_export(int argc, char **argv, char *out, uint32_t max) {
 }
 
 static int cmd_unset(int argc, char **argv, char *out, uint32_t max) {
-    if (argc < 2) { cmd_printf(out, max, "unset: kullanim: unset AD\n"); return -1; }
+    if (argc < 2) { cmd_printf(out, max, "unset: usage: unset NAME\n"); return -1; }
     for (int a = 1; a < argc; a++) kenv_unset(argv[a]);
     return 0;
 }

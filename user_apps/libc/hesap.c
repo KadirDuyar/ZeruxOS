@@ -5,6 +5,7 @@
  */
 #include "hesap.h"
 #include "errno.h"
+#include "lang.h"
 #include "sha256.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -23,10 +24,13 @@
 
 static const char *const ROL[] = { "kullanici", "yonetici", "system" };
 
+static const char *const ROL_EN[] = { "user", "admin", "system" };
+
+const char *hesap_rol_name(int rol) { return rol >= 0 && rol <= ROL_SYSTEM ? ROL_EN[rol] : "?"; }
 const char *hesap_rol_text(int rol) { return rol >= 0 && rol <= ROL_SYSTEM ? ROL[rol] : "?"; }
 
 int hesap_rol_of(const char *text) {
-    for (int i = 0; i <= ROL_SYSTEM; i++) if (!strcmp(text, ROL[i])) return i;
+    for (int i = 0; i <= ROL_SYSTEM; i++) if (!strcmp(text, ROL[i]) || !strcmp(text, ROL_EN[i])) return i;
     return -1;
 }
 
@@ -309,7 +313,7 @@ int hesap_ask(const char *prompt, char out[HESAP_PASS_MAX]) {
     printf("%s\033[8m", prompt);
     while ((r = read(STDIN, &c, 1)) == 1 && c != '\n') if (n < HESAP_PASS_MAX) out[n++] = c;
     printf("\033[28m\n");
-    if (n >= HESAP_PASS_MAX) printf("Parola en cok %d karakter olabilir.\n", HESAP_PASS_MAX - 1);
+    if (n >= HESAP_PASS_MAX) printf(tr("A password can have %d characters at most.\n"), HESAP_PASS_MAX - 1);
     if (r != 1 || n >= HESAP_PASS_MAX) return -1;
     out[n] = '\0';
     return n;

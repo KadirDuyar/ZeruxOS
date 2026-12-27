@@ -3,11 +3,12 @@
  * File: user_apps/apps/settings/kullanici.c
  * =============================================================================
  * Hesap listesi; parola, yeni hesap, tür ve silme. Kurallar hesap.h'de ve kernel'dedir: burada
- * düğmeler yalnızca yapılamayacak işi göstermemek için kapanır. Terminalde aynısı: "ayar kullanici".
+ * düğmeler yalnızca yapılamayacak işi göstermemek için kapanır. Terminalde aynısı: "ayar user".
  */
 #include "settings.h"
 #include "errno.h"
 #include "hesap.h"
+#include "lang.h"
 #include "stdio.h"
 #include "string.h"
 #include "syscall.h"
@@ -29,14 +30,14 @@ static char         g_note[128];
 static void say(int bad, const char *text) { g_bad = bad; snprintf(g_note, sizeof(g_note), "%s", text); }
 
 static void say_error(void) {
-    say(1, errno == EEXIST ? "Bu adda bir hesap zaten var." : errno == EINVAL ? "Ad a-z ile başlamalı; a-z 0-9 _ - ve en çok 15 harf." :
-           errno == EPERM ? "Yetkiniz yok; yönetici hesabı gerekir." : errno == ENOSPC ? "En çok 16 hesap olabilir." :
-           errno == EACCES ? "Şu anki parola yanlış." : errno == EAGAIN ? "Çok fazla yanlış parola: biraz bekleyin." :
-           errno == HESAP_ENEED ? "Önce parola koyun (hesap açmadan önce: system hesabına)." : errno == HESAP_EKEEP ? "Bu hesap parolasız olamaz." :
-           errno == EBUSY ? "Oturumu açık olan hesap değiştirilemez." : strerror(errno));
+    say(1, errno == EEXIST ? tr("An account with this name already exists.") : errno == EINVAL ? tr("Start with a-z; use a-z 0-9 _ - and 15 letters at most.") :
+           errno == EPERM ? tr("No permission; an administrator account is needed.") : errno == ENOSPC ? tr("There can be 16 accounts at most.") :
+           errno == EACCES ? tr("The current password is wrong.") : errno == EAGAIN ? tr("Too many wrong passwords: wait a while.") :
+           errno == HESAP_ENEED ? tr("Set a password first (to add accounts: for system).") : errno == HESAP_EKEEP ? tr("This account must have a password.") :
+           errno == EBUSY ? tr("A signed-in account cannot be changed.") : strerror(errno));
 }
 
-static const char *kind_text(int rol) { return rol == ROL_SYSTEM ? "Sistem" : rol == ROL_YONETICI ? "Yönetici" : "Standart"; }
+static const char *kind_text(int rol) { return rol == ROL_SYSTEM ? tr("System") : rol == ROL_YONETICI ? tr("Administrator") : tr("Standard"); }
 static int is_me(int i)               { return !strcmp(g_list[i].ad, g_me.ad); }
 
 static void enable(int b, int on) {
@@ -63,15 +64,15 @@ static void refresh(void) {
     enable(B_NEW, g_admin && g_count < HESAP_MAX);
     enable(B_ROL, g_admin && h->rol != ROL_SYSTEM && !is_me(g_sel));
     enable(B_DELETE, g_admin && h->rol != ROL_SYSTEM && !is_me(g_sel));
-    g_btn[B_ROL].label = h->rol == ROL_KULLANICI ? "Yönetici yap" : "Standart yap";
+    g_btn[B_ROL].label = h->rol == ROL_KULLANICI ? tr("Make admin") : tr("Make standard");
 }
 
 static void init(void) {
     static const struct { int x, w; const char *label; } B[B_COUNT] = {
-        { 0, 86, "Parola" }, { 94, 126, "Yeni kullanıcı" }, { 228, 118, "" }, { 354, 98, "Sil" },
-        { 0, 110, "Kaydet" }, { 122, 110, "Vazgeç" }, { 196, 256, "" },
+        { 0, 86, TR_N("Password") }, { 94, 126, TR_N("New user") }, { 228, 118, "" }, { 354, 98, TR_N("Delete") },
+        { 0, 110, TR_N("Save") }, { 122, 110, TR_N("Cancel") }, { 196, 256, "" },
     };
-    for (int i = 0; i < B_COUNT; i++) zui_button_init(&g_btn[i], i, PAGE_X + B[i].x, 312, B[i].w, 30, B[i].label, i == B_OK || i == B_NEW);
+    for (int i = 0; i < B_COUNT; i++) zui_button_init(&g_btn[i], i, PAGE_X + B[i].x, 312, B[i].w, 30, tr(B[i].label), i == B_OK || i == B_NEW);
     g_mode = MODE_LIST;
     g_top = 0;
     g_note[0] = '\0';
@@ -83,7 +84,7 @@ static void draw_list(zui_surface_t *s) {
     for (int i = g_top; i < g_count && i < g_top + ROWS; i++) {
         int32_t y = LIST_Y + (i - g_top) * LIST_H;
         char kind[48];
-        snprintf(kind, sizeof(kind), "%s%s", kind_text(g_list[i].rol), g_state[i] == '+' ? ", parolalı" : g_state[i] == '-' ? ", parolasız" : "");
+        snprintf(kind, sizeof(kind), "%s%s", kind_text(g_list[i].rol), g_state[i] == '+' ? tr(", has a password") : g_state[i] == '-' ? tr(", no password") : "");
         if (i == g_sel) zui_fill_round_rect(s, PAGE_X, y, PAGE_W - 14, LIST_H - 3, 4, t->raised);
         zui_fill_circle(s, PAGE_X + 14, y + 12, 4, is_me(i) ? t->ok : t->border);
         zui_draw_text_over(s, PAGE_X + 28, y + 4, g_list[i].ad, i == g_sel ? t->white : t->text);
@@ -95,27 +96,27 @@ static void draw_list(zui_surface_t *s) {
 static void draw(zui_surface_t *s) {
     const zui_theme_t *t = zui_theme_get();
     char line[128];
-    snprintf(line, sizeof(line), "Oturum: %s (%s)", g_me.ad, kind_text(g_me.rol));
+    snprintf(line, sizeof(line), tr("Signed in: %s (%s)"), g_me.ad, kind_text(g_me.rol));
     status(s, t->ok, line);
     int from = g_mode == MODE_LIST ? B_PASS : B_OK, to = g_mode == MODE_LIST ? B_DELETE : g_mode == MODE_NEW ? B_KIND : B_CANCEL;
     if (g_mode == MODE_LIST) draw_list(s);
     if (g_mode == MODE_PASS) {
-        snprintf(line, sizeof(line), "%s: boş bırakılırsa hesap parolasız olur.", g_list[g_sel].ad);
+        snprintf(line, sizeof(line), tr("%s: leave empty for no password."), g_list[g_sel].ad);
         zui_draw_text_over(s, PAGE_X, 92, line, t->text);
     }
     if (g_mode == MODE_DELETE) {
-        snprintf(line, sizeof(line), "%s hesabı silinsin mi?", g_list[g_sel].ad);
+        snprintf(line, sizeof(line), tr("Delete the account %s?"), g_list[g_sel].ad);
         zui_draw_text_over(s, PAGE_X, 100, line, t->text);
-        snprintf(line, sizeof(line), "Dosyaları /disk/fat0/users/%s içinde kalır.", g_list[g_sel].ad);
+        snprintf(line, sizeof(line), tr("Its files stay in /disk/fat0/users/%s."), g_list[g_sel].ad);
         zui_draw_text_over(s, PAGE_X, 126, line, t->text_dim);
     }
     if (g_mode == MODE_NEW) {
-        zui_draw_text_over(s, PAGE_X, g_btn[B_KIND].y + 7, "Hesap türü", t->text_dim);
+        zui_draw_text_over(s, PAGE_X, g_btn[B_KIND].y + 7, tr("Account type"), t->text_dim);
         g_btn[B_KIND].label = kind_text(g_new_rol);
     }
     form_draw(s, &g_form);
     for (int i = from; i <= to; i++) zui_button_draw(s, &g_btn[i]);
-    note(s, g_note[0] ? g_note : g_mode == MODE_NEW ? "Hesap türünü değiştirmek için üzerine tıklayın." : g_admin ? "" : g_me.rol == ROL_YONETICI ? "Öteki hesaplar için: Yönetici olarak." : "Öteki hesapları yalnızca yönetici değiştirebilir.",
+    note(s, g_note[0] ? g_note : g_mode == MODE_NEW ? tr("Click the account type to change it.") : g_admin ? "" : g_me.rol == ROL_YONETICI ? tr("For other accounts: As administrator.") : tr("Only an administrator can change other accounts."),
          g_bad ? t->warn : g_note[0] ? t->ok : t->text_dim);
 }
 
@@ -124,16 +125,16 @@ static void draw(zui_surface_t *s) {
 static void open_mode(int mode) {
     g_mode = mode;
     g_note[0] = '\0';
-    g_btn[B_OK].label = mode == MODE_DELETE ? "Sil" : mode == MODE_NEW ? "Oluştur" : "Kaydet";
+    g_btn[B_OK].label = mode == MODE_DELETE ? tr("Delete") : mode == MODE_NEW ? tr("Create") : tr("Save");
     form_clear(&g_form, mode == MODE_NEW ? 92 : 124);
     if (mode == MODE_NEW) {
         g_new_rol = ROL_KULLANICI;
-        form_add(&g_form, "Ad", "ör. ali", 0, "");
+        form_add(&g_form, tr("Name"), tr("e.g. ali"), 0, "");
     }
-    if (mode == MODE_PASS && is_me(g_sel) && g_state[g_sel] == '+') form_add(&g_form, "Şu anki parola", "", 1, "");
+    if (mode == MODE_PASS && is_me(g_sel) && g_state[g_sel] == '+') form_add(&g_form, tr("Current password"), "", 1, "");
     if (mode == MODE_PASS || mode == MODE_NEW) {
-        form_add(&g_form, "Yeni parola", "boş: parolasız", 1, "");
-        form_add(&g_form, "Yeniden", "", 1, "");
+        form_add(&g_form, tr("New password"), tr("empty: no password"), 1, "");
+        form_add(&g_form, tr("Again"), "", 1, "");
     }
     g_btn[B_KIND].y = 92 + 3 * FORM_STEP;
 }
@@ -151,22 +152,22 @@ static void apply(void) {
     const zui_textbox_t *b = g_form.box;
     int n = g_form.n;
     snprintf(ad, sizeof(ad), "%s", g_list[g_sel].ad);
-    if (n >= 2 && strcmp(b[n - 2].text, b[n - 1].text)) { say(1, "Parolalar aynı değil."); return; }
-    if (n >= 2 && b[n - 1].len >= HESAP_PASS_MAX) { say(1, "Parola çok uzun: en çok 63 karakter."); return; }
+    if (n >= 2 && strcmp(b[n - 2].text, b[n - 1].text)) { say(1, tr("The passwords do not match.")); return; }
+    if (n >= 2 && b[n - 1].len >= HESAP_PASS_MAX) { say(1, tr("Password too long: 63 characters at most.")); return; }
     if (g_mode == MODE_DELETE) {
         if (hesap_remove(ad) < 0) { say_error(); return; }
-        say(0, "Hesap silindi.");
+        say(0, tr("Account deleted."));
     } else if (g_mode == MODE_NEW) {
         if (!hesap_name_ok(b[0].text)) { errno = EINVAL; say_error(); return; }
-        if (g_new_rol == ROL_YONETICI && !b[1].text[0]) { say(1, "Yönetici hesabı parolasız olamaz."); return; }
+        if (g_new_rol == ROL_YONETICI && !b[1].text[0]) { say(1, tr("An administrator account must have a password.")); return; }
         if (hesap_add(b[0].text, g_new_rol) < 0) { say_error(); return; }
-        if (b[1].text[0] && hesap_password(b[0].text, b[1].text) < 0) say(1, "Hesap açıldı ama parola yazılamadı.");
-        else say(0, "Hesap oluşturuldu. Oturumu kapatınca seçilebilir.");
+        if (b[1].text[0] && hesap_password(b[0].text, b[1].text) < 0) say(1, tr("The account was created, but its password was not saved."));
+        else say(0, tr("Account created. Sign out to choose it."));
     } else {
         int own = !(sec_caps() & ZX_CAP_USERS);              /* kendi parolası: eskisini sudo denetler */
-        if (!own && n == 3 && !hesap_check(ad, b[0].text)) { sleep(1000); say(1, "Şu anki parola yanlış."); return; }
+        if (!own && n == 3 && !hesap_check(ad, b[0].text)) { sleep(1000); say(1, tr("The current password is wrong.")); return; }
         if ((own ? hesap_password_own(n == 3 ? b[0].text : "", b[n - 2].text) : hesap_password(ad, b[n - 2].text)) < 0) { say_error(); return; }
-        say(0, b[n - 2].text[0] ? "Parola değiştirildi." : "Parola kaldırıldı.");
+        say(0, b[n - 2].text[0] ? tr("Password changed.") : tr("Password removed."));
     }
     leave();
 }
@@ -178,7 +179,7 @@ static void click(int b) {
         case B_DELETE: open_mode(MODE_DELETE); break;
         case B_ROL:
             if (hesap_set_rol(g_list[g_sel].ad, g_list[g_sel].rol == ROL_KULLANICI ? ROL_YONETICI : ROL_KULLANICI) < 0) say_error();
-            else say(0, "Hesap türü değişti; sonraki girişte geçerli olur.");
+            else say(0, tr("Account type changed; applies at the next sign-in."));
             refresh();
             break;
         case B_KIND:   g_new_rol = g_new_rol == ROL_KULLANICI ? ROL_YONETICI : ROL_KULLANICI; break;
@@ -219,4 +220,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_USERS = { "kullanici", "Kullanıcılar", init, refresh, draw, event };
+const page_t PAGE_USERS = { "kullanici", TR_N("Users"), init, refresh, draw, event };

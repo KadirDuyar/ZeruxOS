@@ -5,6 +5,7 @@
  */
 #include "choose.h"
 #include "files.h"
+#include "lang.h"
 #include "stdio.h"
 #include "string.h"
 #include "sys/stat.h"
@@ -44,11 +45,11 @@ void choose_open(int save, const char *path) {
     enter(dir);
     g_on = 1;
     g_save = save;
-    zui_textbox_init(&g_name, 0, 0, W - 32, 28, "Dosya adı");
+    zui_textbox_init(&g_name, 0, 0, W - 32, 28, tr("File name"));
     zui_textbox_set(&g_name, save ? name : "");
     g_name.state = ZUI_STATE_FOCUSED;
-    zui_button_init(&g_ok, 0, 0, 0, 88, 28, save ? "Kaydet" : "Aç", 1);
-    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, "Vazgeç", 0);
+    zui_button_init(&g_ok, 0, 0, 0, 88, 28, save ? tr("Save") : tr("Open"), 1);
+    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, tr("Cancel"), 0);
 }
 
 void choose_draw(zui_surface_t *s) {
@@ -56,14 +57,14 @@ void choose_draw(zui_surface_t *s) {
     g_x = (s->w - W) / 2;
     g_y = (s->h - H) / 2;
     zui_draw_panel(s, g_x, g_y, W, H, 1);
-    zui_draw_text_over(s, g_x + 16, g_y + 12, g_save ? "Farklı kaydet" : "Dosya aç", t->accent_hi);
+    zui_draw_text_over(s, g_x + 16, g_y + 12, g_save ? tr("Save as") : tr("Open file"), t->accent_hi);
     zui_draw_text_clipped(s, g_x + 16, g_y + 34, W - 32, g_dir, t->text_dim, 0, t->panel);
     zui_fill_rect(s, g_x + 16, g_y + LIST_Y, W - 32, ROWS * ROW, t->bg_deep);
     for (int i = 0; i < ROWS && g_top + i < rows(); i++) {
         int r = g_top + i, y = g_y + LIST_Y + i * ROW, dir = !r || files_at(r - 1)->is_dir;
         if (r == g_sel) zui_fill_rect(s, g_x + 16, y, W - 46, ROW, t->title_top);
         zui_draw_text_over(s, g_x + 24, y + 2, dir ? ">" : " ", t->accent);
-        zui_draw_text_clipped(s, g_x + 40, y + 2, W - 80, r ? files_at(r - 1)->name : ".. (üst klasör)", dir ? t->accent_hi : t->text, 0, 0);
+        zui_draw_text_clipped(s, g_x + 40, y + 2, W - 80, r ? files_at(r - 1)->name : tr(".. (parent folder)"), dir ? t->accent_hi : t->text, 0, 0);
     }
     zui_draw_scrollbar(s, g_x + W - 28, g_y + LIST_Y, ROWS * ROW, rows(), ROWS, g_top);
     g_name.x = g_x + 16;

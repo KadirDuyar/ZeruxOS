@@ -12,6 +12,7 @@
 #include "job.h"
 #include "apptest.h"
 #include "redir.h"
+#include "lang.h"
 #include "string.h"
 #include "syscall.h"
 #include "sysinfo.h"
@@ -69,15 +70,16 @@ static void run_line(const char *line) {
         return;
     }
     if (!strcmp(w[0], "edit") || !strcmp(w[0], "selftest")) {
-        scr_puts("Bu komut yalnizca UART konsolunda calisir.\n");
+        scr_puts(tr("This command only works on the UART console.\n"));
         return;
     }
-    if (!strcmp(w[0], "help"))
-        scr_puts("Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: ayar. Yetki: sudo KOMUT. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n"
-                 "Programlar: ls /disk/fat0/bin. Kernel komutlari:\n");
+    if (!strcmp(w[0], "help")) {
+        scr_puts(tr("Terminal: cd, pwd, clear, exit; command > file. Settings: ayar. Admin: sudo COMMAND. Ctrl+C stops, Ctrl+D ends the input.\n"));
+        scr_puts(tr("Programs: ls /disk/fat0/bin. Kernel commands:\n"));
+    }
 
     int found = path_find(w[0], path, sizeof(path)) == 0;
-    if (!found && strchr(w[0], '/')) { scr_puts(w[0]); scr_puts(": bulunamadi\n"); return; }
+    if (!found && strchr(w[0], '/')) { scr_puts(w[0]); scr_puts(tr(": not found\n")); return; }
     static char cut[LINE_CAP];                       /* kernel komutu: "> dosya" olmadan */
     int file = redir_open(w, &n);
     if (file == REDIR_ERROR) { error_line(w[n - 1]); return; }
@@ -244,14 +246,14 @@ int main(int argc, char **argv) {
     zui_theme_load_cfg(ZUI_THEME_PATH);
     zui_window_t win;
     if (zui_win_open(&win, "Terminal", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 640, 400, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("terminal: pencere acilamadi: %s\n", strerror(errno));
+        printf("terminal: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(win.id, 320, 180);
     scr_set_width((win.surf.w - 2 * PAD) / 8);
     if (getenv("HOME")) chdir(getenv("HOME"));
     scr_clear();
-    scr_puts("ZeruX Terminal - 'help' ile komutlari gor, Ctrl+C programi durdurur\n");
+    scr_puts(tr("ZeruX Terminal - 'help' lists the commands, Ctrl+C stops a program\n"));
     prompt();
     draw(&win);
 

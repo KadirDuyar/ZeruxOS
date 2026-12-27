@@ -13,12 +13,13 @@
 #include "dirent.h"
 #include "errno.h"
 #include "files.h"
+#include "lang.h"
 #include "string.h"
 #include "syscall.h"
 #include "zsplay.h"
 #include "zui.h"
 
-#define APP_NAME   "Müzik"               /* masaüstü simgeyi pencere başlığının sonundan tanır */
+#define APP_NAME   tr("Music")               /* masaüstü simgeyi pencere başlığının sonundan tanır */
 #define MAX_TRACKS 256
 #define PAD        14
 #define HEAD_H     128
@@ -70,8 +71,8 @@ static void scroll_to(int y) {
 }
 
 static void device_error(void) {
-    snprintf(g_error, sizeof(g_error), "%s", errno == ENOENT ? "Ses aygıtı yok" :
-             errno == EBUSY ? "Çok fazla program aynı anda ses çalıyor" : strerror(errno));
+    snprintf(g_error, sizeof(g_error), "%s", errno == ENOENT ? tr("No sound device") :
+             errno == EBUSY ? tr("Too many programs are playing sound") : strerror(errno));
 }
 
 static int play_track(int i) {
@@ -132,7 +133,7 @@ static void draw(void) {
     zui_surface_t *s = &g_win.surf;
     char line[160], now[16], total[16];
     zui_fill_rect(s, 0, 0, s->w, HEAD_H, t->panel);
-    zui_draw_text_clipped(s, PAD, 10, s->w - 2 * PAD, g_cur >= 0 ? g_track[g_cur] : "Parça seçilmedi", t->white, 0, t->panel);
+    zui_draw_text_clipped(s, PAD, 10, s->w - 2 * PAD, g_cur >= 0 ? g_track[g_cur] : tr("No track selected"), t->white, 0, t->panel);
     if (g_error[0]) {
         zui_draw_text_clipped(s, PAD, 31, s->w - 2 * PAD, g_error, t->error, 0, t->panel);
     } else if (g_p.fd >= 0) {
@@ -143,15 +144,15 @@ static void draw(void) {
         zui_draw_text_clipped(s, PAD, 31, s->w - 2 * PAD, line, t->text_dim, 0, t->panel);
     }
     zui_draw_slider(s, PAD, SEEK_Y, s->w - 2 * PAD, position(), 1000, 1);
-    g_btn[B_PLAY].label = g_p.paused || !zs_player_active(&g_p) ? "Çal" : "Duraklat";
+    g_btn[B_PLAY].label = g_p.paused || !zs_player_active(&g_p) ? tr("Play") : tr("Pause");
     for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
-    zui_draw_text_over(s, vol_x() - 36, BTN_Y + 6, "Ses", t->text_dim);
+    zui_draw_text_over(s, vol_x() - 36, BTN_Y + 6, tr("Vol."), t->text_dim);
     zui_draw_slider(s, vol_x(), BTN_Y + 11, VOL_W, g_p.volume, 100, 1);
     zui_fill_rect(s, 0, HEAD_H - 1, s->w, 1, t->border);
 
     zui_fill_rect(s, 0, HEAD_H, s->w, s->h - HEAD_H, t->bg_deep);
     if (!g_tracks) {
-        zui_draw_text_over(s, PAD, HEAD_H + 14, "Bu klasörde müzik yok (mp3, wav):", t->text_dim);
+        zui_draw_text_over(s, PAD, HEAD_H + 14, tr("No music in this folder (mp3, wav):"), t->text_dim);
         zui_draw_text_clipped(s, PAD, HEAD_H + 36, s->w - 2 * PAD, g_dir, t->text_dim, 0, t->bg_deep);
     }
     scroll_to(g_scroll);
@@ -269,18 +270,18 @@ static int self_test(void) {
 }
 
 int main(int argc, char **argv) {
-    static const struct { const char *label; int32_t w; } B[B_COUNT] = { { "<<", 40 }, { "Çal", 90 }, { ">>", 40 } };
+    static const struct { const char *label; int32_t w; } B[B_COUNT] = { { "<<", 40 }, { TR_N("Play"), 90 }, { ">>", 40 } };
     int32_t x = PAD;
     for (int i = 0; i < B_COUNT; i++) {
-        zui_button_init(&g_btn[i], i, x, BTN_Y, B[i].w, 28, B[i].label, i == B_PLAY);
+        zui_button_init(&g_btn[i], i, x, BTN_Y, B[i].w, 28, tr(B[i].label), i == B_PLAY);
         x += B[i].w + 6;
     }
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
-    if (zs_player_init(&g_p) < 0) { printf("muzik: bellek yetersiz\n"); return 1; }
+    if (zs_player_init(&g_p) < 0) { printf("muzik: out of memory\n"); return 1; }
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_win_open(&g_win, APP_NAME, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 440, 340, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("muzik: pencere acilamadi: %s\n", strerror(errno));
+        printf("muzik: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 380, 200);

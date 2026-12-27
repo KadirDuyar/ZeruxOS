@@ -16,6 +16,7 @@
 #include "errno.h"
 #include "hesap.h"
 #include "kctl.h"
+#include "lang.h"
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
@@ -49,12 +50,12 @@ static char           g_msg[80];
 static void layout(int32_t sw, int32_t sh) {
     g_cx = (sw - CARD_W) / 2;
     g_cy = (sh - CARD_H) / 2;
-    zui_textbox_init(&g_pass, g_cx + 24, g_cy + 264, CARD_W - 48, 30, "Parola");
+    zui_textbox_init(&g_pass, g_cx + 24, g_cy + 264, CARD_W - 48, 30, tr("Password"));
     g_pass.secret = 1;
     g_pass.state = ZUI_STATE_FOCUSED;
-    zui_button_init(&g_btn[B_LOGIN], B_LOGIN, g_cx + 24, g_cy + 304, CARD_W - 48, 32, "Giriş", 1);
-    zui_button_init(&g_btn[B_RESTART], B_RESTART, sw - 280, sh - 48, 146, 32, "Yeniden başlat", 0);
-    zui_button_init(&g_btn[B_OFF], B_OFF, sw - 122, sh - 48, 106, 32, "Kapat", 0);
+    zui_button_init(&g_btn[B_LOGIN], B_LOGIN, g_cx + 24, g_cy + 304, CARD_W - 48, 32, tr("Sign in"), 1);
+    zui_button_init(&g_btn[B_RESTART], B_RESTART, sw - 280, sh - 48, 146, 32, tr("Restart"), 0);
+    zui_button_init(&g_btn[B_OFF], B_OFF, sw - 122, sh - 48, 106, 32, tr("Shut down"), 0);
 }
 
 static int row_at(int32_t x, int32_t y) {
@@ -90,7 +91,7 @@ static void load(void) {
     pick(at);
 }
 
-static const char *kind_text(int rol) { return rol == ROL_SYSTEM ? "Sistem" : rol == ROL_YONETICI ? "Yönetici" : "Standart"; }
+static const char *kind_text(int rol) { return rol == ROL_SYSTEM ? tr("System") : rol == ROL_YONETICI ? tr("Administrator") : tr("Standard"); }
 
 static void draw(zui_surface_t *s) {
     const zui_theme_t *t = zui_theme_get();
@@ -100,7 +101,7 @@ static void draw(zui_surface_t *s) {
     zui_fill_round_rect(s, g_cx, g_cy, CARD_W, CARD_H, 10, t->bg);
     zui_draw_round_rect(s, g_cx, g_cy, CARD_W, CARD_H, 10, t->border);
     zui_draw_text_over(s, g_cx + 24, g_cy + 18, "ZeruX OS", t->accent_hi);
-    zui_draw_text_over(s, g_cx + 24, g_cy + 40, "Hesabınızı seçin", t->text_dim);
+    zui_draw_text_over(s, g_cx + 24, g_cy + 40, tr("Choose your account"), t->text_dim);
     for (int i = g_top; i < g_count && i < g_top + ROWS; i++) {
         int32_t x = g_cx + 24, y = g_cy + LIST_Y + (i - g_top) * ROW_H;
         const char *kind = kind_text(g_list[i].rol);
@@ -115,10 +116,10 @@ static void draw(zui_surface_t *s) {
     }
     zui_draw_scrollbar(s, g_cx + CARD_W - 16, g_cy + LIST_Y, ROWS * ROW_H, g_count, ROWS, g_top);
     if (g_locked) zui_textbox_draw(s, &g_pass);
-    else          zui_draw_text_over(s, g_cx + 24, g_cy + 271, "Bu hesabın parolası yok.", t->text_dim);
+    else          zui_draw_text_over(s, g_cx + 24, g_cy + 271, tr("This account has no password."), t->text_dim);
     zui_draw_text_clipped(s, g_cx + 24, g_cy + 346, CARD_W - 48, g_msg, t->warn, 0, t->bg);
-    g_btn[B_RESTART].label = g_armed == B_RESTART ? "Tekrar tıklayın" : "Yeniden başlat";
-    g_btn[B_OFF].label = g_armed == B_OFF ? "Emin misin?" : "Kapat";
+    g_btn[B_RESTART].label = g_armed == B_RESTART ? tr("Click again") : tr("Restart");
+    g_btn[B_OFF].label = g_armed == B_OFF ? tr("Are you sure?") : tr("Shut down");
     for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
 }
 
@@ -137,14 +138,14 @@ static int try_login(void) {
     g_locked = hesap_has_password(g_list[g_sel].ad);         /* bu arada terminalden değişmiş olabilir */
     int r = hesap_try(g_list[g_sel].ad, g_locked ? g_pass.text : "");
     if (r == 1) return 1;
-    if (!g_locked) { strcpy(g_msg, "Kapalı: parolasını system koymalı."); return 0; }      /* parolasız yönetici ya da system */
+    if (!g_locked) { strcpy(g_msg, tr("Locked: system must set its password.")); return 0; }      /* parolasız yönetici ya da system */
     if (r < 0) {
-        snprintf(g_msg, sizeof(g_msg), "Çok fazla deneme: %d sn bekleyin.", -r);
+        snprintf(g_msg, sizeof(g_msg), tr("Too many attempts: wait %d s."), -r);
         zui_textbox_set(&g_pass, "");
         return 0;
     }
-    printf("[giris] %s: parola yanlis\n", g_list[g_sel].ad);
-    strcpy(g_msg, "Parola yanlış.");
+    printf("[giris] %s: wrong password\n", g_list[g_sel].ad);
+    strcpy(g_msg, tr("Wrong password."));
     zui_textbox_set(&g_pass, "");
     sound("hata");
     sleep(1000);                                             /* deneme yanılmayı yavaşlatır */
@@ -154,7 +155,7 @@ static int try_login(void) {
 static void power(int which) {
     if (g_armed != which) { g_armed = which; g_armed_ms = uptime_ms(); return; }
     g_armed = -1;
-    if (kctl(which == B_OFF ? "shutdown" : "reboot", 0, 0) < 0) strcpy(g_msg, "Kapatılamadı.");
+    if (kctl(which == B_OFF ? "shutdown" : "reboot", 0, 0) < 0) strcpy(g_msg, tr("Cannot shut down."));
 }
 
 /* 1 = giriş yapıldı, 0 = yeniden çiz, -1 = olay ilgisiz */
@@ -188,9 +189,9 @@ static int login_screen(void) {
     g_wall = zui_image_create(sw, sh);                       /* önce hedef: resmi çözmek kalan belleğe göre küçülür */
     zui_surface_t *img = g_wall ? zui_image_load(stat("/disk/fat0/wallpaper.jpg", &st) == 0 ? "/disk/fat0/wallpaper.jpg" : "/disk/fat0/wallpaper.png") : 0;
     if (img) zui_image_draw_scaled(g_wall, 0, 0, sw, sh, img);
-    else { printf("[giris] duvar kagidi acilamadi: %s\n", strerror(errno)); zui_image_destroy(g_wall); g_wall = 0; }
+    else { printf("[giris] cannot open wallpaper: %s\n", strerror(errno)); zui_image_destroy(g_wall); g_wall = 0; }
     zui_image_destroy(img);
-    if (zui_win_open(&g_win, "Giriş", 0, 0, sw, sh, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP) < 0) return -1;
+    if (zui_win_open(&g_win, tr("Sign in"), 0, 0, sw, sh, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP) < 0) return -1;
     show();
     zwin_set_visible(g_win.id, 1);
     zwin_focus(g_win.id);
@@ -259,7 +260,7 @@ static int session(const char *ad) {
         int st = -1, start = uptime_ms(), pid = spawn(BIN_DIR "giris.elf", av);
         for (int r = pid; pid > 0 && (r = wait_pid(-1, &st)) != pid; ) if (r < 0) { st = -1; break; }      /* giriş sesi de toplanır */
         if (st == 0) return 0;
-        printf("[giris] %s: masaustu beklenmedik bicimde bitti (%d), yeniden baslatiliyor\n", ad, st);
+        printf("[giris] %s: the desktop ended unexpectedly (%d), restarting\n", ad, st);
         crashes = uptime_ms() - start < CRASH_MS ? crashes + 1 : 1;
         sleep(500);
     }
@@ -269,7 +270,7 @@ static int session(const char *ad) {
 static int run_desktop(const char *ad) {
     const char *av[] = { "desktop", 0 };
     if (hesap_login(ad) == 0) execv(BIN_DIR "desktop.elf", av);
-    printf("[giris] %s: oturum acilamadi: %s\n", ad, strerror(errno));
+    printf("[giris] %s: cannot open session: %s\n", ad, strerror(errno));
     return 1;
 }
 
@@ -314,15 +315,16 @@ int main(int argc, char **argv) {
     if (direct && !hesap_direct(first)) direct = 0;
     if (!direct && n == 1 && !hesap_has_password(HESAP_SYSTEM)) { strcpy(first, HESAP_SYSTEM); direct = 1; }
     for (;; direct = 0) {
+        lang_refresh();                                      /* oturumda değiştirilmiş olabilir */
         if (direct) for (g_sel = 0; strcmp(g_list[g_sel].ad, first); ) g_sel++;
-        else if (login_screen() < 0) { printf("[giris] ekran acilamadi: %s\n", strerror(errno)); return 1; }
+        else if (login_screen() < 0) { printf("[giris] cannot open the screen: %s\n", strerror(errno)); return 1; }
         else sound("oturum");
         char ad[ZX_USER_MAX];
         strcpy(ad, g_list[g_sel].ad);
         g_count = g_sel + 1;
-        printf("[giris] %s: oturum acildi\n", ad);
-        if (session(ad) < 0) strcpy(g_msg, "Masaüstü açılamadı.");
-        else { g_msg[0] = '\0'; printf("[giris] %s: oturum kapandi\n", ad); }
+        printf("[giris] %s: session opened\n", ad);
+        if (session(ad) < 0) strcpy(g_msg, tr("Cannot open the desktop."));
+        else { g_msg[0] = '\0'; printf("[giris] %s: session closed\n", ad); }
         close_programs(ad);
     }
 }

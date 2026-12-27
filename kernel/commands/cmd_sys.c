@@ -29,7 +29,7 @@ int cmd_help(int argc, char **argv, char *out, uint32_t max) {
     }
     cmd_printf(out, max, "===========================================\n");
     cmd_printf(out, max, " Programlar /disk/fat0/bin dizinindedir: ls, cat, wget, host, ftp...\n");
-    cmd_printf(out, max, " Sistem durumu dosyalardadir: cat /live/tasks, /live/netstats, /live/meminfo\n\n");
+    cmd_printf(out, max, " System state is in files: cat /live/tasks, /live/netstats, /live/meminfo\n\n");
     return 0;
 }
 
@@ -115,7 +115,7 @@ int cmd_selftest(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
     cmd_printf(out, max, "selftest: ayrintilar seri portta (UART)\n");
     int fails = selftest_run();
-    if (fails < 0) cmd_printf(out, max, "selftest: calistirilamadi (zaten calisiyor veya web/ctl uzerinden istendi)\n");
+    if (fails < 0) cmd_printf(out, max, "selftest: cannot run (already running, or requested through /live/ctl)\n");
     else           cmd_printf(out, max, "selftest: %d basarisiz\n", fails);
     return fails ? -1 : 0;
 }
@@ -146,7 +146,7 @@ int cmd_shutdown(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
     cmd_printf(out, max, "\n[SYSTEM] Shutting down...\n");
     system_poweroff();
-    cmd_printf(out, max, "Bu makine yazilimla kapatilamadi. Log diske yazildi; guc dugmesiyle kapatabilirsiniz.\n");
+    cmd_printf(out, max, "This machine cannot be turned off by software. The log is on the disk; use the power button.\n");
     return -1;
 }
 

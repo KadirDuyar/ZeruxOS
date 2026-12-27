@@ -9,6 +9,7 @@
  * adlandırır, F5 yeniler, Delete siler, Ctrl+C/X/V kopyalar, keser, yapıştırır.
  */
 #include "files.h"
+#include "lang.h"
 #include "view.h"
 #include "apptest.h"
 #include "errno.h"
@@ -32,13 +33,13 @@ enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_NEWFILE };
 
 static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX], g_sub[4][ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
 static const struct { const char *label, *path; } PLACE[] = {
-    { "Masaüstü",   g_desk },           { "Klasörüm",    g_home },
-    { "Belgeler",   g_sub[0] },         { "İndirilenler", g_sub[1] },
-    { "Müzik",      g_sub[2] },         { "Resimler",    g_sub[3] },
-    { "Disk",       "/disk/fat0" },     { "Programlar",  "/disk/fat0/bin" },
-    { "Ayarlar",    "/disk/fat0/cfg" }, { "Kayıtlar",    "/disk/fat0/var/log" },
-    { "Kök dizin",  "/" },              { "Sistem",      "/live" },
-    { "Aygıtlar",   "/wire" },
+    { TR_N("Desktop"),   g_desk },           { TR_N("Home folder"),    g_home },
+    { TR_N("Documents"),   g_sub[0] },         { TR_N("Downloads"), g_sub[1] },
+    { TR_N("Music"),      g_sub[2] },         { TR_N("Pictures"),    g_sub[3] },
+    { "Disk",       "/disk/fat0" },     { TR_N("Programs"),  "/disk/fat0/bin" },
+    { TR_N("Settings"),    "/disk/fat0/cfg" }, { TR_N("Logs"),    "/disk/fat0/var/log" },
+    { TR_N("Root"),  "/" },              { TR_N("System"),      "/live" },
+    { TR_N("Devices"),   "/wire" },
 };
 #define PLACES ((int)(sizeof(PLACE) / sizeof(PLACE[0])))
 #define PLACE_H 24
@@ -131,11 +132,11 @@ static void open_selected(void) {
     if (f->is_dir) { go(path); return; }
     if (files_app(f->name) || path_has_ext(f->name, "elf")) {
         if (files_open(path) < 0) set_error(f->name);
-        else snprintf(g_status, sizeof(g_status), "%s açıldı.", f->name);
+        else snprintf(g_status, sizeof(g_status), tr("%s opened."), f->name);
         return;
     }
     if (view_open(path) < 0) set_error(f->name);
-    else snprintf(g_status, sizeof(g_status), "%s   (Esc: listeye dön)", f->name);
+    else snprintf(g_status, sizeof(g_status), tr("%s   (Esc: back to the list)"), f->name);
 }
 
 /* ── USB bellekler ──────────────────────────────────────────────────────── */
@@ -156,7 +157,7 @@ static int usb_sync(void) {
     g_usbs = n;
     if (stat(g_dir, &st) < 0) {                  /* gösterilen klasör çıkarılan bellekteydi */
         go(g_home);
-        strcpy(g_status, "USB bellek çıkarıldı.");
+        strcpy(g_status, tr("USB drive removed."));
     }
     return 1;
 }
@@ -170,12 +171,12 @@ static void usb_eject(void) {
         int e = errno;
         if (here) go(was);
         errno = e;
-        if (e == EBUSY) strcpy(g_status, "Bellek kullanımda: üzerindeki açık dosyaları kapatın.");
+        if (e == EBUSY) strcpy(g_status, tr("The drive is in use: close its open files."));
         else            set_error(g_eject);
         return;
     }
     usb_sync();
-    strcpy(g_status, "USB belleği çıkarabilirsiniz.");
+    strcpy(g_status, tr("You can remove the USB drive."));
 }
 
 /* ── Pano ───────────────────────────────────────────────────────────────── */
@@ -184,8 +185,8 @@ static void clip_set(int cut) {
     char path[ZX_PATH_MAX + 1];
     if (selected_path(path) < 0) return;
     strcat(path, "\n");
-    if (files_clip_set(cut, path) < 0) set_error("Pano");
-    else snprintf(g_status, sizeof(g_status), "%s %s.", files_at(g_sel)->name, cut ? "kesildi" : "kopyalandı");
+    if (files_clip_set(cut, path) < 0) set_error(tr("Clipboard"));
+    else snprintf(g_status, sizeof(g_status), "%s %s.", files_at(g_sel)->name, cut ? tr("cut") : tr("copied"));
 }
 
 static int clip_count(void) {
@@ -197,8 +198,8 @@ static int clip_count(void) {
 static void paste(void) {
     char last[ZX_PATH_MAX] = "";
     int n = files_paste(g_dir, last);
-    if (n < 0) set_error("Yapıştırılamadı");
-    else if (n) snprintf(g_status, sizeof(g_status), "%d öğe yapıştırıldı.", n);
+    if (n < 0) set_error(tr("Cannot paste"));
+    else if (n) snprintf(g_status, sizeof(g_status), tr("%d items pasted."), n);
     reload(last[0] ? path_name(last) : 0);
 }
 
@@ -209,7 +210,7 @@ static void dialog_open(int kind) {
     g_dlg = kind;
     zui_textbox_set(&g_input, kind == DLG_RENAME ? files_at(g_sel)->name : kind == DLG_NEWFILE ? "yeni.txt" : "");
     g_input.state = ZUI_STATE_FOCUSED;
-    g_ok.label = kind == DLG_DELETE ? "Sil" : "Tamam";
+    g_ok.label = kind == DLG_DELETE ? tr("Delete") : tr("OK");
     g_ok.state = g_cancel.state = ZUI_STATE_NORMAL;
 }
 
@@ -220,47 +221,47 @@ static void dialog_accept(void) {
     if (kind == DLG_DELETE) {
         if (selected_path(from) < 0) return;
         r = files_remove(from);
-        if (r < 0) set_error("Silinemedi");
-        else snprintf(g_status, sizeof(g_status), "%s silindi.", path_name(from));
+        if (r < 0) set_error(tr("Cannot delete"));
+        else snprintf(g_status, sizeof(g_status), tr("%s deleted."), path_name(from));
         reload(0);
         return;
     }
     if (kind != DLG_NEWDIR && kind != DLG_NEWFILE && kind != DLG_RENAME) return;
-    if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; set_error("Ad"); return; }
+    if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; set_error(tr("Name")); return; }
     r = path_join(g_dir, g_input.text, to);
     if (r == 0 && kind == DLG_NEWDIR) r = mkdir(to);
     if (r == 0 && kind == DLG_NEWFILE) r = files_create(to);
     if (r == 0 && kind == DLG_RENAME) r = selected_path(from) < 0 ? -1 : rename(from, to);
-    if (r == 0) snprintf(g_status, sizeof(g_status), "%s hazır.", g_input.text);
-    else if (errno == ENAMETOOLONG) strcpy(g_status, "Ad çok uzun (en çok 127 bayt).");
+    if (r == 0) snprintf(g_status, sizeof(g_status), tr("%s is ready."), g_input.text);
+    else if (errno == ENAMETOOLONG) strcpy(g_status, tr("The name is too long (127 bytes at most)."));
     else set_error(g_input.text);
     reload(g_input.text);
 }
 
 static void dialog_draw(zui_surface_t *s) {
     const zui_theme_t *t = zui_theme_get();
-    static const char *const TITLE[] = { "", "Yeni klasör", "Yeniden adlandır", "Silinsin mi?", "Özellikler", "Yeni metin dosyası" };
+    static const char *const TITLE[] = { "", TR_N("New folder"), TR_N("Rename"), TR_N("Delete?"), TR_N("Properties"), TR_N("New text file") };
     int32_t w = 360, h = 150, x = (s->w - w) / 2, y = (s->h - h) / 2;
     char line[ZX_PATH_MAX + 32];
     const ex_file_t *f = g_sel >= 0 ? files_at(g_sel) : 0;
     zui_draw_panel(s, x, y, w, h, 1);
-    zui_draw_text_over(s, x + 16, y + 12, TITLE[g_dlg], t->accent_hi);
+    zui_draw_text_over(s, x + 16, y + 12, tr(TITLE[g_dlg]), t->accent_hi);
     g_ok.x = x + w - 200; g_cancel.x = x + w - 104;
     g_ok.y = g_cancel.y = y + h - 40;
     if (g_dlg == DLG_NEWDIR || g_dlg == DLG_NEWFILE || g_dlg == DLG_RENAME) {
         g_input.x = x + 16; g_input.y = y + 48; g_input.w = w - 32;
         zui_textbox_draw(s, &g_input);
     } else if (g_dlg == DLG_DELETE && f) {
-        snprintf(line, sizeof(line), "%s%s", f->name, f->is_dir ? " ve içindekilerin tümü" : "");
+        snprintf(line, sizeof(line), "%s%s", f->name, f->is_dir ? tr(" and everything in it") : "");
         zui_draw_text_clipped(s, x + 16, y + 44, w - 32, line, t->text, 0, t->panel);
-        zui_draw_text_over(s, x + 16, y + 66, "Bu işlem geri alınamaz.", t->warn);
+        zui_draw_text_over(s, x + 16, y + 66, tr("This cannot be undone."), t->warn);
     } else if (f) {
         snprintf(line, sizeof(line), "Ad:    %s", f->name);
         zui_draw_text_clipped(s, x + 16, y + 38, w - 32, line, t->text, 0, t->panel);
-        if (f->is_dir) strcpy(line, "Tür:   Klasör");
-        else snprintf(line, sizeof(line), "Boyut: %u bayt", f->size);
+        if (f->is_dir) strcpy(line, tr("Type:     Folder"));
+        else snprintf(line, sizeof(line), tr("Size:     %u bytes"), f->size);
         zui_draw_text_over(s, x + 16, y + 58, line, t->text);
-        snprintf(line, sizeof(line), "Yer:   %s", g_dir);
+        snprintf(line, sizeof(line), tr("Location: %s"), g_dir);
         zui_draw_text_clipped(s, x + 16, y + 78, w - 32, line, t->text_dim, 0, t->panel);
     }
     zui_button_draw(s, &g_ok);
@@ -290,20 +291,20 @@ static int dialog_event(const struct zx_event *ev) {
 static void menu_open(int32_t x, int32_t y) {
     zui_menu_init(&g_menu);
     if (g_sel >= 0) {
-        zui_menu_add(&g_menu, M_OPEN, "Aç", 0);
-        zui_menu_add(&g_menu, M_EDIT, "Düzenle", files_at(g_sel)->is_dir);
+        zui_menu_add(&g_menu, M_OPEN, tr("Open"), 0);
+        zui_menu_add(&g_menu, M_EDIT, tr("Edit"), files_at(g_sel)->is_dir);
         zui_menu_add_sep(&g_menu);
-        zui_menu_add(&g_menu, M_COPY, "Kopyala", 0);
-        zui_menu_add(&g_menu, M_CUT, "Kes", 0);
-        zui_menu_add(&g_menu, M_RENAME, "Yeniden adlandır", 0);
-        zui_menu_add(&g_menu, M_DELETE, "Sil", 0);
+        zui_menu_add(&g_menu, M_COPY, tr("Copy"), 0);
+        zui_menu_add(&g_menu, M_CUT, tr("Cut"), 0);
+        zui_menu_add(&g_menu, M_RENAME, tr("Rename"), 0);
+        zui_menu_add(&g_menu, M_DELETE, tr("Delete"), 0);
         zui_menu_add_sep(&g_menu);
-        zui_menu_add(&g_menu, M_PROPS, "Özellikler", 0);
+        zui_menu_add(&g_menu, M_PROPS, tr("Properties"), 0);
     } else {
-        zui_menu_add(&g_menu, M_NEWDIR, "Yeni klasör", 0);
-        zui_menu_add(&g_menu, M_NEWFILE, "Yeni metin dosyası", 0);
-        zui_menu_add(&g_menu, M_PASTE, "Yapıştır", !clip_count());
-        zui_menu_add(&g_menu, M_REFRESH, "Yenile", 0);
+        zui_menu_add(&g_menu, M_NEWDIR, tr("New folder"), 0);
+        zui_menu_add(&g_menu, M_NEWFILE, tr("New text file"), 0);
+        zui_menu_add(&g_menu, M_PASTE, tr("Paste"), !clip_count());
+        zui_menu_add(&g_menu, M_REFRESH, tr("Refresh"), 0);
     }
     zui_menu_show(&g_menu, x, y, g_win.surf.w, g_win.surf.h);
 }
@@ -313,7 +314,7 @@ static void command(int id) {
         case M_OPEN:    open_selected(); break;
         case M_EDIT: {
             char path[ZX_PATH_MAX];
-            if (selected_path(path) < 0 || files_edit(path) < 0) set_error("Düzenleyici");
+            if (selected_path(path) < 0 || files_edit(path) < 0) set_error(tr("Editor"));
             break;
         }
         case M_COPY:    clip_set(0); break;
@@ -352,9 +353,9 @@ static void draw_list(zui_surface_t *s, const zui_theme_t *t) {
     if (g_scroll < 0) g_scroll = 0;
     int32_t w = s->w - LIST_X, size_x = s->w - 110;
     zui_fill_rect(s, LIST_X, BAR_H, w, HEAD_H, t->raised);
-    zui_draw_text_over(s, LIST_X + 34, BAR_H + 4, "Ad", t->text);
-    zui_draw_text_over(s, size_x, BAR_H + 4, "Boyut", t->text);
-    if (!count) zui_draw_text_over(s, LIST_X + 34, LIST_Y + 12, "Bu klasör boş.", t->text_dim);
+    zui_draw_text_over(s, LIST_X + 34, BAR_H + 4, tr("Name"), t->text);
+    zui_draw_text_over(s, size_x, BAR_H + 4, tr("Size"), t->text);
+    if (!count) zui_draw_text_over(s, LIST_X + 34, LIST_Y + 12, tr("This folder is empty."), t->text_dim);
     for (int i = 0; i < vis && g_scroll + i < count; i++) {
         const ex_file_t *f = files_at(g_scroll + i);
         int32_t y = LIST_Y + i * ROW_H;
@@ -364,7 +365,7 @@ static void draw_list(zui_surface_t *s, const zui_theme_t *t) {
         else if (i & 1) zui_fill_rect(s, LIST_X, y, w - 14, ROW_H, t->bg_deep);
         draw_icon(s, LIST_X + 10, y + 3, f, t);
         zui_draw_text_clipped(s, LIST_X + 34, y + 3, size_x - LIST_X - 44, f->name, sel ? t->white : t->text, 0, t->bg);
-        if (f->is_dir)              strcpy(size, "Klasör");
+        if (f->is_dir)              strcpy(size, tr("Folder"));
         else if (f->size < 10240)   snprintf(size, sizeof(size), "%u B", f->size);
         else                        snprintf(size, sizeof(size), "%u KB", (f->size + 1023) / 1024);
         zui_draw_text_over(s, size_x, y + 3, size, t->text_dim);
@@ -393,13 +394,13 @@ static void draw(void) {
         int32_t y = BAR_H + 8 + i * PLACE_H;
         int here = !strcmp(PLACE[i].path, g_dir);
         if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, PLACE_H - 2, 4, t->raised);
-        zui_draw_text_over(s, 16, y + 3, PLACE[i].label, here ? t->accent_hi : t->text);
+        zui_draw_text_over(s, 16, y + 3, tr(PLACE[i].label), here ? t->accent_hi : t->text);
     }
     for (int i = 0; i < g_usbs; i++) {
         char path[ZX_PATH_MAX], label[24];
         int32_t y = BAR_H + 8 + (PLACES + i) * PLACE_H;
         usb_path(g_usb[i], path);
-        snprintf(label, sizeof(label), "USB bellek %d", g_usb[i] + 1);
+        snprintf(label, sizeof(label), tr("USB drive %d"), g_usb[i] + 1);
         int here = !strcmp(path, g_dir);
         if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, PLACE_H - 2, 4, t->raised);
         zui_draw_text_over(s, 16, y + 3, label, here ? t->accent_hi : t->ok);
@@ -413,7 +414,7 @@ static void draw(void) {
     zui_fill_rect(s, 0, fy, s->w, STATUS_H, t->panel);
     zui_fill_rect(s, 0, fy, s->w, 1, t->border);
     if (g_status[0]) strncpy(line, g_status, sizeof(line));
-    else snprintf(line, sizeof(line), "%d öğe%s", files_count(), files_count() == EX_MAX_FILES ? " (ilk 512 gösteriliyor)" : "");
+    else snprintf(line, sizeof(line), tr("Items: %d%s"), files_count(), files_count() == EX_MAX_FILES ? tr(" (first 512 shown)") : "");
     zui_draw_text_clipped(s, 10, fy + 5, s->w - 20, line, t->text_dim, 0, t->panel);
 
     zui_menu_draw(s, &g_menu);
@@ -475,7 +476,7 @@ static int on_mouse_down(const struct zx_event *ev) {
         if (ev->a == ZX_BTN_LEFT) go(g_eject);
         if (ev->a == ZX_BTN_RIGHT) {
             zui_menu_init(&g_menu);
-            zui_menu_add(&g_menu, M_EJECT, "Güvenle çıkar", 0);
+            zui_menu_add(&g_menu, M_EJECT, tr("Eject safely"), 0);
             zui_menu_show(&g_menu, ev->x, ev->y, g_win.surf.w, g_win.surf.h);
         }
         return 1;
@@ -596,17 +597,17 @@ static int self_test(void) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const LABEL[B_COUNT] = { "<", ">", "Üst", "Yenile" };
+    static const char *const LABEL[B_COUNT] = { "<", ">", TR_N("Up"), TR_N("Refresh") };
     static const int32_t WIDTH[B_COUNT] = { 28, 28, 44, 68 };
     int32_t x = 8;
     for (int i = 0; i < B_COUNT; i++) {
-        zui_button_init(&g_btn[i], i, x, 6, WIDTH[i], 28, LABEL[i], 0);
+        zui_button_init(&g_btn[i], i, x, 6, WIDTH[i], 28, tr(LABEL[i]), 0);
         x += WIDTH[i] + 6;
     }
-    zui_textbox_init(&g_addr, x + 2, 6, 100, 28, "Adres");
-    zui_textbox_init(&g_input, 0, 0, 100, 30, "Ad");
-    zui_button_init(&g_ok, 0, 0, 0, 88, 28, "Tamam", 1);
-    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, "Vazgeç", 0);
+    zui_textbox_init(&g_addr, x + 2, 6, 100, 28, tr("Address"));
+    zui_textbox_init(&g_input, 0, 0, 100, 30, tr("Name"));
+    zui_button_init(&g_ok, 0, 0, 0, 88, 28, tr("OK"), 1);
+    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, tr("Cancel"), 0);
     zui_menu_init(&g_menu);
 
     path_home("", g_home);
@@ -616,8 +617,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
-    if (zui_win_open(&g_win, "Dosya Gezgini", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 680, 460, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("explorer: pencere acilamadi: %s\n", strerror(errno));
+    if (zui_win_open(&g_win, tr("File Explorer"), ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 680, 460, 0, ZX_WIN_LAYER_NORMAL) < 0) {
+        printf("explorer: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 480, 440);
@@ -628,7 +629,7 @@ int main(int argc, char **argv) {
         go(dir);
         g_sel = files_index(path_name(argv[1]));
         show_selected();
-        if (view_open(argv[1]) == 0) snprintf(g_status, sizeof(g_status), "%s   (Esc: listeye dön)", path_name(argv[1]));
+        if (view_open(argv[1]) == 0) snprintf(g_status, sizeof(g_status), tr("%s   (Esc: back to the list)"), path_name(argv[1]));
     } else {
         go(argc > 1 ? argv[1] : g_home);
         if (!g_hist_n) go("/disk/fat0");

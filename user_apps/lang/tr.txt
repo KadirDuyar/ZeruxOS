@@ -1,0 +1,511 @@
+# İngilizce<TAB>Türkçe. Kaçışlar: \n \" \\   Bkz. user_apps/include/lang.h
+%d bytes received\n	%d bayt alındı\n
+%d bytes sent\n	%d bayt gönderildi\n
+%d items pasted.	%d öğe yapıştırıldı.
+%d selected items will be deleted.	Seçili %d öğe silinecek.
+%d tasks	%d görev
+%s   (Esc: back to the list)	%s   (Esc: listeye dön)
+%s  %u bytes\n	%s  %u bayt\n
+%s deleted.	%s silindi.
+%s ended.	%s sonlandırıldı.
+%s is ready.	%s hazır.
+%s opened.	%s açıldı.
+%s: %s, %u Hz, %u channels\n	%s: %s, %u Hz, %u kanal\n
+%s: cannot run: %s\n	%s: çalıştırılamadı: %s\n
+%s: done%s\n	%s: tamam%s\n
+%s: leave empty for no password.	%s: boş bırakılırsa hesap parolasız olur.
+%s: no permission to change this file.	%s: bu dosyayı değiştirme yetkisi yok.
+%s: not a text file.	%s: metin dosyası değil.
+%s: too large (1 MB at most).	%s: çok büyük (en çok 1 MB).
+%u / %u packets	%u / %u paket
+ (first 512 shown)	 (ilk 512 gösteriliyor)
+, has a password	, parolalı
+, no password	, parolasız
+.. (parent folder)	.. (üst klasör)
+02:00:00:00:00:01 (empty: all)	02:00:00:00:00:01 (boş: hepsi)
+192.168.1.50 or 10.0.0.0/8 (empty: all)	192.168.1.50 ya da 10.0.0.0/8 (boş: hepsi)
+80 or 1000-2000 (empty: all)	80 ya da 1000-2000 (boş: hepsi)
+: not found\n	: bulunamadı\n
+; its files stay in /disk/fat0/users	; dosyaları /disk/fat0/users içinde kaldı
+; to set a password: ayar user password NAME	; parola için: ayar user password AD
+<title>Start</title><h1>Aurora</h1><p>The ZeruX web browser. Type an address in the address bar and press Enter.</p><ul><li><a href=\"/index.html\">Feature test page</a> (from the disk)<li><a href=\"/notes.txt\">notes.txt</a> (plain text)<li><a href=\"http://example.com/\">example.com</a> (needs an internet connection)</ul><h3>Shortcuts</h3><table><tr><th>Key</th><th>Action</th></tr><tr><td>Ctrl+L</td><td>Address bar</td></tr><tr><td>F5</td><td>Reload</td></tr><tr><td>Alt+Left, Alt+Right</td><td>Back, forward</td></tr><tr><td>Esc</td><td>Stop loading</td></tr></table><p><small>HTTPS, CSS and JavaScript are not supported.</small></p>	<title>Başlangıç</title><h1>Aurora</h1><p>ZeruX web tarayıcısı. Adres çubuğuna bir adres yazıp Enter'a basın.</p><ul><li><a href=\"/index.html\">Özellik testi sayfası</a> (diskten)<li><a href=\"/notes.txt\">notes.txt</a> (düz metin)<li><a href=\"http://example.com/\">example.com</a> (internet bağlantısı gerekir)</ul><h3>Kısayollar</h3><table><tr><th>Tuş</th><th>İşlev</th></tr><tr><td>Ctrl+L</td><td>Adres çubuğu</td></tr><tr><td>F5</td><td>Yenile</td></tr><tr><td>Alt+Sol, Alt+Sağ</td><td>Geri, ileri</td></tr><tr><td>Esc</td><td>Yüklemeyi durdur</td></tr></table><p><small>HTTPS, CSS ve JavaScript desteklenmez.</small></p>
+[exit code %d]\n	[çıkış kodu %d]\n
+[sudo] password for %s: 	[sudo] %s parolası: 
+\n[ZeruX is here]\n	\n[ZeruX burada]\n
+\nayar user add NAME [admin] | del NAME | type NAME user|admin | password [NAME]\n	\nayar user add AD [admin] | del AD | type AD user|admin | password [AD]\n
+\nTimed out, closing the connection.\n	\nZaman aşımı, bağlantı kapatılıyor.\n
+\nTo change one: ayar sound.volume 40    Accounts: ayar user\n	\nDeğiştirmek için: ayar sound.volume 40    Hesaplar: ayar user\n
+\nWelcome. Type 'help' for help, 'exit' to leave.\n	\nHoş geldiniz. Yardım için 'help', çıkış için 'exit'.\n
+\nZeruX - remote access\nWarning: telnet is not encrypted; use it only on a network you trust.\n\n	\nZeruX - uzaktan yönetim\nUyarı: telnet şifrelenmez; yalnızca güvendiğiniz ağda kullanın.\n\n
+a kernel task or already finished; it cannot be ended.	kernel görevi ya da bitmiş, sonlandırılamaz.
+A packet that matches no rule is:	Hiçbir kurala uymayan paket:
+A password can have %d characters at most.\n	Parola en çok %d karakter olabilir.\n
+a signed-in account cannot be changed	oturumu açık olan hesap değiştirilemez
+A signed-in account cannot be changed.	Oturumu açık olan hesap değiştirilemez.
+Access denied	Erişim reddedildi
+Account	Hesap
+ACCOUNT	HESAP
+Account created. Sign out to choose it.	Hesap oluşturuldu. Oturumu kapatınca seçilebilir.
+Account deleted.	Hesap silindi.
+Account type	Hesap türü
+Account type changed; applies at the next sign-in.	Hesap türü değişti; sonraki girişte geçerli olur.
+Add	Ekle
+Add Rule	Kural Ekle
+Address	Adres
+Addressing	Adresleme
+administrator	yönetici
+Administrator	Yönetici
+after you sign out and sign in again.	kapatıp yeniden açınca değişir.
+Again	Yeniden
+again after 10 idle minutes or when you type \"lock\".	kalınca ya da \"lock\" yazınca yeniden kilitlenir.
+Again: 	Yeniden: 
+All rules deleted.	Bütün kurallar silindi.
+Allow	İzin ver
+Allow by default	Varsayılanı izin yap
+ALLOWED	GEÇER
+Allowed accounts	Girebilen hesaplar
+An account with this name already exists.	Bu adda bir hesap zaten var.
+An administrator account must have a password.	Yönetici hesabı parolasız olamaz.
+ and everything in it	 ve içindekilerin tümü
+Any protocol	Her protokol
+Applies to every account.	Bütün hesaplar için geçerlidir.
+Are you sure?	Emin misin?
+Argument list too long	Argüman listesi çok uzun
+As administrator	Yönetici olarak
+Automatic (DHCP)	Otomatik (DHCP)
+Automatic or static: click the button above.	Otomatik ya da sabit: üstteki düğmeye tıklayın.
+ayar: %s: no such account\n	ayar: %s: böyle bir hesap yok\n
+ayar: %s: no such setting. List: ayar\n	ayar: %s: böyle bir ayar yok. Liste: ayar\n
+Bad address	Geçersiz adres
+Bad file descriptor	Geçersiz dosya tanımlayıcısı
+Block	Engelle
+Block by default	Varsayılanı engelle yap
+BLOCKED	ENGELLENİR
+Blocked (in)	Engellenen (gelen)
+Blocked (out)	Engellenen (giden)
+Broken pipe	Kırık boru
+Cable not connected	Kablo takılı değil
+Cancel	Vazgeç
+Cannot change the volume	Ses düzeyi değiştirilemedi
+Cannot change the volume.	Ses düzeyi değiştirilemedi.
+Cannot change: the document or memory is full.	Değiştirilemedi: belge ya da bellek dolu.
+Cannot delete	Silinemedi
+Cannot display	Gösterilemiyor
+Cannot move	Taşınamadı
+Cannot open	Açılamadı
+Cannot open file	Dosya açılamadı
+Cannot open page	Sayfa açılamadı
+Cannot open panel	Panel açılamadı
+cannot open pipe\n	boru açılamadı\n
+Cannot open Settings	Ayarlar açılamadı
+Cannot open the desktop.	Masaüstü açılamadı.
+Cannot open the session.\n	Oturum açılamadı.\n
+Cannot open this image (8-bit PNG and 24/32-bit BMP are supported).	Bu resim açılamadı (8 bit PNG ve 24/32 bit BMP desteklenir).
+Cannot paste	Yapıştırılamadı
+Cannot paste: the document or memory is full.	Yapıştırılamadı: belge ya da bellek dolu.
+Cannot play	Çalınamadı
+Cannot play sound.	Ses çalınamadı.
+Cannot run the command.\n	Komut çalıştırılamadı.\n
+Cannot save.	Kaydedilemedi.
+Cannot seek	Konum değiştirilemez
+Cannot shut down	Kapatılamadı
+Cannot shut down.	Kapatılamadı.
+cannot start program: 	program başlatılamadı: 
+Cannot start the test.	Sınama başlatılamadı.
+cannot write	yazılamadı
+Cannot write the file.	Dosya yazılamadı.
+Change address	Adresi değiştir
+Choose your account	Hesabınızı seçin
+Click again	Tekrar tıklayın
+Click the account type to change it.	Hesap türünü değiştirmek için üzerine tıklayın.
+Clipboard	Pano
+Commands: user, pass, ls, pwd, get <remote> [local], put <local> [remote], quit\n	Komutlar: user, pass, ls, pwd, get <uzak> [yerel], put <yerel> [uzak], quit\n
+connected	takılı
+Connected	Bağlı
+Connection refused	Bağlantı reddedildi
+connection unknown	takılı mı bilinmiyor
+copied	kopyalandı
+Copy	Kopyala
+Could not request an address.	Adres istenemedi.
+Counters reset.	Sayaçlar sıfırlandı.
+Create	Oluştur
+Current password	Şu anki parola
+Current password: 	Şu anki parola: 
+Cut	Kes
+cut	kesildi
+Damaged or incomplete response	Bozuk ya da yarım kalan yanıt
+Default changed.	Varsayılan değişti.
+Default: everything is allowed.	Varsayılan: her şeye izin var.
+Default: everything is blocked.	Varsayılan: her şey engelleniyor.
+Delete	Sil
+Delete all	Hepsini sil
+Delete the account %s?	%s hesabı silinsin mi?
+Delete?	Silinsin mi?
+Desktop	Masaüstü
+Devices	Aygıtlar
+Directory not empty	Klasör boş değil
+Disk encryption	Disk şifreleme
+DNS server	DNS sunucusu
+Documents	Belgeler
+Don't save	Kaydetme
+Downloads	İndirilenler
+e.g. ali	ör. ali
+Edit	Düzenle
+Editor	Düzenleyici
+Eject safely	Güvenle çıkar
+empty: gateway	boş: ağ geçidi
+empty: no internet	boş: internet yok
+empty: no password	boş: parolasız
+encrypted: not available yet	şifreli bağlantı: henüz yok
+End task	Sonlandır
+Enter: go   Esc: close	Enter: git   Esc: kapat
+env: cannot set %s: %s\n	env: %s ayarlanamadı: %s\n
+FILE (/disk/fat0/)	DOSYA (/disk/fat0/)
+File already exists	Dosya zaten var
+File Explorer	Dosya Gezgini
+File name	Dosya adı
+File name too long	Dosya adı çok uzun
+Files	Dosyalar
+files, port 2121 (admin)	dosya, port 2121 (yönetici)
+Find	Bul
+Find:	Bul:
+Firewall	Güvenlik duvarı
+Fit	Sığdır
+Folder	Klasör
+For other accounts: As administrator.	Öteki hesaplar için: Yönetici olarak.
+ftp: cannot connect to %s:%d: %s\n	ftp: %s:%d bağlanılamadı: %s\n
+ftp: cannot create %s: %s\n	ftp: %s oluşturulamadı: %s\n
+ftp: cannot open the data channel\n	ftp: veri kanalı kurulamadı\n
+ftp: cannot write %s\n	ftp: %s yazılamadı\n
+ftp: the server closed the connection\n	ftp: sunucu bağlantıyı kapattı\n
+Gateway	Ağ geçidi
+Goodbye.\n	Görüşmek üzere.\n
+Headphones	Kulaklık
+Home	Ev
+Home folder	Klasörüm
+host: invalid server: %s\n	host: geçersiz sunucu: %s\n
+HTTPS is not supported yet; only http:// pages can be opened.	HTTPS henüz desteklenmiyor; yalnızca http:// sayfaları açılır.
+If init ends, services will not start again.	init kapanırsa servisler bir daha açılmaz.
+Image Viewer	Resim Görüntüleyici
+In / out	Gelen / giden
+In / out / dropped	Gelen / giden / atılan
+In and out	Gelen ve giden
+In use	Kaynak meşgul
+Incoming	Gelen
+Input/output error	G/Ç hatası
+Interface	Arayüz
+Internal speaker	İç hoparlör
+Invalid address.	Adres geçersiz.
+Invalid argument	Geçersiz değer
+IP address	IP adresi
+Is a directory	Bu bir klasör
+Is Onboard Audio on in the BIOS? Details: dmesg	BIOS'ta tümleşik ses (Onboard Audio) açık mı? Ayrıntı: dmesg
+Items: %d%s	%d öğe%s
+Its files stay in /disk/fat0/users/%s.	Dosyaları /disk/fat0/users/%s içinde kalır.
+Language	Dil
+Line %d, column %d   Lines: %d%s	Satır %d, sütun %d   %d satır%s
+Line:	Satır:
+Loading images...	Resimler yükleniyor...
+Loading... %d KB	Yükleniyor... %d KB
+Location: %s	Yer:   %s
+Locked: system must set its password.	Kapalı: parolasını system koymalı.
+Log	Kaydet
+Logged	Kaydedilen
+Login failed (after many attempts, wait a minute).\n	Hatalı giriş (çok denediyseniz bir dakika bekleyin).\n
+login: 	kullanıcı: 
+Logs	Kayıtlar
+ls: cannot open '%s': %s\n	ls: '%s' açılamadı: %s\n
+MAC address	MAC adresi
+Make admin	Yönetici yap
+Make standard	Standart yap
+Memory: %u / %u MB in use    Uptime: %u:%02u:%02u	Bellek: %u / %u MB kullanılıyor    Açık kalma: %u:%02u:%02u
+Minimize its windows	Pencerelerini küçült
+Music	Müzik
+Mute	Sessiz
+Name	Ad
+names start with a-z and use a-z 0-9 -, 31 letters at most	ad a-z ile başlar, a-z 0-9 - içerir, en çok 31 harf
+names start with a-z and use a-z 0-9 _ -, 15 letters at most; the type is user or admin	ad a-z ile başlar, a-z 0-9 _ - içerir, en çok 15 harf; tür user ya da admin
+Network	Ağ
+Network card	Ağ kartı
+Network settings	Ağ ayarları
+Network Status	Ağ Durumu
+New	Yeni
+New address requested.	Yeni adres istendi.
+New file: created when you save.	Yeni dosya: kaydedince oluşur.
+New folder	Yeni klasör
+New name:	Yeni ad:
+New password	Yeni parola
+New password (empty: none): 	Yeni parola (boş: parolasız): 
+New text file	Yeni metin dosyası
+New user	Yeni kullanıcı
+New window	Yeni pencere
+No child process	Çocuk işlem yok
+No images in this folder.	Bu klasörde resim yok.
+No internet: the DNS server did not respond.	İnternete ulaşılamadı: DNS sunucusundan yanıt yok.
+No music in this folder (mp3, wav):	Bu klasörde müzik yok (mp3, wav):
+no permission to end it.	sonlandırma yetkisi yok.
+No permission; an administrator account is needed.	Yetkiniz yok; yönetici hesabı gerekir.
+no permission; with an administrator account: sudo ayar ...	yetkiniz yok; yönetici hesabıyla: sudo ayar ...
+no permission; with an administrator account: sudo hostname NAME	yetkiniz yok; yönetici hesabıyla: sudo hostname AD
+No program is playing sound	Şu an ses çalan program yok
+No rules.	Kural yok.
+No sound device	Ses aygıtı yok
+no sound device	ses aygıtı yok
+No sound device found	Ses aygıtı bulunamadı
+No space left	Yer kalmadı
+no such account	böyle bir hesap yok
+No such file or directory	Böyle bir dosya ya da klasör yok
+No such process	Böyle bir işlem yok
+No track selected	Parça seçilmedi
+none	yok
+none: no account has a password	yok: parolalı hesap yok
+Not a directory	Klasör değil
+Not a sound file, or it is damaged	Ses dosyası değil ya da bozuk
+Not an executable file	Çalıştırılabilir dosya değil
+not available yet	henüz yok
+not connected	takılı değil
+Not connected	Bağlantı yok
+not found	bulunamadı
+Not found: %s	Bulunamadı: %s
+Not implemented	Bu işlev yok
+Not supported on this socket	İşlem bu sokette desteklenmiyor
+Nothing to redo.	Yinelenecek bir şey yok.
+Nothing to undo.	Geri alınacak bir şey yok.
+off	kapalı
+OK	Tamam
+on	açık
+Only an administrator can change other accounts.	Öteki hesapları yalnızca yönetici değiştirebilir.
+Only an administrator can change this.	Yalnızca yönetici değiştirebilir.
+only system can change this	yalnızca system değiştirebilir
+Only system can change this.	Yalnızca system değiştirebilir.
+Only system can see the state	Durumu yalnızca system görebilir
+Open	Aç
+Open file	Dosya aç
+Open programs will be closed.	Açık programlar kapatılacak.
+optional	isteğe bağlı
+OPTIONS	SECENEK
+Out of memory	Bellek yetersiz
+Outgoing	Giden
+Packet too large	Paket çok büyük
+Packets in	Gelen paket
+Packets out	Giden paket
+Page not found	Sayfa bulunamadı
+Password	Parola
+PASSWORD	PAROLA
+password changed	parola değiştirildi
+Password changed.	Parola değiştirildi.
+password removed	parola kaldırıldı
+Password removed.	Parola kaldırıldı.
+Password too long: 63 characters at most.	Parola çok uzun: en çok 63 karakter.
+password: 	parola: 
+Paste	Yapıştır
+Pause	Duraklat
+Permission denied	İşlem izni yok
+Permission denied.\n	İşlem izni yok.\n
+Pictures	Resimler
+Play	Çal
+Playing the test sound...	Sınama sesi çalınıyor...
+Please wait...	Bekleyin...
+POLICY	POLITIKA
+Port in use	Port kullanımda
+Press again to confirm.	Onay için yeniden bas.
+Press F5 to reload.	Yenilemek için F5.
+Programs	Programlar
+Programs: ls /disk/fat0/bin. Kernel commands:\n	Programlar: ls /disk/fat0/bin. Kernel komutları:\n
+Properties	Özellikler
+Protocol not supported (no HTTPS)	Protokol desteklenmiyor (HTTPS yok)
+Read-only file system	Salt okunur dosya sistemi
+Ready	Hazır
+Ready.	Hazır.
+redirection: 	yönlendirme: 
+Redo	Yinele
+Refresh	Yenile
+Refreshed.	Yenilendi.
+Remote access	Uzak bağlantı
+Remote access is off	Uzak bağlantı kapalı
+Remote access is on	Uzak bağlantı açık
+Rename	Yeniden adlandır
+Renew address	Adresi yenile
+Reset counters	Sayaçları sıfırla
+Restart	Yeniden başlat
+Restart: click again	Yeniden başlat: tekrar tıkla
+Result too large	Sonuç çok büyük
+Root	Kök dizin
+Rule added.	Kural eklendi.
+Rule count	Kural sayısı
+Rule deleted.	Kural silindi.
+Rules	Kurallar
+Save	Kaydet
+Save as	Farklı kaydet
+Save the changes?	Değişiklikler kaydedilsin mi?
+Saved.	Kaydedildi.
+Saved: the address will come from the network.	Kaydedildi: adres ağdan istenecek.
+Saved: using a static address.	Kaydedildi: sabit adres kullanılıyor.
+screen	ekran
+Security	Güvenlik
+Serial console (UART)	Seri konsol (UART)
+Server name not found. Check the address.	Sunucu adı bulunamadı. Adresi denetleyin.
+SERVICE	SERVIS
+servis: init did not respond\n	servis: init yanıt vermedi\n
+Session: cd, pwd, clear, run <program>, exit; program > file. Settings: ayar. Ctrl+C stops a program, Ctrl+D ends the input.\n	Oturum: cd, pwd, clear, run <program>, exit; program > dosya. Ayarlar: ayar. Ctrl+C programı durdurur, Ctrl+D girdiyi bitirir.\n
+Set a password first (to add accounts: for system).	Önce parola koyun (hesap açmadan önce: system hesabına).
+set a password first: ayar user password NAME (to add accounts, NAME is system)	önce parola koyun: ayar user password AD (hesap açmak için AD: system)
+Set a password for an account first (Users).	Önce bir hesaba parola koyun (Kullanıcılar).
+Set a password for an administrator account first.	Önce bir yönetici hesabına parola koyun.
+Set a password for system first (Users).	Önce system hesabına parola koyun (Kullanıcılar).
+SETTING	AYAR
+Settings	Ayarlar
+Shut down	Kapat
+Shut down: click again	Kapat: tekrar tıkla
+Sign in	Giriş
+Sign in with the account's own password.	Parola, hesabın kendi parolasıdır.
+Sign out	Oturumu kapat
+Signed in: %s (%s)	Oturum: %s (%s)
+Size	Boyut
+Size:     %u bytes	Boyut: %u bayt
+Sort icons	Simgeleri sırala
+Sound	Ses
+Sound card	Ses kartı
+Sound device ready	Ses aygıtı hazır
+Sound is muted: unmute it first.	Ses kapalı: önce sesi açın.
+Sound is turned off in boot.cfg (sound=0)	Ses boot.cfg içinde kapatılmış (sound=0)
+Sound settings	Ses ayarları
+Source IP	Kaynak IP
+Speaker output	Hoparlör çıkışı
+standard	standart
+Standard	Standart
+Start with a-z; use a-z 0-9 _ - and 15 letters at most.	Ad a-z ile başlamalı; a-z 0-9 _ - ve en çok 15 harf.
+starting...	başlıyor...
+STATE	DURUM
+Static	Sabit
+Status	Durum
+Stop	Durdur
+Stopped.	Durduruldu.
+stopping...	kapanıyor...
+Subnet mask	Alt ağ maskesi
+Success	Başarılı
+sudo: %s has no password; permission denied\n	sudo: %s hesabının parolası yok; işlem izni yok\n
+sudo: %s is not an administrator; permission denied\n	sudo: %s yönetici değil; işlem izni yok\n
+sudo: %s: cannot run: %s\n	sudo: %s: çalıştırılamadı: %s\n
+sudo: %s: cannot run\n	sudo: %s: çalıştırılamadı\n
+sudo: account not found\n	sudo: hesap bulunamadı\n
+sudo: cannot become system: %s\n	sudo: system olunamadı: %s\n
+sudo: no system terminal over a remote connection; use sudo COMMAND\n	sudo: uzaktan system terminali açılmaz; sudo KOMUT kullanın\n
+sudo: only programs in %s, by name\n	sudo: yalnızca %s içindeki programlar, adıyla\n
+sudo: too many wrong passwords; wait %d seconds\n	sudo: çok fazla yanlış parola; %d saniye bekleyin\n
+System	Sistem
+Task Manager	Görev Yöneticisi
+Telnet and FTP are not encrypted: use a trusted network.	Telnet ve FTP şifresizdir: güvendiğiniz ağda açın.
+Temporarily unavailable	Kaynak geçici olarak kullanılamıyor
+Terminal: cd, pwd, clear, exit; command > file. Settings: ayar. Admin: sudo COMMAND. Ctrl+C stops, Ctrl+D ends the input.\n	Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: ayar. Yetki: sudo KOMUT. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n
+Test connection	Bağlantıyı sına
+Test sound	Sesi sına
+Testing...	Sınanıyor...
+Text Editor	Metin Düzenleyici
+The account was created, but its password was not saved.	Hesap açıldı ama parola yazılamadı.
+the address must look like 192.168.1.50 (- clears it)	adres 192.168.1.50 biçiminde olmalı (- siler)
+The command is too long.	Komut çok uzun.
+The console is locked. system password: 	Konsol kilitli. system parolası: 
+the current password is wrong	şu anki parola yanlış
+The current password is wrong.	Şu anki parola yanlış.
+The desktop and open programs change	Masaüstü ve açık programlar, oturumu
+The DNS address is wrong	DNS adresi yanlış
+The drive is in use: close its open files.	Bellek kullanımda: üzerindeki açık dosyaları kapatın.
+The gateway must be on the same network	Ağ geçidi aynı ağda olmalı
+The internet connection works.	İnternet bağlantısı çalışıyor.
+The IP address is missing or wrong	IP adresi eksik ya da yanlış
+The kernel did not respond.	Kernel yanıt vermedi.
+The name is too long (127 bytes at most).	Ad çok uzun (en çok 127 bayt).
+The page is incomplete: %s	Sayfa yarım kaldı: %s
+The passwords do not match.	Parolalar aynı değil.
+The passwords do not match; nothing changed.\n	Parolalar aynı değil, değiştirilmedi.\n
+The path is too long.	Yol çok uzun.
+The router or a server on the network assigns it.	Adresi ağdaki modem ya da sunucu verir.
+The serial console asks for a password	Seri konsol parola soruyor
+The serial console does not ask for a password	Seri konsol parola sormuyor
+The server answered with status %d.	Sunucu %d yanıtını verdi.
+The server did not respond (timed out).	Sunucu yanıt vermedi (zaman aşımı).
+The server refused the connection.	Sunucu bağlantıyı reddetti.
+The server's response is damaged or incomplete.	Sunucunun yanıtı bozuk ya da yarım.
+The sound card was found but could not be started	Ses kartı var ama çalıştırılamadı
+The subnet mask is missing or wrong	Alt ağ maskesi eksik ya da yanlış
+The subnet mask is not valid	Alt ağ maskesi geçersiz
+The target is on another disk	Hedef başka bir diskte
+There can be 16 accounts at most.	En çok 16 hesap olabilir.
+this account already exists	bu hesap zaten var
+This account has no password.	Bu hesabın parolası yok.
+this account must have a password	bu hesap parolasız olamaz
+This account must have a password.	Bu hesap parolasız olamaz.
+This cannot be undone.	Bu işlem geri alınamaz.
+This command only works on the local console.\n	Bu komut yalnızca yerel konsolda çalışır.\n
+This command only works on the UART console.\n	Bu komut yalnızca UART konsolunda çalışır.\n
+This computer's address	Bu bilgisayarın adresi
+This file already exists. Overwrite it?	Bu dosya zaten var. Üzerine yazılsın mı?
+This file is not a web page or text.	Bu dosya bir web sayfası ya da metin değil.
+This folder is empty.	Bu klasör boş.
+This IP address cannot be given to a computer	Bu IP adresi bir bilgisayara verilemez
+This is the window itself; close it with X.	Bu pencerenin kendisi; X ile kapat.
+This link cannot be opened.	Bu bağlantı açılamıyor.
+this needs system permission: sudo servis ...	bu işlem için sistem yetkisi gerekir: sudo servis ...
+Timed out: no response	Zaman aşımı: yanıt yok
+To turn it on, remove sound=0 from cfg/boot.cfg.	Açmak için cfg/boot.cfg içindeki sound=0 satırını silin.
+Too many attempts: wait %d s.	Çok fazla deneme: %d sn bekleyin.
+Too many attempts; wait %d seconds.\n	Çok fazla deneme; %d saniye bekleyin.\n
+Too many open files	Çok fazla açık dosya
+Too many open files in the system	Sistemde çok fazla açık dosya
+Too many programs are playing sound	Çok fazla program aynı anda ses çalıyor
+too many programs are playing sound	çok fazla program ses çalıyor
+Too many wrong passwords: wait a while.	Çok fazla yanlış parola: biraz bekleyin.
+too many wrong passwords; wait a while	çok fazla yanlış parola; biraz bekleyin
+Turn off	Kapat
+Turn on	Aç
+Turned off.	Kapatıldı.
+Turned off; open sessions end too.	Kapatıldı, açık oturumlar da sonlanır.
+Turned on: the next console command needs the password.	Açıldı: konsoldaki sonraki komut parola ister.
+Turning on.	Açılıyor.
+TYPE	TUR
+type a number from 0 to 100	0-100 arası bir sayı yazın
+Type an address: example.com or /disk/fat0/index.html	Adres yazın: example.com ya da /disk/fat0/index.html
+type auto or static	auto (otomatik) ya da static (sabit) yazın
+type en or tr	en ya da tr yazın
+type yes or no	yes (evet) ya da no (hayır) yazın
+Type:     Folder	Tür:   Klasör
+Undo	Geri al
+Unknown error	Bilinmeyen hata
+Unmute	Sesi aç
+Unsaved changes will be lost.	Kaydedilmemiş değişiklikler kaybolur.
+Unsupported WAV format	Desteklenmeyen WAV biçimi
+Untitled	Adsız
+Untitled document	Adsız belge
+Up	Üst
+Usage  : ftp <server_ip>\nExample: ftp 10.0.2.15\n	Kullanım: ftp <sunucu_ip>\nÖrnek   : ftp 10.0.2.15\n
+Usage: ayar user [add NAME [admin] | del NAME | type NAME user|admin | password [NAME]]\n	Kullanım: ayar user [add AD [admin] | del AD | type AD user|admin | password [AD]]\n
+usage: host <name> [server[:port]]\n	kullanım: host <ad> [sunucu[:port]]\n
+usage: hostname [NAME]	kullanım: hostname [AD]
+Usage: olay [history | test]\n	Kullanım: olay [history | test]\n
+Usage: servis [list | start NAME | stop NAME | restart NAME | reload]\n	Kullanım: servis [list | start AD | stop AD | restart AD | reload]\n
+Usage: ses FILE [0-100]\n       ses acilis|oturum|kapanis|bildirim|hata|tik|ac|kapat\n	Kullanım: ses DOSYA [0-100]\n          ses acilis|oturum|kapanis|bildirim|hata|tik|ac|kapat\n
+Usage: su [system]. To switch to another account, sign out.\n	Kullanım: su [system]. Başka hesaba geçmek için oturumu kapatın.\n
+Usage: sudo COMMAND [...]  |  sudo -s (system terminal)\n	Kullanım: sudo KOMUT [...]  |  sudo -s (system terminali)\n
+usage: wget <url> [file]     (file \"-\": write to the screen)\n	kullanım: wget <url> [dosya]     (dosya \"-\": ekrana yaz)\n
+USB drive %d	USB bellek %d
+USB drive removed.	USB bellek çıkarıldı.
+Used by	Kullanan program
+Used by: %s	Kullanan: %s
+User settings	Kullanıcı ayarları
+Users	Kullanıcılar
+VALUE	DEGER
+Vol.	Ses
+Waiting for an address (DHCP)	Adres bekleniyor (DHCP)
+wget: %d bytes -> %s\n	wget: %d bayt -> %s\n
+wget: %s: the server answered with status %d\n	wget: %s: sunucu %d yanıtını verdi\n
+wget: file name too long\n	wget: dosya adı çok uzun\n
+When on, it asks for the system password. It locks	Açıksa system parolasını sorar; 10 dakika boş
+Wrong password	Parola yanlış
+Wrong password.	Parola yanlış.
+Wrong password.\n	Parola yanlış.\n
+You can remove the USB drive.	USB belleği çıkarabilirsiniz.
+Your password	Parolanız
+ZeruX Firewall	ZeruX Güvenlik Duvarı
+ZeruX Task Manager	ZeruX Görev Yöneticisi
+ZeruX Terminal - 'help' lists the commands, Ctrl+C stops a program\n	ZeruX Terminal - 'help' komutları listeler, Ctrl+C programı durdurur\n

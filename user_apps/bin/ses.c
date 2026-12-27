@@ -8,6 +8,7 @@
  * Aygıtı paylaşır: başka program çalarken ikisi birlikte duyulur. Sistem seslerinde aygıt yoksa sessizce çıkar.
  */
 #include "apptest.h"
+#include "lang.h"
 #include "string.h"
 #include "stdlib.h"
 #include "syscall.h"
@@ -104,7 +105,7 @@ static int self_test(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        printf("Kullanim: ses DOSYA [0-100]\n          ses acilis|oturum|kapanis|bildirim|hata|tik|ac|kapat\n");
+        printf(tr("Usage: ses FILE [0-100]\n       ses acilis|oturum|kapanis|bildirim|hata|tik|ac|kapat\n"));
         return 1;
     }
     if (!strcmp(argv[1], "test")) return self_test();
@@ -118,7 +119,7 @@ int main(int argc, char **argv) {
         }
     if (r == 0) r = zs_player_open(&g_p, argv[1]);
     if (r < 0) { printf("ses: %s: %s\n", argv[1], zs_error(r)); return 1; }
-    printf("%s: %s, %u Hz, %u kanal\n", argv[1], g_p.type == ZS_MP3 ? "MP3" : "WAV", g_p.rate, g_p.channels);
-    if (play() < 0) { printf("ses: %s\n", errno == ENOENT ? "ses aygiti yok" : errno == EBUSY ? "cok fazla program ses caliyor" : strerror(errno)); return 1; }
+    printf(tr("%s: %s, %u Hz, %u channels\n"), argv[1], g_p.type == ZS_MP3 ? "MP3" : "WAV", g_p.rate, g_p.channels);
+    if (play() < 0) { printf("ses: %s\n", errno == ENOENT ? tr("no sound device") : errno == EBUSY ? tr("too many programs are playing sound") : strerror(errno)); return 1; }
     return 0;
 }

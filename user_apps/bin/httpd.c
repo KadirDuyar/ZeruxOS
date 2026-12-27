@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--max") && i + 1 < argc) max_conns = atoi(argv[++i]);
         else if (atoi(argv[i]) > 0 && atoi(argv[i]) < 65536) port = atoi(argv[i]);
-        else { printf("kullanim: httpd [port] [--max N]\n"); return 2; }
+        else { printf("usage: httpd [port] [--max N]\n"); return 2; }
     }
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) { printf("[httpd] socket: %s\n", strerror(errno)); return 1; }

@@ -102,7 +102,7 @@ Her olay bir satırdır: `<sıra> <ms> <konu> <olay> [ayrıntı]`. Örnek: `17 5
 | `app` | programın yazdığı metin | fd'ye yazınca; `ZX_CAP_CONTROL` ister |
 
 `/live/events` geçmişi verir ve beklemez. `ZX_SYS_EVENT_OPEN` yeni olayları dinler: `read()` bekler (tampon en az 128 bayt), `poll()` ile de
-dinlenir. En çok 16 dinleyici olur. Terminalden: `olay`, `olay gecmis`.
+dinlenir. En çok 16 dinleyici olur. Terminalden: `olay`, `olay history`.
 
 ## Program yetkileri
 
@@ -177,11 +177,14 @@ Dosya yoksa varsayılanı oluşturur.
 Giriş ekranı ve masaüstü de bir servistir (`desktop always /disk/fat0/bin/giris.elf`). Eski dosyalardaki `desktop.elf` satırı da `giris.elf` sayılır. Satır yoksa yine başlar; kapatmak için
 `desktop never /disk/fat0/bin/giris.elf` yazılır. Grafik ekran yoksa hiç başlatılmaz.
 
-Çalışırken yönetim: `servis [liste | baslat AD | durdur AD | yeniden AD | yenile]`. İstek ve yanıt olay kanalından geçer:
-`app servis-istek <kimlik> <komut> [ad]` / `app servis-yanit <kimlik> <metin>`, son satır `= 0` (oldu) ya da `= 1`. Yazmak `ZX_CAP_CONTROL` ister.
-Kalıcı değişiklik `services.cfg` dosyasındadır; `servis durdur` yalnızca bu açılış içindir.
+Çalışırken yönetim: `servis [list | start AD | stop AD | restart AD | reload]`. İstek ve yanıt olay kanalından geçer:
+`app service-request <kimlik> <komut> [ad]` / `app service-reply <kimlik> <metin>`, son satır `= 0` (oldu) ya da `= 1`. Yazmak `ZX_CAP_CONTROL` ister.
+Kalıcı değişiklik `services.cfg` dosyasındadır; `servis stop` yalnızca bu açılış içindir.
 
 `cfg/uzak.cfg` (`TELNET=0|1`, `FTP=0|1`) bu iki servisin politikasından önce gelir. init dosyayı saniyede bir okur; `0` olunca açık oturumlar da biter.
+
+`cfg/lang.cfg` (`LANG=en|tr`) arayüz dilidir, `LANG` ortam değişkeni önce gelir. Herkes okur; yazmak `ZX_CAP_USERS` ya da `ZX_CAP_SYSFILES` ister.
+Çeviriler `cfg/lang/<dil>.txt` içindedir: satır başına `İngilizce<TAB>çeviri`. `%` biçimleri uymayan satır kullanılmaz.
 
 `open` bayrakları: `O_RDONLY/WRONLY/RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`.
 

@@ -4,6 +4,7 @@
  * (GNU coreutils env ile aynı mantık; execvp başarılı olursa bu işlem komuta dönüşür.)
  */
 #include "stdio.h"
+#include "lang.h"
 #include "syscall.h"
 
 int main(int argc, char **argv) {
@@ -14,7 +15,7 @@ int main(int argc, char **argv) {
         if (!eq) break;
         *eq = '\0';
         if (setenv(argv[i], eq + 1, 1) < 0) {
-            printf("env: %s ayarlanamadi: %s\n", argv[i], strerror(errno));
+            printf(tr("env: cannot set %s: %s\n"), argv[i], strerror(errno));
             return 1;
         }
     }

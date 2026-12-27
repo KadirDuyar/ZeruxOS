@@ -115,7 +115,7 @@ static int32_t sub_read(vfs_node_t *node, uint32_t off, uint32_t size, uint8_t *
     return (int32_t)n;
 }
 
-/* "servis baslatildi telnetd" -> "app servis baslatildi telnetd". Kernel'in konuları taklit edilemez. */
+/* "service telnetd started" -> "app service telnetd started". Kernel'in konuları taklit edilemez. */
 static int32_t sub_write(vfs_node_t *node, uint32_t off, uint32_t size, const uint8_t *buf) {
     (void)node; (void)off;
     if (sec_check(ZX_CAP_CONTROL, "event") < 0) return -ZX_EACCES;

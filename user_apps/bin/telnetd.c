@@ -6,7 +6,7 @@
  *
  * Kullanım:  telnetd [port]              (init başlatır; varsayılan port 23)
  *
- * Giriş: parolası olan bir hesap (hesap.h). Ayarlar > Uzak bağlantı ya da "ayar uzak.telnet" açar.
+ * Giriş: parolası olan bir hesap (hesap.h). Ayarlar > Uzak bağlantı ya da "ayar remote.telnet" açar.
  * Oturum o hesabın kimliği ve yetkileriyle sürer. Telnet
  * şifreleme yapmaz: parola ağda açık gider, yalnızca güvenilen ağda kullanılmalıdır.
  *
@@ -18,6 +18,7 @@
  * =============================================================================
  */
 #include "stdio.h"
+#include "lang.h"
 #include "string.h"
 #include "stdlib.h"
 #include "syscall.h"
@@ -106,7 +107,7 @@ static int decode(unsigned char b) {
             else if (b == IP || b == BRK) return CTRL_C;
             else if (b == EC) return '\b';
             else if (b == EL) return CTRL_U;
-            else if (b == AYT) out_str("\n[ZeruX burada]\n");
+            else if (b == AYT) out_str(tr("\n[ZeruX is here]\n"));
             return K_NONE;
         case S_OPT:    st = S_DATA; negotiate(cmd, b); return K_NONE;
         case S_SB:     if (b == IAC) st = S_SB_IAC; return K_NONE;
@@ -226,7 +227,7 @@ static int line_read(line_t *l, int hidden, int history, int timeout_ms) {
     l->hist_pos = history ? 0 : -1;
     for (;;) {
         int k = key_wait(timeout_ms);
-        if (k == K_TIMEOUT) out_str("\nZaman asimi, baglanti kapatiliyor.\n");
+        if (k == K_TIMEOUT) out_str(tr("\nTimed out, closing the connection.\n"));
         if (k == K_TIMEOUT || k == K_CLOSED) return L_EOF;
         int r = line_key(l, k);
         if (r != L_MORE) return r;
@@ -256,7 +257,7 @@ static int kernel_command(const char *cmd) {
 static int exec_helper(char **argv) {
     redir_apply(argv[2], argv[3]);
     execv(argv[4], (const char **)&argv[5]);
-    printf("%s: calistirilamadi: %s\n", argv[5], strerror(errno));
+    printf(tr("%s: cannot run: %s\n"), argv[5], strerror(errno));
     return 126;
 }
 
@@ -273,10 +274,10 @@ static int drop_conceal(char *b, int n) {
 
 static void run_program(const char *path, char **words, int n) {
     int file = redir_open(words, &n);
-    if (file == REDIR_ERROR) { out_str("yonlendirme: "); out_str(strerror(errno)); out_str("\n"); return; }
+    if (file == REDIR_ERROR) { out_str(tr("redirection: ")); out_str(strerror(errno)); out_str("\n"); return; }
     int in[2], out[2];
-    if (pipe(in) < 0) { close(file); out_str("boru acilamadi\n"); return; }
-    if (pipe(out) < 0) { close(file); close(in[0]); close(in[1]); out_str("boru acilamadi\n"); return; }
+    if (pipe(in) < 0) { close(file); out_str(tr("cannot open pipe\n")); return; }
+    if (pipe(out) < 0) { close(file); close(in[0]); close(in[1]); out_str(tr("cannot open pipe\n")); return; }
 
     char fd_in[12], fd_out[REDIR_ARG];
     snprintf(fd_in, sizeof(fd_in), "%d", in[0]);
@@ -293,7 +294,7 @@ static void run_program(const char *path, char **words, int n) {
     if (pid < 0) {
         close(to_child);
         close(from_child);
-        out_str("program baslatilamadi: ");
+        out_str(tr("cannot start program: "));
         out_str(strerror(spawn_err));
         out_str("\n");
         return;
@@ -341,7 +342,7 @@ static void run_program(const char *path, char **words, int n) {
     if (from_child >= 0) close(from_child);
     if (to_child >= 0) close(to_child);
     if (status != 0 && !interrupted) {
-        snprintf(buf, sizeof(buf), "[cikis kodu %d]\n", status);
+        snprintf(buf, sizeof(buf), tr("[exit code %d]\n"), status);
         out_str(buf);
     }
 }
@@ -383,20 +384,20 @@ static int run_line(const char *line) {
         return 1;
     }
     if (!strcmp(w[0], "edit") || !strcmp(w[0], "selftest")) {
-        out_str("Bu komut yalnizca yerel konsolda calisir.\n");
+        out_str(tr("This command only works on the local console.\n"));
         return 1;
     }
     if (!strcmp(w[0], "help")) {
-        out_str("Oturum: cd, pwd, clear, run <program>, exit; program > dosya. Ayarlar: ayar. Ctrl+C programi durdurur, Ctrl+D girdiyi bitirir.\n"
-                "Programlar: ls /disk/fat0/bin. Kernel komutlari:\n");
+        out_str(tr("Session: cd, pwd, clear, run <program>, exit; program > file. Settings: ayar. Ctrl+C stops a program, Ctrl+D ends the input.\n"));
+        out_str(tr("Programs: ls /disk/fat0/bin. Kernel commands:\n"));
         kernel_command("help");
         return 1;
     }
     int explicit_run = !strcmp(w[0], "run") && n > 1;
     if (explicit_run) { w++; n--; }
     if (path_find(w[0], path, sizeof(path)) == 0) { run_program(path, w, n); return 1; }
-    if (explicit_run || strchr(w[0], '/')) { out_str(w[0]); out_str(": bulunamadi\n"); return 1; }
-    if (kernel_command(line) < 0) out_str(errno == EACCES || errno == EPERM ? "Islem izni yok.\n" : "Komut calistirilamadi.\n");
+    if (explicit_run || strchr(w[0], '/')) { out_str(w[0]); out_str(tr(": not found\n")); return 1; }
+    if (kernel_command(line) < 0) out_str(errno == EACCES || errno == EPERM ? tr("Permission denied.\n") : tr("Cannot run the command.\n"));
     return 1;
 }
 
@@ -405,16 +406,16 @@ static int run_line(const char *line) {
 static int do_login(const char *peer, char *who) {
     line_t user, pass;
     for (int i = 0; i < LOGIN_TRIES; i++) {
-        out_str("kullanici: ");
+        out_str(tr("login: "));
         if (line_read(&user, 0, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
-        out_str("parola: ");
+        out_str(tr("password: "));
         if (line_read(&pass, 1, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
         int ok = hesap_remote(user.buf, pass.buf);
         memset(&pass, 0, sizeof(pass));
         if (ok) { strcpy(who, user.buf); return 1; }        /* hesap adı: en çok 15 harf */
-        printf("[telnetd] %s: hatali giris (%d/%d)\n", peer, i + 1, LOGIN_TRIES);
+        printf("[telnetd] %s: failed login (%d/%d)\n", peer, i + 1, LOGIN_TRIES);
         sleep(1000);
-        out_str("Hatali giris (cok denediyseniz bir dakika bekleyin).\n");
+        out_str(tr("Login failed (after many attempts, wait a minute).\n"));
     }
     return 0;
 }
@@ -432,15 +433,15 @@ static int session(char **argv) {
     send_opt(WILL, OPT_ECHO);
     send_opt(WILL, OPT_SGA);
     send_opt(DO, OPT_SGA);
-    out_str("\nZeruX - uzaktan yonetim\nUyari: telnet sifrelenmez; yalnizca guvendiginiz agda kullanin.\n\n");
+    out_str(tr("\nZeruX - remote access\nWarning: telnet is not encrypted; use it only on a network you trust.\n\n"));
     if (!do_login(peer, who)) { close(g_sock); return 0; }
-    if (hesap_login(who) < 0) { out_str("Oturum acilamadi.\n"); close(g_sock); return 1; }
+    if (hesap_login(who) < 0) { out_str(tr("Cannot open the session.\n")); close(g_sock); return 1; }
     if (hesap_me(&me) < 0 || me.rol != ROL_SYSTEM) sec_drop(ZX_CAP_UI_SYSTEM);    /* uzaktan kapatma: sudo reboot */
 
-    printf("[telnetd] %s: oturum acildi: %s (pid %d)\n", peer, who, getpid());
+    printf("[telnetd] %s: session opened: %s (pid %d)\n", peer, who, getpid());
     setenv("UZAK", peer, 1);                                /* sudo -s yerel ekranda pencere açmasın */
     chdir("/");
-    out_str("\nHos geldiniz. Yardim icin 'help', cikis icin 'exit'.\n");
+    out_str(tr("\nWelcome. Type 'help' for help, 'exit' to leave.\n"));
     while (!g_closed) {
         shell_prompt(prompt, sizeof(prompt));
         out_str(prompt);
@@ -450,9 +451,9 @@ static int session(char **argv) {
         hist_add(l.buf);
         if (!run_line(l.buf)) break;
     }
-    out_str("Gorusmek uzere.\n");
+    out_str(tr("Goodbye.\n"));
     close(g_sock);
-    printf("[telnetd] %s: oturum kapandi\n", peer);
+    printf("[telnetd] %s: session closed\n", peer);
     return 0;
 }
 
@@ -463,7 +464,7 @@ int main(int argc, char **argv) {
     if (argc >= 6 && !strcmp(argv[1], "--exec")) return exec_helper(argv);
 
     int port = argc > 1 ? atoi(argv[1]) : 23;
-    if (argc > 2 || port <= 0 || port > 65535) { printf("kullanim: telnetd [port]\n"); return 2; }
+    if (argc > 2 || port <= 0 || port > 65535) { printf("usage: telnetd [port]\n"); return 2; }
 
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in sin;
@@ -471,7 +472,7 @@ int main(int argc, char **argv) {
     sin.sin_family = AF_INET;
     sin.sin_port = swap16((uint16_t)port);
     if (srv < 0 || bind(srv, (struct sockaddr *)&sin, sizeof(sin)) < 0 || listen(srv, 5) < 0) {
-        printf("[telnetd] port %d dinlenemiyor: %s\n", port, strerror(errno));
+        printf("[telnetd] cannot listen on port %d: %s\n", port, strerror(errno));
         return 1;
     }
     printf("[telnetd] listening on port %d (pid %d)\n", port, getpid());
@@ -486,7 +487,7 @@ int main(int argc, char **argv) {
         if (c < 0) { sleep(100); continue; }
 
         if (active >= MAX_SESSIONS) {
-            static const char busy[] = "Cok fazla acik oturum var; sonra deneyin.\r\n";
+            static const char busy[] = "Too many open sessions; try again later.\r\n";
             write(c, busy, sizeof(busy) - 1);
         } else {
             char fd_c[12], fd_srv[12], peer[20];
@@ -496,7 +497,7 @@ int main(int argc, char **argv) {
             snprintf(peer, sizeof(peer), "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
             const char *av[] = { "telnetd", "--session", fd_c, fd_srv, peer, 0 };
             if (spawn(SELF, av) > 0) active++;
-            else printf("[telnetd] oturum baslatilamadi: %s\n", strerror(errno));
+            else printf("[telnetd] cannot start session: %s\n", strerror(errno));
         }
         close(c);               /* oturum işleminde kendi kopyası var */
     }

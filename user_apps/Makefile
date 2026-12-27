@@ -7,7 +7,7 @@ CFLAGS = -MMD -MP -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -O
 LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
 ASFLAGS = -f elf32
 
-LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/zwin.o libc/kctl.o
+LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/zwin.o libc/kctl.o libc/lang.o
 
 # Ağ kütüphanesi (DNS, HTTP): arşiv olduğu için yalnızca kullanan programa eklenir
 NET_LIB = libc/libznet.a

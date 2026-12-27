@@ -17,7 +17,7 @@ import time
 from test_net import PASSWORD, Report, make_image
 
 PROMPT = "zerux:/# "
-ASK = "system parolasi: "
+ASK = "system password: "
 
 
 class Console:
@@ -75,22 +75,22 @@ def main():
         c = Console(image, build, mem, log)
         try:
             rep.check(c.expect(PROMPT, 60) and ASK not in c.text, "konsol: varsayilan kapali, parolasiz acilir")
-            rep.check("konsol.parola = evet" in (c.ask("ayar konsol.parola evet", PROMPT) or ""), "konsol: kilit acildi")
+            rep.check("console.password = yes" in (c.ask("ayar console.password yes", PROMPT) or ""), "konsol: kilit acildi")
             out = c.ask("version", ASK) or ""
             rep.check(out and "ZeruX OS" not in out, "konsol: sonraki komut calismadan parola istendi", repr(out))
-            rep.check("yanlis" in (c.ask("yanlisparola", ASK) or ""), "konsol: yanlis parola reddedildi")
+            rep.check("Wrong password" in (c.ask("yanlisparola", ASK) or ""), "konsol: yanlis parola reddedildi")
             rep.check(c.ask(PASSWORD, PROMPT), "konsol: dogru parola acti")
             rep.check(re.search(r"^system\s*$", c.ask("whoami", PROMPT) or "", re.M), "konsol: acilinca komutlar calisiyor")
             rep.check(c.ask("lock", ASK) and c.ask(PASSWORD, PROMPT), "konsol: lock yeniden kilitler")
             time.sleep(3)                        # geciktirilmiş yazma saniyede bir iner
             rep.check(PASSWORD not in c.text and "yanlisparola" not in c.text, "konsol: parola seri hatta gorunmedi")
-            rep.check("parolasi: " + "*" * len(PASSWORD) in c.text and "\x1b[" not in c.text, "konsol: yazilan parola yildiz olarak gorunuyor")
+            rep.check("password: " + "*" * len(PASSWORD) in c.text and "\x1b[" not in c.text, "konsol: yazilan parola yildiz olarak gorunuyor")
         finally:
             c.stop()
         c = Console(image, build, mem, log)
         try:
             rep.check(c.expect(ASK, 60) and PROMPT not in c.text, "konsol: yeniden acilista kilitli")
-            rep.check(c.ask(PASSWORD, PROMPT) and "= hayir" in (c.ask("ayar konsol.parola hayir", PROMPT) or "") and
+            rep.check(c.ask(PASSWORD, PROMPT) and "= no" in (c.ask("ayar console.password no", PROMPT) or "") and
                       re.search(r"^system\s*$", c.ask("whoami", PROMPT) or "", re.M), "konsol: kilit kapatildi")
         finally:
             c.stop()

@@ -10,6 +10,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
+#include "lang.h"
 
 #define SOUND_FILE "/live/sound"
 #define HOST_CFG "/disk/fat0/cfg/hostname.cfg"
@@ -70,7 +71,7 @@ int net_info(net_info_t *v) {
 }
 
 const char *net_state_text(const net_info_t *v) {
-    return v->up ? "Bağlı" : !v->link ? "Kablo takılı değil" : "Adres bekleniyor (DHCP)";
+    return v->up ? tr("Connected") : !v->link ? tr("Cable not connected") : tr("Waiting for an address (DHCP)");
 }
 
 /* "ANAHTAR=" ile başlayan satırın değeri; yoksa "" */
@@ -99,15 +100,15 @@ int net_cfg_load(net_cfg_t *c) {
 const char *net_cfg_check(const net_cfg_t *c) {
     uint32_t ip, mask, gw, dns;
     if (c->dhcp) return 0;
-    if (net_parse_ip(c->ip, &ip) < 0)     return "IP adresi eksik ya da yanlış";
-    if (net_parse_ip(c->mask, &mask) < 0) return "Alt ağ maskesi eksik ya da yanlış";
+    if (net_parse_ip(c->ip, &ip) < 0)     return tr("The IP address is missing or wrong");
+    if (net_parse_ip(c->mask, &mask) < 0) return tr("The subnet mask is missing or wrong");
     ip = ntohl(ip);
     mask = ntohl(mask);
     uint32_t host = ~mask;
-    if (!mask || host < 2 || (host & (host + 1))) return "Alt ağ maskesi geçersiz";
-    if (!(ip & host) || (ip & host) == host || !(ip >> 24) || ip >> 24 == 127 || ip >> 24 >= 224) return "Bu IP adresi bir bilgisayara verilemez";
-    if (c->gateway[0] && (net_parse_ip(c->gateway, &gw) < 0 || ((ntohl(gw) ^ ip) & mask))) return "Ağ geçidi aynı ağda olmalı";
-    if (c->dns[0] && net_parse_ip(c->dns, &dns) < 0) return "DNS adresi yanlış";
+    if (!mask || host < 2 || (host & (host + 1))) return tr("The subnet mask is not valid");
+    if (!(ip & host) || (ip & host) == host || !(ip >> 24) || ip >> 24 == 127 || ip >> 24 >= 224) return tr("This IP address cannot be given to a computer");
+    if (c->gateway[0] && (net_parse_ip(c->gateway, &gw) < 0 || ((ntohl(gw) ^ ip) & mask))) return tr("The gateway must be on the same network");
+    if (c->dns[0] && net_parse_ip(c->dns, &dns) < 0) return tr("The DNS address is wrong");
     return 0;
 }
 
@@ -145,13 +146,13 @@ int remote_on(int which) {
 const char *remote_set(int which, int on, int ready) {
     char text[64];
     int n = 0;
-    if (on && !ready) return which == REMOTE_FTP ? "Önce bir yönetici hesabına parola koyun." : "Önce bir hesaba parola koyun (Kullanıcılar).";
+    if (on && !ready) return which == REMOTE_FTP ? tr("Set a password for an administrator account first.") : tr("Set a password for an account first (Users).");
     for (int i = 0; i < REMOTE_COUNT; i++) n += snprintf(text + n, sizeof(text) - n, "%s%d\n", REMOTE[i].key, i == which ? on != 0 : remote_on(i));
     int fd = open(REMOTE_CFG, O_CREAT | O_WRONLY | O_TRUNC);
-    if (fd < 0) return errno == EPERM || errno == EACCES ? "Yetkiniz yok; yönetici hesabı gerekir." : strerror(errno);
+    if (fd < 0) return errno == EPERM || errno == EACCES ? tr("No permission; an administrator account is needed.") : strerror(errno);
     int r = write(fd, text, n);
     close(fd);
-    return r == n ? 0 : "Dosya yazılamadı.";
+    return r == n ? 0 : tr("Cannot write the file.");
 }
 
 /* ── Ses ────────────────────────────────────────────────────────────────── */
@@ -184,13 +185,13 @@ int sound_info(sound_info_t *v) {
 }
 
 const char *sound_state_text(const sound_info_t *v) {
-    return v->ready ? v->name : !strcmp(v->state, "off") ? "Ses boot.cfg içinde kapatılmış (sound=0)" :
-           !strcmp(v->state, "error") ? "Ses kartı var ama çalıştırılamadı" : "Ses aygıtı bulunamadı";
+    return v->ready ? v->name : !strcmp(v->state, "off") ? tr("Sound is turned off in boot.cfg (sound=0)") :
+           !strcmp(v->state, "error") ? tr("The sound card was found but could not be started") : tr("No sound device found");
 }
 
 const char *sound_output_text(const char *kind) {
-    return !strcmp(kind, "line-out") ? "Hoparlör çıkışı" : !strcmp(kind, "headphone") ? "Kulaklık" :
-           !strcmp(kind, "speaker") ? "İç hoparlör" : kind;
+    return !strcmp(kind, "line-out") ? tr("Speaker output") : !strcmp(kind, "headphone") ? tr("Headphones") :
+           !strcmp(kind, "speaker") ? tr("Internal speaker") : kind;
 }
 
 int sound_waves(const sound_info_t *v) {
@@ -247,12 +248,12 @@ void host_name(char out[HOST_MAX]) {
 
 const char *host_set(const char *ad) {
     int n = strlen(ad);
-    if (!host_ok(ad, n)) return "ad a-z ile baslar, a-z 0-9 - icerir, en cok 31 harf";
+    if (!host_ok(ad, n)) return tr("names start with a-z and use a-z 0-9 -, 31 letters at most");
     int fd = open(HOST_CFG, O_CREAT | O_WRONLY | O_TRUNC);
-    if (fd < 0) return "yetkiniz yok; yonetici hesabiyla: sudo hostname AD";
+    if (fd < 0) return tr("no permission; with an administrator account: sudo hostname NAME");
     int r = write(fd, ad, n);
     close(fd);
-    return r == n ? 0 : "yazilamadi";
+    return r == n ? 0 : tr("cannot write");
 }
 
 void shell_prompt(char *out, int cap) {

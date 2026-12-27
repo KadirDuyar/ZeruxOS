@@ -39,7 +39,7 @@ static void irq_storm_check(int irq) {
     if (++count < IRQ_STORM) return;
     count = 0;
     pic_mask_irq((uint8_t)irq);
-    serial_printf("IRQ%d: kesme firtinasi, hat kapatildi\n", irq);
+    serial_printf("IRQ%d: interrupt storm, line disabled\n", irq);
 }
 
 /* Dış Assembly IRQ Stub Bildirimleri (irq_asm.asm'den gelir) */
@@ -147,7 +147,7 @@ __attribute__((noinline)) void irq_recover_from_fault(void) {
     if (g_irq_line == IRQ0_TIMER) {
         /* Zamanlayıcı olmadan sistem yaşamaz: birkaç hataya katlan, sonra panic */
         if (++g_timer_faults > 3) return;
-        serial_printf("  -> zamanlayici isleyicisindeki hata atlandi (%d/3)\n\n", g_timer_faults);
+        serial_printf("  -> fault in the timer handler skipped (%d/3)\n\n", g_timer_faults);
     } else {
         irq_handlers[g_irq_line][g_irq_slot] = irq_ignore;
         int left = 0;
@@ -155,7 +155,7 @@ __attribute__((noinline)) void irq_recover_from_fault(void) {
             if (irq_handlers[g_irq_line][k] != irq_ignore) left++;
         /* Aygıtı susturacak kimse kalmadı: hat açık kalırsa kesme fırtınası olur */
         if (!left) pic_mask_irq((uint8_t)g_irq_line);
-        serial_printf("  -> IRQ%d isleyicisi devre disi, sistem calismaya devam ediyor.\n\n", g_irq_line);
+        serial_printf("  -> IRQ%d handler disabled, the system keeps running.\n\n", g_irq_line);
     }
     g_irq_recover = NULL;
     __builtin_longjmp(to, 1);

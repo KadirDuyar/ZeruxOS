@@ -14,12 +14,13 @@
 #include "errno.h"
 #include "files.h"
 #include "jpegtest.h"
+#include "lang.h"
 #include "string.h"
 #include "syscall.h"
 #include "sys/stat.h"
 #include "zui.h"
 
-#define APP_NAME "Resim Görüntüleyici"   /* masaüstü simgeyi pencere başlığının sonundan tanır */
+#define APP_NAME tr("Image Viewer")   /* masaüstü simgeyi pencere başlığının sonundan tanır */
 #define HOME_DIR "/disk/fat0"
 #define BAR_H    40
 #define STATUS_H 26
@@ -143,7 +144,7 @@ static void draw_picture(zui_surface_t *s, const zui_theme_t *t) {
     zui_set_clip(s, 0, BAR_H, w, h);
     zui_fill_rect(s, 0, BAR_H, w, h, t->bg_deep);
     if (!g_img) {
-        const char *msg = g_pics ? "Bu resim açılamadı (8 bit PNG ve 24/32 bit BMP desteklenir)." : "Bu klasörde resim yok.";
+        const char *msg = g_pics ? tr("Cannot open this image (8-bit PNG and 24/32-bit BMP are supported).") : tr("No images in this folder.");
         zui_draw_text_over(s, (w - zui_text_width(msg)) / 2, BAR_H + h / 2 - 8, msg, t->text_dim);
         zui_reset_clip(s);
         return;
@@ -284,18 +285,18 @@ static int self_test(void) {
 
 int main(int argc, char **argv) {
     static const struct { const char *label; int32_t w; } B[B_COUNT] = {
-        { "<", 32 }, { ">", 32 }, { "-", 32 }, { "+", 32 }, { "Sığdır", 68 }, { "%100", 52 },
+        { "<", 32 }, { ">", 32 }, { "-", 32 }, { "+", 32 }, { TR_N("Fit"), 68 }, { "%100", 52 },
     };
     int32_t x = 8;
     for (int i = 0; i < B_COUNT; i++) {
-        zui_button_init(&g_btn[i], i, x, 6, B[i].w, 28, B[i].label, 0);
+        zui_button_init(&g_btn[i], i, x, 6, B[i].w, 28, tr(B[i].label), 0);
         x += B[i].w + 6;
     }
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_win_open(&g_win, APP_NAME, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 640, 480, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("resim: pencere acilamadi: %s\n", strerror(errno));
+        printf("resim: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 340, 220);

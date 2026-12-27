@@ -13,6 +13,7 @@
 #include "files.h"
 #include "apptest.h"
 #include "errno.h"
+#include "lang.h"
 #include "stdlib.h"
 #include "string.h"
 #include "sys/stat.h"
@@ -81,8 +82,8 @@ static void draw_warn(zui_surface_t *s) {
     const zui_theme_t *t = zui_theme_get();
     int32_t w = 400, h = 124, x = (s->w - w) / 2, y = (s->h - h) / 2;
     zui_draw_panel(s, x, y, w, h, 1);
-    zui_draw_text_over(s, x + 16, y + 14, g_warn == WARN_OVER ? "Bu dosya zaten var. Üzerine yazılsın mı?" : "Değişiklikler kaydedilsin mi?", t->accent_hi);
-    zui_draw_text_clipped(s, x + 16, y + 42, w - 32, g_warn == WARN_OVER ? path_name(g_over) : g_path[0] ? path_name(g_path) : "Adsız belge", t->text, 0, 0);
+    zui_draw_text_over(s, x + 16, y + 14, g_warn == WARN_OVER ? tr("This file already exists. Overwrite it?") : tr("Save the changes?"), t->accent_hi);
+    zui_draw_text_clipped(s, x + 16, y + 42, w - 32, g_warn == WARN_OVER ? path_name(g_over) : g_path[0] ? path_name(g_path) : tr("Untitled document"), t->text, 0, 0);
     g_yes.x = x + 16; g_no.x = x + 124; g_cancel.x = x + w - 104;
     g_yes.y = g_no.y = g_cancel.y = y + h - 42;
     zui_button_draw(s, &g_yes);
@@ -119,16 +120,16 @@ static void draw(void) {
     zui_fill_rect(s, 0, y, s->w, STATUS_H, t->panel);
     zui_fill_rect(s, 0, y, s->w, 1, t->border);
     if (g_ask) {
-        const char *label = g_ask == ASK_FIND ? "Bul:" : "Satır:";
+        const char *label = g_ask == ASK_FIND ? tr("Find:") : tr("Line:");
         zui_draw_text_over(s, 8, y + 4, label, t->accent_hi);
         g_input.x = 64; g_input.y = y + 1; g_input.w = 300; g_input.h = STATUS_H - 2;
         zui_textbox_draw(s, &g_input);
-        zui_draw_text_clipped(s, 376, y + 4, s->w - 384, g_msg[0] ? g_msg : "Enter: git   Esc: kapat", t->text_dim, 0, 0);
+        zui_draw_text_clipped(s, 376, y + 4, s->w - 384, g_msg[0] ? g_msg : tr("Enter: go   Esc: close"), t->text_dim, 0, 0);
     } else {
-        snprintf(line, sizeof(line), "Satır %d, sütun %d   %d satır%s", cl + 1, cc + 1, doc_lines(), doc_crlf() ? "   CRLF" : "");
+        snprintf(line, sizeof(line), tr("Line %d, column %d   Lines: %d%s"), cl + 1, cc + 1, doc_lines(), doc_crlf() ? "   CRLF" : "");
         int32_t w = zui_text_width(line) + 12;
         zui_draw_text_over(s, s->w - w, y + 4, line, t->text_dim);
-        zui_draw_text_clipped(s, 8, y + 4, s->w - w - 16, g_msg[0] ? g_msg : g_path[0] ? g_path : "Adsız belge", g_msg[0] ? t->warn : t->text_dim, 0, 0);
+        zui_draw_text_clipped(s, 8, y + 4, s->w - w - 16, g_msg[0] ? g_msg : g_path[0] ? g_path : tr("Untitled document"), g_msg[0] ? t->warn : t->text_dim, 0, 0);
     }
     if (choose_active()) choose_draw(s);
     if (g_warn) draw_warn(s);
@@ -138,7 +139,7 @@ static void draw(void) {
 static void update_title(void) {
     static char last[ZX_WIN_TITLE_MAX];
     char title[ZX_NAME_MAX + 40], cut[ZX_WIN_TITLE_MAX];
-    snprintf(title, sizeof(title), "%s%s", doc_dirty() ? "* " : "", g_path[0] ? path_name(g_path) : "Adsız");
+    snprintf(title, sizeof(title), "%s%s", doc_dirty() ? "* " : "", g_path[0] ? path_name(g_path) : tr("Untitled"));
     int n = 0;                                                       /* harfi ortasından bölmeden kısalt */
     for (const char *p = title; *p; ) {
         const char *q = p;
@@ -157,9 +158,9 @@ static void update_title(void) {
 /* ── Dosya ──────────────────────────────────────────────────────────────── */
 
 static void fail(const char *what, int r) {
-    if (r == DOC_BINARY)   snprintf(g_msg, sizeof(g_msg), "%s: metin dosyası değil.", what);
-    else if (r == DOC_BIG) snprintf(g_msg, sizeof(g_msg), "%s: çok büyük (en çok 1 MB).", what);
-    else if (errno == EPERM) snprintf(g_msg, sizeof(g_msg), "%s: bu dosyayı değiştirme yetkisi yok.", what);
+    if (r == DOC_BINARY)   snprintf(g_msg, sizeof(g_msg), tr("%s: not a text file."), what);
+    else if (r == DOC_BIG) snprintf(g_msg, sizeof(g_msg), tr("%s: too large (1 MB at most)."), what);
+    else if (errno == EPERM) snprintf(g_msg, sizeof(g_msg), tr("%s: no permission to change this file."), what);
     else                   snprintf(g_msg, sizeof(g_msg), "%s: %s", what, strerror(errno));
 }
 
@@ -170,7 +171,7 @@ static void load(const char *path) {
     int r = doc_load(p);
     if (r == DOC_ERR && errno == ENOENT && stat(p, &st) < 0) {       /* editor yeni.txt */
         r = doc_new();
-        if (r == DOC_OK) snprintf(g_msg, sizeof(g_msg), "Yeni dosya: kaydedince oluşur.");
+        if (r == DOC_OK) snprintf(g_msg, sizeof(g_msg), tr("New file: created when you save."));
     } else if (r == DOC_OK) g_msg[0] = '\0';
     if (r != DOC_OK) { fail(path_name(p), r); return; }
     strcpy(g_path, p);
@@ -194,7 +195,7 @@ static int save_to(const char *path) {
     int r = doc_save(path);
     if (r != DOC_OK) { fail(path_name(path), r); g_then = THEN_NOTHING; return 0; }
     if (path != g_path) strcpy(g_path, path);
-    snprintf(g_msg, sizeof(g_msg), "Kaydedildi.");
+    snprintf(g_msg, sizeof(g_msg), tr("Saved."));
     then(g_then);
     return 1;
 }
@@ -240,7 +241,7 @@ static int clip_copy(void) {
     int fd = creat(g_clip_path);
     int ok = fd >= 0 && write(fd, doc_text() + from, to - from) == to - from;
     if (fd >= 0) close(fd);
-    if (!ok) fail("Pano", DOC_ERR);
+    if (!ok) fail(tr("Clipboard"), DOC_ERR);
     return ok;
 }
 
@@ -251,7 +252,7 @@ static void clip_paste(void) {
     char *buf = malloc(st.st_size);
     while (buf && n < (int)st.st_size && (r = read(fd, buf + n, (int)st.st_size - n)) > 0) n += r;
     close(fd);
-    if (!buf || (n && doc_insert(buf, n) < 0)) strcpy(g_msg, "Yapıştırılamadı: belge ya da bellek dolu.");
+    if (!buf || (n && doc_insert(buf, n) < 0)) strcpy(g_msg, tr("Cannot paste: the document or memory is full."));
     free(buf);
 }
 
@@ -279,7 +280,7 @@ static void find(int dir) {
     if (!g_find[0]) { ask(ASK_FIND); return; }
     doc_sel(&from, &to);
     int at = doc_find(g_find, dir > 0 ? to : from - 1, dir);
-    if (at < 0) { snprintf(g_msg, sizeof(g_msg), "Bulunamadı: %s", g_find); return; }
+    if (at < 0) { snprintf(g_msg, sizeof(g_msg), tr("Not found: %s"), g_find); return; }
     g_msg[0] = '\0';
     doc_move(at, 0);
     doc_move(at + strlen(g_find), 1);
@@ -297,7 +298,7 @@ static void command(int id) {
         case B_FIND:   ask(ASK_FIND); break;
         default: break;
     }
-    if (!ok) strcpy(g_msg, id == B_UNDO ? "Geri alınacak bir şey yok." : "Yinelenecek bir şey yok.");
+    if (!ok) strcpy(g_msg, id == B_UNDO ? tr("Nothing to undo.") : tr("Nothing to redo."));
     show_cursor();
 }
 
@@ -364,7 +365,7 @@ static int key(const struct zx_event *ev) {
             if (ev->b < 32) return 0;
             r = type_char((uint32_t)ev->b);
     }
-    if (r < 0) strcpy(g_msg, "Değiştirilemedi: belge ya da bellek dolu.");
+    if (r < 0) strcpy(g_msg, tr("Cannot change: the document or memory is full."));
     show_cursor();
     return 1;
 }
@@ -499,8 +500,8 @@ static int self_test(void) {
 
     /* Yazma, Türkçe harf, silme */
     doc_new();
-    type("Güneş ışığı");
-    int typed = is("Güneş ışığı") && doc_col(doc_len()) == 11 && doc_dirty();
+    type("Güneş ışığı");      /* lang-ok */
+    int typed = is("Güneş ışığı") && doc_col(doc_len()) == 11 && doc_dirty();      /* lang-ok */
     doc_erase(-1); doc_erase(-1);
     doc_move(0, 0);
     doc_erase(1);
@@ -618,24 +619,24 @@ static int self_test(void) {
 /* ── Başlangıç ──────────────────────────────────────────────────────────── */
 
 int main(int argc, char **argv) {
-    static const char *const LABEL[B_COUNT] = { "Yeni", "Aç", "Kaydet", "Farklı kaydet", "Geri al", "Yinele", "Bul" };
+    static const char *const LABEL[B_COUNT] = { TR_N("New"), TR_N("Open"), TR_N("Save"), TR_N("Save as"), TR_N("Undo"), TR_N("Redo"), TR_N("Find") };
     int32_t x = 8;
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
     for (int i = 0; i < B_COUNT; i++) {
-        int32_t w = zui_text_width(LABEL[i]) + 20;
-        zui_button_init(&g_btn[i], i, x, 6, w, 28, LABEL[i], 0);
+        int32_t w = zui_text_width(tr(LABEL[i])) + 20;
+        zui_button_init(&g_btn[i], i, x, 6, w, 28, tr(LABEL[i]), 0);
         x += w + 6;
     }
     zui_textbox_init(&g_input, 0, 0, 100, 22, "");
-    zui_button_init(&g_yes, 0, 0, 0, 100, 28, "Kaydet", 1);
-    zui_button_init(&g_no, 0, 0, 0, 100, 28, "Kaydetme", 0);
-    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, "Vazgeç", 0);
+    zui_button_init(&g_yes, 0, 0, 0, 100, 28, tr("Save"), 1);
+    zui_button_init(&g_no, 0, 0, 0, 100, 28, tr("Don't save"), 0);
+    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, tr("Cancel"), 0);
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (sec_data_dir(g_clip_path, sizeof(g_clip_path) - 16) == 0) strcat(g_clip_path, "/pano.txt");
     else g_clip_path[0] = '\0';
 
-    if (doc_new() != DOC_OK || zui_win_open(&g_win, "Adsız", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 720, 460, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("editor: pencere acilamadi: %s\n", strerror(errno));
+    if (doc_new() != DOC_OK || zui_win_open(&g_win, tr("Untitled"), ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 720, 460, 0, ZX_WIN_LAYER_NORMAL) < 0) {
+        printf("editor: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 560, 380);
@@ -643,7 +644,7 @@ int main(int argc, char **argv) {
         char cwd[ZX_PATH_MAX], p[ZX_PATH_MAX];
         if (argv[1][0] == '/' && strlen(argv[1]) < ZX_PATH_MAX) load(argv[1]);
         else if (getcwd(cwd, sizeof(cwd)) && path_join(cwd, argv[1], p) == 0) load(p);
-        else snprintf(g_msg, sizeof(g_msg), "Yol çok uzun.");
+        else snprintf(g_msg, sizeof(g_msg), tr("The path is too long."));
     }
     update_title();
     draw();

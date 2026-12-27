@@ -9,6 +9,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
+#include "lang.h"
 
 static tm_task_t g_task[TM_MAX_TASKS];
 static int       g_count;
@@ -82,14 +83,14 @@ int tasks_confirm(int pid, const char *name, int now_ms) {
 
 int tasks_kill(int pid, char *err, int cap) {
     if (kill_pid(pid) == 0) { err[0] = '\0'; return 0; }
-    snprintf(err, cap, "%s", errno == ESRCH ? "kernel görevi ya da bitmiş, sonlandırılamaz." : "sonlandırma yetkisi yok.");
+    snprintf(err, cap, "%s", errno == ESRCH ? tr("a kernel task or already finished; it cannot be ended.") : tr("no permission to end it."));
     return -1;
 }
 
 void tasks_memory(char *out, int cap) {
     struct zx_sysinfo { char ver[32]; uint32_t total, free, uptime; } si;
     if (syscall2(ZX_SYS_INFO, 0, (int)&si) < 0) { out[0] = '\0'; return; }
-    snprintf(out, cap, "Bellek: %u / %u MB kullanılıyor    Açık kalma: %u:%02u:%02u",
+    snprintf(out, cap, tr("Memory: %u / %u MB in use    Uptime: %u:%02u:%02u"),
              (si.total - si.free) >> 20, si.total >> 20,
              si.uptime / 3600, si.uptime / 60 % 60, si.uptime % 60);
 }

@@ -42,7 +42,7 @@ def test_choice(rep, m, image, offset, url, foreign, clean):
         return
     start = time.monotonic()
     out = t.command(f"wget {url} /disk/fat0/veri.bin", 120)
-    rep.check("kaydedildi" in out or "bayt" in out, f"secim: 3 MB indirildi ({time.monotonic() - start:.1f} sn)", repr(out[-200:]))
+    rep.check("bytes" in out, f"secim: 3 MB indirildi ({time.monotonic() - start:.1f} sn)", repr(out[-200:]))
     start = time.monotonic()
     out = t.command("cp /disk/fat0/veri.bin /disk/fat0/kopya.bin", 120)
     rep.check("cp:" not in out, f"secim: 3 MB kopyalandi ({time.monotonic() - start:.1f} sn)", repr(out))

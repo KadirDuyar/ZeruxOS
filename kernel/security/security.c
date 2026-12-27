@@ -134,9 +134,9 @@ int sec_path_foreign(const char *user, const char *path, int write) {
 
 /* cfg içinde herkesin okuyabildikleri. Listede olmayan dosya kapalıdır */
 static int cfg_public(const char *name) {
-    static const char *const OPEN[] = { "", "users.cfg", "theme.cfg", "sound.cfg", "net.cfg", "uzak.cfg", "giris.cfg", "hostname.cfg" };
+    static const char *const OPEN[] = { "", "users.cfg", "theme.cfg", "sound.cfg", "net.cfg", "uzak.cfg", "giris.cfg", "hostname.cfg", "lang.cfg" };
     for (uint32_t i = 0; i < sizeof(OPEN) / sizeof(OPEN[0]); i++) if (same(name, OPEN[i])) return 1;
-    return 0;
+    return inside(name, "lang") != NULL;
 }
 
 uint32_t sec_path_need(const char *path, int write) {
@@ -148,7 +148,7 @@ uint32_t sec_path_need(const char *path, int write) {
     if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* eski sürümden kalmış düz parola olabilir */
     if (inside(path, PASS_DIR) || (write && same(path, USERS_CFG))) return ZX_CAP_ACCOUNT;
     if (write && cfg && same(cfg, "sound.cfg")) return ZX_CAP_SYSFILES | ZX_CAP_SOUND;
-    if (write && cfg && (same(cfg, "hostname.cfg") || same(cfg, "console.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_USERS;
+    if (write && cfg && (same(cfg, "hostname.cfg") || same(cfg, "console.cfg") || same(cfg, "lang.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_USERS;
     if (write && cfg && same(cfg, "giris.cfg")) return ZX_CAP_ACCOUNT;
     if (write && cfg && (same(cfg, "net.cfg") || same(cfg, "uzak.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_NETWORK;
     if (write && (cfg || inside(path, BIN_DIR))) return ZX_CAP_SYSFILES;

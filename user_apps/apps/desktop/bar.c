@@ -7,6 +7,7 @@
  */
 #include "shell.h"
 #include "kctl.h"
+#include "lang.h"
 #include "stdio.h"
 #include "string.h"
 #include "syscall.h"
@@ -117,7 +118,7 @@ static void draw(void) {
     int32_t nx = net_x(sw), gx = nx + (NET_W - 20) / 2;
     if (g_hover == HIT_NET) zui_fill_round_rect(s, nx + 4, BTN_Y, NET_W - 8, BTN_H, 4, t->raised);
     if (g_net) zui_image_draw(s, gx, 8, g_net);
-    else       zui_draw_text_over(s, gx + 2, 10, "Ağ", t->accent_hi);
+    else       zui_draw_text_over(s, gx + 2, 10, tr("Network"), t->accent_hi);
     if (!g_up) {
         blend_rect(s, gx, 8, 20, 20, t->bg_deep, 150);
         for (int32_t i = 0; i < 2; i++) zui_draw_line(s, gx + 1 + i, 26, gx + 17 + i, 9, t->error);
@@ -126,7 +127,7 @@ static void draw(void) {
     if (g_hover == HIT_SOUND) zui_fill_round_rect(s, vx, BTN_Y, SND_W - 4, BTN_H, 4, t->raised);
     zui_draw_speaker(s, vx + 6, 8, sound_waves(&g_snd), sound_waves(&g_snd) < 0 ? t->text_dim : t->accent_hi);
     if (g_armed != HIT_NONE) {
-        const char *ask = g_armed == HIT_SHUTDOWN ? "Kapat: tekrar tıkla" : "Yeniden başlat: tekrar tıkla";
+        const char *ask = g_armed == HIT_SHUTDOWN ? tr("Shut down: click again") : tr("Restart: click again");
         int32_t w = zui_text_width(ask) + 12;
         zui_fill_rect(s, ux - w, 2, w, 32, t->bg_deep);
         zui_draw_text_over(s, ux - w + 6, 10, ask, t->warn);
@@ -165,7 +166,7 @@ static void tray_click(int hit, int settings) {
         if (settings) { bar_settings(g_tray[i].page); continue; }
         const char *av[] = { g_tray[i].panel, 0 };
         int pid = spawn(av[0], av);
-        if (pid < 0) shell_error("Panel açılamadı");
+        if (pid < 0) shell_error(tr("Cannot open panel"));
         else g_tray[i].pid = pid;
     }
 }
@@ -180,7 +181,7 @@ void bar_reaped(int pid, int status) {
 
 void bar_settings(const char *page) {
     const char *av[] = { BIN_DIR "settings.elf", page, 0 };
-    if (spawn(av[0], av) < 0) shell_error("Ayarlar açılamadı");
+    if (spawn(av[0], av) < 0) shell_error(tr("Cannot open Settings"));
 }
 
 void bar_save_sound(void) {
@@ -213,7 +214,7 @@ static void click(int32_t x, int32_t y) {
         if (g_armed != hit) { g_armed = hit; g_armed_ms = uptime_ms(); return; }
         g_armed = HIT_NONE;
         goodbye();
-        if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error("Kapatılamadı");
+        if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error(tr("Cannot shut down"));
         return;
     }
     g_armed = HIT_NONE;
@@ -224,7 +225,7 @@ static void click(int32_t x, int32_t y) {
 }
 
 int bar_open(int32_t sw) {
-    if (zui_win_open(&g_bar, "Üst çubuk", 0, 0, sw, BAR_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
+    if (zui_win_open(&g_bar, "Top bar", 0, 0, sw, BAR_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
                      ZX_WIN_LAYER_TASKBAR) < 0) return -1;
     zui_surface_t *net = zui_png_load("/disk/fat0/ag.png");
     g_net = zui_image_shrink(net, 20);

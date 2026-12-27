@@ -35,8 +35,9 @@ typedef struct {
 int         hesap_list(hesap_t *out, int max);               /* sayı; ilk sıra hep system */
 int         hesap_find(const char *ad, hesap_t *out);        /* 0 | -1 */
 int         hesap_name_ok(const char *ad);                   /* a-z 0-9 _ - , harfle başlar */
-const char *hesap_rol_text(int rol);                         /* "kullanici" ... : dosyadaki ve terminaldeki ad */
-int         hesap_rol_of(const char *text);                  /* ROL_* | -1 */
+const char *hesap_rol_text(int rol);                         /* "kullanici" ... : dosyadaki ad */
+const char *hesap_rol_name(int rol);                         /* "user", "admin": terminaldeki ad */
+int         hesap_rol_of(const char *text);                  /* ROL_* | -1; ikisini de tanır */
 int         hesap_caps(int rol);                             /* oturumun taşıyabileceği yetkiler */
 
 #define HESAP_ENEED 1000                 /* errno: önce hesaba (ekleme: system'e) parola koyulmalı */

@@ -8,6 +8,7 @@
  * pencereyi dondurmaz ve Ctrl+C ile durdurulabilir.
  */
 #include "job.h"
+#include "lang.h"
 #include "screen.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -32,7 +33,7 @@ int job_helper(char **argv) {
     if (!strcmp(argv[4], "-")) {
         static char out[16384];
         int n = kctl(argv[5], out, sizeof(out));
-        if (n < 0) { printf(errno == EACCES || errno == EPERM ? "Islem izni yok.\n" : "Komut calistirilamadi.\n"); return 1; }
+        if (n < 0) { printf(errno == EACCES || errno == EPERM ? tr("Permission denied.\n") : tr("Cannot run the command.\n")); return 1; }
         for (int o = 0; o < n; ) {
             int w = write(STDOUT, out + o, n - o);
             if (w <= 0) break;
@@ -41,7 +42,7 @@ int job_helper(char **argv) {
         return 0;
     }
     execv(argv[4], (const char **)&argv[5]);
-    printf("%s: calistirilamadi: %s\n", argv[5], strerror(errno));
+    printf(tr("%s: cannot run: %s\n"), argv[5], strerror(errno));
     return 126;
 }
 
@@ -115,7 +116,7 @@ int job_pump(void) {
     }
     if (g_exited) {
         if (g_status != 0 && !g_killed) {
-            snprintf(buf, sizeof(buf), "[cikis kodu %d]\n", g_status);
+            snprintf(buf, sizeof(buf), tr("[exit code %d]\n"), g_status);
             scr_puts(buf);
         }
         finish();

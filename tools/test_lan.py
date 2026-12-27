@@ -211,7 +211,7 @@ def test_firewall(rep, ip):
 
         fw.add(f"{PC} drop out tcp port={server.server_address[1]}")
         out = fw.t.command(fetch, 60)
-        check("200000 bayt" not in out and web(), "giden baglanti engeli yalnizca o hedefi kapatiyor", repr(out[-200:]))
+        check("200000 bytes" not in out and web(), "giden baglanti engeli yalnizca o hedefi kapatiyor", repr(out[-200:]))
         fw.cmd("flush")
         fw.add(f"{PC} drop out icmp")
         check(not ping() and web(), "giden icmp engeli ping yanitini da durduruyor")
@@ -219,7 +219,7 @@ def test_firewall(rep, ip):
 
         bad = ["300.1.1.1", "1.2.3", "1.2.3.4/33", "any port=70000", "any port=9-5", "any mac=xx", "any sacma"]
         kept = [r for r in bad if "added" in fw.cmd("add " + r)]
-        check(not kept and "Kural yok" in fw.cmd("list"), "hatali kurallar reddediliyor", str(kept))
+        check(not kept and "No rules" in fw.cmd("list"), "hatali kurallar reddediliyor", str(kept))
 
         check(echo_reply(ip, 0) and not echo_reply(ip, 0x2000) and not echo_reply(ip, 0x0010),
               "birlestirilmeyen IP parcalari islenmeden atiliyor")
@@ -235,7 +235,7 @@ def test_firewall(rep, ip):
         check(re.findall(r"^(\d+)/tcp +open", out, re.M) == ["23"] and "closed" not in out,
               "varsayilan engelle: disaridan yalnizca 23 gorunuyor", out[-300:])
         out = fw.t.command(fetch, 60)
-        check("200000 bayt" in out, "varsayilan engelle: ZeruX'un kendi indirmesi calisiyor", repr(out[-150:]))
+        check("200000 bytes" in out, "varsayilan engelle: ZeruX'un kendi indirmesi calisiyor", repr(out[-150:]))
         out = fw.t.command("host zerux.lan", 20)
         check("192.168.50.7" in out, "varsayilan engelle: DNS yaniti geliyor", repr(out[-150:]))
         out = fw.t.command(f"ping {PC} 2", 20)
@@ -289,7 +289,7 @@ def test_persistence(rep, ip, qemu, start_qemu):
     fw.t.close()
     qemu, fw = reopen()
     out = fw.cmd("list")
-    fw.check("Kural yok" in out and "policy allow" in fw.cmd("status") and fw.web() and fw.ping(),
+    fw.check("No rules" in out and "policy allow" in fw.cmd("status") and fw.web() and fw.ping(),
              "kalicilik: silinen kurallar ani kapanmadan sonra geri gelmiyor", repr(out))
     fw.t.close()
     return qemu
@@ -302,7 +302,7 @@ def test_static(rep, ip, qemu, start_qemu):
     t.login(PASSWORD)
     for key, value in (("ag.ip", fixed), ("ag.maske", "255.255.255.0"), ("ag.gecit", PC)):
         t.command(f"ayar {key} {value}")
-    t.send("ayar ag.adres sabit\r\n")          # adres değişince bu bağlantı kopar
+    t.send("ayar net.mode static\r\n")          # adres değişince bu bağlantı kopar
     time.sleep(3)
     t.close()
     test_net.HOST = fixed
@@ -316,7 +316,7 @@ def test_static(rep, ip, qemu, start_qemu):
         t.login(PASSWORD)
         out = t.command("host zerux.lan", 20)   # DNS yazılmadı: ağ geçidine sorulur
         rep.check("192.168.50.7" in out, "sabit adres: DNS verilmezse ag gecidi kullaniliyor", repr(out[-200:]))
-        t.send("ayar ag.adres otomatik\r\n")
+        t.send("ayar net.mode auto\r\n")
         time.sleep(5)
         t.close()
         test_net.HOST = ip

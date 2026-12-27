@@ -332,7 +332,7 @@ uint32_t fw_list(char *out, uint32_t max_len) {
     }
 
     if (count == 0) {
-        const char *msg = "Kural yok.\n";
+        const char *msg = "No rules.\n";
         if (fw_strlen(msg) < max_len) fw_append(out, max_len, msg);
     }
     return (uint32_t)fw_strlen(out);

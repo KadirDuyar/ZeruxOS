@@ -12,13 +12,14 @@
 #include "apptest.h"
 #include "errno.h"
 #include "kctl.h"
+#include "lang.h"
 #include "net.h"
 #include "string.h"
 #include "syscall.h"
 #include "sysinfo.h"
 #include "zui.h"
 
-#define TITLE        "Ağ Durumu"                          /* masaüstü paneli bu başlıkla bulur */
+#define TITLE        tr("Network Status")                          /* masaüstü paneli bu başlıkla bulur */
 #define WIDTH  340
 #define HEIGHT 330
 #define ROW_H  22
@@ -54,15 +55,15 @@ static void draw(void) {
     /* Bağlantı yokken kernel'deki varsayılan adres gerçekmiş gibi gösterilmez */
     int32_t y = 50;
     snprintf(line, sizeof(line), "eth0 (%s)", v->nic);
-    y = row(s, y, "Arayüz", line);
-    y = row(s, y, "MAC adresi", v->mac);
-    y = row(s, y, "IP adresi", v->up ? v->ip : "-");
-    y = row(s, y, "Alt ağ maskesi", v->up ? v->mask : "-");
-    y = row(s, y, "Ağ geçidi", v->up ? v->gateway : "-");
+    y = row(s, y, tr("Interface"), line);
+    y = row(s, y, tr("MAC address"), v->mac);
+    y = row(s, y, tr("IP address"), v->up ? v->ip : "-");
+    y = row(s, y, tr("Subnet mask"), v->up ? v->mask : "-");
+    y = row(s, y, tr("Gateway"), v->up ? v->gateway : "-");
     y = row(s, y, "DNS", v->up ? v->dns : "-");
-    y = row(s, y, "Adresleme", v->dhcp ? "Otomatik (DHCP)" : "Sabit");
-    snprintf(line, sizeof(line), "%u / %u paket", v->rx_packets, v->tx_packets);
-    y = row(s, y, "Gelen / giden", line);
+    y = row(s, y, tr("Addressing"), v->dhcp ? tr("Automatic (DHCP)") : tr("Static"));
+    snprintf(line, sizeof(line), tr("%u / %u packets"), v->rx_packets, v->tx_packets);
+    y = row(s, y, tr("In / out"), line);
 
     zui_draw_text_clipped(s, 16, y + 4, s->w - 32, g_note, t->warn, 0, t->panel);
     if (v->dhcp && v->link) g_btn[B_RENEW].state &= ~ZUI_STATE_DISABLED;
@@ -76,7 +77,7 @@ static void draw(void) {
 /* 0 değilse panel bu çıkış koduyla kapanır */
 static int command(int id) {
     if (id == B_SETTINGS) return ZUI_POPUP_SETTINGS;
-    g_note = kctl("dhcp", 0, 0) < 0 ? "Adres istenemedi." : "Yeni adres istendi.";
+    g_note = kctl("dhcp", 0, 0) < 0 ? tr("Could not request an address.") : tr("New address requested.");
     return 0;
 }
 
@@ -102,11 +103,11 @@ int main(int argc, char **argv) {
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_popup_open(&g_win, TITLE, WIDTH, HEIGHT) < 0) {
-        printf("agpanel: pencere acilamadi: %s\n", strerror(errno));
+        printf("agpanel: cannot open window: %s\n", strerror(errno));
         return 1;
     }
-    zui_button_init(&g_btn[B_RENEW], B_RENEW, 16, HEIGHT - 44, 144, 30, "Adresi yenile", 0);
-    zui_button_init(&g_btn[B_SETTINGS], B_SETTINGS, WIDTH - 160, HEIGHT - 44, 144, 30, "Ağ ayarları", 1);
+    zui_button_init(&g_btn[B_RENEW], B_RENEW, 16, HEIGHT - 44, 144, 30, tr("Renew address"), 0);
+    zui_button_init(&g_btn[B_SETTINGS], B_SETTINGS, WIDTH - 160, HEIGHT - 44, 144, 30, tr("Network settings"), 1);
     net_info(&g_net);
     draw();
 

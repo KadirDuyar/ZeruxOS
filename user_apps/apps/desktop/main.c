@@ -15,6 +15,7 @@
 #include "apptest.h"
 #include "errno.h"
 #include "hesap.h"
+#include "lang.h"
 #include "stdlib.h"
 #include "string.h"
 #include "sys/stat.h"
@@ -135,28 +136,28 @@ static void dialog_draw(void) {
     char line[ZX_PATH_MAX + 32];
     zui_clear(s, t->panel);
     if (g_kind == DLG_NEWDIR || g_kind == DLG_NEWFILE || g_kind == DLG_RENAME) {
-        zui_draw_text_over(s, 16, 14, g_kind == DLG_RENAME ? "Yeni ad:" : "Ad:", t->text);
+        zui_draw_text_over(s, 16, 14, g_kind == DLG_RENAME ? tr("New name:") : "Ad:", t->text);
         zui_textbox_draw(s, &g_input);
     } else if (g_kind == DLG_DELETE) {
         int n = icons_selected() - icons_at(0)->sel, k = 1;             /* 0: Disk, silinmez */
         while (k < icons_count() - 1 && !icons_at(k)->sel) k++;
-        if (n == 1) snprintf(line, sizeof(line), "%s%s", icons_at(k)->name, icons_at(k)->is_dir ? " ve içindekilerin tümü" : "");
-        else snprintf(line, sizeof(line), "Seçili %d öğe silinecek.", n);
+        if (n == 1) snprintf(line, sizeof(line), "%s%s", icons_at(k)->name, icons_at(k)->is_dir ? tr(" and everything in it") : "");
+        else snprintf(line, sizeof(line), tr("%d selected items will be deleted."), n);
         zui_draw_text_clipped(s, 16, 18, s->w - 32, line, t->text, 0, t->panel);
-        zui_draw_text_over(s, 16, 44, "Bu işlem geri alınamaz.", t->warn);
+        zui_draw_text_over(s, 16, 44, tr("This cannot be undone."), t->warn);
     } else if (g_kind == DLG_LOGOUT) {
-        zui_draw_text_over(s, 16, 18, "Açık programlar kapatılacak.", t->text);
-        zui_draw_text_over(s, 16, 44, "Kaydedilmemiş değişiklikler kaybolur.", t->warn);
+        zui_draw_text_over(s, 16, 18, tr("Open programs will be closed."), t->text);
+        zui_draw_text_over(s, 16, 44, tr("Unsaved changes will be lost."), t->warn);
     } else if (g_kind == DLG_PROPS && g_cur >= 0) {
         const icon_t *k = icons_at(g_cur);
         char path[ZX_PATH_MAX] = "";
         icons_path(g_cur, path);
         snprintf(line, sizeof(line), "Ad:    %s", k->is_disk ? "Disk" : k->name);
         zui_draw_text_clipped(s, 16, 14, s->w - 32, line, t->text, 0, t->panel);
-        if (k->is_dir) strcpy(line, "Tür:   Klasör");
-        else snprintf(line, sizeof(line), "Boyut: %u bayt", k->size);
+        if (k->is_dir) strcpy(line, tr("Type:     Folder"));
+        else snprintf(line, sizeof(line), tr("Size:     %u bytes"), k->size);
         zui_draw_text_over(s, 16, 36, line, t->text);
-        snprintf(line, sizeof(line), "Yer:   %s", path);
+        snprintf(line, sizeof(line), tr("Location: %s"), path);
         zui_draw_text_clipped(s, 16, 58, s->w - 32, line, t->text_dim, 0, t->panel);
     } else {
         zui_draw_text_clipped(s, 16, 30, s->w - 32, g_msg, t->warn, 0, t->panel);
@@ -167,22 +168,22 @@ static void dialog_draw(void) {
 }
 
 static void dialog_open(int kind) {
-    static const char *const TITLE[] = { "Yeni klasör", "Yeni metin dosyası", "Yeniden adlandır", "Silinsin mi?", "Oturumu kapat", "Özellikler", "Masaüstü" };
+    static const char *const TITLE[] = { TR_N("New folder"), TR_N("New text file"), TR_N("Rename"), TR_N("Delete?"), TR_N("Sign out"), TR_N("Properties"), TR_N("Desktop") };
     char name[ZX_PATH_MAX];
     if ((kind == DLG_RENAME || kind == DLG_PROPS) && g_cur < 0) return;
     zui_win_close(&g_dlg);
-    if (zui_win_open(&g_dlg, TITLE[kind], (g_desk.surf.w - 380) / 2, (g_desk.surf.h - 160) / 2, 380, 130,
+    if (zui_win_open(&g_dlg, tr(TITLE[kind]), (g_desk.surf.w - 380) / 2, (g_desk.surf.h - 160) / 2, 380, 130,
                      ZX_WIN_FLAG_NO_RESIZE, ZX_WIN_LAYER_NORMAL) < 0) return;
     g_kind = kind;
     if (kind == DLG_RENAME) strcpy(g_target, icons_at(g_cur)->name);
     if (kind == DLG_NEWDIR || kind == DLG_NEWFILE) {
-        if (files_free_name(g_dir, kind == DLG_NEWDIR ? "Yeni klasör" : "yeni.txt", name) < 0) name[0] = '\0';
+        if (files_free_name(g_dir, kind == DLG_NEWDIR ? tr("New folder") : "yeni.txt", name) < 0) name[0] = '\0';
         zui_textbox_set(&g_input, path_name(name));
     } else if (kind == DLG_RENAME) {
         zui_textbox_set(&g_input, g_target);
     }
     g_input.state = ZUI_STATE_FOCUSED;
-    g_ok.label = kind == DLG_DELETE ? "Sil" : kind == DLG_LOGOUT ? "Kapat" : "Tamam";
+    g_ok.label = kind == DLG_DELETE ? tr("Delete") : kind == DLG_LOGOUT ? tr("Sign out") : tr("OK");
     g_ok.state = g_cancel.state = ZUI_STATE_NORMAL;
     dialog_draw();
 }
@@ -281,12 +282,12 @@ static void dialog_accept(void) {
         int e = errno;
         sync();
         errno = e;
-        if (r < 0) shell_error("Silinemedi");
+        if (r < 0) shell_error(tr("Cannot delete"));
         return;
     }
     if (kind == DLG_LOGOUT) logout();
     if (kind > DLG_RENAME) return;
-    if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; shell_error("Ad"); return; }
+    if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; shell_error(tr("Name")); return; }
     if (kind == DLG_RENAME) r = rename_icon(g_dir, g_target, g_input.text);
     else {
         r = path_join(g_dir, g_input.text, path);
@@ -355,15 +356,15 @@ static void menu_icons(int32_t x, int32_t y) {
     int n = icons_selected(), disk = icons_at(g_cur)->is_disk;
     menu_close();
     zui_menu_init(&g_menu);
-    zui_menu_add(&g_menu, M_OPEN, "Aç", 0);
-    zui_menu_add(&g_menu, M_EDIT, "Düzenle", n != 1 || icons_at(g_cur)->is_dir);
+    zui_menu_add(&g_menu, M_OPEN, tr("Open"), 0);
+    zui_menu_add(&g_menu, M_EDIT, tr("Edit"), n != 1 || icons_at(g_cur)->is_dir);
     zui_menu_add_sep(&g_menu);
-    zui_menu_add(&g_menu, M_COPY, "Kopyala", disk && n == 1);
-    zui_menu_add(&g_menu, M_CUT, "Kes", disk && n == 1);
-    zui_menu_add(&g_menu, M_RENAME, "Yeniden adlandır", disk || n != 1);
-    zui_menu_add(&g_menu, M_DELETE, "Sil", disk && n == 1);
+    zui_menu_add(&g_menu, M_COPY, tr("Copy"), disk && n == 1);
+    zui_menu_add(&g_menu, M_CUT, tr("Cut"), disk && n == 1);
+    zui_menu_add(&g_menu, M_RENAME, tr("Rename"), disk || n != 1);
+    zui_menu_add(&g_menu, M_DELETE, tr("Delete"), disk && n == 1);
     zui_menu_add_sep(&g_menu);
-    zui_menu_add(&g_menu, M_PROPS, "Özellikler", n != 1);
+    zui_menu_add(&g_menu, M_PROPS, tr("Properties"), n != 1);
     menu_open(x, y, g_desk.surf.h);
 }
 
@@ -372,12 +373,12 @@ static void menu_blank(int32_t x, int32_t y) {
     g_new_x = x;
     g_new_y = y;
     zui_menu_init(&g_menu);
-    zui_menu_add(&g_menu, M_NEWDIR, "Yeni klasör", 0);
-    zui_menu_add(&g_menu, M_NEWFILE, "Yeni metin dosyası", 0);
+    zui_menu_add(&g_menu, M_NEWDIR, tr("New folder"), 0);
+    zui_menu_add(&g_menu, M_NEWFILE, tr("New text file"), 0);
     zui_menu_add_sep(&g_menu);
-    zui_menu_add(&g_menu, M_PASTE, "Yapıştır", !clip_count());
-    zui_menu_add(&g_menu, M_ARRANGE, "Simgeleri sırala", 0);
-    zui_menu_add(&g_menu, M_REFRESH, "Yenile", 0);
+    zui_menu_add(&g_menu, M_PASTE, tr("Paste"), !clip_count());
+    zui_menu_add(&g_menu, M_ARRANGE, tr("Sort icons"), 0);
+    zui_menu_add(&g_menu, M_REFRESH, tr("Refresh"), 0);
     menu_open(x, y, g_desk.surf.h);
 }
 
@@ -390,8 +391,8 @@ void shell_dock_menu(int app, int32_t x, int32_t y) {
     menu_close();
     g_menu_app = app;
     zui_menu_init(&g_menu);
-    zui_menu_add(&g_menu, M_DOCK_NEW, "Yeni pencere", 0);
-    zui_menu_add(&g_menu, M_DOCK_HIDE, "Pencerelerini küçült", !n);
+    zui_menu_add(&g_menu, M_DOCK_NEW, tr("New window"), 0);
+    zui_menu_add(&g_menu, M_DOCK_HIDE, tr("Minimize its windows"), !n);
     menu_open(x, y, y);
 }
 
@@ -399,14 +400,14 @@ void shell_user_menu(int32_t x, int32_t y) {
     static char who[48];
     hesap_t me;
     menu_close();
-    if (hesap_me(&me) < 0) { shell_error("Hesap"); return; }
-    if (!strcmp(me.ad, hesap_rol_text(me.rol))) strcpy(who, me.ad);
-    else snprintf(who, sizeof(who), "%s (%s)", me.ad, me.rol == ROL_YONETICI ? "yönetici" : "standart");
+    if (hesap_me(&me) < 0) { shell_error(tr("Account")); return; }
+    if (me.rol == ROL_SYSTEM) strcpy(who, me.ad);
+    else snprintf(who, sizeof(who), "%s (%s)", me.ad, me.rol == ROL_YONETICI ? tr("administrator") : tr("standard"));
     zui_menu_init(&g_menu);
     zui_menu_add(&g_menu, M_USER, who, 1);
     zui_menu_add_sep(&g_menu);
-    zui_menu_add(&g_menu, M_USER_SETTINGS, "Kullanıcı ayarları", 0);
-    zui_menu_add(&g_menu, M_LOGOUT, "Oturumu kapat", 0);
+    zui_menu_add(&g_menu, M_USER_SETTINGS, tr("User settings"), 0);
+    zui_menu_add(&g_menu, M_LOGOUT, tr("Sign out"), 0);
     menu_open(x, y, g_desk.surf.h);
 }
 
@@ -417,12 +418,12 @@ static void command(int id) {
             for (int i = 0, n = 0; i < icons_count() && n < 8; i++) if (icons_at(i)->sel) { open_icon(i); n++; }
             break;
         case M_EDIT:
-            if (g_cur >= 0 && (icons_path(g_cur, last) < 0 || files_edit(last) < 0)) shell_error("Düzenleyici");
+            if (g_cur >= 0 && (icons_path(g_cur, last) < 0 || files_edit(last) < 0)) shell_error(tr("Editor"));
             break;
-        case M_COPY:    if (copy_selected(0) < 0) shell_error("Pano"); break;
-        case M_CUT:     if (copy_selected(1) < 0) shell_error("Pano"); break;
+        case M_COPY:    if (copy_selected(0) < 0) shell_error(tr("Clipboard")); break;
+        case M_CUT:     if (copy_selected(1) < 0) shell_error(tr("Clipboard")); break;
         case M_PASTE:
-            if (files_paste(g_dir, last) < 0) shell_error("Yapıştırılamadı");
+            if (files_paste(g_dir, last) < 0) shell_error(tr("Cannot paste"));
             sync();
             break;
         case M_RENAME:  if (g_cur >= 0 && !icons_at(g_cur)->is_disk && icons_selected() == 1) dialog_open(DLG_RENAME); break;
@@ -519,7 +520,7 @@ static void drop(int x, int y) {
             g_cur = -1;
             sync();
             errno = e;
-            if (r < 0) shell_error("Taşınamadı");
+            if (r < 0) shell_error(tr("Cannot move"));
         } else {
             icons_move(x - g_sx, y - g_sy);
             save();
@@ -715,21 +716,21 @@ static int self_test(void) {
 int main(int argc, char **argv) {
     struct zx_screen_info scr;
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
-    if (zwin_get_screen(&scr) < 0) { printf("desktop: ekran yok: %s\n", strerror(errno)); return 1; }
+    if (zwin_get_screen(&scr) < 0) { printf("desktop: no screen: %s\n", strerror(errno)); return 1; }
 
     int32_t sw = (int32_t)scr.width, sh = (int32_t)scr.height;
     zui_theme_load_cfg(ZUI_THEME_PATH);
-    zui_textbox_init(&g_input, 16, 38, 348, 30, "Ad");
-    zui_button_init(&g_ok, 0, 180, 90, 88, 28, "Tamam", 1);
-    zui_button_init(&g_cancel, 0, 276, 90, 88, 28, "Vazgeç", 0);
+    zui_textbox_init(&g_input, 16, 38, 348, 30, tr("Name"));
+    zui_button_init(&g_ok, 0, 180, 90, 88, 28, tr("OK"), 1);
+    zui_button_init(&g_cancel, 0, 276, 90, 88, 28, tr("Cancel"), 0);
     zui_menu_init(&g_menu);
     g_pop.id = g_dlg.id = -1;
 
     struct stat wst;
     const char *wall = stat("/disk/fat0/wallpaper.jpg", &wst) == 0 ? "/disk/fat0/wallpaper.jpg" : "/disk/fat0/wallpaper.png";
     if (wall_load(wall, sw, sh) < 0 ||
-        zui_win_open(&g_desk, "Masaüstü", 0, 0, sw, sh, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP) < 0) {
-        printf("desktop: masaustu acilamadi: %s\n", strerror(errno));
+        zui_win_open(&g_desk, tr("Desktop"), 0, 0, sw, sh, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP) < 0) {
+        printf("desktop: cannot open the desktop: %s\n", strerror(errno));
         return 1;
     }
     path_home("desktop", g_dir);
@@ -740,7 +741,7 @@ int main(int argc, char **argv) {
     icons_sync(g_dir);
     wins_refresh();
     if (bar_open(sw) < 0 || dock_open(sw, sh) < 0) {
-        printf("desktop: cubuklar acilamadi: %s\n", strerror(errno));
+        printf("desktop: cannot open the bars: %s\n", strerror(errno));
         return 1;
     }
     paint_all();

@@ -7,6 +7,7 @@
 #include "syscall.h"
 #include "dirent.h"
 #include "string.h"
+#include "lang.h"
 #include <errno.h>
 #include <sys/stat.h>
 
@@ -237,43 +238,43 @@ int recvfrom(int sockfd, void *buf, int len, int flags, struct sockaddr_in *from
 /* ── strerror ──────────────────────────────────────────────────────────── */
 const char *strerror(int e) {
     switch (e) {
-        case 0:            return "Basarili";
-        case EPERM:        return "Islem izni yok";
-        case ENOENT:       return "Boyle bir dosya veya dizin yok";
-        case ESRCH:        return "Boyle bir islem yok";
-        case EIO:          return "G/C hatasi";
-        case E2BIG:        return "Arguman listesi cok uzun";
-        case ENOEXEC:      return "Calistirilabilir bicim hatasi";
-        case EBADF:        return "Gecersiz dosya tanimlayici";
-        case ECHILD:       return "Cocuk islem yok";
-        case EAGAIN:       return "Kaynak gecici olarak kullanilamiyor";
-        case ENOMEM:       return "Bellek yetersiz";
-        case EACCES:       return "Erisim reddedildi";
-        case EFAULT:       return "Gecersiz adres";
-        case EBUSY:        return "Kaynak mesgul";
-        case EEXIST:       return "Dosya zaten var";
-        case EXDEV:        return "Hedef baska bir diskte";
-        case ENOTDIR:      return "Bir dizin degil";
-        case EISDIR:       return "Bir dizin";
-        case EINVAL:       return "Gecersiz arguman";
-        case ENFILE:       return "Sistemde cok fazla acik dosya";
-        case EMFILE:       return "Cok fazla acik dosya";
-        case ENOSPC:       return "Aygitta yer kalmadi";
-        case ESPIPE:       return "Gecersiz konumlandirma";
-        case EROFS:        return "Salt okunur dosya sistemi";
-        case EPIPE:        return "Kirik boru (broken pipe)";
-        case ERANGE:       return "Sonuc cok buyuk";
-        case ENAMETOOLONG: return "Dosya adi cok uzun";
-        case ENOSYS:       return "Fonksiyon uygulanmamis";
-        case ENOTEMPTY:    return "Dizin bos degil";
-        case EPROTO:       return "Bozuk veya yarim kalan yanit";
-        case EMSGSIZE:     return "Paket cok buyuk";
-        case EPROTONOSUPPORT: return "Protokol desteklenmiyor (HTTPS yok)";
-        case EOPNOTSUPP:   return "Islem bu sokette desteklenmiyor";
-        case EADDRINUSE:   return "Port kullanimda";
-        case ENOTCONN:     return "Baglanti yok";
-        case ETIMEDOUT:    return "Zaman asimi: yanit yok";
-        case ECONNREFUSED: return "Baglanti reddedildi";
-        default:           return "Bilinmeyen hata";
+        case 0:            return tr("Success");
+        case EPERM:        return tr("Permission denied");
+        case ENOENT:       return tr("No such file or directory");
+        case ESRCH:        return tr("No such process");
+        case EIO:          return tr("Input/output error");
+        case E2BIG:        return tr("Argument list too long");
+        case ENOEXEC:      return tr("Not an executable file");
+        case EBADF:        return tr("Bad file descriptor");
+        case ECHILD:       return tr("No child process");
+        case EAGAIN:       return tr("Temporarily unavailable");
+        case ENOMEM:       return tr("Out of memory");
+        case EACCES:       return tr("Access denied");
+        case EFAULT:       return tr("Bad address");
+        case EBUSY:        return tr("In use");
+        case EEXIST:       return tr("File already exists");
+        case EXDEV:        return tr("The target is on another disk");
+        case ENOTDIR:      return tr("Not a directory");
+        case EISDIR:       return tr("Is a directory");
+        case EINVAL:       return tr("Invalid argument");
+        case ENFILE:       return tr("Too many open files in the system");
+        case EMFILE:       return tr("Too many open files");
+        case ENOSPC:       return tr("No space left");
+        case ESPIPE:       return tr("Cannot seek");
+        case EROFS:        return tr("Read-only file system");
+        case EPIPE:        return tr("Broken pipe");
+        case ERANGE:       return tr("Result too large");
+        case ENAMETOOLONG: return tr("File name too long");
+        case ENOSYS:       return tr("Not implemented");
+        case ENOTEMPTY:    return tr("Directory not empty");
+        case EPROTO:       return tr("Damaged or incomplete response");
+        case EMSGSIZE:     return tr("Packet too large");
+        case EPROTONOSUPPORT: return tr("Protocol not supported (no HTTPS)");
+        case EOPNOTSUPP:   return tr("Not supported on this socket");
+        case EADDRINUSE:   return tr("Port in use");
+        case ENOTCONN:     return tr("Not connected");
+        case ETIMEDOUT:    return tr("Timed out: no response");
+        case ECONNREFUSED: return tr("Connection refused");
+        default:           return tr("Unknown error");
     }
 }

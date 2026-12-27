@@ -6,6 +6,7 @@
  */
 #include "rules.h"
 #include "kctl.h"
+#include "lang.h"
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
@@ -63,10 +64,10 @@ int rules_status(fw_status_t *st) {
 int rules_command(const char *args, char *msg, int cap) {
     char cmd[256];
     if (snprintf(cmd, sizeof(cmd), "firewall %s", args) >= (int)sizeof(cmd) - 1) {
-        snprintf(msg, cap, "Komut çok uzun.");
+        snprintf(msg, cap, tr("The command is too long."));
         return -1;
     }
-    if (kctl(cmd, msg, cap) < 0) { snprintf(msg, cap, "/live/ctl açılamadı"); return -1; }
+    if (kctl(cmd, msg, cap) < 0) { snprintf(msg, cap, "cannot open /live/ctl"); return -1; }
     char *nl = strchr(msg, '\n');
     if (nl) *nl = '\0';
     return strstr(msg, "invalid") || strstr(msg, "full") || strstr(msg, "Usage") ? -1 : 0;

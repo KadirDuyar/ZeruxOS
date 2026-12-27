@@ -243,7 +243,7 @@ static int32_t proc_cpus_read(vfs_node_t *node, uint32_t offset, uint32_t size, 
     for (int i = 0; i < smp_cpu_found(); i++) {
         pb_str(&b, "cpu ");
         pb_u32(&b, (uint32_t)i);
-        pb_str(&b, i == 0 ? ": gorevler\n" : smp_is_online(i) ? ": bosta\n" : ": kapali\n");
+        pb_str(&b, i == 0 ? ": tasks\n" : smp_is_online(i) ? ": idle\n" : ": off\n");
     }
     return proc_slice(text, b.len, offset, size, buffer);
 }

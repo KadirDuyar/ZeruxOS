@@ -4,6 +4,7 @@
  * =============================================================================
  */
 #include "settings.h"
+#include "lang.h"
 #include "stdio.h"
 #include "string.h"
 #include "sysinfo.h"
@@ -21,7 +22,7 @@ static const char  *g_note = "";
 
 static void init(void) {
     zui_button_init(&g_btn[B_MUTE], B_MUTE, PAGE_X + PAGE_W - 110, SLIDER_Y - 12, 110, 30, "", 0);
-    zui_button_init(&g_btn[B_TEST], B_TEST, PAGE_X, 312, 150, 30, "Sesi sına", 1);
+    zui_button_init(&g_btn[B_TEST], B_TEST, PAGE_X, 312, 150, 30, tr("Test sound"), 1);
 }
 
 static void refresh(void) { sound_info(&g_snd); }
@@ -31,7 +32,7 @@ static void draw(zui_surface_t *s) {
     const sound_info_t *v = &g_snd;
     int on = v->ready && !v->mute;
     char line[48];
-    status(s, v->ready ? t->ok : t->error, v->ready ? "Ses aygıtı hazır" : sound_state_text(v));
+    status(s, v->ready ? t->ok : t->error, v->ready ? tr("Sound device ready") : sound_state_text(v));
 
     zui_draw_speaker(s, PAGE_X, SLIDER_Y - 7, sound_waves(v), on ? t->accent_hi : t->text_dim);
     zui_draw_slider(s, SLIDER_X, SLIDER_Y, SLIDER_W, (uint32_t)v->volume, 100, on);
@@ -39,38 +40,38 @@ static void draw(zui_surface_t *s) {
     zui_draw_text_over(s, SLIDER_X + SLIDER_W + 16, SLIDER_Y - 5, line, on ? t->white : t->text_dim);
 
     int32_t y = 148;
-    y = row(s, y, "Ses kartı", v->ready ? v->name : "-");
-    y = row(s, y, "Kullanan program", v->app[0] ? v->app : "yok");
+    y = row(s, y, tr("Sound card"), v->ready ? v->name : "-");
+    y = row(s, y, tr("Used by"), v->app[0] ? v->app : tr("none"));
     for (int i = 0; i < v->outputs; i++)
         y = row(s, y, sound_output_text(v->out[i].kind),
-                v->out[i].plugged < 0 ? "takılı mı bilinmiyor" : v->out[i].plugged ? "takılı" : "takılı değil");
+                v->out[i].plugged < 0 ? tr("connection unknown") : v->out[i].plugged ? tr("connected") : tr("not connected"));
 
-    g_btn[B_MUTE].label = v->mute ? "Sesi aç" : "Sessiz";
+    g_btn[B_MUTE].label = v->mute ? tr("Unmute") : tr("Mute");
     if (v->ready) g_btn[B_TEST].state &= ~ZUI_STATE_DISABLED;
     else          g_btn[B_TEST].state |= ZUI_STATE_DISABLED;
     for (int i = 0; i < B_COUNT; i++) zui_button_draw(s, &g_btn[i]);
-    note(s, g_note[0] ? g_note : v->ready ? "" : !strcmp(v->state, "off") ? "Açmak için cfg/boot.cfg içindeki sound=0 satırını silin." :
-         "BIOS'ta tümleşik ses (Onboard Audio) açık mı? Ayrıntı: dmesg", t->warn);
+    note(s, g_note[0] ? g_note : v->ready ? "" : !strcmp(v->state, "off") ? tr("To turn it on, remove sound=0 from cfg/boot.cfg.") :
+         tr("Is Onboard Audio on in the BIOS? Details: dmesg"), t->warn);
 }
 
 static void set_volume(int volume) {                         /* düzeyi elle değiştirmek sessizi kaldırır */
     int r = sound_volume(volume);
     if (r == 0 && g_snd.mute) r = sound_mute(0);
-    g_note = r < 0 ? "Ses düzeyi değiştirilemedi." : "";
+    g_note = r < 0 ? tr("Cannot change the volume.") : "";
     refresh();
 }
 
 static void toggle_mute(void) {
-    g_note = sound_mute(!g_snd.mute) < 0 ? "Ses düzeyi değiştirilemedi." : "";
+    g_note = sound_mute(!g_snd.mute) < 0 ? tr("Cannot change the volume.") : "";
     refresh();
 }
 
-static void tested(int status) { g_note = status ? "Ses çalınamadı." : ""; }
+static void tested(int status) { g_note = status ? tr("Cannot play sound.") : ""; }
 
 static void test_sound(void) {
     refresh();
-    g_note = g_snd.mute || !g_snd.volume ? "Ses kapalı: önce sesi açın." :
-             run_child("ses.elf", "bildirim", tested) < 0 ? "Sınama başlatılamadı." : "Sınama sesi çalınıyor...";
+    g_note = g_snd.mute || !g_snd.volume ? tr("Sound is muted: unmute it first.") :
+             run_child("ses.elf", "bildirim", tested) < 0 ? tr("Cannot start the test.") : tr("Playing the test sound...");
 }
 
 static int event(const struct zx_event *ev) {
@@ -96,4 +97,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_SOUND = { "ses", "Ses", init, refresh, draw, event };
+const page_t PAGE_SOUND = { "ses", TR_N("Sound"), init, refresh, draw, event };

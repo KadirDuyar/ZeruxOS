@@ -1370,7 +1370,7 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [x] ★★ Konsolda yazılan parola seri hatta `*` olarak yankılanıyor (kayıt dosyasına düz metin düşüyordu)
 - [x] ★★ Hesap açılınca `desktop documents downloads music pictures data` klasörleri; Gezgin'de kısayolları
 - [x] ★★ Dock pencerenin önünden çekilir, fare alt kenara değince geri gelir; büyütülen pencere ekranın altına kadar iner
-- [ ] ★★★ **Dil birliği ve dil ayarı.** Varsayılan İngilizce, Türkçe seçilebilir
+- [x] ★★★ **Dil birliği ve dil ayarı.** Varsayılan İngilizce, Türkçe seçilebilir
   - Bütün metinler tek anahtarla `tr("...")` üzerinden; İngilizce metin anahtarın kendisi, Türkçesi `cfg/lang/tr.txt` içinde
   - `cfg/locale.cfg` (`LANG=en|tr`), Ayarlar > Dil, `LANG` ortam değişkeni; değişince olay kanalından bütün pencereler yenilenir
   - Sıra: libzui ve Ayarlar, masaüstü ve giriş, komutlar, kernel iletileri (kernel hep İngilizce kalır)
@@ -1400,3 +1400,16 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [ ] ★★ Ölçüm: dosya açma, program başlatma, çizim ve paket süreleri tek komutta (`olcum`); iyileştirme bundan sonra
 - [ ] ★ Program büyük bir tampona tamamı alınmadan, parça parça yüklensin (bugün en çok 4 MB geçici bellek)
 - Gerek görülmeyenler: kullanıcı grupları ve ACL (tek kişilik bilgisayar; FAT32'de yeri de yok, bkz. bölüm 37), `security.c`'yi bölmek
+
+## 40. Dil ayarından kalanlar ve ses ölçümü (2026-12-27)
+
+Yapılan: `tr("...")`, `cfg/lang.cfg`, Ayarlar > Dil, `ayar language`, İngilizce ayar ve alt komut adları (eskileri de geçerli), eksik çeviride duran
+imaj denetimi. Çeviriler `cfg/lang/tr.txt` içinde (kaynağı `user_apps/lang/tr.txt`).
+
+- [ ] ★★ Komut ve program adları hâlâ Türkçe: `ayar servis olay ses`, `giris muzik resim agpanel sespanel`. Yetki tablosu, simgeler ve veri klasörleri ada bağlı:
+  hepsi tek seferde değişmeli, eski adlar bir sürüm boyunca çalışmalı
+- [ ] ★ Dil değişince masaüstü ve açık programlar oturumu kapatmadan yenilensin (olay kanalından)
+- [ ] ★ Kernel'in çizdiği pencere başlıkları Türkçe harfleri sade gösteriyor ("Görev" -> "Gorev"); başlığı libzui yazı tipiyle çizmek
+- [ ] ★ `web/index.html` örnek sayfası ve kendini sınama iletileri Türkçe; sınama iletileri geliştirici içindir, kalabilir
+- [ ] ★★ Bekçi ile ses: QEMU'da (KVM yok, TCG) `make test-ses` bekçi açıkken ara sıra MP3 testinde kesilme görüyor, kapalıyken (`watchdog=0`)
+  temiz koşularda görülmedi. Bekçinin ikinci çekirdekteki zamanlayıcısı seyreltilip yeniden ölçülmeli; gerçek H55 kartında da denenmeli

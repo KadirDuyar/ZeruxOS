@@ -1,4 +1,5 @@
 ﻿#include "zx_error.h"
+#include "lang.h"
 
 /* Guncel process/thread'e ait son hata kodu. 
  * İleride multi-threading tam desteklenince bu degisken 
@@ -26,6 +27,6 @@ LPCSTR GetErrorString(DWORD err_code) {
         case ZX_ERROR_INVALID_PARAMETER: return "Gecersiz parametre";
         case ZX_ERROR_IO_DEVICE:         return "I/O Aygit hatasi";
         case ZX_ERROR_TIMEOUT:           return "Zaman asimi (Timeout)";
-        default:                         return "Bilinmeyen hata";
+        default:                         return tr("Unknown error");
     }
 }

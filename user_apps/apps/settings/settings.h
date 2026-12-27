@@ -8,6 +8,7 @@
  *   kullanici.c  Kullanıcılar bölümü
  *   uzak.c   Uzak bağlantı bölümü
  *   guvenlik.c   Güvenlik bölümü
+ *   dil.c    Dil bölümü
  *   form.c   alt alta metin kutuları
  *
  * Yeni bölüm: kendi dosyasında bir page_t tanımla, main.c'deki PAGES dizisine ekle.
@@ -31,7 +32,7 @@ typedef struct {
     int  (*event)(const struct zx_event *ev);                /* 1 = yeniden çiz */
 } page_t;
 
-extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE, PAGE_SECURITY;
+extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE, PAGE_SECURITY, PAGE_LANG;
 
 /* Ad solda, değer sağda bir satır; sonraki satırın y'si */
 int32_t row(zui_surface_t *s, int32_t y, const char *name, const char *value);
@@ -47,5 +48,7 @@ int     form_event(form_t *f, const struct zx_event *ev);    /* 0, 1 = yeniden �
 
 /* Alt programı başlatır; bitince done(çıkış kodu) çağrılır. Aynı anda tek alt program */
 int     run_child(const char *program, const char *arg, void (*done)(int status));
+
+void    reopen(void);                    /* pencere kapanıp aynı bölümde yeniden açılır */
 
 #endif /* SETTINGS_H */

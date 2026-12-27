@@ -21,8 +21,8 @@
  *
  * Çalışırken yönetim bin/servis.c iledir. Komutlar olay kanalından gelir: kanala yazmak
  * ZX_CAP_CONTROL ister, bu yüzden init ayrıca yetki denetlemez.
- *     istek:  app servis-istek <kimlik> <komut> [ad]
- *     yanıt:  app servis-yanit <kimlik> <metin>      son satır: "= 0" ya da "= 1" (hata)
+ *     istek:  app service-request <kimlik> <komut> [ad]
+ *     yanıt:  app service-reply <kimlik> <metin>      son satır: "= 0" ya da "= 1" (hata)
  *     duyuru: app servis <ad> basladi | durdu | hata
  *
  * Uzak bağlantı (cfg/uzak.cfg: TELNET=0|1, FTP=0|1) telnetd ve ftpd satırlarının politikasından
@@ -57,9 +57,9 @@ typedef struct {
     const char *argv[MAX_ARGS + 2];
     int   policy;
     int   pid;              /* 0 = çalışmıyor */
-    int   wanted;           /* çalışması isteniyor (politika ya da "servis baslat") */
+    int   wanted;           /* çalışması isteniyor (politika ya da "servis start") */
     int   done;             /* once: başarıyla bitti */
-    int   again;            /* durunca yeniden başlat ("servis yeniden") */
+    int   again;            /* durunca yeniden başlat ("servis restart") */
     int   failures;         /* art arda kısa süren çalışma */
     int   started;          /* sn */
     int   not_before;       /* sn: bundan önce başlatma */
@@ -80,15 +80,15 @@ static int now_s(void) { return uptime_ms() / 1000; }
 #define TELNETD_LINE "telnetd   never     after=net /disk/fat0/bin/telnetd.elf 23"
 #define FTPD_LINE    "ftpd      never     after=net /disk/fat0/bin/ftpd.elf"
 static const char DEFAULT_CFG[] =
-    "# ZeruX servis tanimlari (init tarafindan okunur)\n"
-    "# ad      politika  program                    argumanlar\n"
-    "# politika: always (bitince yeniden baslat) | once | never (devre disi)\n"
-    "# after=net: ag adresi alininca baslat (after=AD: o servis hazir olunca)\n"
-    "# calisirken yonetmek icin terminalde: servis\n"
-    "# telnetd, ftpd: Ayarlar > Uzak baglanti (cfg/uzak.cfg) acar; parolasi olan hesaplar girer\n"
-    "# httpd:   yalnizca web dosyalari (yonetim yok)\n"
-    "# desktop: giris ekrani ve masaustu (satir silinse de baslar; kapatmak icin never)\n"
-    "# ses:     acilis sesi (istemiyorsaniz never)\n"
+    "# ZeruX service definitions (read by init)\n"
+    "# name    policy    program                    arguments\n"
+    "# policy: always (restart when it ends) | once | never (disabled)\n"
+    "# after=net: start once the network has an address (after=NAME: once that service is ready)\n"
+    "# to manage them while running, in a terminal: servis\n"
+    "# telnetd, ftpd: turned on in Settings > Remote access (cfg/uzak.cfg); accounts with a password can sign in\n"
+    "# httpd:   web files only (no management)\n"
+    "# desktop: sign-in screen and desktop (starts even if this line is deleted; use never to turn it off)\n"
+    "# ses:     startup sound (use never to turn it off)\n"
     DESKTOP_LINE "\n"
     "ses       once      /disk/fat0/bin/ses.elf acilis\n"
     TELNETD_LINE "\n"
@@ -199,13 +199,13 @@ static void load_config(void) {
 
 static void announce(const char *name, const char *what) {
     char line[64];
-    int n = snprintf(line, sizeof(line), "servis %s %s", name, what);
+    int n = snprintf(line, sizeof(line), "service %s %s", name, what);
     if (g_events >= 0) write(g_events, line, n);
 }
 
 static void reply(const char *id, const char *text) {
     char line[80];
-    int n = snprintf(line, sizeof(line), "servis-yanit %s %s", id, text);
+    int n = snprintf(line, sizeof(line), "service-reply %s %s", id, text);
     if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
     if (g_events >= 0) write(g_events, line, n);
 }
@@ -284,12 +284,12 @@ static void start_service(service_t *s) {
         s->pid = 0;
         s->not_before = s->started + backoff(++s->failures);
         printf("[init] %s: cannot start %s: %s (retry in %d s)\n", s->name, s->path, strerror(errno), backoff(s->failures));
-        announce(s->name, "hata");
+        announce(s->name, "failed");
         return;
     }
     s->pid = pid;
     printf("[init] %s started (pid %d)\n", s->name, pid);
-    announce(s->name, "basladi");
+    announce(s->name, "started");
 }
 
 static void start_ready(void) {
@@ -304,14 +304,14 @@ static void on_exit(service_t *s, int status) {
     int quick = now_s() - s->started < 60;
     s->pid = 0;
     printf("[init] %s exited (status %d)\n", s->name, status);
-    announce(s->name, "durdu");
+    announce(s->name, "stopped");
     if (s->again) { s->again = 0; s->wanted = 1; s->failures = 0; s->not_before = 0; return; }
     if (s->policy == POL_ONCE || s->policy == POL_NEVER) {
         s->wanted = 0;
         s->done = status == 0;
         return;
     }
-    if (!s->wanted) return;                        /* "servis durdur" */
+    if (!s->wanted) return;                        /* "servis stop" */
     s->failures = quick ? s->failures + 1 : 0;
     s->not_before = now_s() + backoff(s->failures);
     if (s->failures > 1) printf("[init] %s: restart in %d s\n", s->name, backoff(s->failures));
@@ -381,43 +381,43 @@ static void reload(void) {
 static void describe(const service_t *s, char *out, int size) {
     static const char *const pol[] = { "always", "once", "never" };
     char d[16], state[40];
-    if (s->pid)                                  snprintf(state, sizeof(state), "calisiyor pid %d", s->pid);
-    else if (s->wanted && waiting_for(s, d))     snprintf(state, sizeof(state), "bekliyor: %s", d);
-    else if (s->wanted)                          snprintf(state, sizeof(state), "%d sn sonra denenecek", s->not_before > now_s() ? s->not_before - now_s() : 0);
-    else                                         snprintf(state, sizeof(state), "%s", s->done ? "tamamlandi" : "durdu");
+    if (s->pid)                                  snprintf(state, sizeof(state), "running (pid %d)", s->pid);
+    else if (s->wanted && waiting_for(s, d))     snprintf(state, sizeof(state), "waiting: %s", d);
+    else if (s->wanted)                          snprintf(state, sizeof(state), "retry in %d s", s->not_before > now_s() ? s->not_before - now_s() : 0);
+    else                                         snprintf(state, sizeof(state), "%s", s->done ? "finished" : "stopped");
     snprintf(out, size, "%s %s %s", s->name, pol[s->policy], state);
 }
 
-/* Dönüş: 0 | 1; msg her zaman doldurulur ("liste" dışında) */
+/* Dönüş: 0 | 1; msg her zaman doldurulur ("list" dışında) */
 static int command(const char *cmd, const char *name, char *msg, int size) {
-    if (!strcmp(cmd, "yenile")) { reload(); snprintf(msg, size, "services.cfg yeniden okundu"); return 0; }
+    if (!strcmp(cmd, "reload")) { reload(); snprintf(msg, size, "services.cfg read again"); return 0; }
     service_t *s = name ? find_by_name(name) : 0;
-    if (!s) { snprintf(msg, size, name ? "boyle bir servis yok" : "servis adi gerekli"); return 1; }
+    if (!s) { snprintf(msg, size, name ? "no such service" : "service name needed"); return 1; }
     /* Giriş ekranı masaüstünün ebeveynidir: durdurulursa açık oturum sahipsiz kalır */
-    if (!strcmp(s->name, "desktop")) { snprintf(msg, size, "masaustu buradan yonetilmez"); return 1; }
+    if (!strcmp(s->name, "desktop")) { snprintf(msg, size, "the desktop is not managed here"); return 1; }
 
-    int stop = !strcmp(cmd, "durdur"), again = !strcmp(cmd, "yeniden");
-    if (!stop && !again && strcmp(cmd, "baslat")) { snprintf(msg, size, "bilinmeyen komut"); return 1; }
-    if (!stop && !again && s->pid) { snprintf(msg, size, "zaten calisiyor"); return 0; }
+    int stop = !strcmp(cmd, "stop"), again = !strcmp(cmd, "restart");
+    if (!stop && !again && strcmp(cmd, "start")) { snprintf(msg, size, "unknown command"); return 1; }
+    if (!stop && !again && s->pid) { snprintf(msg, size, "already running"); return 0; }
     s->failures = s->not_before = 0;
     s->wanted = !stop;
     s->again = again && s->pid;
     if ((stop || again) && s->pid) {
-        if (kill_pid(s->pid) < 0) { snprintf(msg, size, "durdurulamadi: %s", strerror(errno)); return 1; }
+        if (kill_pid(s->pid) < 0) { snprintf(msg, size, "cannot stop: %s", strerror(errno)); return 1; }
     }
-    snprintf(msg, size, stop ? "durduruldu" : again ? "yeniden baslatiliyor" : "baslatiliyor");
+    snprintf(msg, size, stop ? "stopping" : again ? "restarting" : "starting");
     return 0;
 }
 
-/* "<sira> <ms> app servis-istek <kimlik> <komut> [ad]": konu kernel'indir, taklit edilemez */
+/* "<sira> <ms> app service-request <kimlik> <komut> [ad]": konu kernel'indir, taklit edilemez */
 static void on_event(char *line) {
     char *w[7], text[72];
     int n = split(line, w, 7);
     if (n < 3) return;
     if (!strcmp(w[2], "net")) check_net();
-    if (n < 6 || strcmp(w[2], "app") || strcmp(w[3], "servis-istek")) return;
+    if (n < 6 || strcmp(w[2], "app") || strcmp(w[3], "service-request")) return;
     int r = 0;
-    if (!strcmp(w[5], "liste")) {
+    if (!strcmp(w[5], "list")) {
         for (int i = 0; i < g_nsvc; i++) {
             if (!g_svc[i].listed && !g_svc[i].pid) continue;
             describe(&g_svc[i], text, sizeof(text));

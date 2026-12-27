@@ -1,4 +1,5 @@
 #include "stdio.h"
+#include "lang.h"
 #include "string.h"
 #include "syscall.h"
 #include "dirent.h"
@@ -25,14 +26,14 @@ int main(int argc, char **argv) {
 
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
-        printf("ls: '%s' acilamadi: %s\n", path, strerror(errno));
+        printf(tr("ls: cannot open '%s': %s\n"), path, strerror(errno));
         return 1;
     }
 
     struct stat st;
     if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) {
         if (g_long && stat(path, &st) == 0) { details(path, &st); printf("%s\n", path); }
-        else printf("%s  %u bayt\n", path, st.st_size);
+        else printf(tr("%s  %u bytes\n"), path, st.st_size);
         close(fd);
         return 0;
     }

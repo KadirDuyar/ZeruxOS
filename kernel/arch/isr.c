@@ -209,7 +209,7 @@ static void fault_report(const char *kind, const char *reason, registers_t *regs
     if (n > 0) {
         serial_printf("  stack  :");
         for (int i = 0; i < n; i++) serial_printf(" %p", (void *)bt[i]);
-        serial_printf("\n  (adresleri cozmek icin: addr2line -e build/kernel.elf <adres>)\n");
+        serial_printf("\n  (to resolve the addresses: addr2line -e build/kernel.elf <adres>)\n");
     }
 }
 
@@ -242,7 +242,7 @@ static void panic_screen(const char *reason, registers_t *regs, task_t *t) {
             vbe_draw_string(x, y, line, dim, bg); y += 20;
         }
         y += 24;
-        vbe_draw_string(x, y, "Sistem, veri bozulmasini onlemek icin durduruldu.", fg, bg); y += 20;
+        vbe_draw_string(x, y, "The system was halted to prevent data corruption.", fg, bg); y += 20;
         vbe_draw_string(x, y, "Ayrintili rapor seri portta (COM1).", fg, bg);
         vbe_refresh_screen();
         return;
@@ -275,7 +275,7 @@ void kernel_panic(const char *reason, registers_t *regs) {
         serial_printf("\n*** KERNEL PANIC: %s ***\n", reason ? reason : "Unknown");
         if (t) serial_printf("  task   : pid=%u '%s'\n", t->pid, t->name);
     }
-    serial_printf("  Sistem durduruldu.\n");
+    serial_printf("  System halted.\n");
     hda_pcm_stop();                /* yoksa halkadaki son 170 ms sonsuza dek yinelenir */
     selftest_on_panic();   /* test modunda QEMU'yu hata koduyla kapatır, aksi halde etkisiz */
 
@@ -323,7 +323,7 @@ void isr_handler(registers_t *regs) {
     int cpu = smp_cpu_index();
     if (cpu != 0) {
         fault_report("CPU fault", reason, regs, NULL);
-        serial_printf("  -> CPU %d durduruldu, sistem calismaya devam ediyor.\n\n", cpu);
+        serial_printf("  -> CPU %d halted, the system keeps running.\n\n", cpu);
         smp_halt_self();
     }
 
@@ -334,7 +334,7 @@ void isr_handler(registers_t *regs) {
     int user_mode = ((regs->cs & 3) == 3);
 
     if (irq_in_handler()) {
-        fault_report("kernel oops (kesme isleyicisi)", reason, regs, t);
+        fault_report("kernel oops (interrupt handler)", reason, regs, t);
         irq_recover_from_fault();        /* kurtarabildiyse dönmez */
         kernel_panic(reason, regs);
     }
@@ -344,7 +344,7 @@ void isr_handler(registers_t *regs) {
     if (!user_mode && t->critical) {
         if (!t->recover || ++t->oops_count > 8) kernel_panic(reason, regs);
         fault_report("kernel oops", reason, regs, t);
-        serial_printf("  -> kritik gorev '%s' kurtarma noktasindan suruyor.\n\n", t->name);
+        serial_printf("  -> critical task '%s' continues from its recovery point.\n\n", t->name);
         fat32_release_locks_of(t);
         __builtin_longjmp(t->recover, 1);
     }
@@ -353,8 +353,8 @@ void isr_handler(registers_t *regs) {
     if (nested > 1) kernel_panic(reason, regs);
 
     fault_report(user_mode ? "process fault" : "kernel oops", reason, regs, t);
-    serial_printf("  -> '%s' (pid %u) sonlandirildi%s, sistem calismaya devam ediyor.\n\n", t->name, t->pid,
-                  nested ? " (temizlik de hata verdi: kaynaklari birakilmadi)" : "");
+    serial_printf("  -> '%s' (pid %u) was ended%s, the system keeps running.\n\n", t->name, t->pid,
+                  nested ? " (cleanup failed too: its resources were not released)" : "");
     fat32_release_locks_of(t);   /* ölen görev dosya sistemi kilidini tutuyor olabilir */
     kevent_num("proc", "crash", t->name, t->pid);
     if (nested) task_exit_raw();
@@ -381,7 +381,7 @@ void double_fault_handler(void) {
     tss_entry_t *m = tss_get_main();
     int cpu = smp_cpu_index();
     if (cpu != 0) {
-        serial_printf("\n*** CPU %d: cift hata, durduruldu ***\n", cpu);
+        serial_printf("\n*** CPU %d: double fault, halted ***\n", cpu);
         smp_halt_self();
     }
 
@@ -398,7 +398,7 @@ void double_fault_handler(void) {
     if (!overflow || t->critical || t->oops_count) kernel_panic(overflow ? "Kernel Stack Overflow" : "Double Fault (#DF)", &r);
 
     fault_report("kernel oops", "Kernel Stack Overflow", &r, t);
-    serial_printf("  -> '%s' (pid %u) sonlandirildi, sistem calismaya devam ediyor.\n\n", t->name, t->pid);
+    serial_printf("  -> '%s' (pid %u) was ended, the system keeps running.\n\n", t->name, t->pid);
 
     m->eip    = (uint32_t)stack_overflow_exit;
     m->esp    = t->kernel_stack_top - 16;

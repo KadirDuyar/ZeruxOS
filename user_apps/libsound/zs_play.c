@@ -9,6 +9,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
+#include "lang.h"
 
 #define STEP 512u                        /* aygıt "yazılabilir" dediğinde en az 1024 kare yer vardır */
 
@@ -18,11 +19,11 @@ static const zs_mem_t HEAP = { heap_alloc, heap_free, 0 };
 
 const char *zs_error(int r) {
     switch (r) {
-        case ZS_ERR_MEM:    return "Bellek yetersiz";
+        case ZS_ERR_MEM:    return tr("Out of memory");
         case ZS_ERR_IO:     return strerror(errno);
-        case ZS_ERR_FORMAT: return "Ses dosyasi degil ya da bozuk";
-        case ZS_ERR_UNSUP:  return "Desteklenmeyen WAV bicimi";
-        default:            return "Calinamadi";
+        case ZS_ERR_FORMAT: return tr("Not a sound file, or it is damaged");
+        case ZS_ERR_UNSUP:  return tr("Unsupported WAV format");
+        default:            return tr("Cannot play");
     }
 }
 

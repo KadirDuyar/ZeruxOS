@@ -2,13 +2,13 @@
  * ayar — bütün ayarlar terminalden (Ayarlar uygulamasıyla aynı dosyalar, aynı kod)
  * =============================================================================
  *   ayar                              ayarları, değerlerini ve dosyalarını listeler
- *   ayar ses.duzey                    tek değer
- *   ayar ses.duzey 40                 değiştirir, hemen uygular, sonraki açılış için saklar
- *   ayar kullanici                    hesaplar
- *   ayar kullanici ekle AD [yonetici]
- *   ayar kullanici sil AD
- *   ayar kullanici tur AD kullanici|yonetici
- *   ayar kullanici parola [AD]        parolayı sorar; boş parola parolayı kaldırır
+ *   ayar sound.volume                 tek değer
+ *   ayar sound.volume 40               değiştirir, hemen uygular, sonraki açılış için saklar
+ *   ayar user                         hesaplar
+ *   ayar user add AD [admin]
+ *   ayar user del AD
+ *   ayar user type AD user|admin
+ *   ayar user password [AD]           parolayı sorar; boş parola parolayı kaldırır
  *   ayar test                         denetim (systest çağırır)
  *
  * Yetki programda değil dosyadadır: standart hesap ağ ayarını ve başkasının hesabını değiştiremez; yönetici: sudo ayar ...
@@ -17,6 +17,7 @@
 #include "apptest.h"
 #include "errno.h"
 #include "hesap.h"
+#include "lang.h"
 #include "redir.h"
 #include "sha256.h"
 #include "stdio.h"
@@ -29,16 +30,22 @@
 #define VALUE_MAX 32
 
 typedef struct {
-    const char *key, *values, *file;
+    const char *key, *old, *values, *file;                   /* old: 0.2'deki Türkçe adı, hâlâ geçerli */
     int (*get)(char *out);                                   /* 0 | -1 */
     const char *(*set)(const char *value);                   /* NULL: oldu, yoksa neden olmadığı */
 } setting_t;
 
 static const char *why(int r) {
-    return r == 0 ? 0 : errno == EPERM || errno == EACCES ? "yetkiniz yok; yonetici hesabiyla: sudo ayar ..." :
-           errno == HESAP_ENEED ? "once parola koyun: ayar kullanici parola AD (hesap acmak icin AD: system)" :
-           errno == HESAP_EKEEP ? "bu hesap parolasiz olamaz" : strerror(errno);
+    return r == 0 ? 0 : errno == EPERM || errno == EACCES ? tr("no permission; with an administrator account: sudo ayar ...") :
+           errno == HESAP_ENEED ? tr("set a password first: ayar user password NAME (to add accounts, NAME is system)") :
+           errno == HESAP_EKEEP ? tr("this account must have a password") : strerror(errno);
 }
+
+/* 1 | 0 | -1; eski Türkçe değerler de geçerli */
+static int yes_no(const char *s) {
+    return !strcmp(s, "yes") || !strcmp(s, "evet") ? 1 : !strcmp(s, "no") || !strcmp(s, "hayir") ? 0 : -1;
+}
+static const char *word(int on) { return on ? "yes" : "no"; }
 
 /* ── Ses ────────────────────────────────────────────────────────────────── */
 
@@ -52,7 +59,7 @@ static int get_volume(char *out) {
 static int get_mute(char *out) {
     sound_info_t v;
     if (sound_info(&v) < 0) return -1;
-    strcpy(out, v.mute ? "evet" : "hayir");
+    strcpy(out, word(v.mute));
     return 0;
 }
 
@@ -65,13 +72,13 @@ static const char *keep_sound(int r) {
 static const char *set_volume(const char *s) {
     int n = 0;
     while (s[n] >= '0' && s[n] <= '9') n++;
-    if (!n || n > 3 || s[n] || atoi(s) > 100) return "0-100 arasi bir sayi yazin";
+    if (!n || n > 3 || s[n] || atoi(s) > 100) return tr("type a number from 0 to 100");
     return keep_sound(sound_volume(atoi(s)));
 }
 
 static const char *set_mute(const char *s) {
-    int on = !strcmp(s, "evet");
-    return on || !strcmp(s, "hayir") ? keep_sound(sound_mute(on)) : "evet ya da hayir yazin";
+    int on = yes_no(s);
+    return on >= 0 ? keep_sound(sound_mute(on)) : tr("type yes or no");
 }
 
 /* ── Ağ ─────────────────────────────────────────────────────────────────── */
@@ -79,7 +86,7 @@ static const char *set_mute(const char *s) {
 static int get_net(char *out, int which) {
     net_cfg_t c;
     net_cfg_load(&c);
-    const char *v = which == 0 ? (c.dhcp ? "otomatik" : "sabit") : which == 1 ? c.ip : which == 2 ? c.mask : which == 3 ? c.gateway : c.dns;
+    const char *v = which == 0 ? (c.dhcp ? "auto" : "static") : which == 1 ? c.ip : which == 2 ? c.mask : which == 3 ? c.gateway : c.dns;
     strcpy(out, v[0] ? v : "-");
     return 0;
 }
@@ -94,12 +101,12 @@ static const char *set_net(int which, const char *s) {
     uint32_t addr;
     net_cfg_load(&c);
     if (which == 0) {
-        c.dhcp = !strcmp(s, "otomatik");
-        if (!c.dhcp && strcmp(s, "sabit")) return "otomatik ya da sabit yazin";
+        c.dhcp = !strcmp(s, "auto") || !strcmp(s, "otomatik");
+        if (!c.dhcp && strcmp(s, "static") && strcmp(s, "sabit")) return tr("type auto or static");
         if (!c.dhcp && !c.mask[0]) strcpy(c.mask, "255.255.255.0");
     } else {
         int none = !strcmp(s, "-");
-        if (!none && net_parse_ip(s, &addr) < 0) return "adres 192.168.1.50 biciminde olmali (- siler)";
+        if (!none && net_parse_ip(s, &addr) < 0) return tr("the address must look like 192.168.1.50 (- clears it)");
         strcpy(which == 1 ? c.ip : which == 2 ? c.mask : which == 3 ? c.gateway : c.dns, none ? "" : s);
     }
     const char *bad = net_cfg_check(&c);
@@ -113,12 +120,12 @@ static const char *set_dns(const char *s)  { return set_net(4, s); }
 
 /* ── Uzak bağlantı ve giriş ─────────────────────────────────────────────── */
 
-static int get_telnet(char *o) { strcpy(o, remote_on(REMOTE_TELNET) ? "evet" : "hayir"); return 0; }
-static int get_ftp(char *o)    { strcpy(o, remote_on(REMOTE_FTP) ? "evet" : "hayir"); return 0; }
+static int get_telnet(char *o) { strcpy(o, word(remote_on(REMOTE_TELNET))); return 0; }
+static int get_ftp(char *o)    { strcpy(o, word(remote_on(REMOTE_FTP))); return 0; }
 
 static const char *set_remote(int which, const char *s) {
-    int on = !strcmp(s, "evet");
-    return on || !strcmp(s, "hayir") ? remote_set(which, on, hesap_remote_ready(which == REMOTE_FTP)) : "evet ya da hayir yazin";
+    int on = yes_no(s);
+    return on >= 0 ? remote_set(which, on, hesap_remote_ready(which == REMOTE_FTP)) : tr("type yes or no");
 }
 static const char *set_telnet(const char *s) { return set_remote(REMOTE_TELNET, s); }
 static const char *set_ftp(const char *s)    { return set_remote(REMOTE_FTP, s); }
@@ -127,7 +134,7 @@ static int get_auto(char *o) { if (hesap_auto(o) < 0) strcpy(o, "-"); return 0; 
 
 static const char *set_auto(const char *s) {
     int r = hesap_set_auto(strcmp(s, "-") ? s : "");
-    return r < 0 && errno == ENOENT ? "boyle bir hesap yok" : r < 0 && (errno == EPERM || errno == EACCES) ? "yalnizca system degistirebilir" : why(r);
+    return r < 0 && errno == ENOENT ? tr("no such account") : r < 0 && (errno == EPERM || errno == EACCES) ? tr("only system can change this") : why(r);
 }
 
 static int get_host(char *o) { host_name(o); return 0; }
@@ -135,44 +142,51 @@ static const char *set_host(const char *s) { return host_set(s); }
 
 static int get_console(char *o) {
     int v = console_lock();
-    strcpy(o, v < 0 ? "?" : v ? "evet" : "hayir");
+    strcpy(o, v < 0 ? "?" : word(v));
     return 0;
 }
 static const char *set_console(const char *s) {
-    int on = !strcmp(s, "evet");
-    return on || !strcmp(s, "hayir") ? why(console_lock_set(on)) : "evet ya da hayir yazin";
+    int on = yes_no(s);
+    return on >= 0 ? why(console_lock_set(on)) : tr("type yes or no");
+}
+
+static int get_lang(char *o) { strcpy(o, lang_code()); return 0; }
+static const char *set_lang(const char *s) {
+    int r = lang_set(s);
+    return r < 0 && errno == EINVAL ? tr("type en or tr") : (lang_refresh(), why(r));
 }
 
 /* Yeni ayar: tabloya bir satır */
 static const setting_t SETTINGS[] = {
-    { "ses.duzey",   "0-100",          "cfg/sound.cfg", get_volume, set_volume },
-    { "ses.sessiz",  "evet|hayir",     "cfg/sound.cfg", get_mute,   set_mute },
-    { "ag.adres",    "otomatik|sabit", "cfg/net.cfg",   get_mode,   set_mode },
-    { "ag.ip",       "adres",          "cfg/net.cfg",   get_ip,     set_ip },
-    { "ag.maske",    "adres",          "cfg/net.cfg",   get_mask,   set_mask },
-    { "ag.gecit",    "adres|-",        "cfg/net.cfg",   get_gw,     set_gw },
-    { "ag.dns",      "adres|-",        "cfg/net.cfg",   get_dns,    set_dns },
-    { "uzak.telnet", "evet|hayir",     "cfg/uzak.cfg",  get_telnet, set_telnet },
-    { "uzak.ftp",    "evet|hayir",     "cfg/uzak.cfg",  get_ftp,    set_ftp },
-    { "makine.ad",   "ad",             "cfg/hostname.cfg", get_host, set_host },
-    { "konsol.parola", "evet|hayir",   "cfg/console.cfg", get_console, set_console },
-    { "giris.otomatik", "hesap|-",     "cfg/giris.cfg", get_auto,   set_auto },
+    { "sound.volume",      "ses.duzey",      "0-100",       "cfg/sound.cfg",    get_volume, set_volume },
+    { "sound.mute",        "ses.sessiz",     "yes|no",      "cfg/sound.cfg",    get_mute, set_mute },
+    { "net.mode",          "ag.adres",       "auto|static", "cfg/net.cfg",      get_mode, set_mode },
+    { "net.ip",            "ag.ip",          "ADDRESS",     "cfg/net.cfg",      get_ip, set_ip },
+    { "net.mask",          "ag.maske",       "ADDRESS",     "cfg/net.cfg",      get_mask, set_mask },
+    { "net.gateway",       "ag.gecit",       "ADDRESS|-",   "cfg/net.cfg",      get_gw, set_gw },
+    { "net.dns",           "ag.dns",         "ADDRESS|-",   "cfg/net.cfg",      get_dns, set_dns },
+    { "remote.telnet",     "uzak.telnet",    "yes|no",      "cfg/uzak.cfg",     get_telnet, set_telnet },
+    { "remote.ftp",        "uzak.ftp",       "yes|no",      "cfg/uzak.cfg",     get_ftp, set_ftp },
+    { "hostname",          "makine.ad",      "NAME",        "cfg/hostname.cfg", get_host, set_host },
+    { "console.password",  "konsol.parola",  "yes|no",      "cfg/console.cfg",  get_console, set_console },
+    { "login.auto",        "giris.otomatik", "ACCOUNT|-",   "cfg/giris.cfg",    get_auto, set_auto },
+    { "language",          "dil",            "en|tr",       "cfg/lang.cfg",     get_lang, set_lang },
 };
 #define COUNT ((int)(sizeof(SETTINGS) / sizeof(SETTINGS[0])))
 
 static const setting_t *find(const char *key) {
-    for (int i = 0; i < COUNT; i++) if (!strcmp(SETTINGS[i].key, key)) return &SETTINGS[i];
+    for (int i = 0; i < COUNT; i++) if (!strcmp(SETTINGS[i].key, key) || !strcmp(SETTINGS[i].old, key)) return &SETTINGS[i];
     return 0;
 }
 
 static int list_all(void) {
-    printf("%-14s %-16s %-16s %s\n", "AYAR", "DEGER", "SECENEKLER", "DOSYA (/disk/fat0/)");
+    printf("%-17s %-16s %-12s %s\n", tr("SETTING"), tr("VALUE"), tr("OPTIONS"), tr("FILE (/disk/fat0/)"));
     for (int i = 0; i < COUNT; i++) {
         char v[VALUE_MAX] = "?";
         SETTINGS[i].get(v);
-        printf("%-14s %-16s %-16s %s\n", SETTINGS[i].key, v, SETTINGS[i].values, SETTINGS[i].file);
+        printf("%-17s %-16s %-12s %s\n", SETTINGS[i].key, v, SETTINGS[i].values, SETTINGS[i].file);
     }
-    printf("\nDegistirmek icin: ayar ses.duzey 40    Hesaplar: ayar kullanici\n");
+    printf(tr("\nTo change one: ayar sound.volume 40    Accounts: ayar user\n"));
     return 0;
 }
 
@@ -181,19 +195,19 @@ static int list_all(void) {
 static int change_password(const char *ad) {
     char old[HESAP_PASS_MAX], new1[HESAP_PASS_MAX], new2[HESAP_PASS_MAX];
     hesap_t me, h;
-    if (hesap_me(&me) < 0 || hesap_find(ad ? ad : me.ad, &h) < 0) { printf("ayar: %s: boyle bir hesap yok\n", ad ? ad : "?"); return 1; }
+    if (hesap_me(&me) < 0 || hesap_find(ad ? ad : me.ad, &h) < 0) { printf(tr("ayar: %s: no such account\n"), ad ? ad : "?"); return 1; }
     int mine = !strcmp(me.ad, h.ad), own = mine && !(sec_caps() & ZX_CAP_USERS);
     old[0] = '\0';
     if (mine && hesap_has_password(h.ad)) {
-        if (hesap_ask("Su anki parola: ", old) < 0) return 1;
-        if (!own && !hesap_check(h.ad, old)) { sleep(1000); printf("Parola yanlis.\n"); return 1; }
+        if (hesap_ask(tr("Current password: "), old) < 0) return 1;
+        if (!own && !hesap_check(h.ad, old)) { sleep(1000); printf(tr("Wrong password.\n")); return 1; }
     }
-    if (hesap_ask("Yeni parola (bos: parolasiz): ", new1) < 0 || hesap_ask("Yeniden: ", new2) < 0) return 1;
-    if (strcmp(new1, new2)) { printf("Parolalar ayni degil, degistirilmedi.\n"); return 1; }
+    if (hesap_ask(tr("New password (empty: none): "), new1) < 0 || hesap_ask(tr("Again: "), new2) < 0) return 1;
+    if (strcmp(new1, new2)) { printf(tr("The passwords do not match; nothing changed.\n")); return 1; }
     int r = own ? hesap_password_own(old, new1) : hesap_password(h.ad, new1);
-    const char *bad = own && r < 0 && errno == EACCES ? "su anki parola yanlis" : own && r < 0 && errno == EAGAIN ? "cok fazla yanlis parola; biraz bekleyin" : why(r);
+    const char *bad = own && r < 0 && errno == EACCES ? tr("the current password is wrong") : own && r < 0 && errno == EAGAIN ? tr("too many wrong passwords; wait a while") : why(r);
     if (bad) printf("ayar: %s\n", bad);
-    else     printf("%s: %s\n", h.ad, new1[0] ? "parola degistirildi" : "parola kaldirildi");
+    else     printf("%s: %s\n", h.ad, new1[0] ? tr("password changed") : tr("password removed"));
     return bad != 0;
 }
 
@@ -202,26 +216,28 @@ static int accounts(int argc, char **argv) {
     if (!argc) {
         hesap_t list[HESAP_MAX], me;
         int n = hesap_list(list, HESAP_MAX), known = hesap_me(&me) == 0;
-        printf("  %-16s %-10s %s\n", "HESAP", "TUR", "PAROLA");
+        printf("  %-16s %-10s %s\n", tr("ACCOUNT"), tr("TYPE"), tr("PASSWORD"));
         for (int i = 0; i < n; i++)
-            printf("%c %-16s %-10s %s\n", known && !strcmp(me.ad, list[i].ad) ? '*' : ' ', list[i].ad, hesap_rol_text(list[i].rol),
-                   !hesap_can_see(list[i].ad) ? "-" : hesap_has_password(list[i].ad) ? "var" : "yok");
-        printf("\nayar kullanici ekle AD [yonetici] | sil AD | tur AD kullanici|yonetici | parola [AD]\n");
+            printf("%c %-16s %-10s %s\n", known && !strcmp(me.ad, list[i].ad) ? '*' : ' ', list[i].ad, hesap_rol_name(list[i].rol),
+                   !hesap_can_see(list[i].ad) ? "-" : hesap_has_password(list[i].ad) ? word(1) : word(0));
+        printf(tr("\nayar user add NAME [admin] | del NAME | type NAME user|admin | password [NAME]\n"));
         return 0;
     }
+    static const char *const OLD[][2] = { { "ekle", "add" }, { "sil", "del" }, { "tur", "type" }, { "parola", "password" } };
+    for (int i = 0; i < 4; i++) if (!strcmp(cmd, OLD[i][0])) cmd = OLD[i][1];
     int r = -2;
-    if (!strcmp(cmd, "parola") && argc <= 2) return change_password(ad);
-    if (!strcmp(cmd, "ekle") && ad && argc <= 3) r = hesap_add(ad, argc > 2 ? hesap_rol_of(argv[2]) : ROL_KULLANICI);
-    if (!strcmp(cmd, "sil") && argc == 2)        r = hesap_remove(ad);
-    if (!strcmp(cmd, "tur") && argc == 3)        r = hesap_set_rol(ad, hesap_rol_of(argv[2]));
-    if (r == -2) { printf("Kullanim: ayar kullanici [ekle AD [yonetici] | sil AD | tur AD kullanici|yonetici | parola [AD]]\n"); return 2; }
+    if (!strcmp(cmd, "password") && argc <= 2) return change_password(ad);
+    if (!strcmp(cmd, "add") && ad && argc <= 3) r = hesap_add(ad, argc > 2 ? hesap_rol_of(argv[2]) : ROL_KULLANICI);
+    if (!strcmp(cmd, "del") && argc == 2)        r = hesap_remove(ad);
+    if (!strcmp(cmd, "type") && argc == 3)        r = hesap_set_rol(ad, hesap_rol_of(argv[2]));
+    if (r == -2) { printf(tr("Usage: ayar user [add NAME [admin] | del NAME | type NAME user|admin | password [NAME]]\n")); return 2; }
     if (r == 0) {
-        printf("%s: tamam%s\n", ad, !strcmp(cmd, "sil") ? "; dosyalari /disk/fat0/users icinde kaldi" :
-               !strcmp(cmd, "ekle") ? "; parola icin: ayar kullanici parola AD" : "");
+        printf(tr("%s: done%s\n"), ad, !strcmp(cmd, "del") ? tr("; its files stay in /disk/fat0/users") :
+               !strcmp(cmd, "add") ? tr("; to set a password: ayar user password NAME") : "");
         return 0;
     }
-    printf("ayar: %s: %s\n", ad, errno == EINVAL ? "ad a-z ile baslar, a-z 0-9 _ - icerir, en cok 15 harf; tur kullanici ya da yonetici" :
-           errno == EEXIST ? "bu hesap zaten var" : errno == ENOENT ? "boyle bir hesap yok" : errno == EBUSY ? "oturum acik olan hesap degistirilemez" : why(-1));
+    printf("ayar: %s: %s\n", ad, errno == EINVAL ? tr("names start with a-z and use a-z 0-9 _ -, 15 letters at most; the type is user or admin") :
+           errno == EEXIST ? tr("this account already exists") : errno == ENOENT ? tr("no such account") : errno == EBUSY ? tr("a signed-in account cannot be changed") : why(-1));
     return 1;
 }
 
@@ -440,6 +456,28 @@ static int self_test(void) {
     unlink(w[3]);
     redir_arg(arg, 7, 9);
     app_check(ok && redir_open(w2, &two) == REDIR_NONE && !strcmp(arg, "7:9"), "ayar: > ve >> ile dosyaya yazma");
+    static const char *const KEYS[] = { "Settings", "%s deleted.", "no such text here" };
+    static const char *const LANG_TR[] = { "Ayarlar", "%s silindi.", "no such text here" };
+    lang_code();
+    setenv("LANG", "tr", 1);
+    lang_refresh();
+    ok = 1;
+    errno = EBUSY;
+    for (int i = 0; i < 3; i++) ok &= !strcmp(tr(KEYS[i]), LANG_TR[i]);
+    app_check(ok && errno == EBUSY, "ayar: Turkce metinler dosyadan, olmayan metin Ingilizce kalir");
+    setenv("LANG", "../en", 1);
+    int safe = !strcmp(lang_code(), "tr");
+    lang_refresh();
+    setenv("LANG", "en", 1);
+    lang_refresh();
+    app_check(safe && !strcmp(lang_code(), "en") && tr(KEYS[0]) == KEYS[0], "ayar: Ingilizceye donus");
+    unsetenv("LANG");
+    app_check(lang_pair_ok("%s: %-5d%%", "%% %s, %d") && !lang_pair_ok("%s", "%d") && !lang_pair_ok("a", "%s") && !lang_pair_ok("%s %s", "%s") && lang_pair_ok("a", "b"),
+              "ayar: bicimi uymayan ceviri kullanilmaz");
+    char now[4];
+    strcpy(now, lang_code());
+    app_check(lang_set("xx") < 0 && errno == EINVAL && lang_set("tr") == 0 && (lang_refresh(), !strcmp(tr("Settings"), "Ayarlar")) &&
+              lang_set(now) == 0 && (lang_refresh(), !strcmp(lang_code(), now)), "ayar: sistemin dili dosyada saklanir");
     app_check(redir_hidden("Parola: \033[8m", 12, 0) && redir_hidden("abc", 3, 1) && !redir_hidden("\033[28m\n", 6, 1) && !redir_hidden("\033[31m", 5, 0),
               "ayar: parola sorulurken girdi gizlenir");
     return g_apptest_fail != 0;
@@ -450,11 +488,11 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--kok"))    return root_checks();
     if (argc == 4 && !strcmp(argv[1], "--sinama")) return !strcmp(argv[3], "standart") ? child_checks(argv[2]) : child_admin(argv[2]);
     if (argc < 2) return list_all();
-    if (!strcmp(argv[1], "kullanici")) return accounts(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "user") || !strcmp(argv[1], "kullanici")) return accounts(argc - 2, argv + 2);
 
     const setting_t *s = find(argv[1]);
     char v[VALUE_MAX];
-    if (!s || argc > 3) { printf("ayar: %s: boyle bir ayar yok. Liste: ayar\n", argv[1]); return 2; }
+    if (!s || argc > 3) { printf(tr("ayar: %s: no such setting. List: ayar\n"), argv[1]); return 2; }
     if (argc == 3) {
         const char *bad = s->set(argv[2]);
         if (bad) { printf("ayar: %s: %s\n", s->key, bad); return 1; }

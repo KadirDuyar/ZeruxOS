@@ -9,6 +9,7 @@
  * üstünden ayrılınca yine gizlenir. Boş masaüstünde hep görünür.
  */
 #include "shell.h"
+#include "lang.h"
 #include "stdio.h"
 #include "string.h"
 #include "syscall.h"
@@ -24,15 +25,15 @@
 #define START_MS 3000                    /* açılan program bu sürede pencere açar; ikinci tık yeni kopya başlatmaz */
 
 const struct dock_app DOCK_APP[DOCK_APPS] = {
-    { "Dosyalar",         "explorer.elf", "/disk/fat0/explorer.png", 1 },
+    { TR_N("Files"),         "explorer.elf", "/disk/fat0/explorer.png", 1 },
     { "Aurora",           "aurora.elf",   "/disk/fat0/aurora.png", 1 },
-    { "Metin Düzenleyici", "editor.elf",  "/disk/fat0/editor.png", 1 },
+    { TR_N("Text Editor"), "editor.elf",  "/disk/fat0/editor.png", 1 },
     { "Terminal",         "terminal.elf", "/disk/fat0/terminal.png", 0 },
-    { "Resimler",         "resim.elf",    "/disk/fat0/resim.png", 1 },
-    { "Müzik",            "muzik.elf",    "/disk/fat0/muzik.png", 1 },
-    { "Güvenlik duvarı",  "firewall.elf", "/disk/fat0/firewall.png", 0 },
-    { "Görev Yöneticisi", "taskmgr.elf",  "/disk/fat0/taskmgr.png", 0 },
-    { "Ayarlar",          "settings.elf", "/disk/fat0/ayarlar.png", 0 },
+    { TR_N("Pictures"),         "resim.elf",    "/disk/fat0/resim.png", 1 },
+    { TR_N("Music"),            "muzik.elf",    "/disk/fat0/muzik.png", 1 },
+    { TR_N("Firewall"),  "firewall.elf", "/disk/fat0/firewall.png", 0 },
+    { TR_N("Task Manager"), "taskmgr.elf",  "/disk/fat0/taskmgr.png", 0 },
+    { TR_N("Settings"),          "settings.elf", "/disk/fat0/ayarlar.png", 0 },
 };
 
 static zui_window_t   g_dock, g_tip;
@@ -103,13 +104,13 @@ static void tip_show(int app) {
     const zui_theme_t *t = zui_theme_get();
     zui_win_close(&g_tip);
     if (app < 0) return;
-    int32_t w = zui_text_width(DOCK_APP[app].label) + 20;
+    int32_t w = zui_text_width(tr(DOCK_APP[app].label)) + 20;
     int32_t x = g_x + DOCK_PAD + app * DOCK_CELL + (DOCK_CELL - w) / 2;
     if (zui_win_open(&g_tip, "", x, g_y - TIP_H - 4, w, TIP_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
                      ZX_WIN_LAYER_TASKBAR) < 0) return;
     zui_clear(&g_tip.surf, t->bg_deep);
     zui_draw_rect(&g_tip.surf, 0, 0, w, TIP_H, t->border);
-    zui_draw_text_over(&g_tip.surf, 10, 5, DOCK_APP[app].label, t->white);
+    zui_draw_text_over(&g_tip.surf, 10, 5, tr(DOCK_APP[app].label), t->white);
     zui_win_present(&g_tip);
     zwin_set_visible(g_tip.id, 1);
 }
@@ -120,7 +121,7 @@ void dock_launch(int app, const char *arg) {
     char path[64];
     snprintf(path, sizeof(path), BIN_DIR "%s", DOCK_APP[app].program);
     const char *av[] = { path, arg, 0 };
-    if (spawn(path, av) < 0) shell_error(DOCK_APP[app].label);
+    if (spawn(path, av) < 0) shell_error(tr(DOCK_APP[app].label));
     else g_start[app] = uptime_ms() | 1;
 }
 
