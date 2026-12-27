@@ -1,9 +1,9 @@
 /* =============================================================================
  * ZeruX OS — Resim Görüntüleyici
- * File: user_apps/apps/resim/main.c
+ * File: user_apps/apps/viewer/main.c
  * =============================================================================
- * resim [dosya]   PNG/JPEG/BMP açar; dosya verilmezse diskteki ilk resmi gösterir
- * resim test      penceresiz denetim (systest çağırır)
+ * viewer [dosya]   PNG/JPEG/BMP açar; dosya verilmezse diskteki ilk resmi gösterir
+ * viewer test      penceresiz denetim (systest çağırır)
  *
  * Klavye: sol/sağ önceki-sonraki resim (yakınlaştırılmış resimde kaydırır),
  * PgUp/PgDn her zaman resim değiştirir, +/- yakınlaştırır, 0 sığdırır, 1 = %100, Esc kapatır.
@@ -248,22 +248,22 @@ static int on_event(const struct zx_event *ev) {
 
 static int self_test(void) {
     app_check(open_file(HOME_DIR "/logo.png") == 0 && g_img && g_img->w == 28 && g_img->h == 28 && g_alpha,
-              "resim: logo.png acildi, boyutu ve saydamligi dogru");
+              "viewer: logo.png acildi, boyutu ve saydamligi dogru");
     int sorted = g_pics > 1;
     for (int i = 1; i < g_pics; i++) if (strcasecmp(g_pic[i - 1], g_pic[i]) > 0) sorted = 0;
-    app_check(sorted && pic_index("logo.png") == g_cur && pic_index("notes.txt") < 0, "resim: klasordeki resimler sirali, yalnizca resimler");
+    app_check(sorted && pic_index("logo.png") == g_cur && pic_index("notes.txt") < 0, "viewer: klasordeki resimler sirali, yalnizca resimler");
     int last = g_pics - 1;
-    app_check(show_pic(-1) == 0 && g_cur == last && show_pic(g_cur + 1) == 0 && g_cur == 0, "resim: sondan basa ve bastan sona gecis");
+    app_check(show_pic(-1) == 0 && g_cur == last && show_pic(g_cur + 1) == 0 && g_cur == 0, "viewer: sondan basa ve bastan sona gecis");
     app_check(fit_zoom(1024, 768, 640, 480) == 62 && fit_zoom(28, 28, 640, 480) == 100 && fit_zoom(4096, 1, 20, 20) == 1,
-              "resim: sigdirma orani");
+              "viewer: sigdirma orani");
     int z = 100, up = 1;
     for (int i = 0; i < 40; i++) { int n = zoom_next(z, 1);  if (n < z) up = 0; z = n; }
     int top = z;
     for (int i = 0; i < 40; i++) { int n = zoom_next(z, -1); if (n > z) up = 0; z = n; }
     app_check(up && top == ZOOM_MAX && z == ZOOM_MIN && zoom_next(90, 1) == 100 && zoom_next(110, -1) == 100,
-              "resim: yakinlastirma sinirlari");
+              "viewer: yakinlastirma sinirlari");
     app_check(pan_clamp(999, 300, 100) == 100 && pan_clamp(-999, 300, 100) == -100 && pan_clamp(50, 80, 100) == 0,
-              "resim: kaydirma siniri");
+              "viewer: kaydirma siniri");
 
     static const char junk[] = "\x89PNG\r\n\x1a\n bozuk";
     char path[96];
@@ -271,15 +271,15 @@ static int self_test(void) {
     if (sec_data_dir(path, sizeof(path) - 12) == 0) { strcat(path, "/rtest.png"); fd = creat(path); }
     int wrote = fd >= 0 && write(fd, junk, sizeof(junk)) == (int)sizeof(junk);
     if (fd >= 0) close(fd);
-    app_check(wrote && open_file(path) < 0 && !g_img && g_pics == 1, "resim: bozuk dosya reddedilir, program ayakta");
+    app_check(wrote && open_file(path) < 0 && !g_img && g_pics == 1, "viewer: bozuk dosya reddedilir, program ayakta");
     unlink(path);
     strcpy(strrchr(path, '.'), ".JPG");
     fd = creat(path);
     wrote = fd >= 0 && write(fd, g_jpeg_base, JPEG_BASE_LEN) == JPEG_BASE_LEN;
     if (fd >= 0) close(fd);
-    app_check(wrote && open_file(path) == 0 && g_img && g_img->w == 24 && g_img->h == 16 && !g_alpha, "resim: JPEG dosyasi acildi");
+    app_check(wrote && open_file(path) == 0 && g_img && g_img->w == 24 && g_img->h == 16 && !g_alpha, "viewer: JPEG dosyasi acildi");
     unlink(path);
-    app_check(open_file(HOME_DIR "/yok.png") < 0 && open_file("logo.png") < 0, "resim: olmayan dosya ve eksik yol reddedilir");
+    app_check(open_file(HOME_DIR "/yok.png") < 0 && open_file("logo.png") < 0, "viewer: olmayan dosya ve eksik yol reddedilir");
     return g_apptest_fail + jpeg_test() != 0;
 }
 
@@ -296,14 +296,15 @@ int main(int argc, char **argv) {
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_win_open(&g_win, APP_NAME, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 640, 480, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("resim: cannot open window: %s\n", strerror(errno));
+        printf("viewer: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 340, 220);
     if (argc > 1) {
         open_file(argv[1]);
     } else {
-        strcpy(g_dir, HOME_DIR);
+        path_home("pictures", g_dir);
+        if (pics_load(g_dir) <= 0) strcpy(g_dir, HOME_DIR);
         if (pics_load(g_dir) > 0) show_pic(0);
     }
     draw();

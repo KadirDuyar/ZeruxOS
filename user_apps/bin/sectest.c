@@ -86,6 +86,7 @@ int main(int argc, char **argv) {
     test_data();
     app_check(no_open("/live/ctl", O_WRONLY) && no_open("/live/ctl", O_RDONLY), "yetki: /live/ctl acilamaz");
     app_check(no_open("/wire/kbd", O_RDONLY) && no_open("/wire/kbd", O_WRONLY), "yetki: klavye aygiti acilamaz");
+    app_check(no_open("/wire/serial0", O_WRONLY), "yetki: seri konsola yazilamaz");
     app_check(no_open("/live/pcap", O_RDONLY), "yetki: ag paketleri okunamaz");
     int snd = open("/live/sound", O_RDWR);
     app_check(snd >= 0 && read(snd, cmd, 8) == 8 && write(snd, "volume 1", 8) < 0 && errno == EACCES, "yetki: ses durumu okunur, duzeyi degistirilemez");
@@ -125,6 +126,10 @@ int main(int argc, char **argv) {
     app_check(refused(kill_pid(getppid())), "yetki: baskasinin programini sonlandiramaz");
     app_check(kill_pid(1) < 0 && errno == ESRCH && kill_pid(0) < 0 && kill_pid(-1) < 0, "yetki: kernel gorevi sonlandirilamaz");
 
+    int foreign = argc > 1 ? atoi(argv[1]) : -1, mine = zwin_open("Kendi", 0, 0, 100, 40, ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_NORMAL);
+    app_check(refused(zwin_focus(foreign)) && refused(zwin_minimize(foreign, 1)) && refused(zwin_raise(foreign)) && refused(zwin_set_state(foreign, ZX_WIN_STATE_MAXIMIZED)) &&
+              mine >= 0 && zwin_raise(mine) == 0, "yetki: baskasinin penceresi one getirilemez, kucultulemez");
+    zwin_destroy(mine);
     app_check(refused(zwin_open("Sahte", 0, 0, 100, 40, ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_TASKBAR)) &&
               refused(zwin_open("Sahte", 0, 0, 100, 40, ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP)),
               "yetki: gorev cubugu ve masaustu katmaninda pencere acilamaz");

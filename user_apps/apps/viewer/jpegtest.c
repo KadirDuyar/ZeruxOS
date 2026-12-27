@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — JPEG denetimi (resim test)
- * File: user_apps/apps/resim/jpegtest.c
+ * File: user_apps/apps/viewer/jpegtest.c
  * =============================================================================
  * Beklenen özetler aynı dosyaların libjpeg ile açılmış piksellerinden üretildi:
  * çözücünün çıktısı libjpeg ile piksel piksel aynı olmalıdır.
@@ -90,9 +90,9 @@ static int opens(const uint8_t *data, uint32_t len, int32_t w, int32_t h, uint32
 }
 
 int jpeg_test(void) {
-    app_check(opens(g_jpeg_base, JPEG_BASE_LEN, 24, 16, HASH_BASE), "resim: JPEG baseline, libjpeg ile ayni");
-    app_check(opens(g_prog, sizeof(g_prog), 16, 24, HASH_PROG), "resim: JPEG progressive ve EXIF yonu, libjpeg ile ayni");
-    app_check(!zui_jpeg_load_mem((const uint8_t *)"JPEG olmayan", 12) && !zui_jpeg_load_mem(g_jpeg_base, 40), "resim: yanlis imza ve yarim JPEG reddedilir");
+    app_check(opens(g_jpeg_base, JPEG_BASE_LEN, 24, 16, HASH_BASE), "viewer: JPEG baseline, libjpeg ile ayni");
+    app_check(opens(g_prog, sizeof(g_prog), 16, 24, HASH_PROG), "viewer: JPEG progressive ve EXIF yonu, libjpeg ile ayni");
+    app_check(!zui_jpeg_load_mem((const uint8_t *)"JPEG olmayan", 12) && !zui_jpeg_load_mem(g_jpeg_base, 40), "viewer: yanlis imza ve yarim JPEG reddedilir");
 
     /* Kesik ve bozuk dosyalar açılabilir ya da reddedilebilir; program ayakta kalmalı */
     static uint8_t x[sizeof(g_prog)];
@@ -105,6 +105,6 @@ int jpeg_test(void) {
         }
         zui_image_destroy(zui_image_load_mem(x, sizeof(x) - (uint32_t)(i % 4) * 50u));
     }
-    app_check(opens(g_prog, sizeof(g_prog), 16, 24, HASH_PROG), "resim: 200 bozuk JPEG'den sonra saglam");
+    app_check(opens(g_prog, sizeof(g_prog), 16, 24, HASH_PROG), "viewer: 200 bozuk JPEG'den sonra saglam");
     return g_apptest_fail;
 }

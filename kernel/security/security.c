@@ -30,7 +30,7 @@
 #define P_SYS  2        /* yalnızca system çalıştırır */
 static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "init.elf",     ZX_CAP_ALL, P_SYS },          /* servisleri başlatır: onlara verebilmek için hepsi gerekir */
-    { "giris.elf",    ZX_CAP_ALL, P_SYS },          /* giriş ekranı: oturumu o açar */
+    { "login.elf",    ZX_CAP_ALL, P_SYS },          /* giriş ekranı: oturumu o açar */
     { "desktop.elf",  ZX_CAP_ALL, 0 },              /* terminali ve diğer programları o açar */
     { "terminal.elf", ZX_CAP_ALL, 0 },              /* bilgisayarın başındaki kullanıcı */
     { "telnetd.elf",  ZX_CAP_ALL, 0 },              /* parolayla girilen yönetim oturumu */
@@ -38,13 +38,13 @@ static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "sudo.elf",     ZX_CAP_ALL, P_SUID },         /* yöneticinin parolasını sorar, komutu system olarak çalıştırır */
     { "conlock.elf",  ZX_CAP_ACCOUNT | ZX_CAP_USERS, P_SYS },    /* seri konsolun parolası */
     { "httpd.elf",    0, P_SYS },
-    { "servis.elf",   ZX_CAP_CONTROL, 0 },          /* init'e olay kanalından servis komutu yazar */
+    { "service.elf",  ZX_CAP_CONTROL, 0 },          /* init'e olay kanalından servis komutu yazar */
     { "taskmgr.elf",  ZX_CAP_PROCESS | ZX_CAP_USERS, 0 },
     { "firewall.elf", ZX_CAP_NETWORK, 0 },
-    { "agpanel.elf",  ZX_CAP_NETWORK, 0 },
-    { "sespanel.elf", ZX_CAP_SOUND, 0 },
+    { "netpanel.elf", ZX_CAP_NETWORK, 0 },
+    { "soundpanel.elf", ZX_CAP_SOUND, 0 },
     { "settings.elf", ADMIN_SET, 0 },
-    { "ayar.elf",     ADMIN_SET, 0 },               /* aynı ayarlar terminalden */
+    { "config.elf",   ADMIN_SET, 0 },               /* aynı ayarlar terminalden */
     { "hostname.elf", ZX_CAP_USERS, 0 },
     { "ftpd.elf",     ZX_CAP_ACCOUNT | FILE_ALL, P_SYS },
     { "explorer.elf", FILE_ALL, 0 },
@@ -142,6 +142,7 @@ static int cfg_public(const char *name) {
 uint32_t sec_path_need(const char *path, int write) {
     if (same(path, "/live/ctl")) return ZX_CAP_CONTROL | ZX_CAP_NETWORK | ZX_CAP_UI_SYSTEM | ZX_CAP_ACCOUNT;   /* komutu procfs ayrıca süzer */
     if (same(path, "/live/pcap") || same(path, "/wire/kbd")) return ZX_CAP_MONITOR;
+    if (same(path, "/wire/serial0")) return ZX_CAP_CONTROL;                /* seri konsola sahte satır basılmasın */
     if (same(path, "/live/dmesg")) return ZX_CAP_CONTROL | ZX_CAP_USERS;
     if (inside(path, VAR_DIR "/log")) return ZX_CAP_USERS;
     const char *cfg = inside(path, CFG_DIR);
@@ -301,6 +302,25 @@ int sec_login(task_t *t, const char *user, uint32_t keep) {
     copy_text(t->user, sizeof(t->user), user);
     t->caps &= keep;
     return (int)t->caps;
+}
+
+/* ── Port ve pencere ────────────────────────────────────────────────────── */
+
+int sec_check_port(uint32_t port) {
+    const task_t *t = task_get_current();
+    int service = (port && port < 1024) || port == 2121 || port == 2122;   /* ftp_common.h */
+    return !service || !t || !t->is_user || !kstrcmp(t->user, KENV_USER) ? 0 : refuse(ZX_CAP_NETWORK, "service port");
+}
+
+int sec_check_window(int32_t owner_pid) {
+    const task_t *t = task_get_current();
+    if (!t || owner_pid == (int32_t)t->pid) return 0;
+    uint32_t fl = irq_save();
+    const task_t *head = task_get_list_head(), *o = head;
+    while (o && (int32_t)o->pid != owner_pid) if ((o = o->next) == head) o = NULL;
+    int own = o && o->is_user && !kstrcmp(o->app, t->app) && !kstrcmp(o->user, t->user);
+    irq_restore(fl);
+    return own ? 0 : sec_check(ZX_CAP_UI_SYSTEM, "foreign window");
 }
 
 /* ── Çalıştırma ─────────────────────────────────────────────────────────── */

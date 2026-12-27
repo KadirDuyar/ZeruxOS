@@ -1194,7 +1194,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [ ] ★★★ **Gerçek H55 kartta dene:** açılış günlüğünde `ahci sata0: <disk modeli>` satırı görünmeli
 - [ ] ★★ Beklerken işlemci boşta dönüyor (ATA'da da öyleydi): yavaş diskte arayüz takılabilir. Kesmeli bekleme ve
       görev değiştirme, FAT32'nin çağrıldığı yerler gözden geçirildikten sonra
-- [ ] ★★ USB bellekten açılış: BIOS kernel'i yükler ama sistem diski yalnızca SATA/IDE diskler arasında aranır
+- [x] ★★ USB bellekten açılış: BIOS kernel'i yükler ama sistem diski yalnızca SATA/IDE diskler arasında aranır
 - [ ] ★ Çalışırken takılan SATA disk görülmez; NCQ, SMART, 512 bayt olmayan sektör, 2 TB üstü yok
 - [ ] ★ FAT32 bölümü 32 MB: küme sayısı (64 480) FAT32 için gereken 65 525'in altında, başka sistemler onu FAT16 sanabilir.
       Bölüm büyütülmeli (mkfat32.py, boot.asm)
@@ -1406,10 +1406,48 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 Yapılan: `tr("...")`, `cfg/lang.cfg`, Ayarlar > Dil, `ayar language`, İngilizce ayar ve alt komut adları (eskileri de geçerli), eksik çeviride duran
 imaj denetimi. Çeviriler `cfg/lang/tr.txt` içinde (kaynağı `user_apps/lang/tr.txt`).
 
-- [ ] ★★ Komut ve program adları hâlâ Türkçe: `ayar servis olay ses`, `giris muzik resim agpanel sespanel`. Yetki tablosu, simgeler ve veri klasörleri ada bağlı:
+- [x] ★★ Komut ve program adları hâlâ Türkçe: `ayar servis olay ses`, `giris muzik resim agpanel sespanel`. Yetki tablosu, simgeler ve veri klasörleri ada bağlı:
   hepsi tek seferde değişmeli, eski adlar bir sürüm boyunca çalışmalı
 - [ ] ★ Dil değişince masaüstü ve açık programlar oturumu kapatmadan yenilensin (olay kanalından)
-- [ ] ★ Kernel'in çizdiği pencere başlıkları Türkçe harfleri sade gösteriyor ("Görev" -> "Gorev"); başlığı libzui yazı tipiyle çizmek
+- [x] ★ Kernel'in çizdiği pencere başlıkları Türkçe harfleri sade gösteriyor ("Görev" -> "Gorev"); başlığı libzui yazı tipiyle çizmek
 - [ ] ★ `web/index.html` örnek sayfası ve kendini sınama iletileri Türkçe; sınama iletileri geliştirici içindir, kalabilir
 - [ ] ★★ Bekçi ile ses: QEMU'da (KVM yok, TCG) `make test-ses` bekçi açıkken ara sıra MP3 testinde kesilme görüyor, kapalıyken (`watchdog=0`)
   temiz koşularda görülmedi. Bekçinin ikinci çekirdekteki zamanlayıcısı seyreltilip yeniden ölçülmeli; gerçek H55 kartında da denenmeli
+
+## 41. Çökme ekranı, tekerlek, Tab ve program adlarından kalanlar (2026-12-27)
+
+Yapılan: siyah panik ekranı `:(` (seçili dilde), PS/2 ve USB klavyede üç ışığın yanıp sönmesi, fare tekerleği (PS/2 ve USB), terminalde Tab / 1000 satır geçmiş /
+kaydırma çubuğu, telnette Tab, İngilizce program adları (eskileri açılıyor), pencere başlıklarında Türkçe harf, `make test-ekran`.
+
+- [ ] ★★ Gerçek H55 kartında denenecek: USB klavyede ışıkların yanıp sönmesi (`boot.cfg`: `inject=13`) ve USB farenin tekerleği (`dmesg` içinde "mouse ready (wheel)")
+- [ ] ★ Ayar dosyalarının adları hâlâ Türkçe: `cfg/uzak.cfg`, `cfg/giris.cfg`, `cfg/parola/`, `users.cfg` içindeki rol sözcükleri. Yetki kuralları bu adlara bağlı;
+  değişirken eski dosya okunup yenisine taşınmalı
+- [ ] ★ Eski Türkçe komut adları (`ayar`, `servis`...) 0.3'ten sonra kaldırılacak: `user_apps/libc/syscalls.c` içindeki `OLD` tablosu
+- [ ] ★ Terminalde metin seçme, kopyalama ve yapıştırma; Ctrl+R ile geçmişte arama
+- [ ] ★ Panik raporu diske de yazılsın (açılışta ayrılmış sektörlere), sonraki açılışta gösterilsin: seri kablosu olmayan makinede rapor kayboluyor
+
+## 42. İkinci güvenlik incelemesi: ağ, pencere ve kaynak sınırları (2026-12-27)
+
+- [x] ★★★ Sistem hizmetlerinin portlarını (1024 altı, 2121, 2122) yalnızca `system` dinler: kapalı telnetin yerine sahte giriş ekranı açılamaz
+- [x] ★★★ Bir program başkasının penceresini öne getiremez, küçültemez, büyütemez (`ZX_CAP_UI_SYSTEM` gerekir)
+- [x] ★★ `/wire/serial0` yalnızca `ZX_CAP_CONTROL` ile açılır: seri konsola sahte satır basılamaz
+- [ ] ★★★ **Sıradaki:** kaynak sınırları. Açık dosya tablosu bütün sistemde 128, program sayısı sınırsız: yetkisiz bir program tabloyu doldurup belleği
+  bitirebiliyor. Kullanıcı ve program başına açık dosya, program, pencere, soket ve olay dinleyicisi (bugün 16) sınırı; bir kısmı `system`'e ayrılmalı.
+  Test: sınıra dayanan program hata alır, başka oturum dosya açıp program başlatabilir
+- [ ] ★★★ Ağ ve belge izinleri ayrılmalı: bugün her program onu açan kullanıcının bütün belgelerini okuyup dışarı gönderebilir. Bilinmeyen programa ağ kapalı;
+  Aurora ve indirme programları belge klasörüne yalnızca dosya seçiciyle ulaşır (bkz. bölüm 39, "ilk kullanımda sorar")
+- [ ] ★★ Yeni açılan pencere odağı kendiliğinden alıyor: parola yazılırken açılan pencere tuşları yakalayabilir. Kullanıcı yazarken yeni pencere arkada açılmalı
+- [ ] ★ `/live/events` ve olay kanalı: hangi program hangi konuyu dinleyebilir
+
+## 43. Sıradaki işler, konuşulan sırayla (2026-12-27)
+
+Yapılan: USB bellekten açılış (sistem diski SATA/IDE'de yoksa açılan bellek beklenir, bağlanır; öteki disklere yazılmaz), açılış sektörü gerçek
+BIOS'lara göre düzeltildi (etkin bölüm, CHS, BPB boşluğu), örnek resimler `users/system/pictures` içinde. QEMU'da H55'e benzeyen makinede denendi.
+
+- [ ] ★★★ 1. **Kaynak sınırları** (bölüm 42): tek program açık dosya tablosunu ya da belleği dolduramasın
+- [ ] ★★★ 2. **Gerçek Foxconn H55'te deneme**: imaj USB belleğe yazılıp açılır. Bakılacaklar: açılış, USB klavye ve fare, SATA disklerin görünmesi (`dmesg`),
+  ses, RTL8111 ağ, üç ışık (bölüm 13.1, 41). Çıkan hatalar bu sırayı değiştirebilir
+- [ ] ★★★ 3. **Ağ ve belge izinleri** (bölüm 39, 42): Android'deki gibi ilk kullanımda sorulan izin
+- [ ] ★★★ 4. **64 bit** (bölüm 34): 6 GB belleğin tamamı ve NX
+- Daha sonra: SSH, disk şifreleme, ekran çözünürlüğü
+- [ ] ★ USB'den açıkken bellek çekilirse sistem yeniden başlatılmalı; bugün yalnızca loga yazılıyor, ekranda uyarı yok

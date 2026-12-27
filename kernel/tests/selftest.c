@@ -35,6 +35,8 @@
 #include "fat32.h"
 #include "blk.h"
 #include "usb.h"
+#include "font.h"
+#include "panic.h"
 #include "hda.h"
 #include "pcm.h"
 #include "pipe.h"
@@ -781,6 +783,17 @@ static bool kbd_gives(const uint8_t old[8], const uint8_t now[8], const uint8_t 
     return g_fed_n == n && bytes_eq(g_fed, want, n);
 }
 
+static void test_panic_text(void) {
+    const char *s = "Aç\xC4\x9Fz\xE2\x82\xAC";
+    bool ok = font_next(&s) == 'A' && font_next(&s) == 0x80 && font_next(&s) == 0x82 && font_next(&s) == 'z' && font_next(&s) == '?' && !*s;
+    s = "\xC5";                                                          /* yarım harf metnin sonunu aşmasın */
+    check(ok && font_next(&s) == '?' && !*s && font8x16[0x8B][2], "kernel yazi tipi: Turkce harfler, tanimsiz ve yarim harf");
+    const char *old = panic_language(NULL);
+    ok = !kstrcmp(panic_language("tr"), "tr") && !kstrcmp(panic_language("xx"), "tr") && !kstrcmp(panic_language("en"), "en");
+    panic_language(old);
+    check(ok, "panik ekraninin dili");
+}
+
 static void test_usb(void) {
     static const uint8_t STICK[] = { 9, 2, 32, 0, 1, 1, 0, 0x80, 50,  9, 4, 0, 0, 2, 8, 6, 0x50, 0,
                                      7, 5, 0x81, 2, 0, 2, 0,  7, 5, 0x02, 2, 0, 2, 0 };
@@ -808,6 +821,26 @@ static void test_usb(void) {
     static const uint8_t W1[] = { 0x1E }, W2[] = { 0x2A, 0x30 }, W3[] = { 0xB0, 0x9E, 0xAA }, W4[] = { 0xE0, 0x48 }, W5[] = { 0xE0, 0x38, 0x10 };
     check(kbd_gives(NONE, A, W1, 1) && kbd_gives(A, AB, W2, 2) && kbd_gives(AB, NONE, W3, 3) && kbd_gives(A, A, W1, 0) &&
           kbd_gives(NONE, UP, W4, 2) && kbd_gives(NONE, ALTGR, W5, 3), "klavye raporu -> scancode");
+
+    /* Sıradan fare (3 düğme, 8 bit X Y tekerlek) ve oyuncu faresi biçimi (kimlik 2, 16 düğme, 12 bit X Y) */
+    static const uint8_t PLAIN[] = { 5, 1, 9, 2, 0xA1, 1, 9, 1, 0xA1, 0, 5, 9, 0x19, 1, 0x29, 3, 0x15, 0, 0x25, 1, 0x95, 3, 0x75, 1, 0x81, 2, 0x95, 1, 0x75, 5, 0x81, 1,
+                                     5, 1, 9, 0x30, 9, 0x31, 9, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 8, 0x95, 3, 0x81, 6, 0xC0, 0xC0 };
+    static const uint8_t GAMER[] = { 5, 1, 9, 6, 0xA1, 1, 0x85, 1, 5, 7, 0x19, 0xE0, 0x29, 0xE7, 0x75, 1, 0x95, 8, 0x81, 2, 0xC0,
+                                     5, 1, 9, 2, 0xA1, 1, 0x85, 2, 5, 9, 0x19, 1, 0x29, 16, 0x75, 1, 0x95, 16, 0x81, 2,
+                                     5, 1, 9, 0x30, 9, 0x31, 0x16, 1, 0xF8, 0x26, 0xFF, 7, 0x75, 12, 0x95, 2, 0x81, 6, 9, 0x38, 0x75, 8, 0x95, 1, 0x81, 6, 0xC0 };
+    static const uint8_t TABLET[] = { 5, 1, 9, 2, 0xA1, 1, 9, 0x30, 9, 0x31, 0x75, 16, 0x95, 2, 0x81, 2, 0xC0 };
+    static const uint8_t R1[] = { 5, 0xFE, 3, 0xFF }, R2[] = { 2, 1, 0, 0xFF, 0x2F, 0x00, 1 };
+    usb_mouse_fmt_t m;
+    check(usb_mouse_parse(PLAIN, sizeof(PLAIN), &m) == 0 && !m.id && usb_field(R1, 4, m.buttons, 0) == 5 && usb_field(R1, 4, m.x, 1) == -2 &&
+          usb_field(R1, 4, m.y, 1) == 3 && usb_field(R1, 4, m.wheel, 1) == -1 && usb_field(R1, 3, m.wheel, 1) == 0, "fare raporu: tekerlek ve kisa rapor");
+    check(usb_mouse_parse(GAMER, sizeof(GAMER), &m) == 0 && m.id == 2 && usb_field(R2, 7, m.buttons, 0) == 1 && usb_field(R2, 7, m.x, 1) == -1 &&
+          usb_field(R2, 7, m.y, 1) == 2 && usb_field(R2, 7, m.wheel, 1) == 1, "fare raporu: kimlikli, 12 bitlik eksenler");
+    ok = usb_mouse_parse(TABLET, sizeof(TABLET), &m) < 0 && usb_mouse_parse(PLAIN, 20, &m) < 0 && usb_mouse_parse(PLAIN, 0, &m) < 0;
+    for (int i = 0; i < 2000 && ok; i++) {
+        for (uint32_t k = 0; k < sizeof(junk); k++) { seed = seed * 1103515245u + 12345u; junk[k] = k < sizeof(GAMER) && (seed >> 28) ? GAMER[k] : (uint8_t)(seed >> 16); }
+        if (usb_mouse_parse(junk, sizeof(junk), &m) == 0) ok = m.x.size && m.x.size <= 16 && m.y.size <= 16;
+    }
+    check(ok, "fare raporu: tablet, kesik ve 2000 bozuk tanim");
 }
 
 static void test_fat32(void) {
@@ -1684,7 +1717,7 @@ static void test_security(void) {
           !sec_path_need("/disk/fat0/binary.txt", 0) && sec_path_need("/disk/usb0/x", 1) == ZX_CAP_FILES && !sec_path_need("/disk/usb0/x", 0) && !sec_path_need("/diskx/x", 1) && !sec_path_need("/user/x", 1) &&
           !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diskte okuma serbest, yazma izinli");
     check(sec_path_need("/live/ctl", 0) && sec_path_need("/live/pcap", 0) == ZX_CAP_MONITOR &&
-          sec_path_need("/wire/kbd", 1) == ZX_CAP_MONITOR, "kontrol, paket ve klavye aygitlari korunuyor");
+          sec_path_need("/wire/kbd", 1) == ZX_CAP_MONITOR && sec_path_need("/wire/serial0", 1) == ZX_CAP_CONTROL, "kontrol, paket ve klavye aygitlari korunuyor");
     const char *home = kenv_get("HOME"), *user = kenv_get("USER");
     check(home && user && !kstrcmp(home, KENV_HOME) && !kstrcmp(user, KENV_USER) && vfs_lookup(KENV_HOME "/desktop") &&
           sec_path_need(KENV_HOME "/a.txt", 1) == ZX_CAP_FILES && !sec_path_need(KENV_HOME "/a.txt", 0),
@@ -1785,6 +1818,7 @@ static const test_group_t g_groups[] = {
     { "vfs",      test_vfs      },
     { "pipe",     test_pipe     },
     { "olay",     test_events   },
+    { "panik",    test_panic_text },
     { "bekci",    test_watchdog },
     { "disk",     test_disk     },
     { "blok",     test_blk      },

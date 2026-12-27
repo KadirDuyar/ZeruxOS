@@ -1107,7 +1107,8 @@ static int vol_unused(const vol_t *v) {
 int fat32_mount(const char *path, blk_dev_t *dev) {
     blk_part_t part[BLK_MAX_PART];
     vol_t *v = NULL;
-    for (int i = 0; i < MAX_VOLUMES && !v; i++) if (vol_unused(&g_vol[i])) v = &g_vol[i];
+    int system = !kstrcmp(path, "/disk/fat0");
+    for (int i = !system; i < (system ? 1 : MAX_VOLUMES) && !v; i++) if (vol_unused(&g_vol[i])) v = &g_vol[i];
     if (!v) return -ZX_ENFILE;
     int n = blk_partitions(dev, part, BLK_MAX_PART), r = n < 0 ? -ZX_EIO : -ZX_EINVAL, i = 0;
     v->dev = dev;
@@ -1137,8 +1138,9 @@ int fat32_mount(const char *path, blk_dev_t *dev) {
 
 /* Sistem diski çıkarılamaz. force: aygıt zaten yok; açık dosyalar hata vermeye başlar */
 static int unmount(vol_t *v, int force) {
-    if (v == &g_vol[0]) return -ZX_EBUSY;
+    if (v == &g_vol[0] && !force) return -ZX_EBUSY;
     fat_lock(v);
+    if (v == &g_vol[0]) { v->lazy = 0; fat_unlock(v); return -ZX_EBUSY; }     /* bağlı kalır, her erişim -EIO alır */
     int busy = v->root_file.open_count != 0;
     for (uint32_t i = 0; i < v->node_count; i++) busy |= v->files[i].open_count != 0;
     if (!v->mounted || (busy && !force)) { fat_unlock(v); return v->mounted ? -ZX_EBUSY : -ZX_EINVAL; }

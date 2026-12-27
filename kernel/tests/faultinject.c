@@ -240,6 +240,12 @@ static void perf_all(void) {
     perf_io();
 }
 
+/* Kurtarma noktası olmayan kritik görev: tek sonucu panik */
+static void bad_critical(void) {
+    task_get_current()->critical = 1;
+    *(volatile int *)0xDEAD0000 = 1;
+}
+
 static void inject_main(void) {
     static const struct { const char *name; void (*fn)(void); int thread; } S[] = {
         { "", NULL, 0 },
@@ -254,11 +260,12 @@ static void inject_main(void) {
         { "", NULL, 0 }, { "", NULL, 0 },           /* 9 ve 10: verim, rastgele çağrı */
         { "kesmeler kapali sonsuz dongu", bad_lockup, 1 },
         { "kesme isleyicisi takildi", rtc_lockup, 0 },
+        { "panik ekrani", bad_critical, 1 },        /* make test-ekran */
     };
     task_sleep_ms(1500);
     if (g_scenario == 9) { perf_all(); serial_printf("INJECT 9 BITTI\n"); outb(0xF4, 0); return; }
     if (g_scenario == 10) { fuzz(); serial_printf("INJECT 10 BITTI\n"); outb(0xF4, 0); return; }
-    if (g_scenario < 1 || g_scenario > 12) return;
+    if (g_scenario < 1 || g_scenario > 13) return;
     int32_t st = 0;
     int v = child(victim, "sucsuz", NULL);
     task_sleep_ms(100);

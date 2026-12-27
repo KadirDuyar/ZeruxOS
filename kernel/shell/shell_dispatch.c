@@ -123,6 +123,7 @@ static const shell_command_t g_commands[] = {
     { "dmesg",       cmd_dmesg,       "Dump kernel log ring buffer" },
     { "loglevel",    cmd_loglevel,    "Show/set UART log level (err|warn|info|debug)" },
     { "keymap",      cmd_keymap,      "Show/set keyboard layout (keymap trq|us)" },
+    { "paniclang",   cmd_paniclang,   "Show/set the crash screen language (paniclang en|tr)" },
     { "selftest",    cmd_selftest,    "Run kernel regression tests (output on UART)" },
     { "reboot",      cmd_reboot,      "Reboot computer via 8042 controller" },
     { "shutdown",    cmd_shutdown,    "Power off computer via ACPI/APM" },

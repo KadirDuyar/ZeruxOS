@@ -315,20 +315,13 @@ uint8_t keyboard_get_mods(void) {
  * keyboard_set_leds() — PS/2 Klavye LED'lerini Ayarla
  * =============================================================================
  */
-static void kbd_wait(void) {
-    /* Wait until input buffer is empty */
-    while (inb(0x64) & 2) {}
-}
-
-void keyboard_set_leds(bool num_lock, bool caps_lock, bool scroll_lock) {
-    uint8_t data = 0;
-    if (scroll_lock) data |= (1 << 0);
-    if (num_lock)    data |= (1 << 1);
-    if (caps_lock)   data |= (1 << 2);
-
-    kbd_wait();
-    outb(KEYBOARD_DATA_PORT, 0xED); /* Set LEDs command */
-    
-    kbd_wait();
-    outb(KEYBOARD_DATA_PORT, data); /* Send LED state */
+/* Kesmeler kapalıyken (panik) kullanılır: klavyenin yanıtı burada okunup atılır. PS/2 yoksa etkisizdir */
+void keyboard_set_leds(uint8_t leds) {
+    const uint8_t bytes[2] = { 0xED, leds };
+    for (int i = 0; i < 2; i++) {
+        if (!controller_ready()) return;
+        outb(KEYBOARD_DATA_PORT, bytes[i]);
+        for (int n = 0; n < 20000 && !(inb(KEYBOARD_STATUS_PORT) & 1); n++) { }
+        if (inb(KEYBOARD_STATUS_PORT) & 1) inb(KEYBOARD_DATA_PORT);
+    }
 }

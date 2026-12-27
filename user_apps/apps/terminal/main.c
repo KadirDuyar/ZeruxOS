@@ -6,9 +6,11 @@
  * olarak aranır, yoksa kernel konsol komutu olarak çalışır.
  * "terminal test" ekran ve program katmanını penceresiz dener (systest çağırır).
  * Sol/sağ ok, Home, End, Delete satır içinde düzenler; yukarı/aşağı ok geçmişte gezer.
- * Ctrl+C programı durdurur, Ctrl+D girdisini bitirir, PgUp/PgDn ve tekerlek kaydırır.
+ * Tab komut ve dosya adını tamamlar. Ctrl+C programı durdurur, Ctrl+D girdisini bitirir.
+ * Son 1000 satır saklanır: tekerlek, PgUp/PgDn ve sağdaki çubuk kaydırır.
  */
 #include "screen.h"
+#include "complete.h"
 #include "job.h"
 #include "apptest.h"
 #include "redir.h"
@@ -20,12 +22,14 @@
 
 #define LINE_CAP  256
 #define MAX_WORDS 32
-#define HIST_MAX  16
+#define HIST_MAX  64
 #define PAD       8
+#define BAR       12                     /* sağdaki kaydırma çubuğunun yeri */
 
 static char g_input[LINE_CAP], g_hist[HIST_MAX][LINE_CAP];
 static int32_t g_len, g_cur;
-static int  g_hist_n, g_hist_pos, g_scroll, g_quit;
+static int  g_hist_n, g_hist_pos, g_scroll, g_rows, g_quit;
+static const char *const BUILTIN[] = { "cd", "clear", "exit", "help", "pwd", 0 };
 
 static void prompt(void) {
     char text[PATH_MAX + 64];
@@ -74,7 +78,7 @@ static void run_line(const char *line) {
         return;
     }
     if (!strcmp(w[0], "help")) {
-        scr_puts(tr("Terminal: cd, pwd, clear, exit; command > file. Settings: ayar. Admin: sudo COMMAND. Ctrl+C stops, Ctrl+D ends the input.\n"));
+        scr_puts(tr("Terminal: cd, pwd, clear, exit; command > file. Settings: config. Admin: sudo COMMAND. Ctrl+C stops, Ctrl+D ends the input.\n"));
         scr_puts(tr("Programs: ls /disk/fat0/bin. Kernel commands:\n"));
     }
 
@@ -119,6 +123,28 @@ static void enter(void) {
     if (!job_running() && !g_quit) prompt();
 }
 
+static void tab(void) {
+    int32_t was = g_len;
+    if (complete_line(g_input, LINE_CAP, &g_len, &g_cur, BUILTIN) < 2 || g_len != was) return;
+    scr_puts(g_input);
+    scr_puts("\n");
+    complete_print(scr_width(), scr_puts);
+    prompt();
+}
+
+static int max_scroll(void) { return scr_count() > g_rows ? scr_count() - g_rows : 0; }
+
+/* Çubuğa basınca ya da çubuk sürüklenince; basılı değilse 0 */
+static int on_bar(const struct zx_event *ev, const zui_surface_t *s) {
+    static int held;
+    if (ev->type == ZX_EV_MOUSE_DOWN) held = ev->a == ZX_BTN_LEFT && ev->x >= s->w - BAR;
+    if (ev->type == ZX_EV_MOUSE_UP) held = 0;
+    if (!held || s->h < 2) return 0;
+    int32_t y = ev->y < 0 ? 0 : ev->y >= s->h ? s->h - 1 : ev->y;
+    g_scroll = max_scroll() - y * max_scroll() / (s->h - 1);
+    return 1;
+}
+
 static int on_key(const struct zx_event *ev, int page) {
     if (ev->a == ZX_KEY_PGUP) { g_scroll += page; return 1; }
     if (ev->a == ZX_KEY_PGDN) { g_scroll -= page; return 1; }
@@ -145,6 +171,7 @@ static int on_key(const struct zx_event *ev, int page) {
         set_input(p < g_hist_n ? g_hist[p] : "");
         return 1;
     }
+    if (ev->a == ZX_KEY_TAB) { if (!job_running()) tab(); return 1; }
     if (ev->a == ZX_KEY_ENTER) { enter(); return 1; }
     return zui_line_edit(g_input, LINE_CAP, &g_len, &g_cur, ev);
 }
@@ -152,12 +179,17 @@ static int on_key(const struct zx_event *ev, int page) {
 static void draw(zui_window_t *w) {
     const zui_theme_t *t = zui_theme_get();
     zui_surface_t *s = &w->surf;
-    int rows = (s->h - 2 * PAD) / t->font_h, cols = (s->w - 2 * PAD) / t->font_w;
+    int rows = (s->h - 2 * PAD) / t->font_h, cols = (s->w - PAD - BAR) / t->font_w;
     if (rows < 1) rows = 1;
+    g_rows = rows;
     scr_set_width(cols);
 
-    int count = scr_count(), max_scroll = count > rows ? count - rows : 0;
-    if (g_scroll > max_scroll) g_scroll = max_scroll;
+    /* Yukarı kaydırılmışken gelen yeni satırlar okunan yeri kaydırmasın */
+    static unsigned seen;
+    if (g_scroll) g_scroll += (int)(scr_total() - seen);
+    seen = scr_total();
+    int count = scr_count();
+    if (g_scroll > max_scroll()) g_scroll = max_scroll();
     if (g_scroll < 0) g_scroll = 0;
     int end = count - g_scroll, start = end > rows ? end - rows : 0;
 
@@ -169,7 +201,7 @@ static void draw(zui_window_t *w) {
         if (i != count - 1) continue;
         /* Yazılan satır; sığmıyorsa imlecin olduğu yer görünsün */
         int32_t x = PAD + zui_text_width(line);
-        int room = (s->w - PAD - x) / t->font_w - 1, col = zui_utf8_count(g_input, g_cur), skip = col > room ? col - room : 0;
+        int room = (s->w - BAR - x) / t->font_w - 1, col = zui_utf8_count(g_input, g_cur), skip = col > room ? col - room : 0;
         if (room < 1) continue;
         char stars[LINE_CAP];
         int len = zui_utf8_count(g_input, g_len);
@@ -178,6 +210,7 @@ static void draw(zui_window_t *w) {
         zui_draw_text_clipped(s, x, y, (room + 1) * t->font_w, zui_utf8_skip(scr_input_hidden() ? stars : g_input, skip), job_running() ? t->warn : t->white, 0, t->bg_deep);
         zui_fill_rect(s, x + (col - skip) * t->font_w, y + t->font_h - 3, t->font_w, 2, t->accent_hi);
     }
+    if (count > rows) zui_draw_scrollbar(s, s->w - 10, 2, s->h - 4, count, rows, start);
     zui_win_present(w);
 }
 
@@ -189,6 +222,36 @@ static int screen_has(const char *text) {
 static int job_finish(int ms) {
     for (; ms > 0 && job_running(); ms -= 10) { job_pump(); if (job_running()) sleep(10); }
     return !job_running();
+}
+
+/* Yazılan satır Tab'dan sonra want oldu mu; aday sayısı n (n < 0: bakılmaz) */
+static int tab_gives(const char *typed, const char *want, int n) {
+    set_input(typed);
+    int got = complete_line(g_input, LINE_CAP, &g_len, &g_cur, BUILTIN), ok = !strcmp(g_input, want) && (n < 0 || got == n);
+    if (!ok) printf("       Tab: '%s' -> '%s' (%d)\n", typed, g_input, got);
+    set_input("");
+    return ok;
+}
+
+static void tab_test(void) {
+    #define T "/disk/fat0/var/tab"
+    mkdir(T);
+    mkdir(T "/Yeni klasör");                                 /* lang-ok */
+    int a = creat(T "/rapor-bir.txt"), b = creat(T "/rapor-iki.txt");
+    close(a);
+    close(b);
+    app_check(tab_gives("whoa", "whoami ", 1) && tab_gives("sudo whoa", "sudo whoami ", 1) && tab_gives("cle", "clear ", 1) && tab_gives("yok-boyle", "yok-boyle", 0) &&
+              tab_gives("", "", 0), "terminal: Tab program ve yerlesik komutu tamamlar");
+    app_check(tab_gives("memi", "meminfo ", 1), "terminal: Tab kernel komutunu tamamlar");
+    app_check(tab_gives("cat " T "/ra", "cat " T "/rapor-", 2) && tab_gives("cat " T "/rapor-", "cat " T "/rapor-", 2) &&
+              tab_gives("cat " T "/RAPOR-B", "cat " T "/rapor-bir.txt ", 1), "terminal: Tab dosyada ortak yere kadar uzatir");
+    app_check(tab_gives("cd " T "/ye", "cd \"" T "/Yeni klasör/", 1) && tab_gives("cd \"" T "/Yeni kl", "cd \"" T "/Yeni klasör/", 1) &&   /* lang-ok */
+              tab_gives("cd " T "/ra", "cd " T "/ra", 0), "terminal: bosluklu klasor tirnaga alinir, cd dosya onermez");
+    unlink(T "/rapor-bir.txt");
+    unlink(T "/rapor-iki.txt");
+    rmdir(T "/Yeni klasör");                                 /* lang-ok */
+    rmdir(T);
+    #undef T
 }
 
 static int self_test(const char *self) {
@@ -231,6 +294,7 @@ static int self_test(const char *self) {
     int hid = scr_input_hidden();
     scr_puts("\033[28m");
     app_check(hid && !scr_input_hidden(), "terminal: parola sorulurken yazilan gizlenir");
+    tab_test();
     return g_apptest_fail != 0;
 }
 
@@ -250,7 +314,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     zwin_set_min_size(win.id, 320, 180);
-    scr_set_width((win.surf.w - 2 * PAD) / 8);
+    scr_set_width((win.surf.w - PAD - BAR) / 8);
     if (getenv("HOME")) chdir(getenv("HOME"));
     scr_clear();
     scr_puts(tr("ZeruX Terminal - 'help' lists the commands, Ctrl+C stops a program\n"));
@@ -267,6 +331,7 @@ int main(int argc, char **argv) {
             if (ev.type == ZX_EV_CLOSE) g_quit = 1;
             else if (ev.type == ZX_EV_RESIZE) { zui_win_remap(&win); dirty = 1; }
             else if (ev.type == ZX_EV_MOUSE_WHEEL) { g_scroll += ev.a > 0 ? 3 : -3; dirty = 1; }
+            else if (ev.type >= ZX_EV_MOUSE_MOVE && ev.type <= ZX_EV_MOUSE_UP) dirty |= on_bar(&ev, &win.surf);
             else if (ev.type == ZX_EV_KEY_DOWN) dirty |= on_key(&ev, win.surf.h / 16 - 2);
         }
         if (dirty && !g_quit) draw(&win);

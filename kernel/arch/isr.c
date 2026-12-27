@@ -18,6 +18,7 @@
 #include "task.h"
 #include "events.h"
 #include "watchdog.h"
+#include "panic.h"
 #include "scheduler.h"
 #include <stdbool.h>
 
@@ -136,26 +137,6 @@ void isr_init(void) {
     idt_set_gate(8, 0, GDT_DF_TSS_SEL, IDT_ATTR_PRESENT | 0x05);   /* görev kapısı */
 }
 
-/* ── Küçük biçimlendirme yardımcıları (panik anında heap kullanılmaz) ───── */
-static void hex8(char *out, uint32_t v) {
-    const char *d = "0123456789abcdef";
-    for (int i = 7; i >= 0; i--) { out[i] = d[v & 0xF]; v >>= 4; }
-    out[8] = '\0';
-}
-
-static int str_append(char *dst, int pos, int cap, const char *src) {
-    while (*src && pos < cap - 1) dst[pos++] = *src++;
-    dst[pos] = '\0';
-    return pos;
-}
-
-static int hex_append(char *dst, int pos, int cap, uint32_t v) {
-    char h[9];
-    hex8(h, v);
-    pos = str_append(dst, pos, cap, "0x");
-    return str_append(dst, pos, cap, h);
-}
-
 static uint32_t read_cr2(void) {
     uint32_t v;
     __asm__ volatile ("mov %%cr2, %0" : "=r"(v));
@@ -213,87 +194,32 @@ static void fault_report(const char *kind, const char *reason, registers_t *regs
     }
 }
 
-/* Panik ekranı: VBE etkinse framebuffer'a, değilse VGA metin moduna çizilir */
-static void panic_screen(const char *reason, registers_t *regs, task_t *t) {
-    char line[96];
-    int p;
-
-    if (g_vbe_enabled) {
-        uint32_t bg = 0x7A1010, fg = 0xFFFFFF, dim = 0xFFC8C8;
-        vbe_fill_rect(0, 0, g_vbe_width, g_vbe_height, bg);
-        int x = 48, y = 64;
-        vbe_draw_string(x, y, "ZeruX - KERNEL PANIC", 0xFFE066, bg); y += 40;
-        vbe_draw_string(x, y, reason ? reason : "Unknown fatal error", fg, bg); y += 32;
-        if (t) {
-            p = str_append(line, 0, sizeof(line), "Task: ");
-            p = str_append(line, p, sizeof(line), t->name);
-            p = str_append(line, p, sizeof(line), t->critical ? " (critical)" : "");
-            vbe_draw_string(x, y, line, dim, bg); y += 20;
-        }
-        if (regs) {
-            p = str_append(line, 0, sizeof(line), "EIP: ");
-            p = hex_append(line, p, sizeof(line), regs->eip);
-            p = str_append(line, p, sizeof(line), "   ERR: ");
-            p = hex_append(line, p, sizeof(line), regs->err_code);
-            if (regs->int_no == 14) {
-                p = str_append(line, p, sizeof(line), "   CR2: ");
-                p = hex_append(line, p, sizeof(line), read_cr2());
-            }
-            vbe_draw_string(x, y, line, dim, bg); y += 20;
-        }
-        y += 24;
-        vbe_draw_string(x, y, "The system was halted to prevent data corruption.", fg, bg); y += 20;
-        vbe_draw_string(x, y, "Ayrintili rapor seri portta (COM1).", fg, bg);
-        vbe_refresh_screen();
-        return;
-    }
-
-    vga_init(COLOR_WHITE, COLOR_RED);
-    vga_puts_centered(2, "  ! ! !   K E R N E L   P A N I C   ! ! !  ", vga_attr(COLOR_YELLOW, COLOR_RED));
-    vga_puts_centered(4, reason ? reason : "Unknown Fatal Error", vga_attr(COLOR_WHITE, COLOR_RED));
-    if (t) vga_puts_centered(6, t->name, vga_attr(COLOR_LIGHT_GREY, COLOR_RED));
-    if (regs) {
-        p = str_append(line, 0, sizeof(line), "EIP ");
-        p = hex_append(line, p, sizeof(line), regs->eip);
-        vga_puts_centered(8, line, vga_attr(COLOR_LIGHT_CYAN, COLOR_RED));
-    }
-    vga_puts_centered(22, "Ayrintili rapor seri portta (COM1).", vga_attr(COLOR_YELLOW, COLOR_RED));
-}
-
 /* =============================================================================
  * kernel_panic() — Kurtarılamaz hata: raporla ve dur
  * =============================================================================
  */
 void kernel_panic(const char *reason, registers_t *regs) {
+    static int s_depth;
     cpu_cli();
     watchdog_stop();
+    if (s_depth++) {                         /* raporu ya da ekranı hazırlarken yeni hata: ilk rapor zaten yazıldı */
+        if (boot_cfg_int("panic_reboot", 0) > 0) outb(0x64, 0xFE);
+        for (;;) cpu_hlt();
+    }
     task_t *t = task_get_current();
+    if (!reason) reason = "Unknown";
 
     if (regs) {
-        fault_report("KERNEL PANIC", reason ? reason : "Unknown", regs, t);
+        fault_report("KERNEL PANIC", reason, regs, t);
     } else {
-        serial_printf("\n*** KERNEL PANIC: %s ***\n", reason ? reason : "Unknown");
+        serial_printf("\n*** KERNEL PANIC: %s ***\n", reason);
         if (t) serial_printf("  task   : pid=%u '%s'\n", t->pid, t->name);
     }
     serial_printf("  System halted.\n");
     hda_pcm_stop();                /* yoksa halkadaki son 170 ms sonsuza dek yinelenir */
     selftest_on_panic();   /* test modunda QEMU'yu hata koduyla kapatır, aksi halde etkisiz */
 
-    panic_screen(reason, regs, t);
-
-    /* BOOT.CFG: panic_reboot=N -> N saniye sonra yeniden başlat (0: bekle) */
-    int left = boot_cfg_int("panic_reboot", 0);
-    int reboot = left > 0;
-    bool led_state = false;
-    while (1) {
-        keyboard_set_leds(led_state, led_state, led_state);
-        led_state = !led_state;
-        /* Kesmeler kapalı, sayaç durmuş: saniyeyi RTC'den say (RTC yoksa döngü sınırlı) */
-        outb(0x70, 0x80);
-        uint8_t sec = inb(0x71);
-        for (int i = 0; i < 40000000 && inb(0x71) == sec; i++) { }
-        if (reboot && --left <= 0) outb(0x64, 0xFE);  /* 8042: işlemciyi sıfırla */
-    }
+    panic_show(reason, regs, t, regs && regs->int_no == 14 ? read_cr2() : 0);        /* dönmez */
 }
 
 /* =============================================================================

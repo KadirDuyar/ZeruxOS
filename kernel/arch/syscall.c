@@ -349,8 +349,12 @@ static int32_t sys_socket_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 static int32_t sys_bind_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
-    if (!user_readable(curr, arg2, arg3)) return -1;
-    return bind(curr->fds[arg1], (const struct sockaddr *)arg2, arg3);
+    struct sockaddr_in a;
+    if (arg3 < sizeof(a)) return -ZX_EINVAL;
+    if (!user_readable(curr, arg2, sizeof(a))) return -1;
+    a = *(const struct sockaddr_in *)arg2;               /* denetlenen ile kullanılan aynı olsun */
+    int r = sec_check_port(ntohs(a.sin_port));
+    return r < 0 ? r : bind(curr->fds[arg1], (const struct sockaddr *)&a, sizeof(a));
 }
 
 static int32_t sys_listen_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
@@ -875,7 +879,7 @@ static int32_t sys_chdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     if (!curr) return -ZX_ESRCH;
     char path[ZX_PATH_MAX];
     int r = user_path_resolve(curr, (const char *)arg1, path);
-    if (r == 0) r = sec_check_visit(path);
+    if (r == 0) r = sec_check_path(path, 0);             /* içi listelenemeyen klasöre girilmez */
     if (r < 0) return r;
     vfs_node_t *node = vfs_lookup(path);
     if (!node) return -ZX_ENOENT;

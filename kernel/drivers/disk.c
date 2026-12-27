@@ -3,7 +3,8 @@
  * File: kernel/drivers/disk.c
  * =============================================================================
  * Makinede başka diskler de olabilir. Yalnızca BIOS'un ZeruX'u açtığı disk bağlanır;
- * ötekilere (örneğin Windows'un EFI bölümüne) hiçbir şey yazılmaz.
+ * ötekilere (örneğin Windows'un EFI bölümüne) hiçbir şey yazılmaz. Açılış diski SATA/IDE'de
+ * yoksa USB bellektir: usbd takılı bellekleri tanırken disk_mount_usb()'ye sorar.
  */
 #include "disk.h"
 #include "ahci.h"
@@ -11,6 +12,7 @@
 #include "fat32.h"
 #include "klog.h"
 #include "pci.h"
+#include "timer.h"
 #include "zerux/abi.h"
 
 #define MAX_DISKS   8u
@@ -48,13 +50,27 @@ static int is_boot_disk(blk_dev_t *d) {
     return 1;
 }
 
-int disk_mount_system(void) {
-    for (uint32_t i = 0; i < g_disks && !g_system; i++) if (is_boot_disk(g_disk[i])) g_system = g_disk[i];
-    if (!g_system) {
-        kerr("disk", "boot disk not found among %u disk(s)", g_disks);
-        return -ZX_ENOENT;
-    }
-    int r = fat32_mount("/disk/fat0", g_system);
-    if (r < 0) kerr("disk", "%s: no FAT32 volume (errno %d)", g_system->name, -r);
+static int mount_system(blk_dev_t *d) {
+    int r = fat32_mount("/disk/fat0", d);
+    if (r < 0) kerr("disk", "%s: no FAT32 volume (errno %d)", d->name, -r);
+    g_system = d;
     return r;
+}
+
+int disk_mount_system(void) {
+    for (uint32_t i = 0; i < g_disks; i++) if (is_boot_disk(g_disk[i])) return mount_system(g_disk[i]);
+    return -ZX_ENOENT;
+}
+
+int disk_mount_usb(blk_dev_t *d) {
+    if (g_system || !is_boot_disk(d)) return 0;
+    mount_system(d);
+    return 1;
+}
+
+int disk_wait_usb(uint32_t ms) {
+    uint32_t start = timer_get_uptime_ms();
+    while (!g_system && timer_get_uptime_ms() - start < ms) timer_sleep_ms(50);
+    if (!g_system) kerr("disk", "boot disk not found among %u disk(s) and the USB sticks", g_disks);
+    return g_system ? 0 : -ZX_ENOENT;
 }

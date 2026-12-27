@@ -62,11 +62,11 @@ ALL_OBJS := \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
 	$(BUILD_DIR)/window.o $(BUILD_DIR)/gui_syscall.o $(BUILD_DIR)/splash.o \
-	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o \
+	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol user_apps_build
+.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -119,8 +119,8 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BOOT2_BIN)   of=$(DISK_IMAGE) bs=512 seek=1   conv=notrunc status=none
 	dd if=$(BUILD_DIR)/kernel.bin  of=$(DISK_IMAGE) bs=512 seek=5   conv=notrunc status=none
 	dd if=/dev/urandom   of=$(DISK_IMAGE) bs=1 seek=440 count=4 conv=notrunc status=none   # disk imzasi (disk.c)
-	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" python3 tools/mkfat32.py; \
-	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" python tools/mkfat32.py; fi
+	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_SAMPLES=1 python3 tools/mkfat32.py; \
+	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_SAMPLES=1 python tools/mkfat32.py; fi
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 
 user_apps_build:
@@ -273,6 +273,13 @@ test-ahci: $(DISK_IMAGE)
 test-konsol: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-konsol.img
 	python3 tools/test_konsol.py zerux-konsol.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-ekran — panik ekranı, klavye ışıkları, fare tekerleği. Çıktı: build/test-ekran-*
+# =============================================================================
+test-ekran: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-ekran.img
+	python3 tools/test_ekran.py zerux-ekran.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
 
 # =============================================================================
 # make test-ses — ses: kütüphane (bozuk dosyalar dahil), ALC662 modeli, QEMU'dan çıkan ses

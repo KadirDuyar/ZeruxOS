@@ -69,7 +69,7 @@ zui_surface_t *dock_small(int app);      /* 20x20 simge */
 
 /* ── main.c ─────────────────────────────────────────────────────────────── */
 void shell_error(const char *what);      /* errno'yu pencerede gösterir */
-int  shell_sound(const char *name);      /* sistem sesi (ses.elf); beklemez: pid | -1 */
+int  shell_sound(const char *name);      /* sistem sesi (play.elf); beklemez: pid | -1 */
 int  shell_dragging(void);               /* simge sürükleniyor */
 int  shell_menu_open(void);
 void shell_dock_menu(int app, int32_t x, int32_t y);

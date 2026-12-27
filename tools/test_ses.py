@@ -96,7 +96,7 @@ def host_tests(rep, work, ready):
     with open("tools/ses/alc662.txt", encoding="ascii") as src, open(bare, "w", encoding="ascii") as dst:
         dst.write(re.sub(r"Pin Default 0x\w+", "Pin Default 0x411111f0", src.read()))
     jobs = [("kutuphane", [exe]), ("ALC662 modeli", [codec, "tools/ses/alc662.txt", bare])]
-    jobs += [(f"bozuk dosyalar {i + 1}", [exe, "fuzz", str(FUZZ_ROUNDS), str(i + 1), "tools/ses/ton.mp3", os.path.join(work, "tik.wav")])
+    jobs += [(f"bozuk dosyalar {i + 1}", [exe, "fuzz", str(FUZZ_ROUNDS), str(i + 1), "tools/ses/ton.mp3", os.path.join(work, "click.wav")])
              for i in range(FUZZ_JOBS)]
     procs = [(name, subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for name, cmd in jobs]
     for name, p in procs:
@@ -114,34 +114,34 @@ def test_commands(rep, m, out, work):
     time.sleep(4)                                       # açılış sesi bitsin
     text = t.command("sound")
     rep.check("QEMU HDA" in text and "output 0" in text and " 0 late writes" in text, "komut: 'sound' aygiti gosteriyor, acilis sesi gecikmedi", repr(text))
-    text = t.command(f"ses {MP3} 100", 20)
+    text = t.command(f"play {MP3} 100", 20)
     rep.check("MP3, 44100 Hz" in text, "komut: MP3 acildi", repr(text))
     time.sleep(1)
 
     other = Telnet(m.port)
     other.login(PASSWORD)
-    other.send(f"ses {MP3} 100\r\n")
+    other.send(f"play {MP3} 100\r\n")
     other.expect("Hz", 10)
     time.sleep(0.5)
-    t.command("ses bildirim 100", 20)
+    t.command("play notify 100", 20)
     text = other.expect("zerux:/# ", 10)
     rep.check(text is not None, "komut: MP3 calarken sistem sesi de calindi")
     time.sleep(1)
-    other.send(f"ses {MP3} 100\r\n")
+    other.send(f"play {MP3} 100\r\n")
     other.expect("Hz", 10)
     time.sleep(0.5)
-    pid = re.search(r"PID: (\d+)\s+Name: ses\.elf\s+State: (?!ZOMBIE)", t.command("cat /live/tasks"))
+    pid = re.search(r"PID: (\d+)\s+Name: play\.elf\s+State: (?!ZOMBIE)", t.command("cat /live/tasks"))
     if rep.check(pid is not None, "komut: calan program gorev listesinde"):
         t.command(f"kill {pid.group(1)}")
     other.close()
     time.sleep(1.5)
-    t.command("ses bildirim 100", 20)
+    t.command("play notify 100", 20)
     time.sleep(1)
     rep.check("volume 50" in t.command("sound 50"), "komut: genel ses duzeyi 50")
-    t.command("ses bildirim 100", 20)
+    t.command("play notify 100", 20)
     time.sleep(1)
     rep.check("muted" in t.command("sound mute"), "komut: sessiz")
-    t.command("ses bildirim 100", 20)
+    t.command("play notify 100", 20)
     time.sleep(3)                                       # masaüstü değişikliği bir saniye sonra saklar
     text = t.command("cat /disk/fat0/cfg/sound.cfg")
     rep.check("volume 50" in text and "mute 1" in text, "komut: ses duzeyi sonraki acilis icin saklandi", repr(text))
@@ -154,8 +154,8 @@ def test_commands(rep, m, out, work):
     seg = [x for x in segments(s) if x[1] - x[0] > 2400]
     if not rep.check(len(seg) == 6, "komut: kayitta beklenen 6 ses var, sessizde calinan duyulmuyor", str([round((b - a) / RATE, 2) for a, b in seg])):
         return
-    for k, name, gain, what in ((0, "acilis", 32768, "ornek ornek ayni"), (4, "bildirim", 32768, "ornek ornek ayni"),
-                                (5, "bildirim", 8192, "ses 50 iken dortte bir genlikte")):
+    for k, name, gain, what in ((0, "startup", 32768, "ornek ornek ayni"), (4, "notify", 32768, "ornek ornek ayni"),
+                                (5, "notify", 8192, "ses 50 iken dortte bir genlikte")):
         d = difference(s[seg[k][0]:seg[k][1]], [v * gain >> 15 for v in wav(os.path.join(work, name + ".wav"))])
         rep.check(d <= 8, f"komut: '{name}' {what} (en buyuk fark {d})")
     check_tone(rep, s, seg[1], "komut: MP3")
@@ -163,7 +163,7 @@ def test_commands(rep, m, out, work):
     alone, both = (s[seg[k][0]:seg[k][1]] for k in (1, 2))
     rest = array.array("h", [max(-32768, min(32767, b - a)) for a, b in zip(alone, both)])
     over = [x for x in segments(rest) if x[1] - x[0] > 2400]
-    d = difference(rest[over[0][0]:over[0][1]], wav(os.path.join(work, "bildirim.wav"))) if len(over) == 1 else -1
+    d = difference(rest[over[0][0]:over[0][1]], wav(os.path.join(work, "notify.wav"))) if len(over) == 1 else -1
     rep.check(0 <= d <= 8 and abs(len(both) - len(alone)) < 100, f"komut: MP3 ve sistem sesi birlikte duyuluyor (en buyuk fark {d})",
               f"{[(a, b) for a, b in over]}, {len(alone)} / {len(both)} kare")
     rep.check((seg[3][1] - seg[3][0]) / RATE < 1.95, "komut: oldurulen program sustu",
@@ -193,7 +193,7 @@ def test_music(rep, m, out, work):
     seg = [x for x in segments(s) if x[1] - x[0] > 2400]
     if rep.check(len(seg) == 2, "muzik: MP3 ve kapanis sesi, ikisi de kesintisiz", str([round((b - a) / RATE, 2) for a, b in seg])):
         check_tone(rep, s, seg[0], "muzik: MP3")
-        ref = [v * 20971 >> 15 for v in wav(os.path.join(work, "kapanis.wav"))]            # ses düzeyi 80: x 0,64
+        ref = [v * 20971 >> 15 for v in wav(os.path.join(work, "shutdown.wav"))]            # ses düzeyi 80: x 0,64
         d = difference(s[seg[1][0]:seg[1][1]], ref)
         rep.check(d <= 8, f"muzik: kapanis sesi sonuna kadar caldi (en buyuk fark {d})")
 
@@ -229,8 +229,8 @@ def main():
     os.environ["ZERUX_MUSIC"] = "tools/ses/ton.mp3"
     second = image + ".2"
     shutil.copyfile(image, second)
-    make_image(image, fat_lba, build, f"{TELNETD};ses once /disk/fat0/bin/ses.elf acilis 100")
-    make_image(second, fat_lba, build, f"{TELNETD};muzik once /disk/fat0/bin/muzik.elf {MP3}")
+    make_image(image, fat_lba, build, f"{TELNETD};sound once /disk/fat0/bin/play.elf startup 100")
+    make_image(second, fat_lba, build, f"{TELNETD};muzik once /disk/fat0/bin/music.elf {MP3}")
 
     ready = threading.Event()
     host = threading.Thread(target=host_tests, args=(rep, work, ready))

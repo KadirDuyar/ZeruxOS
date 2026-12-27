@@ -2,7 +2,7 @@
  * ZeruX OS — Ayarlar: Güvenlik
  * File: user_apps/apps/settings/guvenlik.c
  * =============================================================================
- * Yalnızca system değiştirir. Terminalde aynısı: "ayar console.password yes".
+ * Yalnızca system değiştirir. Terminalde aynısı: "config console.password yes".
  */
 #include "settings.h"
 #include "errno.h"
@@ -53,4 +53,4 @@ static int event(const struct zx_event *ev) {
     return b != 0;
 }
 
-const page_t PAGE_SECURITY = { "guvenlik", TR_N("Security"), init, refresh, draw, event };
+const page_t PAGE_SECURITY = { "security", TR_N("Security"), init, refresh, draw, event };

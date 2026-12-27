@@ -6,7 +6,7 @@
  *
  *     <sıra> <ms> <konu> <olay> [ayrıntı]\n
  *     17 5230 disk mount /disk/usb0
- *     18 9120 proc crash muzik.elf 42
+ *     18 9120 proc crash music.elf 42
  *
  * İki okuma yolu vardır:
  *   /live/events       son EVENT_RING olay; beklemez (cat ile bakmak için)

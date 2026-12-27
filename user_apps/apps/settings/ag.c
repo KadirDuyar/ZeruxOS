@@ -154,4 +154,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_NET = { "ag", TR_N("Network"), init, refresh, draw, event };
+const page_t PAGE_NET = { "network", TR_N("Network"), init, refresh, draw, event };

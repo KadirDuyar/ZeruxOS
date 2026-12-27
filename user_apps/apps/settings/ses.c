@@ -71,7 +71,7 @@ static void tested(int status) { g_note = status ? tr("Cannot play sound.") : ""
 static void test_sound(void) {
     refresh();
     g_note = g_snd.mute || !g_snd.volume ? tr("Sound is muted: unmute it first.") :
-             run_child("ses.elf", "bildirim", tested) < 0 ? tr("Cannot start the test.") : tr("Playing the test sound...");
+             run_child("play.elf", "notify", tested) < 0 ? tr("Cannot start the test.") : tr("Playing the test sound...");
 }
 
 static int event(const struct zx_event *ev) {
@@ -97,4 +97,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_SOUND = { "ses", TR_N("Sound"), init, refresh, draw, event };
+const page_t PAGE_SOUND = { "sound", TR_N("Sound"), init, refresh, draw, event };

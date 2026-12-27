@@ -3,7 +3,7 @@
  * File: user_apps/apps/settings/uzak.c
  * =============================================================================
  * Telnet ve FTP'yi açar, kapatır. Dosya cfg/uzak.cfg'dir, init bir saniye içinde uygular.
- * Terminalde aynısı: "ayar remote.telnet yes". Parola hesabın kendi parolasıdır.
+ * Terminalde aynısı: "config remote.telnet yes". Parola hesabın kendi parolasıdır.
  */
 #include "settings.h"
 #include "errno.h"
@@ -86,4 +86,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_REMOTE = { "uzak", TR_N("Remote access"), init, refresh, draw, event };
+const page_t PAGE_REMOTE = { "remote", TR_N("Remote access"), init, refresh, draw, event };

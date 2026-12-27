@@ -11,7 +11,7 @@ LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o li
 
 # Ağ kütüphanesi (DNS, HTTP): arşiv olduğu için yalnızca kullanan programa eklenir
 NET_LIB = libc/libznet.a
-# Dosya işlemleri (gezgin ve masaüstü), çıktı yönlendirme (terminal ve telnetd)
+# Dosya işlemleri (gezgin ve masaüstü), çıktı yönlendirme ve Tab ile tamamlama (terminal ve telnetd)
 FILE_LIB = libc/libfiles.a
 # Ağ ve ses durumu, genel ses düzeyi (/live/netstats, /live/sound)
 SYS_LIB = libc/libsysinfo.a
@@ -50,7 +50,7 @@ $(NET_LIB): libc/resolv.o libc/http.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(FILE_LIB): libc/files.o libc/redir.o
+$(FILE_LIB): libc/files.o libc/redir.o libc/complete.o
 	rm -f $@
 	$(AR) rcs $@ $^
 

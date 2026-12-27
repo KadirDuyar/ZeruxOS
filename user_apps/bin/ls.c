@@ -5,8 +5,8 @@
 #include "dirent.h"
 #include <sys/stat.h>
 
-/* ls [-l] [dizin] — göreli yollar cwd'ye göre çözülür; dizinler '/' ile işaretlenir.
- * -l: izinler (sahibi, öteki hesaplar), sahibi, boyut. İzinleri kernel'in kuralları belirler, chmod yoktur. */
+/* ls [-la] [dizin] — göreli yollar cwd'ye göre çözülür; dizinler '/' ile işaretlenir.
+ * -a etkisizdir: gizli dosya kavramı yok, hepsi zaten görünür. -l: izinler (sahibi, öteki hesaplar), sahibi, boyut. İzinleri kernel'in kuralları belirler, chmod yoktur. */
 static int g_long;
 
 static void details(const char *path, const struct stat *st) {
@@ -21,7 +21,12 @@ static void details(const char *path, const struct stat *st) {
 
 int main(int argc, char **argv) {
     static char cwd[PATH_MAX];
-    if (argc > 1 && !strcmp(argv[1], "-l")) { g_long = 1; argc--; argv++; }
+    for (; argc > 1 && argv[1][0] == '-' && argv[1][1]; argc--, argv++) {
+        for (const char *o = argv[1] + 1; *o; o++) {
+            if (*o == 'l') g_long = 1;
+            else if (*o != 'a') { printf(tr("Usage: ls [-la] [FOLDER]\n")); return 2; }
+        }
+    }
     const char *path = (argc > 1) ? argv[1] : (getcwd(cwd, sizeof(cwd)) ? cwd : "/");
 
     int fd = open(path, O_RDONLY);

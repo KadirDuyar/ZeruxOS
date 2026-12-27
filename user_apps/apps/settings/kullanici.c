@@ -3,7 +3,7 @@
  * File: user_apps/apps/settings/kullanici.c
  * =============================================================================
  * Hesap listesi; parola, yeni hesap, tür ve silme. Kurallar hesap.h'de ve kernel'dedir: burada
- * düğmeler yalnızca yapılamayacak işi göstermemek için kapanır. Terminalde aynısı: "ayar user".
+ * düğmeler yalnızca yapılamayacak işi göstermemek için kapanır. Terminalde aynısı: "config user".
  */
 #include "settings.h"
 #include "errno.h"
@@ -220,4 +220,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_USERS = { "kullanici", TR_N("Users"), init, refresh, draw, event };
+const page_t PAGE_USERS = { "users", TR_N("Users"), init, refresh, draw, event };

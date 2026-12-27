@@ -113,12 +113,9 @@ void vbe_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint
 }
 
 /* ── Font rendering (8x16 bitmap) ─────────────────────────────────────────── */
-#include "font8x16.h"
+#include "font.h"
 
-void vbe_draw_char(uint32_t x, uint32_t y, char c, uint32_t fg_color, uint32_t bg_color) {
-    if (!g_vbe_enabled) return;
-    uint8_t idx = (uint8_t)c;
-    const uint8_t *glyph = font8x16[idx];
+static void draw_glyph(uint32_t x, uint32_t y, const uint8_t *glyph, uint32_t fg_color, uint32_t bg_color) {
     for (int row = 0; row < 16; row++) {
         uint8_t bits = glyph[row];
         for (int col = 0; col < 8; col++) {
@@ -136,10 +133,21 @@ void vbe_draw_string(uint32_t x, uint32_t y, const char *str, uint32_t fg_color,
             cx = x;
             y += 16;
         } else {
-            vbe_draw_char(cx, y, *str, fg_color, bg_color);
+            draw_glyph(cx, y, font8x16[font_next(&str)], fg_color, bg_color);
             cx += 8;
+            continue;
         }
         str++;
+    }
+}
+
+void vbe_draw_big(uint32_t x, uint32_t y, const char *str, uint32_t scale, uint32_t color) {
+    if (!g_vbe_enabled || !str) return;
+    for (; *str; x += 8 * scale) {
+        const uint8_t *glyph = font8x16[font_next(&str)];
+        for (uint32_t row = 0; row < 16; row++)
+            for (uint32_t col = 0; col < 8; col++)
+                if (glyph[row] & (0x80 >> col) && x + (col + 1) * scale <= g_vbe_width) vbe_fill_rect(x + col * scale, y + row * scale, scale, scale, color);
     }
 }
 

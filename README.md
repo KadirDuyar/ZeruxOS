@@ -114,9 +114,9 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Sistem Çağrıları | ✅ | `int 0x80`, 30+ çağrı, pointer doğrulama |
 | Nesne Yöneticisi | ✅ | Referans sayımlı, tip güvenli handle tablosu |
 | VFS | ✅ | vnode soyutlaması, mount tablosu, poll/select |
-| Servis yönetimi | ✅ | `servis` komutu: çalışırken başlatma, durdurma, yeniden okuma; `after=net` bağımlılığı |
-| Bekçi | ✅ | kesmeleri kapatıp takılan kernel kodunu ikinci çekirdek yakalar; takılan servis ve aşırı ısınma `olay` komutunda görünür |
-| Olay kanalı | ✅ | disk, ağ, bellek ve çökme olayları: `/live/events`, `olay` komutu |
+| Servis yönetimi | ✅ | `service` komutu: çalışırken başlatma, durdurma, yeniden okuma; `after=net` bağımlılığı |
+| Bekçi | ✅ | kesmeleri kapatıp takılan kernel kodunu ikinci çekirdek yakalar; takılan servis ve aşırı ısınma `events` komutunda görünür |
+| Olay kanalı | ✅ | disk, ağ, bellek ve çökme olayları: `/live/events`, `events` komutu |
 | FAT32 | ✅ | Okuma **ve** yazma, mkdir, create, delete |
 | RAM FS | ✅ | `/user` yazılabilir, `/live` procfs, `/wire` devfs |
 | Pipe | ✅ | `SYS_PIPE`, VFS düğümü olarak halka tampon |
@@ -132,7 +132,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Pencere Yöneticisi | ✅ | 24 pencere, z-order, sürükleme, maximize, kenar çubuklarına yer ayırma |
 | Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
 | PNG / JPEG / BMP | ✅ | Sıfırdan DEFLATE + PNG; baseline ve progressive JPEG, EXIF yönü. Program tarafında çözülür |
-| USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma. Gerçek kartta henüz denenmedi |
+| USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma, USB bellekten açılış. Gerçek kartta henüz denenmedi |
 | Ses | ✅ | Intel HD Audio (H55 + ALC662, QEMU); WAV ve MP3, Müzik uygulaması, sistem sesleri |
 | Depolama | ✅ | SATA (AHCI, DMA) ve ATA/IDE (PIO); açılış diskini kendisi bulur, öteki disklere dokunmaz |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |
@@ -416,8 +416,9 @@ if ((regs->cs & 3) == 3) {
 - `cli` ile tüm kesmeler kapatılır
 - COM1'e tam register dump: EAX–EDI, EIP, CS, EFLAGS (binary), DS/SS/UserESP, CR0
 - **Page Fault'ta CR2 okunur ve error code bit bit çözülür**: present/write/user/reserved/instruction-fetch
-- VGA'ya kırmızı panik paneli çizilir
-- Sonsuz döngüde **klavye LED'leri yanıp söner** (donanımsal yaşam sinyali)
+- Siyah ekranda `:(`, "The system crashed" / "Sistem çöktü" (seçili dilde), panik nedeni, çalışan görev ve adres (`kernel/arch/panic.c`)
+- Klavyenin **Num, Caps ve Scroll Lock ışıkları birlikte yanıp söner**: PS/2 ve USB. USB'ye kesmesiz, kilitsiz ve süre sınırlı yazılır
+- Panik ekranı hazırlanırken yeni bir hata olursa makine yalnızca durur (`panic_reboot` varsa hemen yeniden başlar); ilk rapor seri portta kalır
 
 ### 3.4 PIC ve IRQ
 
@@ -599,7 +600,7 @@ Birden çok dosyadan oluşan uygulamalar `user_apps/apps/<ad>/*.c` altına konur
 
 > **Sonuç:** `user_apps/bin/` içine yeni bir `.c` at, `make` çalıştır — uygulama otomatik olarak sistemde belirir. Hiçbir yerde manuel kayıt gerekmez.
 
-**Mevcut uygulamalar:** `hello`, `merhaba`, `ls`, `cat`, `echo`, `clear`, `testapp`, `ftp`, `ftpd`
+**Mevcut uygulamalar:** `hello`, `ls`, `cat`, `echo`, `clear`, `testapp`, `ftp`, `ftpd`
 
 ### 5.4 `crt0.asm`
 
@@ -978,7 +979,7 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 | `/disk/fat0/users/<ad>/` | `desktop` `documents` `downloads` `music` `pictures` `data`: hesap açılınca oluşur; Müzik uygulaması `music` klasörünü açar |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
-Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `muzik.png`, `ayarlar.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `viewer.png`, `music.png`, `settings.png`, `network.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 
@@ -1108,7 +1109,7 @@ DNS=192.168.1.1
 
 `GW` boşsa yalnızca yerel ağ, `DNS` boşsa ağ geçidi kullanılır. Geçersiz sabit adres (ağ ya da yayın adresi, kesintili maske, başka
 ağdaki geçit) uygulanmaz: loga yazılır ve DHCP kullanılır. Dosyayı değiştirmenin üç yolu vardır, üçü de aynıdır: Ayarlar → Ağ →
-*Adresi değiştir*, `ayar net.ip 192.168.1.50` … `ayar net.mode static`, ya da dosyayı düzenleyip `service network restart`.
+*Adresi değiştir*, `config net.ip 192.168.1.50` … `config net.mode static`, ya da dosyayı düzenleyip `service network restart`.
 
 ### 8.6 Güvenlik Duvarı
 
@@ -1282,7 +1283,7 @@ struct window {
 
 Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `zerux_logo.png`, `zerux_terminal.png`, `zerux_gorevler.png`, `zerux_duzenleyici.png`.
 
-**Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. Giriş ekranı (`giris.elf`) oturum açılınca başlatır; çökerse
+**Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. Giriş ekranı (`login.elf`) oturum açılınca başlatır; çökerse
 yeniden açılır, açık pencereler etkilenmez.
 
 - **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Güvenlik duvarı · Görev Yöneticisi · Ayarlar. Tık açar, öne getirir ya da
@@ -1303,28 +1304,31 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 
 | Uygulama | Program | Kendi testi |
 |---|---|---|
-| Ağ Durumu paneli | `/bin/agpanel.elf` | `agpanel test` |
+| Ağ Durumu paneli | `/bin/netpanel.elf` | `netpanel test` |
 | Ayarlar | `/bin/settings.elf` | `settings test` |
 | Aurora tarayıcı | `/bin/aurora.elf` | `aurora test` |
 | Dosya Gezgini | `/bin/explorer.elf` | `explorer test` |
 | Güvenlik Duvarı | `/bin/firewall.elf` | `firewall test` |
-| Giriş ekranı | `/bin/giris.elf` | `giris test` |
+| Giriş ekranı | `/bin/login.elf` | `login test` |
 | Görev Yöneticisi | `/bin/taskmgr.elf` | `taskmgr test` |
 | Masaüstü | `/bin/desktop.elf` | `desktop test` |
 | Metin Düzenleyici | `/bin/editor.elf` | `editor test` |
-| Müzik | `/bin/muzik.elf` | `muzik test` |
-| Resim Görüntüleyici | `/bin/resim.elf` | `resim test` |
-| Ses paneli | `/bin/sespanel.elf` | `sespanel test` |
+| Müzik | `/bin/music.elf` | `music test` |
+| Resim Görüntüleyici | `/bin/viewer.elf` | `viewer test` |
+| Ses paneli | `/bin/soundpanel.elf` | `soundpanel test` |
 | Terminal | `/bin/terminal.elf` | `terminal test` |
 
 Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.MP3` ve `.WAV` dosyalarını Müzik ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
 
-**Ayarlar** (`settings [ag|ses|kullanici]`): *Ağ* bağlantı bilgilerini gösterir, otomatik ya da sabit adres ayarlar, bağlantıyı sınar. *Ses* genel düzeyi
+**Ayarlar** (`settings [network|sound|users|remote|security|language]`): *Ağ* bağlantı bilgilerini gösterir, otomatik ya da sabit adres ayarlar, bağlantıyı sınar. *Ses* genel düzeyi
 ve sessizi değiştirir; kartın bulunup bulunmadığını, jakların takılı olup olmadığını ve ses çalan programları gösterir. *Kullanıcılar*
 hesapları yönetir (9.11). Yeni bölüm eklemek için `user_apps/apps/settings/settings.h` yeterlidir.
 
-**Müzik** (`muzik [dosya]`): klasördeki parçaları listeler, bitince sıradakine geçer. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı
-ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan: `ses dosya.mp3 [0-100]`.
+**Müzik** (`music [dosya]`): klasördeki parçaları listeler, bitince sıradakine geçer. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı
+ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan: `play dosya.mp3 [0-100]`.
+
+**Terminal**: Tab komut, program ve dosya adını tamamlar; birden çok aday varsa listeler (`cd` için yalnızca klasörler). Son 1000 satır saklanır:
+tekerlek, PgUp/PgDn ya da sağdaki çubuk kaydırır, yeni çıktı gelse de okunan yer kaymaz. ↑/↓ son 64 komut, Ctrl+C durdurur, Ctrl+D girdiyi bitirir.
 
 **Metin Düzenleyici** (`editor [dosya]`): Ctrl+N yeni, O aç, S kaydet, Shift+S farklı kaydet, Z / Y geri al / yinele, X / C / V, A tümü,
 F bul (F3 sonraki, Shift+F3 önceki), G satıra git. Shift+oklar ve fare sürüklemesi seçer, çift tık sözcüğü seçer. En çok 1 MB; ikili
@@ -1344,7 +1348,7 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 **system'e geçiş yalnızca `sudo` iledir:**
 
 ```
-ayse@zerux:~$ sudo ayar user add veli     tek komut (program ya da kernel komutu)
+ayse@zerux:~$ sudo config user add veli     tek komut (program ya da kernel komutu)
 ayse@zerux:~$ su                                system terminali açar (sudo -s)
 ayse@zerux:~$ whoami                            oturumun hesabı;  hostname: makinenin adı
 ayse@zerux:~$ ls -l /disk/fat0/bin              izinler ve sahipleri
@@ -1360,7 +1364,7 @@ Ayarlar'da aynı işi soldaki *Yönetici olarak* düğmesi görür.
 | | Okuma | Yazma | Çalıştırma |
 |---|---|---|---|
 | `users/<ad>` | yalnızca sahibi | yalnızca sahibi | yalnızca sahibi, yetkisiz |
-| `bin` | herkes | system | herkes; servisler (`init`, `giris`, `httpd`, `ftpd`) yalnızca system |
+| `bin` | herkes | system | herkes; servisler (`init`, `login`, `httpd`, `ftpd`) yalnızca system |
 | `cfg` | hesap listesi, tema, ses, ağ, uzak, giriş ve makine adı dosyaları | system | - |
 | `cfg/parola`, `var` (loglar), öteki `cfg` dosyaları | system | system | - |
 | diskin geri kalanı | herkes | system | system |
@@ -1369,35 +1373,36 @@ Ayarlar'da aynı işi soldaki *Yönetici olarak* düğmesi görür.
 FAT32'de izin bitinin yeri yoktur: `rwx` ve SUID (`s`) bitleri kernel'in tablosundan hesaplanır, `chmod` yoktur. SUID yalnızca `bin/sudo.elf` dosyasındadır;
 kopyası ya da aynı adlı başka bir dosya güç kazanmaz.
 
-**Her ayar bir dosyadır.** Ayarlar uygulaması ile `ayar` komutu aynı dosyaları aynı kodla (`libsysinfo`, `libhesap`) değiştirir:
+**Her ayar bir dosyadır.** Ayarlar uygulaması ile `config` komutu aynı dosyaları aynı kodla (`libsysinfo`, `libhesap`) değiştirir:
 
 ```
-ayar                              bütün ayarlar, değerleri ve dosyaları
-ayar sound.volume 40                 cfg/sound.cfg    (yalnızca şimdilik: echo volume 40 > /live/sound)
-ayar net.mode static|auto         cfg/net.cfg
-ayar remote.telnet yes|no         cfg/uzak.cfg     (remote.ftp de böyle; açık oturumlar da kapanır)
-ayar hostname zerux               cfg/hostname.cfg (istemde görünür)
-ayar console.password yes         cfg/console.cfg: seri konsol system parolasını sorar
-ayar login.auto system|-          cfg/giris.cfg    (açılışta parola sormadan açılacak hesap; yalnızca system değiştirir)
-ayar user                         cfg/users.cfg    (hesaplar)
-ayar user add ali [admin]
-ayar user password ali            cfg/parola/ali   (yazılan görünmez; boş parola kaldırır, system ve yönetici parolasız kalamaz)
-ayar user type ali admin
-ayar user del ali                 users/ali klasörü yerinde kalır
-ayar language en|tr               cfg/lang.cfg     (arayüz dili)
+config                              bütün ayarlar, değerleri ve dosyaları
+config sound.volume 40              cfg/sound.cfg    (yalnızca şimdilik: echo volume 40 > /live/sound)
+config net.mode static|auto         cfg/net.cfg
+config remote.telnet yes|no         cfg/uzak.cfg     (remote.ftp de böyle; açık oturumlar da kapanır)
+config hostname zerux               cfg/hostname.cfg (istemde görünür)
+config console.password yes         cfg/console.cfg: seri konsol system parolasını sorar
+config login.auto system|-          cfg/giris.cfg    (açılışta parola sormadan açılacak hesap; yalnızca system değiştirir)
+config user                         cfg/users.cfg    (hesaplar)
+config user add ali [admin]
+config user password ali            cfg/parola/ali   (yazılan görünmez; boş parola kaldırır, system ve yönetici parolasız kalamaz)
+config user type ali admin
+config user del ali                 users/ali klasörü yerinde kalır
+config language en|tr               cfg/lang.cfg     (arayüz dili)
 ```
 
-0.2'deki Türkçe adlar (`ayar ses.duzey 40`, `ayar kullanici ekle ali`, `evet`, `servis durdur ftpd`) hâlâ çalışır.
+0.2'deki Türkçe adlar hâlâ çalışır: `ayar ses.duzey 40`, `ayar kullanici ekle ali`, `evet`, `servis durdur ftpd`. Program adları da değişti
+(`ayar servis olay ses muzik resim agpanel sespanel` → `config service events play music viewer netpanel soundpanel`); eskisi yazılınca yenisi açılır.
 
-**Dil.** Arayüz varsayılan olarak İngilizcedir; *Settings > Language* ya da `ayar language tr` bütün sistemi Türkçe yapar. Sonradan
+**Dil.** Arayüz varsayılan olarak İngilizcedir; *Settings > Language* ya da `config language tr` bütün sistemi Türkçe yapar. Sonradan
 açılan programlar hemen, masaüstü oturum kapanıp açılınca değişir. Tek komut için: `env LANG=tr ls /yok`. Kernel iletileri, servis kayıtları ve
 FTP yanıtları hep İngilizcedir. Kaynakta metin `tr("Open")` biçimindedir, Türkçesi `user_apps/lang/tr.txt` içindedir; çevirisi unutulan
 metin imaj oluşurken hata verir (`tools/check_lang.py`). Yeni dil: aynı biçimde bir dosya ve `user_apps/libc/lang.c` içindeki `LANGS` tablosuna bir satır.
 
-Parola unutulursa: seri konsolda (UART) `rm /disk/fat0/cfg/parola/system`, sonra `ayar user password system`. Seri bağlantı yoksa disk başka bir
+Parola unutulursa: seri konsolda (UART) `rm /disk/fat0/cfg/parola/system`, sonra `config user password system`. Seri bağlantı yoksa disk başka bir
 bilgisayara takılıp aynı dosya silinir; ikinci hesap varken parolasız `system` açılmadığı için `cfg/users.cfg` de silinmelidir.
 
-Seri konsol (UART) varsayılan olarak parola sormaz. *Ayarlar > Güvenlik* ya da `ayar console.password yes` açınca `system` parolasını ister;
+Seri konsol (UART) varsayılan olarak parola sormaz. *Ayarlar > Güvenlik* ya da `config console.password yes` açınca `system` parolasını ister;
 10 dakika boş kalınca ya da `lock` yazınca yeniden kilitlenir. Bu ayarı yalnızca `system` değiştirir. Konsol kilitliyken yukarıdaki kurtarma yolu
 için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitliyken de görünür.
 
@@ -1412,7 +1417,7 @@ için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitl
 |---|---|---|
 | **PIT Timer** | `timer.c` | 100 Hz (10 ms). Zamanlayıcı IRQ0'ı devraldığı için tick artırımını `timer_increment_tick()` yapar |
 | **PS/2 Klavye** | `keyboard.c` | IRQ1, Türkçe Q (varsayılan) ve ABD düzeni, AltGr, sayı takımı, Num/Caps Lock ışıkları. `boot.cfg`: `keyboard=trq\|us`, komut: `keymap` |
-| **PS/2 Mouse** | `mouse.c` | IRQ12, `mouse_x/mouse_y/mouse_left_btn` globalleri |
+| **PS/2 Mouse** | `mouse.c` | IRQ12, `mouse_x/mouse_y/mouse_left_btn` globalleri; tekerlek (IntelliMouse, 4 baytlık paket) |
 | **USB** | `usb.c` · `ehci.c` · `uhci.c` · `usb_hub.c` · `usb_msc.c` · `usb_hid.c` | Aşağıda ayrıntılı |
 | **Blok katmanı** | `blk.c` | AHCI, ATA ve USB için ortak okuma/yazma/boşaltma, MBR ve GPT bölüm tablosu |
 | **Diskler** | `disk.c` | Diskleri tarar, BIOS'un açtığı diski imzası ve bölüm tablosuyla bulup `/disk/fat0` yapar |
@@ -1439,7 +1444,8 @@ usb_hub.c   usb_msc.c → blk.c → fat32.c   usb_hid.c → keyboard / mouse    
 - **Hub:** iç içe en çok 5; takma ve çıkarma çalışırken algılanır
 - **Bellek:** ilk FAT32 bölümü `/disk/usb0`, `usb1`... olarak bağlanır. Çıkarmadan önce `umount /disk/usb0` ya da gezginde
   sağ tık → *Güvenle çıkar*. Ayırmadan çekilirse açık dosyalar `EIO` alır, sistem çalışmayı sürdürür; son yazılanlar kaybolabilir
-- **Klavye ve fare:** boot protokolü. Tuşlar PS/2 klavyeyle aynı yoldan geçer: Türkçe Q, kısayollar ve ışıklar aynıdır
+- **Fare:** rapor tanımı okunur, tekerlek ve 12/16 bit hareket buradan bulunur; tanım anlaşılmazsa tekerleksiz boot protokolü
+- **Klavye:** boot protokolü. Tuşlar PS/2 klavyeyle aynı yoldan geçer: Türkçe Q, kısayollar ve ışıklar aynıdır
 - Kesme kullanılmaz; aktarımın bitişi yoklanır, uzun sürerse görev uyur
 
 `lsusb` aygıtları, `mount` bağlı diskleri gösterir. Sorun çıkarsa `cfg/boot.cfg` içine `usb=0` yazmak USB'yi bütünüyle kapatır;
@@ -1448,7 +1454,7 @@ klavye ve fareyi o zaman BIOS'un PS/2 öykünmesi sürdürür ("Legacy USB" aç�
 ### 10.2 Ses
 
 ```
-ses · muzik  →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)      program
+play · music →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)      program
                     write()                                            sistem çağrısı 61
                 pcm.c → hda.c → hda_codec.c                            kernel: hazır örnekleri karta taşır
 ```
@@ -1456,7 +1462,7 @@ ses · muzik  →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)     
 - Bozuk bir MP3 yalnızca onu açan programı etkiler; kernel ses dosyası görmez
 - Aynı anda 8 program çalabilir; sesleri sürücünün halkasında toplanır, taşan örnek sınırda kalır. Müzik çalarken sistem sesleri de duyulur
 - Program geç kalırsa eski ses yinelenmez, kısa bir sessizlik duyulur
-- Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `ses` satırı; istemiyorsanız `never`), kapanış, hata
+- Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `sound` satırı; istemiyorsanız `never`), kapanış, hata
 - Genel ses düzeyi sürücüde uygulanır, bütün programları etkiler ve `cfg/sound.cfg` içinde saklanır. Değiştirmek `ZX_CAP_SOUND` ister
 - `sound` bulunan çıkışları gösterir, `sound 50`, `sound mute`, `sound unmute` düzeyi değiştirir, `sound all` kartın bütün parçalarını döker. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
 
@@ -1642,7 +1648,7 @@ FTP, kernel'de değil **tamamen Ring 3'te** çalışan iki ELF uygulamasıdır. 
 
 **Sabit veri portu:** Veri kanalı her zaman 2122'dir. Standart istemciler (curl, lftp, Python ftplib) `EPSV` ya da `PASV` yollar ve aynı portu yanıtta görür; ZeruX'in kendi `ftp` programı doğrudan bağlanır. Aktif kip (`PORT`) yoktur.
 
-`ftpd` varsayılan olarak kapalıdır: Ayarlar / Uzak bağlantı ya da `ayar remote.ftp yes` ile açılır.
+`ftpd` varsayılan olarak kapalıdır: Ayarlar / Uzak bağlantı ya da `config remote.ftp yes` ile açılır.
 
 **Veri kanalı akışı:**
 
@@ -1736,21 +1742,21 @@ Telnet **varsayılan olarak kapalıdır**. ZeruX içinde: Kullanıcılar bölüm
 Terminalde aynısı:
 
 ```
-ayar user password
-ayar remote.telnet yes
+config user password
+config remote.telnet yes
 ```
 
 Ayrı bir telnet parolası yoktur: herkes kendi hesabının adı ve parolasıyla girer, kendi yetkileriyle çalışır; sistem işleri `sudo` ister. Parolasız hesap uzaktan giremez.
 Diskte yalnızca parolanın tuzlu özeti durur. Eski sürümden kalan `cfg/login.cfg` artık okunmaz, silebilirsiniz.
 
-`TELNET_LOGIN` ile üretilen imaj masaüstünü parola sormadan açar (`cfg/giris.cfg`); kapatmak için `ayar login.auto -`.
+`TELNET_LOGIN` ile üretilen imaj masaüstünü parola sormadan açar (`cfg/giris.cfg`); kapatmak için `config login.auto -`.
 İmaj her `make run` ile yeniden oluşturulur. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
 
 | Özellik | Davranış |
 |---|---|
 | İstemci | Linux/Windows `telnet`, PuTTY (Telnet kipi) |
 | Komutlar | `cd`, `pwd`, `clear`, `run`, `help`, `exit` + PATH'teki programlar + kernel konsol komutları. `program > dosya` ve `>> dosya` çıktıyı dosyaya yazar (Terminal uygulamasında da) |
-| Tuşlar | geri silme, ↑/↓ geçmiş, Ctrl+U satırı sil, Ctrl+C programı durdur, Ctrl+D girdiyi bitir |
+| Tuşlar | Tab ile tamamlama, geri silme, ↑/↓ geçmiş, Ctrl+U satırı sil, Ctrl+C programı durdur, Ctrl+D girdiyi bitir |
 | Sınırlar | 4 eşzamanlı oturum, 3 hatalı denemede kapanma, 15 dakika boşta kalınca kapanma |
 | Çalışmayanlar | `edit`, `selftest` (yalnızca yerel konsol), tam ekran programlar |
 
@@ -1771,6 +1777,7 @@ make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
 make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
 make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
 make test-konsol # seri konsolun parolası
+make test-ekran  # panik ekranı (iki dilde), klavye ışıkları, PS/2 ve USB fare tekerleği
 make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk sektör
 make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
 make test-ses    # ses: kütüphane, bozuk dosyalar, QEMU'dan çıkan sesin ölçümü (hoparlörden ses çıkmaz); başka testlerle aynı anda çalıştırmayın, işlemci yetmezse ses kesilir
@@ -1789,6 +1796,7 @@ make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, k
 | `test-lan` (`tools/test_lan.py`) | NAT olmadan aynı Ethernet üzerinde DHCP, ARP, HTTP, FTP, telnet, DNS ve güvenlik duvarı; `dnsmasq`, `curl`, `nmap` ister |
 | `test-ahci` (`tools/test_ahci.py`) | SATA: üç disk ve bir CD arasından açılış diskini bulma, ötekilere yazmama, 3 MB veri, okunamayan sektör |
 | `test-ses` (`tools/test_ses.py`) | WAV/MP3 çözücü ve 2000 bozuk dosya (ASan, UBSan), ALC662 modeli, QEMU'nun kaydettiği sesin aslıyla karşılaştırılması |
+| `test-ekran` (`tools/test_ekran.py`) | Bilerek yaptırılan panikte ekranın siyah ve seçili dilde olması, üç ışığın PS/2 ve USB klavyede yanıp sönmesi, tekerlekle terminalin kayması |
 | `test-usb` (`tools/test_usb.py`) | USB bellek (yazma, geri okuma, kopyalama sürerken çekme), hub, eşlikçiye devir, klavye, fare |
 
 İlk üçü çalışan sistemde konsol komutu olarak da kullanılabilir.
@@ -1861,6 +1869,14 @@ make run-tap
 | `hatalar.log` | Özet: panic, oops, çöken program, hata ve uyarılar; adresler fonksiyon adına çevrilmiş. QEMU kapanınca yazılır |
 | `zerux.log` | Kernel'in bütün çıktısı (debug dahil). Çalışırken izlemek için: `tail -f logs/son/zerux.log` |
 | `qemu.log` | CPU sıfırlamaları (triple fault) ve hatalı aygıt erişimleri |
+
+### Gerçek Bilgisayarda USB Bellekten
+
+`zerux.img` belleğin **başına, ham olarak** yazılır (dosya olarak kopyalanmaz) ve bellekteki her şeyi siler. Windows'ta Rufus
+"DD Image" kipi ya da balenaEtcher; Linux'ta, `sdX` belleğin kendisi olmak üzere: `sudo dd if=zerux.img of=/dev/sdX bs=4M conv=fsync`.
+
+BIOS'ta açılış sırası "USB-HDD", "Legacy USB" açık, UEFI ve Secure Boot kapalı olmalı. ZeruX açıldığı belleği `/disk/fat0` yapar, ayarlar ve
+dosyalar bellekte kalır; bilgisayarın SATA/IDE disklerine hiçbir şey yazmaz. Çalışırken bellek çekilmemelidir.
 
 ### Sanal USB Bellek
 
@@ -1936,7 +1952,7 @@ zerux/
 │   ├── net/                    net · tcp · tcp_timer · udp · dhcp · dns · socket
 │   │                           firewall
 │   ├── drivers/                vbe · framebuffer · surface · gfx2d · dirty_rect
-│   │                           png · inflate · bmp · font8x16.h
+│   │                           png · inflate · bmp · font
 │   │                           blk · disk · ahci · ata · hda · pcm · pci · rtl8139 · rtl8168
 │   │                           usb · ehci · uhci · usb_hub · usb_msc · usb_hid
 │   │                           keyboard · mouse · timer · rtc · serial · klog
@@ -1957,7 +1973,7 @@ zerux/
 │   ├── libsound/               ses kütüphanesi → libsound.a
 │   ├── libzui/                 arayüz kütüphanesi → libzui.a
 │   ├── apps/                   desktop · explorer · aurora · terminal · taskmgr · firewall ... (çok dosyalı)
-│   └── bin/                    hello · merhaba · ls · cat · echo · clear
+│   └── bin/                    hello · ls · cat · echo · clear
 │                               cp · testapp · ftp · ftpd · httpd · telnetd · init · wget · host
 ├── web/                        index.html (Aurora test sayfası) · eski web masaüstü kaynakları (imaja konmaz)
 ├── config/                     theme.cfg (imajda /CFG)

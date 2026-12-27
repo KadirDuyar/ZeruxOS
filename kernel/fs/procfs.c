@@ -428,7 +428,7 @@ static uint32_t ctl_need(const char *cmd) {
         { "help", ZX_CAP_ACCOUNT },        { "version", ZX_CAP_ACCOUNT },    { "date", ZX_CAP_ACCOUNT },
         { "ps", ZX_CAP_ACCOUNT },          { "meminfo", ZX_CAP_ACCOUNT },    { "ls-pci", ZX_CAP_ACCOUNT },
         { "lsusb", ZX_CAP_ACCOUNT },       { "mount", ZX_CAP_ACCOUNT },      { "ifconfig", ZX_CAP_ACCOUNT },
-        { "netstat", ZX_CAP_ACCOUNT },     { "ping", ZX_CAP_ACCOUNT },
+        { "netstat", ZX_CAP_ACCOUNT },     { "ping", ZX_CAP_ACCOUNT },        { "paniclang", ZX_CAP_USERS },
     };
     for (uint32_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
         int k = 0;

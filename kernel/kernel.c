@@ -56,6 +56,7 @@
 #include "framebuffer.h"
 #include "splash.h"
 #include "boot_cfg.h"
+#include "panic.h"
 #include "selftest.h"
 #include "mouse.h"
 #include "smp.h"
@@ -213,10 +214,16 @@ void kernel_main(boot_info_t *boot_info) {
     userfs_init();
     devfs_init();
     procfs_init();
-    disk_mount_system();
+    if (disk_mount_system() == -ZX_ENOENT) {
+        /* USB bellekten açıldık: ayarlar da orada olduğundan USB'yi beklemeden ilerlenemez */
+        cpu_sti();
+        usb_init();
+        disk_wait_usb(20000);
+    }
 
     /* Açılış yapılandırması: /disk/fat0/cfg/boot.cfg (yoksa varsayılanlar) */
     boot_cfg_load();
+    panic_load_language();
     sec_init();
     if (!keyboard_set_layout(boot_cfg_get("keyboard", "trq"))) kwarn("input", "boot.cfg: unknown keyboard layout, using trq");
     keyboard_sync_leds();

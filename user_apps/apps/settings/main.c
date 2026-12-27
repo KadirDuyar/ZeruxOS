@@ -2,7 +2,7 @@
  * ZeruX OS — Ayarlar
  * File: user_apps/apps/settings/main.c
  * =============================================================================
- * settings [ag|ses|kullanici|uzak|guvenlik|dil]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
+ * settings [network|sound|users|remote|security|language]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
  * settings --yonetici BOLUM   sudo eliyle, system olarak: soldaki "Yönetici olarak" düğmesi başlatır
  * settings test       penceresiz denetim (systest çağırır)
  * settings dns        bağlantı sınaması: çıkış kodu 0 = ad çözüldü (Ağ bölümü başlatır, pencere donmasın diye)
@@ -207,7 +207,7 @@ static int on_event(const struct zx_event *ev) {
 static int self_test(void) {
     net_info_t net;
     sound_info_t snd;
-    app_check(page_of("ag") == 0 && page_of("ses") == 1 && page_of("kullanici") == 2 && page_of("uzak") == 3 && page_of("yok") < 0 && page_of("") < 0, "settings: bolum adlari");
+    app_check(page_of("network") == 0 && page_of("sound") == 1 && page_of("users") == 2 && page_of("remote") == 3 && page_of("yok") < 0 && page_of("") < 0, "settings: bolum adlari");
     app_check(nav_hit(20, 13) == 0 && nav_hit(20, 13 + NAV_H) == 1 && nav_hit(20, 12 + PAGES_N * NAV_H) < 0 && nav_hit(20, 5) < 0 &&
               nav_hit(NAV_W, 20) < 0, "settings: bolum listesi tiklamasi");
     app_check(net_info(&net) == 0 && sound_info(&snd) == 0 && snd.volume >= 0 && snd.volume <= 100, "settings: ag ve ses durumu okunuyor");
@@ -244,7 +244,7 @@ static int self_test(void) {
     app_check(ok && !strcmp(f.box[0].text, "aa") && !strcmp(f.box[1].text, "aa"), "settings: formda Tab kutudan kutuya gecer");
 
     int fd = creat(g_wish);
-    ok = fd >= 0 && write(fd, "ses", 3) == 3 && close(fd) == 0 && take_wish() && g_page == 1 && !take_wish();
+    ok = fd >= 0 && write(fd, "sound", 5) == 5 && close(fd) == 0 && take_wish() && g_page == 1 && !take_wish();
     app_check(ok, "settings: acik pencereye bolum istegi iletiliyor");
     return g_apptest_fail != 0;
 }

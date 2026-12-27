@@ -149,8 +149,8 @@ static void draw(void) {
 
 /* Simgelerin panelleri. Sol tık açar, ikincisi kapatır; sağ tık Ayarlar'ın o bölümünü açar */
 static struct { int hit, pid; const char *panel, *page; } g_tray[] = {
-    { HIT_NET,   0, BIN_DIR "agpanel.elf",  "ag" },
-    { HIT_SOUND, 0, BIN_DIR "sespanel.elf", "ses" },
+    { HIT_NET,   0, BIN_DIR "netpanel.elf",  "network" },
+    { HIT_SOUND, 0, BIN_DIR "soundpanel.elf", "sound" },
 };
 #define TRAY ((int)(sizeof(g_tray) / sizeof(g_tray[0])))
 
@@ -203,7 +203,7 @@ static void toggle_show_desktop(void) {
 static void goodbye(void) {
     sound_info(&g_snd);
     bar_save_sound();
-    int pid = shell_sound("kapanis"), st;
+    int pid = shell_sound("shutdown"), st;
     for (int t = 0; pid > 0 && t < GOODBYE_MS && wait_nohang(pid, &st) == 0; t += 50) sleep(50);
 }
 
@@ -227,7 +227,7 @@ static void click(int32_t x, int32_t y) {
 int bar_open(int32_t sw) {
     if (zui_win_open(&g_bar, "Top bar", 0, 0, sw, BAR_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
                      ZX_WIN_LAYER_TASKBAR) < 0) return -1;
-    zui_surface_t *net = zui_png_load("/disk/fat0/ag.png");
+    zui_surface_t *net = zui_png_load("/disk/fat0/network.png");
     g_net = zui_image_shrink(net, 20);
     zui_image_destroy(net);
     g_logo = zui_png_load("/disk/fat0/logo.png");

@@ -102,7 +102,7 @@ Her olay bir satırdır: `<sıra> <ms> <konu> <olay> [ayrıntı]`. Örnek: `17 5
 | `app` | programın yazdığı metin | fd'ye yazınca; `ZX_CAP_CONTROL` ister |
 
 `/live/events` geçmişi verir ve beklemez. `ZX_SYS_EVENT_OPEN` yeni olayları dinler: `read()` bekler (tampon en az 128 bayt), `poll()` ile de
-dinlenir. En çok 16 dinleyici olur. Terminalden: `olay`, `olay history`.
+dinlenir. En çok 16 dinleyici olur. Terminalden: `events`, `events history`.
 
 ## Program yetkileri
 
@@ -117,17 +117,17 @@ olabilir. Yöneticinin parolasını kendisi sorar, ortamı sıfırlar, fazla fd'
 
 | Yetki | Neyi açar | Kimde var |
 |---|---|---|
-| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, giris, terminal, telnetd, desktop (aşağıda "hepsi") |
-| `ZX_CAP_NETWORK` | `/live/ctl`: `firewall`, `dhcp`, `service`; `cfg/net.cfg` ve `cfg/uzak.cfg` yazma | + firewall, agpanel, settings, ayar |
+| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu; `/wire/serial0` | init, login, service, terminal, telnetd, desktop (aşağıda "hepsi") |
+| `ZX_CAP_NETWORK` | `/live/ctl`: `firewall`, `dhcp`, `service`; `cfg/net.cfg` ve `cfg/uzak.cfg` yazma | + firewall, netpanel, settings, config |
 | `ZX_CAP_PROCESS` | başkasının programını sonlandırma | + taskmgr |
 | `ZX_CAP_SECRETS` | `cfg/login.cfg` (eski sürümün düz parolası; artık kullanılmaz) | + cat (yalnızca terminal ya da telnetten) |
 | `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | hepsi |
 | `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | hepsi |
-| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı; `/live/ctl`: `reboot`, `shutdown` | hepsi |
-| `ZX_CAP_FILES` | dosyalara yazma, başka programların veri klasörü (kullanıcının girebildiği yerlerde) | + ftpd, explorer, editor, settings, ayar, abitest, cat, ls, cp, wget, ftp |
-| `ZX_CAP_SOUND` | `/live/sound` içine yazma: genel ses düzeyi; `cfg/sound.cfg` yazma | + sespanel, settings, ayar |
-| `ZX_CAP_ACCOUNT` | parola dosyaları (`ZX_CAP_USERS` ile birlikte); `/live/ctl`: yalnızca bilgi veren komutlar (`meminfo`, `ifconfig`, `ping`…) | + settings, ayar, ftpd, cat |
-| `ZX_CAP_USERS` | system: başkasının dosyaları, hesapları ve programları, ortak disk alanlarına yazma, `ZX_SEC_LOGIN` | + ftpd, explorer, editor, taskmgr, settings, ayar, abitest, cat, ls, cp, wget, ftp |
+| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı; başkasının penceresini öne getirme, küçültme, büyütme; `/live/ctl`: `reboot`, `shutdown` | hepsi |
+| `ZX_CAP_FILES` | dosyalara yazma, başka programların veri klasörü (kullanıcının girebildiği yerlerde) | + ftpd, explorer, editor, settings, config, abitest, cat, ls, cp, wget, ftp |
+| `ZX_CAP_SOUND` | `/live/sound` içine yazma: genel ses düzeyi; `cfg/sound.cfg` yazma | + soundpanel, settings, config |
+| `ZX_CAP_ACCOUNT` | parola dosyaları (`ZX_CAP_USERS` ile birlikte); `/live/ctl`: yalnızca bilgi veren komutlar (`meminfo`, `ifconfig`, `ping`…) | + settings, config, ftpd, cat |
+| `ZX_CAP_USERS` | `/live/ctl`: `paniclang`; system: başkasının dosyaları, hesapları ve programları, ortak disk alanlarına yazma, `ZX_SEC_LOGIN` | + ftpd, explorer, editor, taskmgr, settings, config, abitest, cat, ls, cp, wget, ftp |
 
 Listede olmayan programın (Aurora, httpd, wget, gezgin...) hiçbir yetkisi yoktur; izinsiz istek `-EPERM` alır ve
 loga `audit` etiketiyle yazılır (saniyede en çok 10 satır). `boot.cfg` içinde `security=log` reddetmeden yalnızca yazar.
@@ -147,6 +147,7 @@ kullanıcıda klasör `/disk/fat0/users/<kullanıcı>/data/<ad>/` olur.
 | `var/`, `/live/dmesg` | yalnızca system |
 | USB bellekler | `ZX_CAP_FILES` olan herkes; program çalıştırılamaz |
 | diskin geri kalanı | okuma: herkes; yazma: system |
+| 1024 altı portlar, 2121, 2122 | dinleme (`bind`): yalnızca system; ötekiler `-EPERM` |
 
 Çalıştırma: `bin` (servisler yalnızca system) ve kullanıcının kendi klasörü. Kurallar `sec_can_exec()` içindedir.
 
@@ -174,12 +175,12 @@ Kernel açılışın sonunda `/disk/fat0/bin/init.elf`'i başlatır. init,
 Politikadan sonra yazılan `after=net,ad` servisi ağ adresi alınana ya da o servis hazır olana kadar bekletir.
 Dosya yoksa varsayılanı oluşturur.
 
-Giriş ekranı ve masaüstü de bir servistir (`desktop always /disk/fat0/bin/giris.elf`). Eski dosyalardaki `desktop.elf` satırı da `giris.elf` sayılır. Satır yoksa yine başlar; kapatmak için
-`desktop never /disk/fat0/bin/giris.elf` yazılır. Grafik ekran yoksa hiç başlatılmaz.
+Giriş ekranı ve masaüstü de bir servistir (`desktop always /disk/fat0/bin/login.elf`). Eski dosyalardaki `desktop.elf` satırı da `login.elf` sayılır. Satır yoksa yine başlar; kapatmak için
+`desktop never /disk/fat0/bin/login.elf` yazılır. Grafik ekran yoksa hiç başlatılmaz.
 
-Çalışırken yönetim: `servis [list | start AD | stop AD | restart AD | reload]`. İstek ve yanıt olay kanalından geçer:
+Çalışırken yönetim: `service [list | start AD | stop AD | restart AD | reload]`. İstek ve yanıt olay kanalından geçer:
 `app service-request <kimlik> <komut> [ad]` / `app service-reply <kimlik> <metin>`, son satır `= 0` (oldu) ya da `= 1`. Yazmak `ZX_CAP_CONTROL` ister.
-Kalıcı değişiklik `services.cfg` dosyasındadır; `servis stop` yalnızca bu açılış içindir.
+Kalıcı değişiklik `services.cfg` dosyasındadır; `service stop` yalnızca bu açılış içindir.
 
 `cfg/uzak.cfg` (`TELNET=0|1`, `FTP=0|1`) bu iki servisin politikasından önce gelir. init dosyayı saniyede bir okur; `0` olunca açık oturumlar da biter.
 

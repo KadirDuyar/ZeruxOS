@@ -54,14 +54,14 @@ static const note_t g_close[]  = { { 0, 150, 9000, 4500, SOFT, 30, 0 }, { 0, 110
 
 #define NOTES(t) t, (uint16_t)(sizeof(t) / sizeof((t)[0]))
 static const struct { const char *name; const note_t *notes; uint16_t count, ms, echo; } g_sfx[ZS_SFX_COUNT] = {
-    [ZS_SFX_BOOT]     = { "acilis",  NOTES(g_boot),     3100, 38 },
-    [ZS_SFX_LOGIN]    = { "oturum",  NOTES(g_login),    1500, 28 },
-    [ZS_SFX_SHUTDOWN] = { "kapanis", NOTES(g_shutdown), 2100, 34 },
-    [ZS_SFX_NOTIFY]   = { "bildirim", NOTES(g_notify),  1100, 25 },
-    [ZS_SFX_ERROR]    = { "hata",    NOTES(g_error),     500, 0 },
-    [ZS_SFX_CLICK]    = { "tik",     NOTES(g_click),      30, 0 },
-    [ZS_SFX_OPEN]     = { "ac",      NOTES(g_open),      200, 0 },
-    [ZS_SFX_CLOSE]    = { "kapat",   NOTES(g_close),     160, 0 },
+    [ZS_SFX_BOOT]     = { "startup",  NOTES(g_boot),     3100, 38 },
+    [ZS_SFX_LOGIN]    = { "login",  NOTES(g_login),    1500, 28 },
+    [ZS_SFX_SHUTDOWN] = { "shutdown", NOTES(g_shutdown), 2100, 34 },
+    [ZS_SFX_NOTIFY]   = { "notify", NOTES(g_notify),  1100, 25 },
+    [ZS_SFX_ERROR]    = { "error",    NOTES(g_error),     500, 0 },
+    [ZS_SFX_CLICK]    = { "click",     NOTES(g_click),      30, 0 },
+    [ZS_SFX_OPEN]     = { "open",      NOTES(g_open),      200, 0 },
+    [ZS_SFX_CLOSE]    = { "close",   NOTES(g_close),     160, 0 },
 };
 
 #define MS (ZS_RATE / 1000)

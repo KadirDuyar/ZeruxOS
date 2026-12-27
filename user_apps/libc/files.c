@@ -212,8 +212,8 @@ int files_is_audio(const char *name) { return path_has_ext(name, "mp3") || path_
 
 const char *files_app(const char *name) {
     if (path_has_ext(name, "html") || path_has_ext(name, "htm")) return FILES_APP_DIR "aurora.elf";
-    if (files_is_image(name)) return FILES_APP_DIR "resim.elf";
-    if (files_is_audio(name)) return FILES_APP_DIR "muzik.elf";
+    if (files_is_image(name)) return FILES_APP_DIR "viewer.elf";
+    if (files_is_audio(name)) return FILES_APP_DIR "music.elf";
     static const char *const TEXT[] = { "txt", "md", "log", "cfg", "ini", "csv", "json", "css", "js", "c", "h", "asm", "s", "py", "rs", "sh" };
     for (unsigned i = 0; i < sizeof(TEXT) / sizeof(TEXT[0]); i++) if (path_has_ext(name, TEXT[i])) return EDITOR;
     return 0;

@@ -69,13 +69,13 @@ class Console:
 
 def main():
     image, fat_lba, build, mem = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-    make_image(image, fat_lba, build, "desktop never /disk/fat0/bin/giris.elf")
+    make_image(image, fat_lba, build, "desktop never /disk/fat0/bin/login.elf")
     rep = Report(os.path.join(build, "test-konsol-sonuc.log"))
     with open(os.path.join(build, "test-konsol.log"), "w", encoding="utf-8") as log:
         c = Console(image, build, mem, log)
         try:
             rep.check(c.expect(PROMPT, 60) and ASK not in c.text, "konsol: varsayilan kapali, parolasiz acilir")
-            rep.check("console.password = yes" in (c.ask("ayar console.password yes", PROMPT) or ""), "konsol: kilit acildi")
+            rep.check("console.password = yes" in (c.ask("config console.password yes", PROMPT) or ""), "konsol: kilit acildi")
             out = c.ask("version", ASK) or ""
             rep.check(out and "ZeruX OS" not in out, "konsol: sonraki komut calismadan parola istendi", repr(out))
             rep.check("Wrong password" in (c.ask("yanlisparola", ASK) or ""), "konsol: yanlis parola reddedildi")
@@ -90,7 +90,7 @@ def main():
         c = Console(image, build, mem, log)
         try:
             rep.check(c.expect(ASK, 60) and PROMPT not in c.text, "konsol: yeniden acilista kilitli")
-            rep.check(c.ask(PASSWORD, PROMPT) and "= no" in (c.ask("ayar console.password no", PROMPT) or "") and
+            rep.check(c.ask(PASSWORD, PROMPT) and "= no" in (c.ask("config console.password no", PROMPT) or "") and
                       re.search(r"^system\s*$", c.ask("whoami", PROMPT) or "", re.M), "konsol: kilit kapatildi")
         finally:
             c.stop()

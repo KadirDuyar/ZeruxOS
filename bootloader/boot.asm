@@ -23,6 +23,10 @@ STAGE2_SEG      equ 0x0800     ; 0x0800 * 16 = 0x8000
 ; =============================================================================
 ; STAGE 1 — Real Mode Initialization
 ; =============================================================================
+    jmp short start
+    nop
+    times 62 - ($ - $$) db 0    ; Some BIOSes write drive data over bytes 3-61 of a USB stick (a FAT BPB normally lives there)
+
 start:
     cli                         ; Disable hardware interrupts while we set up
     xor ax, ax                  ; AX = 0
@@ -79,10 +83,10 @@ times 440 - ($ - $$) db 0      ; Zero-pad code to byte 440
 times 6 db 0                    ; Disk signature (random, written by the Makefile): the kernel finds the boot disk with it
 
 ; ── Partition 1: FAT32 Volume ────────────────────────────────────────────────
-db 0x00                 ; Boot indicator (0x00 = non-bootable, 0x80 = bootable)
-db 0xFF, 0xFF, 0xFF     ; Starting CHS (dummy values for LBA only)
+db 0x80                 ; Active: many BIOSes do not boot a USB stick without it
+db 0x20, 0x21, 0x00     ; Starting CHS of LBA 2048 with 255 heads, 63 sectors: BIOSes guess the geometry from it
 db 0x0C                 ; OS Type (0x0C = FAT32 LBA)
-db 0xFF, 0xFF, 0xFF     ; Ending CHS (dummy values for LBA only)
+db 0x34, 0x30, 0x04     ; Ending CHS of LBA 67583
 dd 2048                 ; Starting LBA (1 MB; same as FAT_LBA in Makefile)
 dd 65536                ; Sector count (32 MB FAT32 volume)
 

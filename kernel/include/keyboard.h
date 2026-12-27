@@ -48,7 +48,7 @@ void keyboard_sync_leds(void);
 uint8_t keyboard_leds(void);
 
 /* Panic ekranı için: kesmesiz, bekleyerek */
-void keyboard_set_leds(bool num_lock, bool caps_lock, bool scroll_lock);
+void keyboard_set_leds(uint8_t leds);    /* bit0 Scroll, bit1 Num, bit2 Caps; yalnızca panik */
 
 extern volatile bool shell_interrupt_requested;
 

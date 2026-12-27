@@ -191,6 +191,22 @@ def test_telnet(rep, port):
     rep.check(f"from {HERE}: icmp_seq=1 " in out and "icmp_seq=2 " in out and "2 received" in out,
               "telnet: ping (ag gecidi), yanit satirlariyla", repr(out[-300:]))
 
+    t.send("whoa\t\r\n")
+    out = t.expect("zerux:/# ") or ""
+    rep.check("whoami" in out and "\nsystem" in out, "telnet: Tab programi tamamlar", repr(out))
+    t.send("cat /disk/fat0/cfg/se\t")
+    rep.check(t.expect("services.cfg ") is not None, "telnet: Tab dosyayi tamamlar")
+    t.send("\r\n")
+    t.expect("zerux:/# ")
+    t.send("ls /disk/fat0/\t")
+    out = t.expect("zerux:/# ls /disk/fat0/") or ""
+    rep.check("bin" in out and "cfg" in out and "users" in out, "telnet: birden cok aday listelenir, satir yerinde kalir", repr(out))
+    t.send("\r\n")
+    t.expect("zerux:/# ")
+    rep.check("services.cfg" in t.command("ls -la /disk/fat0/cfg") and "Usage" in t.command("ls -x /"), "ls: -la taninir, bilinmeyen secenek aciklanir")
+    rep.check("Restarting" in t.command("service network restart", 30), "service: 'network restart' kernel'e iletilir")
+    rep.check("telnetd" in t.command("servis") and "net.mode" in t.command("ayar"), "eski Turkce program adlari yeni programi acar")
+
     others = [Telnet(port) for _ in range(2)]
     rep.check(all([o.login(PASSWORD) for o in others]), "telnet: 3 es zamanli oturum")
     rep.check("tamam-0" in others[0].command("echo tamam-0"), "telnet: ikinci oturumda komut")
@@ -214,10 +230,10 @@ def test_telnet(rep, port):
 
 def add_account(t, name, kind, password):
     """Terminaldeki gibi: hesap açar, parolasını sorulunca yazar. Parola ekranda görünmemeli"""
-    ok = "done" in t.command(f"ayar user add {name} {kind}")
+    ok = "done" in t.command(f"config user add {name} {kind}")
     if not password:
         return ok
-    t.send(f"ayar user password {name}\r\n")
+    t.send(f"config user password {name}\r\n")
     for _ in range(2):
         ok = t.expect("Again: " if _ else "(empty: none): ") is not None and ok
         t.send(password + "\r\n")
@@ -230,9 +246,9 @@ def test_accounts(rep, port, ftp_port):
     ali, ayse = secrets.token_hex(6), secrets.token_hex(6)
     admin = Telnet(port)
     admin.login(PASSWORD)
-    rep.check("done" in admin.command("ayar user add bos"), "hesap: parolasiz hesap acildi")
+    rep.check("done" in admin.command("config user add bos"), "hesap: parolasiz hesap acildi")
     rep.check(add_account(admin, "ali", "", ali) and add_account(admin, "ayse", "admin", ayse), "hesap: hesaplar ve parolalari, parola ekranda gorunmuyor")
-    out = admin.command("ayar user")
+    out = admin.command("config user")
     rep.check(re.search(r"ali +user +yes", out) and re.search(r"ayse +admin +yes", out) and re.search(r"bos +user +no", out),
               "hesap: liste", repr(out))
     out = admin.command("cat /disk/fat0/cfg/parola/ali")
@@ -252,14 +268,14 @@ def test_accounts(rep, port, ftp_port):
         t.command("echo merhaba > /disk/fat0/users/ali/not.txt")
         rep.check("merhaba" in t.command("cat /disk/fat0/users/ali/not.txt"), "hesap: kendi klasorune yazar")
         for line in ("cat /disk/fat0/users/ayse/not.txt", "cat /disk/fat0/cfg/login.cfg", "cat /disk/fat0/cfg/parola/ayse",
-                     "echo x > /disk/fat0/index.html", "echo ali yonetici > /disk/fat0/cfg/users.cfg", "ayar user type bos admin",
-                     "ayar user add veli", "ayar net.dns 1.2.3.4", "reboot", "firewall policy deny", "kill 2"):
+                     "echo x > /disk/fat0/index.html", "echo ali yonetici > /disk/fat0/cfg/users.cfg", "config user type bos admin",
+                     "config user add veli", "config net.dns 1.2.3.4", "reboot", "firewall policy deny", "kill 2"):
             out = t.command(line).split("\n", 1)[-1]
             rep.check(re.search(r"(?i)no permission|permission denied", out) and "gizli" not in out, f"hesap: standart hesaba kapali: {line}", repr(out))
         t.close()
     t = Telnet(port)
     if rep.check(t.login(ayse, "ayse"), "hesap: yonetici hesabi giriyor"):
-        out = t.command("cat /disk/fat0/users/ali/not.txt") + t.command("ayar user del bos") + t.command("echo x > /disk/fat0/index.html")
+        out = t.command("cat /disk/fat0/users/ali/not.txt") + t.command("config user del bos") + t.command("echo x > /disk/fat0/index.html")
         rep.check("merhaba" not in out and "done" not in out and "no permission" in out, "sudo: yonetici oturumu sudo'suz yetkisiz", repr(out))
         rep.check("ayse" in t.command("whoami").split("\n", 1)[-1].split("@")[0] and "\nzerux\r\n" in t.command("hostname"), "hesap: whoami ve hostname")
         t.send("sudo whoami\r\n")
@@ -269,7 +285,7 @@ def test_accounts(rep, port, ftp_port):
         t.send(ayse + "\r\n")
         out = t.expect(t.prompt) or ""
         rep.check("Wrong password" in wrong and "\nsystem\r\n" in out and ayse not in out, "sudo: yanlis parola reddedilir, dogrusu system yapar", repr(wrong + out))
-        rep.check("merhaba" in t.sudo("cat /disk/fat0/users/ali/not.txt", ayse) and "done" in t.sudo("ayar user del bos", ayse), "sudo: baskasinin dosyasi ve hesap silme")
+        rep.check("merhaba" in t.sudo("cat /disk/fat0/users/ali/not.txt", ayse) and "done" in t.sudo("config user del bos", ayse), "sudo: baskasinin dosyasi ve hesap silme")
         rep.check("policy" in t.sudo("firewall status", ayse) and "\nayse\r\n" in t.command("whoami"), "sudo: kernel komutu calisir, oturum yetkisiz surer")
         out = t.command("ls -l /disk/fat0/bin")
         rep.check(re.search(r"-rwsr-xr-x +system +\d+ +sudo\.elf", out) and re.search(r"-rwxr--r-- +system +\d+ +init\.elf", out), "hesap: ls -l izinleri ve SUID'i gosterir", repr(out[:300]))
@@ -293,9 +309,9 @@ def test_accounts(rep, port, ftp_port):
             results.append(False)
         ftp.close()
     rep.check(results == [False, True], "hesap: ftp'ye yalnizca yonetici girer", str(results))
-    admin.command("ayar user del ayse")
+    admin.command("config user del ayse")
     t = Telnet(port)
-    rep.check("ayse" not in admin.command("ayar user") and not t.login(ayse, "ayse"), "hesap: silinen hesap giremez")
+    rep.check("ayse" not in admin.command("config user") and not t.login(ayse, "ayse"), "hesap: silinen hesap giremez")
     t.close()
     t = Telnet(port)
     rep.check(t.login(PASSWORD), "sudo: yonetici kalmayinca system yine girebilir")
@@ -307,20 +323,20 @@ def test_settings(rep, port):
     """Ayarlar dosyadır: 'ayar' ile de, dosyaya yazarak da değişir"""
     t = Telnet(port)
     t.login(PASSWORD)
-    out = t.command("ayar")
-    rep.check(all(k in out for k in ("sound.volume", "net.mode", "net.ip", "cfg/net.cfg")), "ayar: liste", repr(out))
-    out = t.command("ayar net.mode static")
-    rep.check("IP address is missing" in out, "ayar: adressiz sabit kabul edilmez", repr(out))
+    out = t.command("config")
+    rep.check(all(k in out for k in ("sound.volume", "net.mode", "net.ip", "cfg/net.cfg")), "config: liste", repr(out))
+    out = t.command("config net.mode static")
+    rep.check("IP address is missing" in out, "config: adressiz sabit kabul edilmez", repr(out))
     for key, value in (("ag.ip", "10.0.2.15"), ("ag.maske", "255.255.255.0"), ("ag.gecit", HERE), ("ag.dns", "10.0.2.9"), ("ag.adres", "sabit")):
-        t.command(f"ayar {key} {value}")
+        t.command(f"config {key} {value}")
     out = t.command("cat /live/netstats") + t.command("cat /disk/fat0/cfg/net.cfg")
-    rep.check('"dhcp":0' in out and "10.0.2.9" in out and "DHCP=0" in out, "ayar: sabit adres ve DNS uygulandi, dosyaya yazildi", repr(out))
-    rep.check("1 received" in t.command(f"ping {HERE} 1", 20) and "static" in t.command("dhcp"), "ayar: sabit adresle ag calisiyor")
+    rep.check('"dhcp":0' in out and "10.0.2.9" in out and "DHCP=0" in out, "config: sabit adres ve DNS uygulandi, dosyaya yazildi", repr(out))
+    rep.check("1 received" in t.command(f"ping {HERE} 1", 20) and "static" in t.command("dhcp"), "config: sabit adresle ag calisiyor")
     t.command("echo DHCP=1 > /disk/fat0/cfg/net.cfg")
     t.command("service network restart")
     time.sleep(2)
-    out = t.command("ayar net.mode") + t.command("cat /live/netstats")
-    rep.check("net.mode = auto" in out and '"dhcp":1' in out and "10.0.2.15" in out, "ayar: dosyayi elle yazmak da ayni ayari degistirir", repr(out))
+    out = t.command("config net.mode") + t.command("cat /live/netstats")
+    rep.check("net.mode = auto" in out and '"dhcp":1' in out and "10.0.2.15" in out, "config: dosyayi elle yazmak da ayni ayari degistirir", repr(out))
     t.close()
 
 
@@ -328,15 +344,15 @@ def test_remote(rep, port, ftp_port):
     """Uzak bağlantı 'ayar' ile kapanır; en son çalışır, çünkü kendi oturumunu da kapatır"""
     t = Telnet(port)
     t.login(PASSWORD)
-    out = t.command("servis")
-    rep.check(re.search(r"telnetd +always +running", out) and re.search(r"httpd +never +stopped", out), "servis: liste", repr(out))
-    rep.check("waiting" not in out and "not managed" in t.command("servis stop desktop"), "servis: masaustu durdurulamaz")
-    out = t.command("servis restart ftpd")
+    out = t.command("service")
+    rep.check(re.search(r"telnetd +always +running", out) and re.search(r"httpd +never +stopped", out), "service: liste", repr(out))
+    rep.check("waiting" not in out and "not managed" in t.command("service stop desktop"), "service: masaustu durdurulamaz")
+    out = t.command("service restart ftpd")
     time.sleep(3)
-    rep.check("starting" in out and re.search(r"ftpd +always +running", t.command("servis")), "servis: yeniden baslatma", repr(out))
-    t.command("ayar remote.ftp no")
+    rep.check("starting" in out and re.search(r"ftpd +always +running", t.command("service")), "service: yeniden baslatma", repr(out))
+    t.command("config remote.ftp no")
     time.sleep(3)
-    out = t.command("servis") + t.command("cat /disk/fat0/cfg/uzak.cfg")
+    out = t.command("service") + t.command("cat /disk/fat0/cfg/uzak.cfg")
     rep.check(re.search(r"ftpd +never +stopped", out) and "TELNET=1" in out and "FTP=0" in out, "uzak: ftp kapandi, telnet acik kaldi", repr(out))
     t.send("ayar uzak.telnet hayir\r\n")
     while t.expect("\n", 5) is not None:

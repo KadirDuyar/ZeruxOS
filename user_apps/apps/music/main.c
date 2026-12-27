@@ -1,10 +1,10 @@
 /* =============================================================================
  * ZeruX OS — Müzik
- * File: user_apps/apps/muzik/main.c
+ * File: user_apps/apps/music/main.c
  * =============================================================================
- * muzik [dosya]   MP3/WAV çalar, klasördeki öteki parçaları listeler. Dosya verilmezse
+ * music [dosya]   MP3/WAV çalar, klasördeki öteki parçaları listeler. Dosya verilmezse
  *                 kullanıcının music klasörünü, yoksa masaüstünü ve diskin kökünü açar
- * muzik test      penceresiz denetim (systest çağırır)
+ * music test      penceresiz denetim (systest çağırır)
  *
  * Klavye: boşluk duraklatır, sol/sağ parçada ileri-geri sarar, yukarı/aşağı ses düzeyi,
  * PgUp/PgDn önceki-sonraki parça, Esc kapatır. Fare: listedeki parçaya tık çalar.
@@ -255,16 +255,16 @@ static int self_test(void) {
     if (f1 >= 0) close(f1);
     if (f2 >= 0) close(f2);
     app_check(ok && zs_player_init(&g_p) == 0 && tracks_load(dir) == 2 && !strcmp(g_track[0], "a.wav") && !strcmp(g_track[1], "b.MP3"),
-              "muzik: yalnizca ses dosyalari, ada gore sirali");
-    app_check(open_file(a) < 0 && g_cur == 1 && g_error[0] && g_p.fd < 0, "muzik: bozuk dosya reddedilir, program ayakta");
+              "music: yalnizca ses dosyalari, ada gore sirali");
+    app_check(open_file(a) < 0 && g_cur == 1 && g_error[0] && g_p.fd < 0, "music: bozuk dosya reddedilir, program ayakta");
     step(1);
-    app_check(g_cur == 0 && g_error[0], "muzik: son parcadan basa donuyor");
+    app_check(g_cur == 0 && g_error[0], "music: son parcadan basa donuyor");
     unlink(a);
     unlink(b);
-    app_check(tracks_load(dir) == 0 && play_track(0) < 0 && open_file("/disk/fat0/yok.mp3") < 0, "muzik: bos liste ve olmayan dosya");
+    app_check(tracks_load(dir) == 0 && play_track(0) < 0 && open_file("/disk/fat0/yok.mp3") < 0, "music: bos liste ve olmayan dosya");
     clock_text(text, sizeof(text), 125999);
     app_check(!strcmp(text, "2:05") && zui_slider_at(5, 10, 100, 1000) == 0 && zui_slider_at(60, 10, 100, 1000) == 500 && zui_slider_at(500, 10, 100, 1000) == 1000,
-              "muzik: sure yazisi ve cubuk hesabi");
+              "music: sure yazisi ve cubuk hesabi");
     zs_player_free(&g_p);
     return g_apptest_fail != 0;
 }
@@ -278,10 +278,10 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
-    if (zs_player_init(&g_p) < 0) { printf("muzik: out of memory\n"); return 1; }
+    if (zs_player_init(&g_p) < 0) { printf("music: out of memory\n"); return 1; }
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_win_open(&g_win, APP_NAME, ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 440, 340, 0, ZX_WIN_LAYER_NORMAL) < 0) {
-        printf("muzik: cannot open window: %s\n", strerror(errno));
+        printf("music: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zwin_set_min_size(g_win.id, 380, 200);

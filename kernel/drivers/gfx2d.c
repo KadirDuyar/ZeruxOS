@@ -9,9 +9,7 @@
 #include "dirty_rect.h"
 #include <stddef.h>
 
-/* font8x16.h lives in kernel/drivers/ alongside this file (quoted-include
- * finds it in the same directory, same as vbe.c does today). */
-#include "font8x16.h"
+#include "font.h"
 
 /* =============================================================================
  * Internal helpers
@@ -129,35 +127,15 @@ void gfx_draw_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t 
 }
 
 /* =============================================================================
- * Text (reuses the same 8x16 bitmap font as vbe.c)
+ * Text
  * =============================================================================
  */
-/* Kernel yazı tipinde Türkçe harf yok (libzui'de var); yerine en yakın ASCII harf çizilir */
-void gfx_fold_text(const char *s, char *out, uint32_t cap) {
-    static const struct { uint8_t a, b; char c; } T[] = {
-        { 0xC3, 0xA7, 'c' }, { 0xC3, 0x87, 'C' }, { 0xC4, 0x9F, 'g' }, { 0xC4, 0x9E, 'G' },
-        { 0xC4, 0xB1, 'i' }, { 0xC4, 0xB0, 'I' }, { 0xC3, 0xB6, 'o' }, { 0xC3, 0x96, 'O' },
-        { 0xC5, 0x9F, 's' }, { 0xC5, 0x9E, 'S' }, { 0xC3, 0xBC, 'u' }, { 0xC3, 0x9C, 'U' },
-    };
-    uint32_t o = 0;
-    while (*s && o + 1 < cap) {
-        uint8_t c = (uint8_t)*s++;
-        if (c < 0x80) { out[o++] = (char)c; continue; }
-        char r = '?';
-        for (uint32_t i = 0; i < sizeof(T) / sizeof(T[0]); i++)
-            if (T[i].a == c && T[i].b == (uint8_t)*s) r = T[i].c;
-        while (((uint8_t)*s & 0xC0) == 0x80) s++;      /* devam baytları */
-        out[o++] = r;
-    }
-    out[o] = '\0';
-}
-
 /* Zemini silmeden yazar: geçişli başlık çubuğu üstü için */
 void gfx_draw_text_over(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, uint32_t fg) {
     if (!dst || !dst->pixels || !str) return;
     int32_t cx = x;
-    for (; *str; str++, cx += 8) {
-        const uint8_t *glyph = font8x16[(uint8_t)*str];
+    for (; *str; cx += 8) {
+        const uint8_t *glyph = font8x16[font_next(&str)];
         for (int32_t row = 0; row < 16; row++)
             for (int32_t col = 0; col < 8; col++)
                 if (glyph[row] & (0x80 >> col)) set_px(dst, cx + col, y + row, fg);

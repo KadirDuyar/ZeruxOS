@@ -2,13 +2,14 @@
  * ZeruX OS — Terminal: ekran tamponu
  * File: user_apps/apps/terminal/screen.c
  * =============================================================================
- * Halka biçiminde 200 satır. Son satır henüz '\n' görmemiş olandır.
+ * Halka biçiminde SCR_LINES satır. Son satır henüz '\n' görmemiş olandır.
  */
 #include "screen.h"
 #include "string.h"
 
 static char g_line[SCR_LINES][SCR_COLS];
 static int  g_first, g_count = 1, g_len, g_width = 80;
+static unsigned g_total;
 static int  g_arg, g_hidden;
 static int  g_esc;                     /* 0: yok, 1: ESC geldi, 2: "ESC [" içinde */
 
@@ -25,7 +26,10 @@ void scr_set_width(int cols) {
     g_width = cols < 20 ? 20 : (cols > SCR_COLS - 4 ? SCR_COLS - 4 : cols);
 }
 
+int scr_width(void) { return g_width; }
+
 static void newline(void) {
+    g_total++;
     if (g_count < SCR_LINES) g_count++;
     else g_first = (g_first + 1) % SCR_LINES;
     g_len = 0;
@@ -65,4 +69,5 @@ void scr_puts(const char *s)         { while (*s) put(*s++); }
 int  scr_input_hidden(void)          { return g_hidden; }
 void scr_show_input(void)            { g_hidden = 0; }
 int  scr_count(void)                 { return g_count; }
+unsigned scr_total(void)             { return g_total; }
 const char *scr_line(int i)          { return g_line[(g_first + i) % SCR_LINES]; }

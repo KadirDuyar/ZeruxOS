@@ -335,7 +335,9 @@ int32_t sys_win_set_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     window_t *w = wm_get_window(win_id);
     if (!w || w->close_requested) return -ZX_ENOENT;
 
-    /* Görev çubuğu / masaüstü kabuğu herhangi bir pencereyi öne getirebilir veya küçültebilir */
+    /* Başkasının penceresini yalnızca görev çubuğu / masaüstü kabuğu öne getirir, küçültür */
+    int allowed = sec_check_window(w->owner_pid);
+    if (allowed < 0) return allowed;
     if (cmd == ZX_WIN_SET_FOCUS) {
         wm_focus_window(win_id);
         return 0;

@@ -148,6 +148,7 @@ def config_files():
         "services.cfg": os.environ.get("ZERUX_SERVICES", ""),
         "uzak.cfg": "TELNET=1;FTP=0" if login and not os.environ.get("ZERUX_SERVICES") else "",
         "giris.cfg": "OTOMATIK=system" if login else "",      # masaüstü yine parola sormadan açılsın
+        "lang.cfg": f"LANG={os.environ['ZERUX_LANG']}" if os.environ.get("ZERUX_LANG") else "",
         "theme.cfg": open("config/theme.cfg", encoding="ascii").read(),
     }
     files = {name: ("\n".join(text.split(";")) + "\n").encode("ascii") for name, text in texts.items() if text}
@@ -190,14 +191,25 @@ PICTURES = [                                         # görev çubuğu 20x20, ma
     ("aurora.png",    "Aurora.png",             64, 64),
     ("explorer.png",  "dosyaYönetici.png",      64, 64),
     ("firewall.png",  "firewall.png",           64, 64),
-    ("resim.png",     "ResimGörüntüleyici.png", 64, 64),
-    ("ayarlar.png",   "zerux_ayarlar.png",      64, 64),
-    ("muzik.png",     "zerux_muzik.png",        64, 64),
+    ("viewer.png",    "ResimGörüntüleyici.png", 64, 64),
+    ("settings.png",  "zerux_ayarlar.png",      64, 64),
+    ("music.png",     "zerux_muzik.png",        64, 64),
     ("editor.png",    "zerux_duzenleyici.png",  64, 64),
-    ("ag.png",        "zerux_ag.png",           64, 64),
+    ("network.png",   "zerux_ag.png",           64, 64),
     ("shutdown.png",  "Kapat.png",              20, 20),
     ("restart.png",   "YenidenBaşlat.png",      20, 20),
 ]
+
+
+def samples():
+    """assets/ içindeki büyük resimler: Resim Görüntüleyici'nin açılıştaki klasörü (users/system/pictures)"""
+    out = {}
+    for p in sorted(glob.glob("assets/*.png")):
+        if os.path.getsize(p) < 200000:              # küçükler simge
+            continue
+        name = os.path.basename(p).lower().translate(str.maketrans("çğıöşü ", "cgiosu-"))
+        out[name] = picture(p, 1024, 768)
+    return out
 
 
 def build():
@@ -205,7 +217,9 @@ def build():
     problems = check_lang.check()                    # çevirisi eksik metinle imaj oluşmaz
     if problems:
         sys.exit("HATA: arayuz metinleri (user_apps/include/lang.h):\n  " + "\n  ".join(problems))
-    elfs = sorted(glob.glob("user_apps/bin/*.elf"))
+    # Kaynağı silinmiş ya da adı değişmiş programın eski derlemesi imaja girmesin
+    source = lambda n: os.path.isfile(f"user_apps/bin/{n}.c") or glob.glob(f"user_apps/apps/{n}/*.c")
+    elfs = [p for p in sorted(glob.glob("user_apps/bin/*.elf")) if source(os.path.basename(p)[:-4])]
     if not elfs:
         print("WARNING: user_apps/bin/ icinde .elf yok; once 'make -C user_apps' calismali")
     root = {
@@ -220,8 +234,10 @@ def build():
         if not os.path.isfile(p):
             sys.exit(f"HATA: MUSIC dosyasi yok: {p}\n      Dosyayi {os.getcwd()} klasorune koyun ya da tam yolunu yazin; muziksiz: make run")
     music = {os.path.basename(p).lower(): open(p, "rb").read() for p in music if p}
-    if music:
-        root["users"] = {"system": {"music": music}}
+    home = {"music": music, "pictures": samples() if os.environ.get("ZERUX_SAMPLES") else {}}
+    home = {name: files for name, files in home.items() if files}
+    if home:
+        root["users"] = {"system": home}
     for name, src, w, h in PICTURES:
         try:
             root[name] = picture(os.path.join("assets", src), w, h)

@@ -12,6 +12,7 @@
 #include "klog.h"
 #include "fat32.h"
 #include "keyboard.h"
+#include "panic.h"
 #include "kheap.h"
 #include "task.h"
 
@@ -28,7 +29,7 @@ int cmd_help(int argc, char **argv, char *out, uint32_t max) {
         cmd_printf(out, max, "  %-12s - %s\n", cmds[i].name, cmds[i].help);
     }
     cmd_printf(out, max, "===========================================\n");
-    cmd_printf(out, max, " Programlar /disk/fat0/bin dizinindedir: ls, cat, wget, host, ftp...\n");
+    cmd_printf(out, max, " Programs are in /disk/fat0/bin: ls, cat, wget, host, ftp...\n");
     cmd_printf(out, max, " System state is in files: cat /live/tasks, /live/netstats, /live/meminfo\n\n");
     return 0;
 }
@@ -80,10 +81,16 @@ int cmd_dmesg(int argc, char **argv, char *out, uint32_t max) {
  * Eşiğin altındaki mesajlar yine de dmesg halkasına yazılır. */
 int cmd_keymap(int argc, char **argv, char *out, uint32_t max) {
     if (argc > 1 && !keyboard_set_layout(argv[1])) {
-        cmd_printf(out, max, "keymap: bilinmeyen duzen '%s' (trq | us)\n", argv[1]);
+        cmd_printf(out, max, "keymap: unknown layout '%s' (trq | us)\n", argv[1]);
         return -1;
     }
     cmd_printf(out, max, "keymap: %s\n", keyboard_layout());
+    return 0;
+}
+
+/* Panik ekranının dili. Ayarlar ve config, cfg/lang.cfg değişince çağırır */
+int cmd_paniclang(int argc, char **argv, char *out, uint32_t max) {
+    cmd_printf(out, max, "paniclang: %s\n", panic_language(argc > 1 ? argv[1] : NULL));
     return 0;
 }
 

@@ -2,7 +2,7 @@
  * ZeruX OS — Kullanıcı hesapları (libhesap.a)
  * File: user_apps/include/hesap.h
  * =============================================================================
- * Giriş ekranı, telnetd, ftpd, Ayarlar ve "ayar" komutu aynı kodu kullanır. Hesaplar dosyadır:
+ * Giriş ekranı, telnetd, ftpd, Ayarlar ve "config" komutu aynı kodu kullanır. Hesaplar dosyadır:
  *
  *   /disk/fat0/cfg/users.cfg      satır başına "ad tür"; herkes okur, yönetici yazar
  *   /disk/fat0/cfg/parola/<ad>    "1 <tur> <tuz> <özet>" (PBKDF2-HMAC-SHA256); yalnızca system okur ve

@@ -2,7 +2,7 @@
  * ZeruX OS — Ayarlar: Dil
  * File: user_apps/apps/settings/dil.c
  * =============================================================================
- * Sistemin arayüz dili (cfg/lang.cfg). Terminalde aynısı: "ayar language tr".
+ * Sistemin arayüz dili (cfg/lang.cfg). Terminalde aynısı: "config language tr".
  */
 #include "settings.h"
 #include "errno.h"
@@ -53,4 +53,4 @@ static int event(const struct zx_event *ev) {
     return dirty;
 }
 
-const page_t PAGE_LANG = { "dil", TR_N("Language"), init, refresh, draw, event };
+const page_t PAGE_LANG = { "language", TR_N("Language"), init, refresh, draw, event };

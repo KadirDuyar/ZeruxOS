@@ -1,13 +1,13 @@
 /* =============================================================================
  * ZeruX OS — Ağ Durumu paneli
- * File: user_apps/apps/agpanel/main.c
+ * File: user_apps/apps/netpanel/main.c
  * =============================================================================
  * Görev çubuğundaki ağ simgesine sol tıklanınca simgenin altında açılır; dışına
  * tıklanınca ya da Esc ile kapanır. Yalnızca durumu gösterir: yapılandırma
  * Ayarlar uygulamasının ağ bölümündedir (simgeye sağ tık).
  *
- * agpanel        paneli açar
- * agpanel test   penceresiz denetim (systest çağırır)
+ * netpanel        paneli açar
+ * netpanel test   penceresiz denetim (systest çağırır)
  */
 #include "apptest.h"
 #include "errno.h"
@@ -87,14 +87,14 @@ static int self_test(void) {
                             "\"nic\":\"RTL8139\", \"link\":1, \"up\":0, \"dhcp\":1}\n";
     net_info_t v;
     app_check(net_info_parse(T, &v) == 0 && !strcmp(v.gateway, "10.0.2.2") && !strcmp(v.mac, "52:54:00:12:34:56") &&
-              v.rx_packets == 12 && v.link && !v.up && v.dhcp, "agpanel: durum satiri cozuldu");
-    app_check(net_info_parse("{\"ip\":\"1.2.3.4\"}", &v) < 0 && net_info_parse("", &v) < 0, "agpanel: eksik durum reddedilir");
+              v.rx_packets == 12 && v.link && !v.up && v.dhcp, "netpanel: durum satiri cozuldu");
+    app_check(net_info_parse("{\"ip\":\"1.2.3.4\"}", &v) < 0 && net_info_parse("", &v) < 0, "netpanel: eksik durum reddedilir");
     uint32_t ip = 0;
     int live = net_info(&g_net) == 0;
     app_check(live && net_parse_ip(g_net.ip, &ip) == 0 && net_parse_ip(g_net.mask, &ip) == 0 &&
               net_parse_ip(g_net.gateway, &ip) == 0 && strlen(g_net.mac) == 17 && strcmp(g_net.mac, "00:00:00:00:00:00"),
-              "agpanel: /live/netstats adresleri ve MAC gecerli");
-    app_check(live && g_net.link && g_net.up, "agpanel: sanal kart bagli gorunuyor");
+              "netpanel: /live/netstats adresleri ve MAC gecerli");
+    app_check(live && g_net.link && g_net.up, "netpanel: sanal kart bagli gorunuyor");
     return g_apptest_fail != 0;
 }
 
@@ -103,7 +103,7 @@ int main(int argc, char **argv) {
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_popup_open(&g_win, TITLE, WIDTH, HEIGHT) < 0) {
-        printf("agpanel: cannot open window: %s\n", strerror(errno));
+        printf("netpanel: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zui_button_init(&g_btn[B_RENEW], B_RENEW, 16, HEIGHT - 44, 144, 30, tr("Renew address"), 0);

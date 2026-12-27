@@ -30,6 +30,7 @@ static void copy_title(char *dst, const char *src, size_t maxlen) {
     size_t i = 0;
     if (src) {
         for (; i < maxlen - 1 && src[i]; i++) dst[i] = src[i];
+        while (i && src[i] && ((uint8_t)src[i] & 0xC0) == 0x80) i--;     /* sığmayan UTF-8 harfi yarım kalmasın */
     }
     dst[i] = '\0';
 }

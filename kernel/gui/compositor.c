@@ -37,9 +37,7 @@ static void paint_window(gfx_surface_t *screen, window_t *win) {
         } else {
             gfx_fill_rect(screen, win->x, win->y, win->w, chrome_h, THEME_PANEL);
         }
-        char title[WM_TITLE_MAXLEN];
-        gfx_fold_text(win->title, title, sizeof(title));
-        gfx_draw_text_over(screen, win->x + 8, win->y + 4, title, win->focused ? THEME_WHITE : THEME_TEXT_DIM);
+        gfx_draw_text_over(screen, win->x + 8, win->y + 4, win->title, win->focused ? THEME_WHITE : THEME_TEXT_DIM);
 
         /* Kapatma düğmesi (sağ üst kare) */
         int32_t close_x = win->x + win->w - WM_TITLEBAR_H;

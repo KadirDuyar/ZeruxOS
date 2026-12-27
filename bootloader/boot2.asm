@@ -291,8 +291,7 @@ load_kernel:
     
     and cl, 0x3F
     mov [SectorsPerTrack], cl
-    inc dh
-    mov [Heads], dh
+    mov [LastHead], dh          ; 255 is valid: adding one would overflow
 
     ; 2. Initialize Read
     mov ax, KERNEL_LOAD_SEG
@@ -343,9 +342,11 @@ load_kernel:
     
     mov cl, 1
     inc dh
-    cmp dh, [Heads]
-    jb .read_loop
-    
+    jz .next_cylinder           ; 256 heads: DH wrapped
+    cmp dh, [LastHead]
+    jbe .read_loop
+
+.next_cylinder:
     mov dh, 0
     inc ch
     jmp .read_loop
@@ -361,7 +362,7 @@ disk_error:
     jmp .halt
 
 SectorsPerTrack db 0
-Heads db 0
+LastHead db 0
 
 ; -----------------------------------------------------------------------------
 ; Data Section

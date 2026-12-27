@@ -55,6 +55,12 @@ int      sec_has(uint32_t need);
 int      sec_check(uint32_t need, const char *object);
 int      sec_check_path(const char *path, int write);
 
+/* bind: sistem hizmetlerinin portlarını (1024 altı ve FTP) yalnızca system dinler; yoksa kapalı bir servisin
+ * yerine geçen program parola toplayabilir. 0 | -ZX_EPERM */
+int      sec_check_port(uint32_t port);
+/* Pencereyi öne getirmek, küçültmek: kendisininki, aynı kullanıcının aynı programı ya da ZX_CAP_UI_SYSTEM */
+int      sec_check_window(int32_t owner_pid);
+
 /* Program çalıştırılabilir mi: bin ve kullanıcının kendi klasörü; var, USB bellek ve başkasının klasörü değil.
  * Servisler (init, giris, httpd...) yalnızca system oturumunda. */
 int      sec_check_exec(const char *path);

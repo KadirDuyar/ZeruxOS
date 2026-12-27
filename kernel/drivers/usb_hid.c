@@ -1,5 +1,5 @@
 /* =============================================================================
- * ZeruX OS — USB klavye ve fare (HID boot protokolü)
+ * ZeruX OS — USB klavye (boot protokolü) ve fare (rapor protokolü; tanımı okunamazsa boot)
  * File: kernel/drivers/usb_hid.c
  * =============================================================================
  * Klavye raporu set 1 scancode'larına çevrilip PS/2 klavyenin girdiği yere verilir
@@ -41,6 +41,7 @@ typedef struct {
     uint8_t       last[8];               /* klavyenin önceki raporu */
     uint8_t       repeat, leds;          /* yinelenen tuş (set 1), gönderilmiş ışıklar */
     int32_t       wait;
+    usb_mouse_fmt_t fmt;                 /* fare; x.size 0: boot biçimi */
 } hid_t;
 
 static hid_t g_hid[MAX_HID];
@@ -79,8 +80,60 @@ static void on_keyboard(void *ctx, const uint8_t *d, uint32_t len) {
     if (!held) h->repeat = 0;
 }
 
+/* ── Fare ───────────────────────────────────────────────────────────────── */
+
+int32_t usb_field(const uint8_t *report, uint32_t len, usb_field_t f, int is_signed) {
+    uint32_t v = 0;
+    if (!f.size || f.size > 16 || f.bit + f.size > len * 8) return 0;
+    for (uint32_t i = 0; i < f.size; i++) v |= (uint32_t)(report[(f.bit + i) / 8] >> ((f.bit + i) % 8) & 1) << i;
+    if (is_signed && v >> (f.size - 1)) v |= ~0u << f.size;
+    return (int32_t)v;
+}
+
+/* Boot raporunda tekerlek yoktur: yeri rapor tanımından okunur (HID 1.11, 6.2.2) */
+int usb_mouse_parse(const uint8_t *d, uint32_t len, usb_mouse_fmt_t *out) {
+    uint32_t page = 0, size = 0, count = 0, id = 0, usage[8], uses = 0, lo = 0, hi = 0;
+    uint16_t bits[16] = { 0 };           /* her rapor kimliğinin o ana kadarki uzunluğu */
+    usb_mouse_fmt_t f = { 0 };
+    for (uint32_t at = 0; at < len; ) {
+        uint32_t tag = d[at] & 0xFC, n = (d[at] & 3) == 3 ? 4 : d[at] & 3, v = 0;
+        if (d[at] == 0xFE || at + 1 + n > len) break;                    /* uzun öğe tanımlı değildir */
+        for (uint32_t i = 0; i < n; i++) v |= (uint32_t)d[at + 1 + i] << (8 * i);
+        at += 1 + n;
+        if (tag == 0x04) page = v;
+        else if (tag == 0x74) size = v;
+        else if (tag == 0x94) count = v;
+        else if (tag == 0x84) { id = v; if (!id || id > 15) return -1; }
+        else if (tag == 0x08) { if (uses < 8) usage[uses++] = n == 4 ? v : page << 16 | v; }
+        else if (tag == 0x18) lo = n == 4 ? v : page << 16 | v;
+        else if (tag == 0x28) hi = n == 4 ? v : page << 16 | v;
+        else if (tag == 0x80) {                                          /* Input */
+            if (size > 32 || count > 256) return -1;
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t bit = bits[id] + (id ? 8 : 0);
+                uint32_t u = lo || hi ? (lo + i <= hi ? lo + i : hi) : uses ? usage[i < uses ? i : uses - 1] : 0;
+                usb_field_t *to = u == 0x90001 ? &f.buttons : u == 0x10030 ? &f.x : u == 0x10031 ? &f.y : u == 0x10038 ? &f.wheel : NULL;
+                bits[id] = (uint16_t)(bits[id] + size);
+                if (v & 1 || !to || to->size || (f.x.size && f.id != id)) continue;         /* sabit dolgu ya da başka rapor */
+                if (to != &f.buttons && !(v & 4)) continue;              /* mutlak konum: fare değil tablet */
+                if (f.id != id) f = (usb_mouse_fmt_t){ .id = (uint8_t)id };
+                *to = (usb_field_t){ (uint16_t)bit, (uint8_t)(to == &f.buttons ? (size == 1 && count >= 3 ? 3 : size) : size) };
+            }
+            uses = lo = hi = 0;
+        } else if ((tag & 0x0C) == 0) uses = lo = hi = 0;                /* öteki ana öğeler yerelleri siler */
+    }
+    if (!f.x.size || !f.y.size || f.x.size > 16 || f.y.size > 16) return -1;
+    *out = f;
+    return 0;
+}
+
 static void on_mouse(void *ctx, const uint8_t *d, uint32_t len) {
-    (void)ctx;
+    const usb_mouse_fmt_t *f = &((hid_t *)ctx)->fmt;
+    if (f->x.size) {
+        if (len && (!f->id || d[0] == f->id))
+            mouse_apply(usb_field(d, len, f->x, 1), usb_field(d, len, f->y, 1), (uint8_t)usb_field(d, len, f->buttons, 0), usb_field(d, len, f->wheel, 1));
+        return;
+    }
     if (len >= 3) mouse_apply((int8_t)d[1], (int8_t)d[2], d[0], len > 3 ? (int8_t)d[3] : 0);
 }
 
@@ -103,21 +156,34 @@ void usb_hid_service(void) {
     }
 }
 
+void usb_hid_panic_leds(uint8_t leds) {
+    for (int i = 0; i < MAX_HID; i++) {
+        hid_t *h = &g_hid[i];
+        if (h->dev && h->proto == PROTO_KEYBOARD) usb_control_panic(h->dev, USB_RT_TYPE_CLASS | USB_RT_RECIP_IFACE, 0x09, 0x0200, h->iface, &leds, 1);
+    }
+}
+
 static void *hid_attach(usb_device_t *dev, const usb_iface_t *iface) {
     const uint8_t rt = USB_RT_TYPE_CLASS | USB_RT_RECIP_IFACE;
     hid_t *h = NULL;
     if (iface->cls != USB_CLASS_HID || iface->sub != 1 || (iface->proto != PROTO_KEYBOARD && iface->proto != PROTO_MOUSE)) return NULL;
     for (int i = 0; i < MAX_HID && !h; i++) if (!g_hid[i].dev) h = &g_hid[i];
     if (!h) { kwarn("usb", "too many keyboards and mice (%u)", (uint32_t)MAX_HID); return NULL; }
-    usb_control(dev, rt, 0x0B, 0, iface->number, NULL, 0);           /* SET_PROTOCOL: boot */
-    usb_control(dev, rt, 0x0A, 0, iface->number, NULL, 0);           /* SET_IDLE: yalnızca değişince bildir */
-    *h = (hid_t){ .proto = iface->proto, .iface = iface->number, .leds = 0xFF };
     int kbd = iface->proto == PROTO_KEYBOARD;
+    usb_mouse_fmt_t fmt = { 0 };
+    if (!kbd) {
+        static uint8_t desc[256];                                    /* cihazları yalnızca usbd tanır */
+        int n = usb_control(dev, USB_RT_DIR_IN | USB_RT_RECIP_IFACE, USB_REQ_GET_DESCRIPTOR, 0x2200, iface->number, desc, sizeof(desc));
+        if (n > 0 && usb_mouse_parse(desc, (uint32_t)n, &fmt) < 0) fmt.x.size = 0;
+    }
+    if (usb_control(dev, rt, 0x0B, fmt.x.size ? 1 : 0, iface->number, NULL, 0) < 0 && fmt.x.size) kdbg("usb", "mouse: no SET_PROTOCOL");
+    usb_control(dev, rt, 0x0A, 0, iface->number, NULL, 0);           /* SET_IDLE: yalnızca değişince bildir */
+    *h = (hid_t){ .proto = iface->proto, .iface = iface->number, .leds = 0xFF, .fmt = fmt };
     for (int i = 0; i < iface->neps; i++) {
         if (iface->ep[i].type != USB_EP_ATTR_INTERRUPT || !(iface->ep[i].addr & 0x80)) continue;
         h->dev = dev;
         if (usb_intr_open(dev, &iface->ep[i], kbd ? on_keyboard : on_mouse, h) < 0) break;
-        kinfo("usb", "%s ready", kbd ? "keyboard" : "mouse");
+        kinfo("usb", "%s ready%s", kbd ? "keyboard" : "mouse", fmt.wheel.size ? " (wheel)" : "");
         return h;
     }
     h->dev = NULL;

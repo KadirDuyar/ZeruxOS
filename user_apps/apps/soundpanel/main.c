@@ -1,12 +1,12 @@
 /* =============================================================================
  * ZeruX OS — Ses paneli
- * File: user_apps/apps/sespanel/main.c
+ * File: user_apps/apps/soundpanel/main.c
  * =============================================================================
  * Üst çubuktaki hoparlöre sol tıklanınca simgenin altında açılır; dışına tıklanınca
  * ya da Esc ile kapanır. Genel ses düzeyini değiştirir ve aygıtı gösterir.
  *
- * sespanel        paneli açar. Sol/sağ oklar ve tekerlek düzeyi, M sessizi değiştirir
- * sespanel test   penceresiz denetim (systest çağırır)
+ * soundpanel        paneli açar. Sol/sağ oklar ve tekerlek düzeyi, M sessizi değiştirir
+ * soundpanel test   penceresiz denetim (systest çağırır)
  */
 #include "apptest.h"
 #include "errno.h"
@@ -72,7 +72,7 @@ static void toggle_mute(void) {
 
 /* Yeni düzeyi duyur; müzik çalıyorsa düzey zaten duyulur */
 static void click_sound(void) {
-    const char *av[] = { "/disk/fat0/bin/ses.elf", "tik", 0 };
+    const char *av[] = { "/disk/fat0/bin/play.elf", "click", 0 };
     if (g_snd.ready && !g_snd.app[0]) spawn(av[0], av);
 }
 
@@ -104,19 +104,19 @@ static int on_event(const struct zx_event *ev) {
 }
 
 static int self_test(void) {
-    static const char T[] = "{\"state\":\"ready\", \"name\":\"Realtek ALC662\", \"volume\":35, \"mute\":1, \"app\":\"muzik.elf\", "
+    static const char T[] = "{\"state\":\"ready\", \"name\":\"Realtek ALC662\", \"volume\":35, \"mute\":1, \"app\":\"music.elf\", "
                             "\"outputs\":\"line-out:1;headphone:0;speaker:?\"}\n";
     sound_info_t v, before;
     app_check(sound_info_parse(T, &v) == 0 && v.ready && !strcmp(v.name, "Realtek ALC662") && v.volume == 35 && v.mute &&
-              !strcmp(v.app, "muzik.elf") && v.outputs == 3 && !strcmp(v.out[1].kind, "headphone") && v.out[0].plugged == 1 &&
-              v.out[1].plugged == 0 && v.out[2].plugged == -1, "sespanel: durum satiri cozuldu");
+              !strcmp(v.app, "music.elf") && v.outputs == 3 && !strcmp(v.out[1].kind, "headphone") && v.out[0].plugged == 1 &&
+              v.out[1].plugged == 0 && v.out[2].plugged == -1, "soundpanel: durum satiri cozuldu");
     app_check(sound_info_parse("{\"state\":\"none\", \"name\":\"\", \"volume\":100, \"mute\":0, \"app\":\"\", \"outputs\":\"\"}", &v) == 0 &&
-              !v.ready && !v.outputs && sound_waves(&v) < 0 && sound_info_parse("", &v) < 0, "sespanel: aygit yok durumu, bos metin reddi");
+              !v.ready && !v.outputs && sound_waves(&v) < 0 && sound_info_parse("", &v) < 0, "soundpanel: aygit yok durumu, bos metin reddi");
 
     int ok = sound_info(&before) == 0 && sound_volume(before.volume == 30 ? 31 : 30) == 0 && sound_mute(1) == 0 && sound_info(&v) == 0;
     ok = ok && v.volume != before.volume && v.mute == 1 && sound_volume(500) == 0 && sound_info(&v) == 0 && v.volume == 100;
     ok = sound_volume(before.volume) == 0 && sound_mute(before.mute) == 0 && ok;
-    app_check(ok && sound_info(&v) == 0 && v.volume == before.volume && v.mute == before.mute, "sespanel: ses duzeyi degisti ve geri alindi");
+    app_check(ok && sound_info(&v) == 0 && v.volume == before.volume && v.mute == before.mute, "soundpanel: ses duzeyi degisti ve geri alindi");
     return g_apptest_fail != 0;
 }
 
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     if (zui_popup_open(&g_win, TITLE, WIDTH, HEIGHT) < 0) {
-        printf("sespanel: cannot open window: %s\n", strerror(errno));
+        printf("soundpanel: cannot open window: %s\n", strerror(errno));
         return 1;
     }
     zui_button_init(&g_btn[B_MUTE], B_MUTE, 16, HEIGHT - 44, 124, 30, "", 0);

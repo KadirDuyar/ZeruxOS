@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""
+ZeruX OS — "make test-ekran": panik ekranı, klavye ışıkları, fare tekerleği.
+
+Kullanım: test_ekran.py <disk imajı> <FAT başlangıç sektörü> <build dizini> <bellek>
+
+Dört makine açılır (ikişer ikişer). Panik bilerek yaptırılır (boot.cfg: inject=13); ışık komutları USB
+klavyenin pcap kaydından ve QEMU'nun PS/2 izinden, ekran "screendump" çıktısından okunur.
+"""
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+from test_net import PASSWORD, Report, Telnet, free_port, make_image, wait_boot
+
+SERVICES = "telnetd always /disk/fat0/bin/telnetd.elf 23"
+LOCK = threading.Lock()                          # make_image ortam değişkenlerini okur
+
+
+class Machine:
+    def __init__(self, name, base, fat_lba, build, mem, extra, **env):
+        self.name, self.build, self.port = name, build, free_port()
+        self.image, self.serial = f"{base}.{name}", os.path.join(build, f"test-ekran-{name}.log")
+        shutil.copy(base, self.image)
+        with LOCK:
+            os.environ.update(env)
+            make_image(self.image, fat_lba, build, SERVICES)
+            for key in env:
+                del os.environ[key]
+        sock = os.path.join(build, f"ekran-{name}.sock")
+        for path in (sock, self.serial):
+            if os.path.exists(path):
+                os.unlink(path)
+        self.err = open(os.path.join(build, f"test-ekran-{name}.iz"), "w+", encoding="utf-8", errors="replace")
+        self.qemu = subprocess.Popen(
+            ["qemu-system-i386", "-drive", f"format=raw,file={self.image}", "-m", mem, "-smp", "2", "-no-reboot", "-display", "none",
+             "-device", "VGA,vgamem_mb=16", "-serial", f"file:{self.serial}", "-monitor", f"unix:{sock},server,nowait",
+             "-netdev", f"user,id=n1,hostfwd=tcp:127.0.0.1:{self.port}-:23", "-device", "rtl8139,netdev=n1", *extra],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.err)
+        self.mon = socket.socket(socket.AF_UNIX)
+        for _ in range(100):
+            try:
+                self.mon.connect(sock)
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.mon.settimeout(3)
+        self.ask("")
+
+    def ask(self, command):
+        """Monitör komutunun çıktısı"""
+        if command:
+            self.mon.sendall((command + "\n").encode())
+        out = ""
+        while not out.endswith("(qemu) "):
+            out += self.mon.recv(65536).decode(errors="replace")
+        return out
+
+    def log(self):
+        return open(self.serial, encoding="utf-8", errors="replace").read()
+
+    def wait_log(self, text, timeout):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and self.qemu.poll() is None:
+            if text in self.log():
+                return True
+            time.sleep(0.2)
+        return text in self.log()
+
+    def screen(self):
+        """(en, boy, RGB baytları)"""
+        path = os.path.join(self.build, f"test-ekran-{self.name}.ppm")
+        self.ask(f"screendump {path}")
+        data = open(path, "rb").read()
+        _, size, _, pixels = data.split(b"\n", 3)
+        w, h = map(int, size.split())
+        return w, h, pixels
+
+    def settled(self, before=None, timeout=6):
+        """Ekran before'dan farklı ve durgun olunca görüntüsü; değişmezse None"""
+        end, last = time.monotonic() + timeout, None
+        while time.monotonic() < end:
+            now = self.window()
+            if now == last and now != before:
+                return now
+            last = now
+            time.sleep(0.4)
+        return None
+
+    def window(self):
+        """Görev çubuğu (saat) ve fare imlecinin gezdiği alan dışında kalan ekran"""
+        w, h, p = self.screen()
+        return p[w * 3 * 40:w * 3 * (h - 100)]
+
+    def stop(self):
+        if self.qemu.poll() is None:
+            self.qemu.kill()
+        self.qemu.wait()
+        self.mon.close()
+        self.err.close()
+        os.unlink(self.image)
+
+
+def led_reports(pcap):
+    """USB klavyeye giden SET_REPORT(ışık) baytları, sırasıyla"""
+    data, at, out = open(pcap, "rb").read(), 24, []
+    while at + 16 <= len(data):
+        n = struct.unpack_from("<I", data, at + 8)[0]
+        rec = data[at + 16:at + 16 + n]
+        at += 16 + n
+        if len(rec) > 64 and rec[8:9] == b"S" and rec[40:48] == bytes([0x21, 9, 0, 2, 0, 0, 1, 0]):
+            out.append(rec[64])
+    return out
+
+
+def blinks(seen):
+    """Üç ışık birlikte en az üç kez yandı ve söndü"""
+    return sum(a == 7 and b == 0 for a, b in zip(seen, seen[1:])) >= 3
+
+
+def black_screen(pixels):
+    return pixels.count(b"\0\0\0") > len(pixels) // 3 * 0.9 and pixels[:3] == b"\0\0\0" and b"\xff\xff\xff" in pixels
+
+
+def test_panic(rep, m, pcap, shots):
+    n = m.name
+    if not rep.check(m.wait_log("System halted.", 90), f"{n}: kernel panic oldu", m.log()[-300:]):
+        return
+    time.sleep(2.5)
+    w, h, shots[n] = m.screen()
+    rep.check(black_screen(shots[n]), f"{n}: siyah ekran ve yazi")
+    if n == "panik-tr":                          # boot.cfg: panic_reboot=9
+        try:
+            m.qemu.wait(25)
+        except subprocess.TimeoutExpired:
+            pass
+        rep.check(m.qemu.poll() is not None, f"{n}: panic_reboot suresi dolunca yeniden baslatir")
+    else:
+        time.sleep(4)
+        rep.check(m.qemu.poll() is None, f"{n}: panic_reboot yoksa bekler")
+        m.err.seek(0)
+        trace = [l for l in m.err.read().splitlines() if "ps2_set_ledstate" in l]
+        rep.check(blinks([int(l.split()[-1], 0) for l in trace]), f"{n}: PS/2 klavyenin uc isigi yanip soner", repr(trace[-4:]))
+    m.qemu.kill()
+    m.qemu.wait()
+    seen = led_reports(pcap)
+    rep.check(blinks(seen), f"{n}: USB klavyenin uc isigi yanip soner", repr(seen))
+    rep.check(m.log().count("*** KERNEL PANIC") == 1, f"{n}: tek rapor")
+
+
+def test_wheel(rep, m):
+    n = m.name
+    if not rep.check(wait_boot(m.port, m.qemu), f"{n}: acilis", f"bkz. {m.serial}"):
+        return
+    if n == "fare-usb":
+        rep.check("mouse ready (wheel)" in m.log(), f"{n}: tekerlek rapor tanimindan bulundu")
+        mice = [l for l in m.ask("info mice").splitlines() if "HID Mouse" in l]
+        m.ask("mouse_set " + mice[0].split("#")[1].split(":")[0])
+    t = Telnet(m.port)
+    rep.check(t.login(PASSWORD), f"{n}: oturum")
+    first = m.settled()
+    t.send("terminal\r\n")
+    if not rep.check(m.settled(first, 10), f"{n}: terminal acildi"):
+        return
+    for key in ("h", "e", "l", "p", "ret"):
+        m.ask(f"sendkey {key}")
+        time.sleep(0.15)
+    time.sleep(1.5)
+    for step in ("-400 -400",) * 4 + ("90 80",) * 4:                     # imleç terminalin ortasında
+        m.ask(f"mouse_move {step}")
+        time.sleep(0.06)
+    bottom = m.settled()
+    m.ask("mouse_move 0 0 1")
+    up = m.settled(bottom)
+    rep.check(up, f"{n}: tekerlek yukari: terminal gecmise kayar")
+    m.ask("mouse_move 0 0 -1")
+    rep.check(m.settled(up) == bottom, f"{n}: tekerlek asagi: ayni yere doner")
+    m.ask("mouse_move 0 0 1")
+    m.settled(bottom)
+    m.ask("mouse_move 8 0")
+    time.sleep(0.5)
+    m.ask("mouse_move -8 0")
+    rep.check(m.settled(bottom) == up, f"{n}: hareketten sonra paket sirasi kaymadi")
+    t.close()
+
+
+def main():
+    base, fat_lba, build, mem = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+    rep, shots = Report(os.path.join(build, "test-ekran-sonuc.log")), {}
+    pcap = {n: os.path.join(build, f"test-ekran-{n}.pcap") for n in ("panik-en", "panik-tr")}
+    plans = [
+        [("panik-en", ["-trace", "ps2_set_ledstate", "-device", "piix3-usb-uhci,id=u", "-device", f"usb-kbd,bus=u.0,pcap={pcap['panik-en']}"],
+          {"ZERUX_BOOT_CFG": "inject=13"}),
+         ("panik-tr", ["-device", "usb-ehci,id=u", "-device", f"usb-kbd,bus=u.0,usb_version=2,pcap={pcap['panik-tr']}"],
+          {"ZERUX_BOOT_CFG": "inject=13;panic_reboot=9", "ZERUX_LANG": "tr"})],
+        [("fare-ps2", [], {}), ("fare-usb", ["-device", "piix3-usb-uhci,id=u", "-device", "usb-mouse,bus=u.0"], {})],
+    ]
+    for plan in plans:
+        machines = [Machine(name, base, fat_lba, build, mem, extra, **env) for name, extra, env in plan]
+
+        def run(m):
+            try:
+                if m.name in pcap:
+                    test_panic(rep, m, pcap[m.name], shots)
+                else:
+                    test_wheel(rep, m)
+                    rep.check(not any(x in m.log() for x in ("KERNEL PANIC", "kernel oops", "process fault")), f"{m.name}: panic, oops veya cokme yok")
+            except Exception as e:                                       # noqa: BLE001 — öteki makinenin sonucu kaybolmasın
+                rep.check(False, f"{m.name}: test yarida kaldi", repr(e))
+
+        threads = [threading.Thread(target=run, args=(m,)) for m in machines]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        for m in machines:
+            m.stop()
+    rep.check(len(shots) == 2 and shots["panik-en"] != shots["panik-tr"], "panik: ekran sistemin dilinde")
+    os.unlink(base)
+    rep.line(f"=== SONUC: {rep.passed}/{rep.passed + rep.failed} ekran testi basarili ===")
+    sys.exit(1 if rep.failed else 0)
+
+
+if __name__ == "__main__":
+    main()

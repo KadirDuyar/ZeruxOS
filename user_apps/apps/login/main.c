@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Giriş ekranı ve oturum yöneticisi
- * File: user_apps/apps/giris/main.c
+ * File: user_apps/apps/login/main.c
  * =============================================================================
  * init başlatır (cfg/services.cfg, "desktop" servisi). Hesap seçilir, parola denetlenir, masaüstü o
  * hesabın kimliğiyle açılır; oturum kapanınca kalan programlar kapatılıp giriş ekranına dönülür.
@@ -8,9 +8,9 @@
  * Tek hesap system ise ve parolası yoksa açılışta doğrudan girilir: parola koymak ya da hesap
  * açmak giriş ekranını getirir. cfg/giris.cfg (OTOMATIK=ad) açılışta o hesabı parola sormadan açar.
  *
- *   giris                 init başlatır
- *   giris --oturum AD     iç kullanım: hesaba geçer ve masaüstüne dönüşür
- *   giris test            denetim (systest çağırır)
+ *   login                 init başlatır
+ *   login --session AD    iç kullanım: hesaba geçer ve masaüstüne dönüşür
+ *   login test            denetim (systest çağırır)
  */
 #include "apptest.h"
 #include "errno.h"
@@ -129,7 +129,7 @@ static void show(void) {
 }
 
 static void sound(const char *name) {
-    const char *av[] = { BIN_DIR "ses.elf", name, 0 };
+    const char *av[] = { BIN_DIR "play.elf", name, 0 };
     spawn(av[0], av);
 }
 
@@ -144,10 +144,10 @@ static int try_login(void) {
         zui_textbox_set(&g_pass, "");
         return 0;
     }
-    printf("[giris] %s: wrong password\n", g_list[g_sel].ad);
+    printf("[login] %s: wrong password\n", g_list[g_sel].ad);
     strcpy(g_msg, tr("Wrong password."));
     zui_textbox_set(&g_pass, "");
-    sound("hata");
+    sound("error");
     sleep(1000);                                             /* deneme yanılmayı yavaşlatır */
     return 0;
 }
@@ -189,7 +189,7 @@ static int login_screen(void) {
     g_wall = zui_image_create(sw, sh);                       /* önce hedef: resmi çözmek kalan belleğe göre küçülür */
     zui_surface_t *img = g_wall ? zui_image_load(stat("/disk/fat0/wallpaper.jpg", &st) == 0 ? "/disk/fat0/wallpaper.jpg" : "/disk/fat0/wallpaper.png") : 0;
     if (img) zui_image_draw_scaled(g_wall, 0, 0, sw, sh, img);
-    else { printf("[giris] cannot open wallpaper: %s\n", strerror(errno)); zui_image_destroy(g_wall); g_wall = 0; }
+    else { printf("[login] cannot open wallpaper: %s\n", strerror(errno)); zui_image_destroy(g_wall); g_wall = 0; }
     zui_image_destroy(img);
     if (zui_win_open(&g_win, tr("Sign in"), 0, 0, sw, sh, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP) < 0) return -1;
     show();
@@ -256,11 +256,11 @@ static void close_programs(const char *ad) {
 /* Masaüstünü çalıştırır; çökerse programlar açık kalır ve yeniden başlar. 0 = oturum kapandı, -1 = açılamıyor */
 static int session(const char *ad) {
     for (int crashes = 0; crashes < 3; ) {
-        const char *av[] = { "giris", "--oturum", ad, 0 };
-        int st = -1, start = uptime_ms(), pid = spawn(BIN_DIR "giris.elf", av);
+        const char *av[] = { "login", "--session", ad, 0 };
+        int st = -1, start = uptime_ms(), pid = spawn(BIN_DIR "login.elf", av);
         for (int r = pid; pid > 0 && (r = wait_pid(-1, &st)) != pid; ) if (r < 0) { st = -1; break; }      /* giriş sesi de toplanır */
         if (st == 0) return 0;
-        printf("[giris] %s: the desktop ended unexpectedly (%d), restarting\n", ad, st);
+        printf("[login] %s: the desktop ended unexpectedly (%d), restarting\n", ad, st);
         crashes = uptime_ms() - start < CRASH_MS ? crashes + 1 : 1;
         sleep(500);
     }
@@ -270,7 +270,7 @@ static int session(const char *ad) {
 static int run_desktop(const char *ad) {
     const char *av[] = { "desktop", 0 };
     if (hesap_login(ad) == 0) execv(BIN_DIR "desktop.elf", av);
-    printf("[giris] %s: cannot open session: %s\n", ad, strerror(errno));
+    printf("[login] %s: cannot open session: %s\n", ad, strerror(errno));
     return 1;
 }
 
@@ -279,18 +279,18 @@ static int self_test(void) {
                             "[PCB] PID: 1  Name: idle  State: READY\n[PCB] PID: 9  Name: c.elf  State: READY  User: ali";
     const char *l2 = strchr(T, '\n') + 1, *l3 = strchr(l2, '\n') + 1, *l4 = strchr(l3, '\n') + 1;
     app_check(task_of(T, "ali") == 7 && !task_of(l2, "ali") && task_of(l2, "alinin") == 8 && !task_of(l3, "ali") && task_of(l4, "ali") == 9,
-              "giris: oturumun programlari dogru bulunuyor");
+              "login: oturumun programlari dogru bulunuyor");
 
     layout(1024, 768);
     load();
-    app_check(g_count >= 1 && (strcmp(g_list[0].ad, HESAP_SYSTEM) == 0) == hesap_direct(HESAP_SYSTEM), "giris: hesaplar listeleniyor");
+    app_check(g_count >= 1 && (strcmp(g_list[0].ad, HESAP_SYSTEM) == 0) == hesap_direct(HESAP_SYSTEM), "login: hesaplar listeleniyor");
     for (int i = 0; i < HESAP_MAX; i++) { snprintf(g_list[i].ad, ZX_USER_MAX, "sinama-%d", i); g_list[i].rol = ROL_KULLANICI; }
     g_count = HESAP_MAX;
     pick(HESAP_MAX - 1);
     int ok = g_top == HESAP_MAX - ROWS && row_at(g_cx + 40, g_cy + LIST_Y + 5) == g_top && row_at(g_cx + 40, g_cy + LIST_Y + ROWS * ROW_H + 1) < 0;
     pick(0);
     pick(-1);
-    app_check(ok && !g_sel && !g_top, "giris: uzun hesap listesi kayiyor, tiklama dogru hesaba gider");
+    app_check(ok && !g_sel && !g_top, "login: uzun hesap listesi kayiyor, tiklama dogru hesaba gider");
 
     zui_surface_t *s = zui_image_create(1024, 768);
     uint32_t sum[2] = { 0, 0 };
@@ -300,14 +300,14 @@ static int self_test(void) {
         draw(s);
         for (int32_t i = 0; i < s->w * s->h; i++) sum[k] = sum[k] * 31 + s->pixels[i];
     }
-    app_check(s && sum[0] && sum[0] == sum[1], "giris: ekran ciziliyor, parola gizli");
+    app_check(s && sum[0] && sum[0] == sum[1], "login: ekran ciziliyor, parola gizli");
     zui_image_destroy(s);
     return g_apptest_fail != 0;
 }
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "test")) return self_test();
-    if (argc == 3 && !strcmp(argv[1], "--oturum")) return run_desktop(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "--session")) return run_desktop(argv[2]);
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
     char first[ZX_USER_MAX];
@@ -317,14 +317,14 @@ int main(int argc, char **argv) {
     for (;; direct = 0) {
         lang_refresh();                                      /* oturumda değiştirilmiş olabilir */
         if (direct) for (g_sel = 0; strcmp(g_list[g_sel].ad, first); ) g_sel++;
-        else if (login_screen() < 0) { printf("[giris] cannot open the screen: %s\n", strerror(errno)); return 1; }
-        else sound("oturum");
+        else if (login_screen() < 0) { printf("[login] cannot open the screen: %s\n", strerror(errno)); return 1; }
+        else sound("login");
         char ad[ZX_USER_MAX];
         strcpy(ad, g_list[g_sel].ad);
         g_count = g_sel + 1;
-        printf("[giris] %s: session opened\n", ad);
+        printf("[login] %s: session opened\n", ad);
         if (session(ad) < 0) strcpy(g_msg, tr("Cannot open the desktop."));
-        else { g_msg[0] = '\0'; printf("[giris] %s: session closed\n", ad); }
+        else { g_msg[0] = '\0'; printf("[login] %s: session closed\n", ad); }
         close_programs(ad);
     }
 }

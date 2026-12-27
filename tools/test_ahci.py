@@ -9,7 +9,6 @@ Kullanım: test_ahci.py <disk imajı> <FAT başlangıç sektörü> <build dizini
   hata    hedef makine gibi q35; disk bazı sektörlerde hata verir (QEMU blkdebug)
 Yazılan dosyalar bu bilgisayarda, ZeruX'un kodu kullanılmadan okunup karşılaştırılır.
 """
-import hashlib
 import http.server
 import os
 import shutil
@@ -19,12 +18,7 @@ import threading
 import time
 
 from test_net import HERE, PASSWORD, Report, Telnet, make_image, wait_boot
-from test_usb import DATA, DataHandler, Machine, fsck, make_stick, read_fat
-
-
-def digest(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+from test_usb import DATA, DataHandler, Machine, digest, fsck, make_stick, read_fat
 
 
 def complaints(image, offset, build):

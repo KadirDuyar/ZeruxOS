@@ -6,7 +6,7 @@
  *
  * Kullanım:  telnetd [port]              (init başlatır; varsayılan port 23)
  *
- * Giriş: parolası olan bir hesap (hesap.h). Ayarlar > Uzak bağlantı ya da "ayar remote.telnet" açar.
+ * Giriş: parolası olan bir hesap (hesap.h). Ayarlar > Uzak bağlantı ya da "config remote.telnet" açar.
  * Oturum o hesabın kimliği ve yetkileriyle sürer. Telnet
  * şifreleme yapmaz: parola ağda açık gider, yalnızca güvenilen ağda kullanılmalıdır.
  *
@@ -25,6 +25,7 @@
 #include "hesap.h"
 #include "sysinfo.h"
 #include "redir.h"
+#include "complete.h"
 #include <poll.h>
 
 #define SELF           "/disk/fat0/bin/telnetd.elf"
@@ -199,6 +200,27 @@ static void line_history(line_t *l, int dir) {
     }
 }
 
+static char g_prompt[PATH_MAX + 64];
+
+static void line_complete(line_t *l) {
+    static const char *const BUILTIN[] = { "cd", "clear", "exit", "help", "pwd", 0 };
+    char now[LINE_CAP];
+    int32_t len = l->len, cur = l->len;
+    strcpy(now, l->buf);
+    int n = complete_line(now, LINE_CAP - 2, &len, &cur, BUILTIN);
+    if (n < 1) return;
+    if (len == l->len && n > 1) {
+        out_str("\n");
+        complete_print(80, out_str);
+        out_str(g_prompt);
+    } else {
+        while (l->len > 0) line_erase(l);
+        strcpy(l->buf, now);
+        l->len = len;
+    }
+    out_str(l->buf);
+}
+
 static int line_key(line_t *l, int k) {
     switch (k) {
         case '\n':   echo_str("\n"); l->buf[l->len] = '\0'; return L_DONE;
@@ -208,7 +230,7 @@ static int line_key(line_t *l, int k) {
         case '\b': case 127: line_erase(l); return L_MORE;
         case K_UP:   line_history(l, +1); return L_MORE;
         case K_DOWN: line_history(l, -1); return L_MORE;
-        case '\t':   k = ' '; break;
+        case '\t':   if (l->hist_pos >= 0) { line_complete(l); return L_MORE; } k = ' '; break;
         default: break;
     }
     if (k >= ' ' && k < 256 && l->len < LINE_CAP - 2) {     /* '\n' + '\0' için yer kalsın */
@@ -388,7 +410,7 @@ static int run_line(const char *line) {
         return 1;
     }
     if (!strcmp(w[0], "help")) {
-        out_str(tr("Session: cd, pwd, clear, run <program>, exit; program > file. Settings: ayar. Ctrl+C stops a program, Ctrl+D ends the input.\n"));
+        out_str(tr("Session: cd, pwd, clear, run <program>, exit; program > file. Settings: config. Ctrl+C stops a program, Ctrl+D ends the input.\n"));
         out_str(tr("Programs: ls /disk/fat0/bin. Kernel commands:\n"));
         kernel_command("help");
         return 1;
@@ -423,7 +445,6 @@ static int do_login(const char *peer, char *who) {
 /* telnetd --session <soket> <dinleyici> <adres> */
 static int session(char **argv) {
     static line_t l;
-    char prompt[PATH_MAX + 64];
     const char *peer = argv[4];
     char who[ZX_USER_MAX];
     hesap_t me;
@@ -443,8 +464,8 @@ static int session(char **argv) {
     chdir("/");
     out_str(tr("\nWelcome. Type 'help' for help, 'exit' to leave.\n"));
     while (!g_closed) {
-        shell_prompt(prompt, sizeof(prompt));
-        out_str(prompt);
+        shell_prompt(g_prompt, sizeof(g_prompt));
+        out_str(g_prompt);
         int r = line_read(&l, 0, 1, IDLE_TIMEOUT);
         if (r == L_EOF) break;
         if (r == L_INTR || !l.len) continue;

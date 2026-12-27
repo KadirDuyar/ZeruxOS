@@ -25,7 +25,7 @@
 #define WIN_H  420
 
 typedef struct {
-    const char *id, *title;              /* id: "settings ses" */
+    const char *id, *title;              /* id: "settings sound" */
     void (*init)(void);                  /* bölüme her geçişte: yarım kalan form da kapanır */
     void (*refresh)(void);               /* açılınca ve saniyede bir */
     void (*draw)(zui_surface_t *s);

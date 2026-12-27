@@ -64,6 +64,7 @@ int cmd_version(int argc, char **argv, char *out, uint32_t max);
 int cmd_date(int argc, char **argv, char *out, uint32_t max);
 int cmd_dmesg(int argc, char **argv, char *out, uint32_t max);
 int cmd_keymap(int argc, char **argv, char *out, uint32_t max);
+int cmd_paniclang(int argc, char **argv, char *out, uint32_t max);
 int cmd_loglevel(int argc, char **argv, char *out, uint32_t max);
 int cmd_selftest(int argc, char **argv, char *out, uint32_t max);
 int cmd_reboot(int argc, char **argv, char *out, uint32_t max);

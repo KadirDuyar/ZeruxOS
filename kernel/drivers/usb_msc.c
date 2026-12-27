@@ -8,6 +8,7 @@
  */
 #include "usb.h"
 #include "blk.h"
+#include "disk.h"
 #include "fat32.h"
 #include "klog.h"
 #include "task.h"
@@ -144,6 +145,7 @@ static int bring_up(msc_t *m) {
     if (be32(cap + 4) != BLK_SECTOR) { kwarn("usb", "%s: %u byte sectors are not supported", m->name, be32(cap + 4)); return -1; }
     m->blk.sectors = be32(cap) == 0xFFFFFFFFu ? 0xFFFFFFFFu : be32(cap) + 1;
     kinfo("usb", "%s: %s, %u MB", m->name, model, m->blk.sectors / 2048);
+    if (disk_mount_usb(&m->blk)) return 0;
     int r = fat32_mount(m->path, &m->blk);
     if (r == -ZX_EINVAL) kwarn("usb", "%s: no FAT32 volume (exFAT and NTFS are not supported)", m->name);
     else if (r < 0)      kwarn("usb", "%s: cannot mount (errno %d)", m->name, -r);
@@ -178,6 +180,10 @@ static void msc_detach(void *state) {
     msc_t *m = (msc_t *)state;
     m->blk.gone = 1;
     fat32_unmount_dev(&m->blk);          /* süren komut bırakana kadar bekler */
+    if (&m->blk == disk_system()) {      /* /disk/fat0 hâlâ bu yuvayı gösteriyor: başka belleğe verilmez */
+        kerr("usb", "the system disk was removed: restart the computer");
+        return;
+    }
     m->dev = NULL;
 }
 

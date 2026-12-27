@@ -25,7 +25,13 @@ const char *usb_speed_name(usb_speed_t s) { return s == USB_HIGH ? "480 Mb/s" : 
 
 /* ── Aktarım ────────────────────────────────────────────────────────────── */
 
+static int g_panic;                      /* saat ve zamanlayıcı durdu: beklerken yalnızca say */
+
 int usb_wait(int (*done)(void *), void *ctx, const usb_device_t *dev, uint32_t ms) {
+    if (g_panic) {
+        for (uint32_t us = 0; us < ms * 1000; us++, inb(0x80)) if (done(ctx)) return 0;
+        return USB_TIMEOUT;
+    }
     uint32_t fl = irq_save(), start = timer_get_uptime_ms();
     int r = 0;
     /* Sistem çağrıları kesmeler kapalı çalışır; burada kapalı kalsaydı saat ilerlemez, yanıt
@@ -69,6 +75,12 @@ int usb_control(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, ui
     int r = dev->hc->ops->control(dev->hc, dev, &s, data, 1000);
     hc_unlock(dev->hc);
     return r;
+}
+
+int usb_control_panic(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *data, uint16_t len) {
+    usb_setup_packet_t s = { type, req, value, index, len };
+    g_panic = 1;
+    return dev->gone || !dev->hc->running ? USB_GONE : dev->hc->ops->control(dev->hc, dev, &s, data, 200);
 }
 
 int usb_bulk(usb_device_t *dev, usb_ep_t *ep, void *data, uint32_t len, uint32_t ms) {
@@ -293,6 +305,8 @@ usb_hc_t *usb_add_hc(const usb_hc_ops_t *ops, void *priv, const char *kind) {
 }
 
 void usb_init(void) {
+    static int s_started;
+    if (s_started++) return;             /* USB bellekten açılışta disk için erkenden çağrıldı */
     if (!boot_cfg_int("usb", 1)) { kinfo("usb", "disabled in boot.cfg"); return; }
     /* Önce USB 2.0: portlar ona bağlanır, yavaş cihazları eşlikçi UHCI'ye kendisi devreder */
     const pci_device_t *p;

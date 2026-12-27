@@ -178,6 +178,10 @@ int path_find(const char *file, char *out, int out_sz) {
             if (stat(out, &st) == 0 && S_ISREG(st.st_mode)) return 0;
         }
     }
+    /* 0.2'deki Türkçe program adları */
+    static const char *const OLD[][2] = { { "ayar", "config" }, { "servis", "service" }, { "olay", "events" }, { "ses", "play" },
+                                          { "muzik", "music" }, { "resim", "viewer" }, { "agpanel", "netpanel" }, { "sespanel", "soundpanel" } };
+    for (unsigned i = 0; i < sizeof(OLD) / sizeof(OLD[0]); i++) if (!strcmp(file, OLD[i][0])) return path_find(OLD[i][1], out, out_sz);
     errno = ENOENT;
     return -1;
 }

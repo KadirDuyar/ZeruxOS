@@ -301,8 +301,8 @@ def test_static(rep, ip, qemu, start_qemu):
     t = Telnet(23)
     t.login(PASSWORD)
     for key, value in (("ag.ip", fixed), ("ag.maske", "255.255.255.0"), ("ag.gecit", PC)):
-        t.command(f"ayar {key} {value}")
-    t.send("ayar net.mode static\r\n")          # adres değişince bu bağlantı kopar
+        t.command(f"config {key} {value}")
+    t.send("config net.mode static\r\n")          # adres değişince bu bağlantı kopar
     time.sleep(3)
     t.close()
     test_net.HOST = fixed
@@ -316,7 +316,7 @@ def test_static(rep, ip, qemu, start_qemu):
         t.login(PASSWORD)
         out = t.command("host zerux.lan", 20)   # DNS yazılmadı: ağ geçidine sorulur
         rep.check("192.168.50.7" in out, "sabit adres: DNS verilmezse ag gecidi kullaniliyor", repr(out[-200:]))
-        t.send("ayar net.mode auto\r\n")
+        t.send("config net.mode auto\r\n")
         time.sleep(5)
         t.close()
         test_net.HOST = ip

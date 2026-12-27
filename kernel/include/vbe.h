@@ -46,8 +46,8 @@ static inline void vbe_movsl(void *dst, const void *src, uint32_t count) {
 void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp);
 void vbe_put_pixel(uint32_t x, uint32_t y, uint32_t color);
 void vbe_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
-void vbe_draw_char(uint32_t x, uint32_t y, char c, uint32_t fg_color, uint32_t bg_color);
 void vbe_draw_string(uint32_t x, uint32_t y, const char *str, uint32_t fg_color, uint32_t bg_color);
+void vbe_draw_big(uint32_t x, uint32_t y, const char *str, uint32_t scale, uint32_t color);   /* harfin her noktası scale x scale; zemini silmez */
 
 extern uint16_t g_vbe_width;
 extern uint16_t g_vbe_height;

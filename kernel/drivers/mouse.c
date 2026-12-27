@@ -20,7 +20,8 @@ bool mouse_middle_btn = false;
 volatile int32_t mouse_wheel_delta = 0;
 
 static uint8_t mouse_cycle = 0;
-static uint8_t mouse_packet[3];
+static uint8_t mouse_packet[4];
+static uint8_t mouse_size = 3;                 /* tekerlekli farede 4 */
 
 /* Wait for 8042 buffer to be ready */
 static inline int mouse_wait(uint8_t type) {
@@ -73,17 +74,13 @@ static void mouse_callback(registers_t *regs) {
 
     switch (mouse_cycle) {
         case 0:
-            /* Bit 3 must be 1 (sync bit). Bit 6 and 7 (overflow) must be 0 */
-            if ((byte & 0x08) == 0 || (byte & 0xC0) != 0) return;
+            if ((byte & 0x08) == 0) return;            /* paketin ilk baytında hep 1: kayan sıra burada düzelir */
             mouse_packet[0] = byte;
             mouse_cycle = 1;
             break;
-        case 1:
-            mouse_packet[1] = byte;
-            mouse_cycle = 2;
-            break;
-        case 2:
-            mouse_packet[2] = byte;
+        default:
+            mouse_packet[mouse_cycle++] = byte;
+            if (mouse_cycle < mouse_size) return;
             mouse_cycle = 0;
 
             /* Discard if overflow bit 6 or 7 was set in byte 0 */
@@ -95,9 +92,20 @@ static void mouse_callback(registers_t *regs) {
             if (mouse_packet[0] & 0x10) dx |= 0xFFFFFF00;
             if (mouse_packet[0] & 0x20) dy |= 0xFFFFFF00;
 
-            mouse_apply(dx, -dy, mouse_packet[0], 0);      /* PS/2 Y ekseni yukarı doğru artar */
+            /* PS/2'de Y yukarı, tekerlek aşağı doğru artar */
+            mouse_apply(dx, -dy, mouse_packet[0], mouse_size == 4 ? -(int8_t)mouse_packet[3] : 0);
             break;
     }
+}
+
+/* IntelliMouse: 200, 100, 80 örnekleme hızları art arda verilince tekerlekli fare kimliğini 3 yapar */
+static bool wheel_enable(void) {
+    static const uint8_t KNOCK[] = { 0xF3, 200, 0xF3, 100, 0xF3, 80, 0xF2 };
+    for (uint32_t i = 0; i < sizeof(KNOCK); i++) {
+        mouse_write(KNOCK[i]);
+        if (mouse_read() != 0xFA) return false;
+    }
+    return mouse_read() == 3;
 }
 
 void mouse_init(void) {
@@ -128,7 +136,7 @@ void mouse_init(void) {
 
     /* 6. Set defaults (0xF6) - DO NOT send 0xFF reset as it breaks BIOS USB legacy emulation! */
     mouse_write(0xF6);
-    mouse_read(); /* Wait ACK (0xFA) */
+    if (mouse_read() == 0xFA) mouse_size = wheel_enable() ? 4 : 3;
 
     /* 7. Enable streaming / data reporting (0xF4) */
     mouse_write(0xF4);
@@ -143,5 +151,5 @@ void mouse_init(void) {
     /* 9. Hook IRQ12 on PIC */
     irq_install_handler(IRQ12_MOUSE, mouse_callback);
 
-    kdbg("input", "Mouse Driver initialized (IRQ12 hooked, streaming enabled).");
+    kdbg("input", "PS/2 mouse: %u byte packets", (uint32_t)mouse_size);
 }

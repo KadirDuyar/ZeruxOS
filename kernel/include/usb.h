@@ -225,6 +225,8 @@ const char *usb_speed_name(usb_speed_t s);
 
 /* Bekleyerek aktarım (usb.c kilidi alır) */
 int  usb_control(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *data, uint16_t len);
+/* Panik sonrası: kesmesiz, kilitsiz, en çok 200 ms. Bir kez çağrılınca USB artık olağan kullanılamaz */
+int  usb_control_panic(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *data, uint16_t len);
 int  usb_bulk(usb_device_t *dev, usb_ep_t *ep, void *data, uint32_t len, uint32_t ms);
 int  usb_clear_halt(usb_device_t *dev, usb_ep_t *ep);
 int  usb_intr_open(usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *ctx);
@@ -244,6 +246,16 @@ void usb_hub_service(void);              /* usbd: port değişiklikleri */
 int  usb_hub_connected(usb_device_t *hub, uint8_t port, int *changed);
 int  usb_hub_reset(usb_device_t *hub, uint8_t port, usb_speed_t *speed);
 void usb_hid_service(void);              /* usbd: klavye ışıkları */
+void usb_hid_panic_leds(uint8_t leds);   /* panik: bütün USB klavyelerin ışıkları */
+
+/* Farenin rapor biçimi. bit: rapor kimliği baytı dahil başlangıç, size 0: yok */
+typedef struct { uint16_t bit; uint8_t size; } usb_field_t;
+typedef struct {
+    uint8_t     id;                      /* 0: raporda kimlik baytı yok */
+    usb_field_t buttons, x, y, wheel;
+} usb_mouse_fmt_t;
+int     usb_mouse_parse(const uint8_t *desc, uint32_t len, usb_mouse_fmt_t *out);      /* 0 | -1: fare raporu yok */
+int32_t usb_field(const uint8_t *report, uint32_t len, usb_field_t f, int is_signed);  /* rapora sığmayan alan 0 */
 void usb_hid_tick(void);                 /* kesme: basılı tutulan tuşun yinelenmesi */
 
 /* HID klavye raporu (8 bayt) -> set 1 scancode'ları; öncekiyle fark kadar feed çağrılır */

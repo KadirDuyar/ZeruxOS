@@ -8,7 +8,7 @@
  *   Tuşlar: oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc
  * Dock ve üst çubuk ayrı dosyalardadır; hepsi aynı döngüde döner.
  *
- *   desktop         giris.elf oturum açılınca başlatır; çıkış kodu 0 = oturum kapatıldı
+ *   desktop         login.elf oturum açılınca başlatır; çıkış kodu 0 = oturum kapatıldı
  *   desktop test    kendi kendini sınar
  */
 #include "shell.h"
@@ -189,13 +189,13 @@ static void dialog_open(int kind) {
 }
 
 int shell_sound(const char *name) {
-    const char *av[] = { BIN_DIR "ses.elf", name, 0 };
+    const char *av[] = { BIN_DIR "play.elf", name, 0 };
     return spawn(av[0], av);
 }
 
 void shell_error(const char *what) {
     snprintf(g_msg, sizeof(g_msg), "%s: %s", what, strerror(errno));
-    shell_sound("hata");
+    shell_sound("error");
     dialog_open(DLG_ERROR);
 }
 
@@ -267,7 +267,7 @@ static void open_icon(int i) {
     if (icons_path(i, path) < 0 || files_open(path) < 0) shell_error(icons_at(i)->name);
 }
 
-/* Giriş ekranı (giris.elf) bizi bekler; oturumun öteki programlarını o kapatır */
+/* Giriş ekranı (login.elf) bizi bekler; oturumun öteki programlarını o kapatır */
 static void logout(void) {
     bar_save_sound();
     exit(0);
@@ -433,7 +433,7 @@ static void command(int id) {
         case M_NEWFILE: dialog_open(DLG_NEWFILE); break;
         case M_ARRANGE: icons_arrange(); save(); paint_all(); break;
         case M_REFRESH: sync(); paint_all(); break;
-        case M_USER_SETTINGS: bar_settings("kullanici"); break;
+        case M_USER_SETTINGS: bar_settings("users"); break;
         case M_LOGOUT: if (wins_count()) dialog_open(DLG_LOGOUT); else logout(); break;
         case M_DOCK_NEW: dock_launch(g_menu_app, 0); break;
         case M_DOCK_HIDE:

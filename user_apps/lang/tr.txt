@@ -27,14 +27,14 @@
 80 or 1000-2000 (empty: all)	80 ya da 1000-2000 (boş: hepsi)
 : not found\n	: bulunamadı\n
 ; its files stay in /disk/fat0/users	; dosyaları /disk/fat0/users içinde kaldı
-; to set a password: ayar user password NAME	; parola için: ayar user password AD
+; to set a password: config user password NAME	; parola için: config user password AD
 <title>Start</title><h1>Aurora</h1><p>The ZeruX web browser. Type an address in the address bar and press Enter.</p><ul><li><a href=\"/index.html\">Feature test page</a> (from the disk)<li><a href=\"/notes.txt\">notes.txt</a> (plain text)<li><a href=\"http://example.com/\">example.com</a> (needs an internet connection)</ul><h3>Shortcuts</h3><table><tr><th>Key</th><th>Action</th></tr><tr><td>Ctrl+L</td><td>Address bar</td></tr><tr><td>F5</td><td>Reload</td></tr><tr><td>Alt+Left, Alt+Right</td><td>Back, forward</td></tr><tr><td>Esc</td><td>Stop loading</td></tr></table><p><small>HTTPS, CSS and JavaScript are not supported.</small></p>	<title>Başlangıç</title><h1>Aurora</h1><p>ZeruX web tarayıcısı. Adres çubuğuna bir adres yazıp Enter'a basın.</p><ul><li><a href=\"/index.html\">Özellik testi sayfası</a> (diskten)<li><a href=\"/notes.txt\">notes.txt</a> (düz metin)<li><a href=\"http://example.com/\">example.com</a> (internet bağlantısı gerekir)</ul><h3>Kısayollar</h3><table><tr><th>Tuş</th><th>İşlev</th></tr><tr><td>Ctrl+L</td><td>Adres çubuğu</td></tr><tr><td>F5</td><td>Yenile</td></tr><tr><td>Alt+Sol, Alt+Sağ</td><td>Geri, ileri</td></tr><tr><td>Esc</td><td>Yüklemeyi durdur</td></tr></table><p><small>HTTPS, CSS ve JavaScript desteklenmez.</small></p>
 [exit code %d]\n	[çıkış kodu %d]\n
 [sudo] password for %s: 	[sudo] %s parolası: 
 \n[ZeruX is here]\n	\n[ZeruX burada]\n
 \nayar user add NAME [admin] | del NAME | type NAME user|admin | password [NAME]\n	\nayar user add AD [admin] | del AD | type AD user|admin | password [AD]\n
 \nTimed out, closing the connection.\n	\nZaman aşımı, bağlantı kapatılıyor.\n
-\nTo change one: ayar sound.volume 40    Accounts: ayar user\n	\nDeğiştirmek için: ayar sound.volume 40    Hesaplar: ayar user\n
+\nTo change one: config sound.volume 40    Accounts: config user\n	\nDeğiştirmek için: config sound.volume 40    Hesaplar: config user\n
 \nWelcome. Type 'help' for help, 'exit' to leave.\n	\nHoş geldiniz. Yardım için 'help', çıkış için 'exit'.\n
 \nZeruX - remote access\nWarning: telnet is not encrypted; use it only on a network you trust.\n\n	\nZeruX - uzaktan yönetim\nUyarı: telnet şifrelenmez; yalnızca güvendiğiniz ağda kullanın.\n\n
 a kernel task or already finished; it cannot be ended.	kernel görevi ya da bitmiş, sonlandırılamaz.
@@ -74,8 +74,6 @@ Argument list too long	Argüman listesi çok uzun
 As administrator	Yönetici olarak
 Automatic (DHCP)	Otomatik (DHCP)
 Automatic or static: click the button above.	Otomatik ya da sabit: üstteki düğmeye tıklayın.
-ayar: %s: no such account\n	ayar: %s: böyle bir hesap yok\n
-ayar: %s: no such setting. List: ayar\n	ayar: %s: böyle bir ayar yok. Liste: ayar\n
 Bad address	Geçersiz adres
 Bad file descriptor	Geçersiz dosya tanımlayıcısı
 Block	Engelle
@@ -120,6 +118,8 @@ Click again	Tekrar tıklayın
 Click the account type to change it.	Hesap türünü değiştirmek için üzerine tıklayın.
 Clipboard	Pano
 Commands: user, pass, ls, pwd, get <remote> [local], put <local> [remote], quit\n	Komutlar: user, pass, ls, pwd, get <uzak> [yerel], put <yerel> [uzak], quit\n
+config: %s: no such account\n	config: %s: böyle bir hesap yok\n
+config: %s: no such setting. List: config\n	config: %s: böyle bir ayar yok. Liste: config\n
 connected	takılı
 Connected	Bağlı
 Connection refused	Bağlantı reddedildi
@@ -245,7 +245,7 @@ No internet: the DNS server did not respond.	İnternete ulaşılamadı: DNS sunu
 No music in this folder (mp3, wav):	Bu klasörde müzik yok (mp3, wav):
 no permission to end it.	sonlandırma yetkisi yok.
 No permission; an administrator account is needed.	Yetkiniz yok; yönetici hesabı gerekir.
-no permission; with an administrator account: sudo ayar ...	yetkiniz yok; yönetici hesabıyla: sudo ayar ...
+no permission; with an administrator account: sudo config ...	yetkiniz yok; yönetici hesabıyla: sudo config ...
 no permission; with an administrator account: sudo hostname NAME	yetkiniz yok; yönetici hesabıyla: sudo hostname AD
 No program is playing sound	Şu an ses çalan program yok
 No rules.	Kural yok.
@@ -346,10 +346,10 @@ Security	Güvenlik
 Serial console (UART)	Seri konsol (UART)
 Server name not found. Check the address.	Sunucu adı bulunamadı. Adresi denetleyin.
 SERVICE	SERVIS
-servis: init did not respond\n	servis: init yanıt vermedi\n
-Session: cd, pwd, clear, run <program>, exit; program > file. Settings: ayar. Ctrl+C stops a program, Ctrl+D ends the input.\n	Oturum: cd, pwd, clear, run <program>, exit; program > dosya. Ayarlar: ayar. Ctrl+C programı durdurur, Ctrl+D girdiyi bitirir.\n
+service: init did not respond\n	service: init yanıt vermedi\n
+Session: cd, pwd, clear, run <program>, exit; program > file. Settings: config. Ctrl+C stops a program, Ctrl+D ends the input.\n	Oturum: cd, pwd, clear, run <program>, exit; program > dosya. Ayarlar: config. Ctrl+C programı durdurur, Ctrl+D girdiyi bitirir.\n
 Set a password first (to add accounts: for system).	Önce parola koyun (hesap açmadan önce: system hesabına).
-set a password first: ayar user password NAME (to add accounts, NAME is system)	önce parola koyun: ayar user password AD (hesap açmak için AD: system)
+set a password first: config user password NAME (to add accounts, NAME is system)	önce parola koyun: config user password AD (hesap açmak için AD: system)
 Set a password for an account first (Users).	Önce bir hesaba parola koyun (Kullanıcılar).
 Set a password for an administrator account first.	Önce bir yönetici hesabına parola koyun.
 Set a password for system first (Users).	Önce system hesabına parola koyun (Kullanıcılar).
@@ -397,7 +397,7 @@ System	Sistem
 Task Manager	Görev Yöneticisi
 Telnet and FTP are not encrypted: use a trusted network.	Telnet ve FTP şifresizdir: güvendiğiniz ağda açın.
 Temporarily unavailable	Kaynak geçici olarak kullanılamıyor
-Terminal: cd, pwd, clear, exit; command > file. Settings: ayar. Admin: sudo COMMAND. Ctrl+C stops, Ctrl+D ends the input.\n	Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: ayar. Yetki: sudo KOMUT. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n
+Terminal: cd, pwd, clear, exit; command > file. Settings: config. Admin: sudo COMMAND. Ctrl+C stops, Ctrl+D ends the input.\n	Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: config. Yetki: sudo KOMUT. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n
 Test connection	Bağlantıyı sına
 Test sound	Sesi sına
 Testing...	Sınanıyor...
@@ -446,7 +446,7 @@ This folder is empty.	Bu klasör boş.
 This IP address cannot be given to a computer	Bu IP adresi bir bilgisayara verilemez
 This is the window itself; close it with X.	Bu pencerenin kendisi; X ile kapat.
 This link cannot be opened.	Bu bağlantı açılamıyor.
-this needs system permission: sudo servis ...	bu işlem için sistem yetkisi gerekir: sudo servis ...
+this needs system permission: sudo service ...	bu işlem için sistem yetkisi gerekir: sudo service ...
 Timed out: no response	Zaman aşımı: yanıt yok
 To turn it on, remove sound=0 from cfg/boot.cfg.	Açmak için cfg/boot.cfg içindeki sound=0 satırını silin.
 Too many attempts: wait %d s.	Çok fazla deneme: %d sn bekleyin.
@@ -479,12 +479,13 @@ Untitled	Adsız
 Untitled document	Adsız belge
 Up	Üst
 Usage  : ftp <server_ip>\nExample: ftp 10.0.2.15\n	Kullanım: ftp <sunucu_ip>\nÖrnek   : ftp 10.0.2.15\n
-Usage: ayar user [add NAME [admin] | del NAME | type NAME user|admin | password [NAME]]\n	Kullanım: ayar user [add AD [admin] | del AD | type AD user|admin | password [AD]]\n
+Usage: config user [add NAME [admin] | del NAME | type NAME user|admin | password [NAME]]\n	Kullanım: config user [add AD [admin] | del AD | type AD user|admin | password [AD]]\n
+Usage: events [history | test]\n	Kullanım: events [history | test]\n
 usage: host <name> [server[:port]]\n	kullanım: host <ad> [sunucu[:port]]\n
 usage: hostname [NAME]	kullanım: hostname [AD]
-Usage: olay [history | test]\n	Kullanım: olay [history | test]\n
-Usage: servis [list | start NAME | stop NAME | restart NAME | reload]\n	Kullanım: servis [list | start AD | stop AD | restart AD | reload]\n
-Usage: ses FILE [0-100]\n       ses acilis|oturum|kapanis|bildirim|hata|tik|ac|kapat\n	Kullanım: ses DOSYA [0-100]\n          ses acilis|oturum|kapanis|bildirim|hata|tik|ac|kapat\n
+Usage: ls [-la] [FOLDER]\n	Kullanım: ls [-la] [KLASÖR]\n
+Usage: play FILE [0-100]\n       play startup|login|shutdown|notify|error|click|open|close\n	Kullanım: play DOSYA [0-100]\n          play startup|login|shutdown|notify|error|click|open|close\n
+Usage: service [list | start NAME | stop NAME | restart NAME | reload]\n	Kullanım: service [list | start AD | stop AD | restart AD | reload]\n
 Usage: su [system]. To switch to another account, sign out.\n	Kullanım: su [system]. Başka hesaba geçmek için oturumu kapatın.\n
 Usage: sudo COMMAND [...]  |  sudo -s (system terminal)\n	Kullanım: sudo KOMUT [...]  |  sudo -s (system terminali)\n
 usage: wget <url> [file]     (file \"-\": write to the screen)\n	kullanım: wget <url> [dosya]     (dosya \"-\": ekrana yaz)\n

@@ -51,15 +51,15 @@ enum { POL_ALWAYS, POL_ONCE, POL_NEVER };
 
 typedef struct {
     char  name[16];
-    char  after[48];        /* "net,ses" ya da boş */
+    char  after[48];        /* "net,sound" ya da boş */
     char  path[96];
     char  argbuf[160];
     const char *argv[MAX_ARGS + 2];
     int   policy;
     int   pid;              /* 0 = çalışmıyor */
-    int   wanted;           /* çalışması isteniyor (politika ya da "servis start") */
+    int   wanted;           /* çalışması isteniyor (politika ya da "service start") */
     int   done;             /* once: başarıyla bitti */
-    int   again;            /* durunca yeniden başlat ("servis restart") */
+    int   again;            /* durunca yeniden başlat ("service restart") */
     int   failures;         /* art arda kısa süren çalışma */
     int   started;          /* sn */
     int   not_before;       /* sn: bundan önce başlatma */
@@ -75,7 +75,7 @@ static int g_remote[REMOTE_COUNT] = { -1, -1 };      /* uzak.cfg'nin uygulanan d
 
 static int now_s(void) { return uptime_ms() / 1000; }
 
-#define LOGIN_ELF "/disk/fat0/bin/giris.elf"
+#define LOGIN_ELF "/disk/fat0/bin/login.elf"
 #define DESKTOP_LINE "desktop   always    " LOGIN_ELF
 #define TELNETD_LINE "telnetd   never     after=net /disk/fat0/bin/telnetd.elf 23"
 #define FTPD_LINE    "ftpd      never     after=net /disk/fat0/bin/ftpd.elf"
@@ -84,13 +84,13 @@ static const char DEFAULT_CFG[] =
     "# name    policy    program                    arguments\n"
     "# policy: always (restart when it ends) | once | never (disabled)\n"
     "# after=net: start once the network has an address (after=NAME: once that service is ready)\n"
-    "# to manage them while running, in a terminal: servis\n"
+    "# to manage them while running, in a terminal: service\n"
     "# telnetd, ftpd: turned on in Settings > Remote access (cfg/uzak.cfg); accounts with a password can sign in\n"
     "# httpd:   web files only (no management)\n"
     "# desktop: sign-in screen and desktop (starts even if this line is deleted; use never to turn it off)\n"
-    "# ses:     startup sound (use never to turn it off)\n"
+    "# sound:   startup sound (use never to turn it off)\n"
     DESKTOP_LINE "\n"
-    "ses       once      /disk/fat0/bin/ses.elf acilis\n"
+    "sound     once      /disk/fat0/bin/play.elf startup\n"
     TELNETD_LINE "\n"
     "httpd     never     /disk/fat0/bin/httpd.elf   80\n"
     FTPD_LINE "\n";
@@ -162,7 +162,7 @@ static void parse_line(char *line) {
     s->listed = 1;
     strcpy(s->after, after);
     /* Eski services.cfg masaüstünü doğrudan başlatır: giriş ekranı ve parola atlanmasın */
-    strncpy(s->path, strcasecmp(w[p], "/disk/fat0/bin/desktop.elf") ? w[p] : LOGIN_ELF, sizeof(s->path) - 1);
+    strncpy(s->path, strcasecmp(w[p], "/disk/fat0/bin/desktop.elf") && strcasecmp(w[p], "/disk/fat0/bin/giris.elf") ? w[p] : LOGIN_ELF, sizeof(s->path) - 1);
 
     /* argv[0] = servis adı, ardından argümanlar (argbuf içine kopyalanır) */
     int o = 0, a = 0;
@@ -311,7 +311,7 @@ static void on_exit(service_t *s, int status) {
         s->done = status == 0;
         return;
     }
-    if (!s->wanted) return;                        /* "servis stop" */
+    if (!s->wanted) return;                        /* "service stop" */
     s->failures = quick ? s->failures + 1 : 0;
     s->not_before = now_s() + backoff(s->failures);
     if (s->failures > 1) printf("[init] %s: restart in %d s\n", s->name, backoff(s->failures));
@@ -515,7 +515,7 @@ int main(int argc, char **argv) {
     if (!listed) { char line[] = DESKTOP_LINE; parse_line(line); }
     apply_remote();
     check_deps();
-    if ((g_events = event_open(0)) < 0) printf("[init] no event channel: 'servis' will not work\n");
+    if ((g_events = event_open(0)) < 0) printf("[init] no event channel: 'service' will not work\n");
     check_net();                                       /* kanal açıldıktan sonra: arada gelen adres kaçmaz */
     start_ready();
 

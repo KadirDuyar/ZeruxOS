@@ -18,6 +18,7 @@
 #include "hesap.h"
 #include "sysinfo.h"
 #include "net.h"
+#include "zwin.h"
 #include "http.h"
 #include <poll.h>
 #include <sys/stat.h>
@@ -462,7 +463,8 @@ static int copy_file(const char *from, const char *to) {
 static int same_as(const char *a, const char *b);
 static void test_permissions(void) {
     static char log[20000];
-    const char *sv[] = { "sectest", 0 }, *cv[] = { "/disk/fat0/systest.elf", "child-caps", 0 };
+    char win[12];
+    const char *sv[] = { "sectest", win, 0 }, *cv[] = { "/disk/fat0/systest.elf", "child-caps", 0 };
     int st = -1, pid;
     check(sec_caps() == ZX_CAP_ALL && run_self("child-caps") == ZX_CAP_ALL, "yetki: systest ve cocugu tam yetkili");
     check(run_self("child-drop") == 0, "yetki: birakilan yetki geri gelmez, cocuga da gecmez");
@@ -478,8 +480,11 @@ static void test_permissions(void) {
 
     mkdir("/disk/fat0/data/aurora");
     check(copy_file("/disk/fat0/notes.txt", "/disk/fat0/data/aurora/gizli.txt") == 0, "yetki: ZX_CAP_FILES butun veri klasorlerine girer");
+    int id = zwin_open("Systest", 0, 0, 100, 40, ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_NORMAL);
+    snprintf(win, sizeof(win), "%d", id);
     pid = spawnvp("sectest", sv);
-    check(pid > 0 && wait_pid(pid, &st) == pid && st == 0, "yetki: sectest basarili");
+    check(id >= 0 && pid > 0 && wait_pid(pid, &st) == pid && st == 0, "yetki: sectest basarili");
+    zwin_destroy(id);
     check(same_as("/disk/fat0/data/aurora/gizli.txt", "/disk/fat0/notes.txt"), "yetki: baskasinin dosyasi bozulmadi");
     unlink("/disk/fat0/data/aurora/gizli.txt");
     int fd = open("/live/dmesg", O_RDONLY);
@@ -1112,7 +1117,7 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "ses", "muzik", "agpanel", "sespanel", "settings", "aurora", "init", "giris", "desktop", "editor", "ayar", "olay", "servis" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");

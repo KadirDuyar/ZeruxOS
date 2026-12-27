@@ -5,6 +5,7 @@
  * Dosya biçimi: satır başına "İngilizce<TAB>çeviri"; \n, \" ve \\ kaçışları; # açıklama.
  */
 #include "errno.h"
+#include "kctl.h"
 #include "lang.h"
 #include "stdlib.h"
 #include "string.h"
@@ -138,5 +139,9 @@ int lang_set(const char *code) {
     if (fd < 0) return -1;
     int r = write(fd, line, sizeof(line) - 1);
     close(fd);
-    return r == (int)sizeof(line) - 1 ? 0 : -1;
+    if (r != (int)sizeof(line) - 1) return -1;
+    char cmd[] = "paniclang xx";
+    memcpy(cmd + 10, code, 2);
+    kctl(cmd, 0, 0);                                         /* çökme ekranı diski okuyamaz; olmazsa sonraki açılışta öğrenir */
+    return 0;
 }

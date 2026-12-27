@@ -12,6 +12,7 @@ ZeruX'un yazdığı bellekler sonra bu bilgisayarda denetlenir: fsck.fat ve bağ
 QEMU split aktarımı (hızlı hub'ın arkasındaki yavaş cihaz) taklit etmez: o yol gerçek donanım ister.
 Sonuçlar build/test-usb.log dosyasına da yazılır. Çıkış kodu: 0 = hepsi geçti.
 """
+import hashlib
 import http.server
 import os
 import re
@@ -78,6 +79,11 @@ def read_fat(path, offset, name):
             hi, lo, length = struct.unpack_from("<H", e, 20)[0], struct.unpack_from("<H", e, 26)[0], struct.unpack_from("<I", e, 28)[0]
             return chain(hi << 16 | lo)[:length]
     return None
+
+
+def digest(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 class Machine:
@@ -288,6 +294,32 @@ def test_uhci(rep, m, stick, url):
     t.close()
 
 
+def test_boot(rep, m, image, foreign):
+    """Sistem diski USB bellek: H55'teki gibi EHCI ve arkasında hub. Makinedeki SATA diske dokunulmamalı."""
+    log = m.log()
+    rep.check("disk     usb0" in log and "/disk/fat0 mounted" in log, "acilis: sistem diski USB bellek", log[-600:])
+    t = Telnet(m.port)
+    if not rep.check(t.login(PASSWORD), "acilis: telnet girisi"):
+        return
+    rep.check("/disk/fat0" in t.command("mount") and "/disk/usb0" not in t.command("mount"), "acilis: bellek ikinci kez baglanmadi")
+    t.command("cp /disk/fat0/bin/config.elf /disk/fat0/kopya.elf", 60)
+    rep.check("cannot" in t.command("umount /disk/fat0") or "umount:" in t.command("umount /disk/fat0"), "acilis: sistem diski ayrilamaz")
+    time.sleep(2.5)                                     # geciktirilmiş yazma saniyede bir iner
+    with open("user_apps/bin/config.elf", "rb") as f:
+        rep.check(read_fat(image, 2048 * 512, "kopya.elf") == f.read(), "acilis: bellege yazilan dosya bu bilgisayarda ayni")
+
+    m.monitor("device_del sistem")
+    rep.check(m.wait_log("the system disk was removed"), "acilis: sistem bellegi cekilince fark edildi")
+    m.monitor(f"drive_add 0 if=none,id=yeni,format=raw,file.locking=off,file={foreign[0]}")
+    m.monitor("device_add usb-storage,bus=ehci.0,port=2,drive=yeni")
+    rep.check(m.wait_log("/disk/usb", 1) and m.wait_log("MB, ", 1), "acilis: baska bellek takilabiliyor")
+    t.send("cp /disk/fat0/notes.txt /disk/fat0/a.txt\r\n")
+    time.sleep(4)
+    rep.check(m.qemu.poll() is None, "acilis: bellek cekilince kernel ayakta")
+    m.stop()
+    rep.check(all(digest(p) == h for p, h in foreign[1].items()), "acilis: oteki disklere tek bayt yazilmadi")
+
+
 def main():
     if sys.argv[1] == "--bellek":                       # make run-usb: elle denemek için sanal bellek
         make_stick(sys.argv[2], False)
@@ -337,6 +369,22 @@ def main():
         th.start()
     for th in threads:
         th.join()
+    if only in (None, "acilis"):                        # tek başına: açılış BIOS'un USB hızına bağlı
+        other = os.path.join(build, "usb3.img")
+        make_stick(other, True)
+        shutil.copyfile(other, other + ".sata")
+        shutil.copyfile(image, second)
+        make_image(second, fat_lba, build, "telnetd always /disk/fat0/bin/telnetd.elf 23")
+        m = Machine("acilis", None, build, mem, [
+            "-device", "ich9-usb-ehci1,id=ehci,multifunction=on,addr=1d.7", "-device", "ich9-usb-uhci1,masterbus=ehci.0,firstport=0,multifunction=on,addr=1d.0",
+            "-device", "usb-storage,bus=ehci.0,port=1,drive=s,id=sistem,bootindex=1", "-device", "ich9-ahci,id=sata", "-device", "ide-hd,bus=sata.0,drive=o"],
+            ["-drive", f"if=none,id=s,format=raw,file.locking=off,file={second}", "-drive", f"if=none,id=o,format=raw,file={other}.sata"])
+        jobs.append((m, None, None))
+        try:
+            if rep.check(wait_boot(m.port, m.qemu), "acilis: USB bellekten acildi", m.log()[-1500:]):
+                test_boot(rep, m, second, (other, {p: digest(p) for p in (other, other + ".sata")}))
+        except (OSError, EOFError) as e:
+            rep.check(False, "acilis: test yarida kaldi", f"{type(e).__name__}: {e}")
     for m, _, _ in jobs:
         m.stop()
         rep.check(not any(x in m.log() for x in ("KERNEL PANIC", "kernel oops", "process fault")), f"{m.name}: panic, oops veya cokme yok",

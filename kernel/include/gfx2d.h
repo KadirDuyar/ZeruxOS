@@ -24,9 +24,6 @@ void gfx_draw_line(gfx_surface_t *dst, int32_t x0, int32_t y0, int32_t x1, int32
 void gfx_draw_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color);
 void gfx_fill_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color);
 
-/* ── Text (8x16 bitmap font, same glyphs as vbe.c) ──────────────────────── */
-/* UTF-8 metindeki Türkçe harfleri kernel yazı tipinde olan ASCII karşılığına çevirir */
-void gfx_fold_text(const char *s, char *out, uint32_t cap);
 /* Tek satır, saydam zeminli yazı */
 void gfx_draw_text_over(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, uint32_t fg);
 

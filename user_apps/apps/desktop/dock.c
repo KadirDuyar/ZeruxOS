@@ -29,11 +29,11 @@ const struct dock_app DOCK_APP[DOCK_APPS] = {
     { "Aurora",           "aurora.elf",   "/disk/fat0/aurora.png", 1 },
     { TR_N("Text Editor"), "editor.elf",  "/disk/fat0/editor.png", 1 },
     { "Terminal",         "terminal.elf", "/disk/fat0/terminal.png", 0 },
-    { TR_N("Pictures"),         "resim.elf",    "/disk/fat0/resim.png", 1 },
-    { TR_N("Music"),            "muzik.elf",    "/disk/fat0/muzik.png", 1 },
+    { TR_N("Pictures"),         "viewer.elf",    "/disk/fat0/viewer.png", 1 },
+    { TR_N("Music"),            "music.elf",    "/disk/fat0/music.png", 1 },
     { TR_N("Firewall"),  "firewall.elf", "/disk/fat0/firewall.png", 0 },
     { TR_N("Task Manager"), "taskmgr.elf",  "/disk/fat0/taskmgr.png", 0 },
-    { TR_N("Settings"),          "settings.elf", "/disk/fat0/ayarlar.png", 0 },
+    { TR_N("Settings"),          "settings.elf", "/disk/fat0/settings.png", 0 },
 };
 
 static zui_window_t   g_dock, g_tip;
