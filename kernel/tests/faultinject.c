@@ -82,14 +82,21 @@ static void bad_irq(registers_t *r) {
     if (++g_irq_hits == 5) *(volatile uint32_t *)BAD_ADDR = 1;
     outb(0x70, 0x0C); (void)inb(0x71);
 }
-static void rtc_irq_on(void) {
-    irq_install_handler(8, bad_irq);
+static void rtc_irq_on(irq_handler_t handler) {
+    irq_install_handler(8, handler);
     uint32_t fl = irq_save();
     outb(0x70, 0x8B); uint8_t b = inb(0x71);
     outb(0x70, 0x8B); outb(0x71, b | 0x40);
     outb(0x70, 0x0C); (void)inb(0x71);
     irq_restore(fl);
 }
+
+static void rtc_fault(void) { rtc_irq_on(bad_irq); }
+
+/* Kilitlenme: yalnızca ikinci çekirdekteki bekçi kurtarabilir */
+static void bad_irq_loop(registers_t *r) { (void)r; for (;;) cpu_relax(); }
+static void rtc_lockup(void) { rtc_irq_on(bad_irq_loop); }
+static void bad_lockup(void) { cpu_cli(); for (;;) cpu_relax(); }
 
 static void bad_env(void) { task_get_current()->env_block = (char *)BAD_ADDR; }
 
@@ -239,16 +246,19 @@ static void inject_main(void) {
         { "NULL isaretciye yazma", bad_null, 1 },
         { "kernel koduna yazma", bad_code, 1 },
         { "kernel yigini tasmasi", bad_stack, 1 },
-        { "kesme isleyicisinde hata", rtc_irq_on, 0 },
+        { "kesme isleyicisinde hata", rtc_fault, 0 },
         { "PID 1 (reaper) icinde hata", bad_env, 1 },
         { "temizlik sirasinda ikinci hata", bad_nested, 1 },
         { "kernel heap'i dolu", oom_heap, 0 },
         { "fiziksel bellek dolu", oom_frames, 0 },
+        { "", NULL, 0 }, { "", NULL, 0 },           /* 9 ve 10: verim, rastgele çağrı */
+        { "kesmeler kapali sonsuz dongu", bad_lockup, 1 },
+        { "kesme isleyicisi takildi", rtc_lockup, 0 },
     };
     task_sleep_ms(1500);
     if (g_scenario == 9) { perf_all(); serial_printf("INJECT 9 BITTI\n"); outb(0xF4, 0); return; }
     if (g_scenario == 10) { fuzz(); serial_printf("INJECT 10 BITTI\n"); outb(0xF4, 0); return; }
-    if (g_scenario < 1 || g_scenario > 8) return;
+    if (g_scenario < 1 || g_scenario > 12) return;
     int32_t st = 0;
     int v = child(victim, "sucsuz", NULL);
     task_sleep_ms(100);
@@ -257,7 +267,7 @@ static void inject_main(void) {
     else if (g_scenario == 5) kthread_create(S[5].fn, "suclu");      /* PID 1 toplasin */
     else {
         int b = child(S[g_scenario].fn, "suclu", NULL);
-        reap(b, &st, 4000);
+        reap(b, &st, 15000);
     }
     task_sleep_ms(2000);
     uint32_t b0 = g_beat;

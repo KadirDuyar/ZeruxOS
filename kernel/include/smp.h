@@ -14,6 +14,8 @@
 
 #define SMP_MAX_CPUS 16
 
+extern volatile uint8_t *g_lapic;    /* yerel APIC yazmaçları; NULL: kullanılamıyor */
+
 void smp_init(void);                 /* kesmeler açıkken, heap ve VBE hazırken çağrılır */
 int  smp_cpu_found(void);            /* MADT'deki işlemci sayısı (en az 1) */
 int  smp_cpu_online(void);           /* çalışan işlemci sayısı (en az 1) */

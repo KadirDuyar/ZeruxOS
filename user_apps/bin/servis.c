@@ -1,0 +1,100 @@
+/* =============================================================================
+ * servis — çalışan servisleri gösterir ve yönetir
+ * =============================================================================
+ * Kullanım:  servis                  liste
+ *            servis baslat AD        durdur AD | yeniden AD
+ *            servis yenile           cfg/services.cfg dosyasını yeniden okut
+ *
+ * init'e olay kanalından istek yazar ve yanıtını bekler (biçim: bin/init.c).
+ */
+#include "apptest.h"
+#include "poll.h"
+#include "stdio.h"
+#include "string.h"
+#include "syscall.h"
+#include <errno.h>
+
+#define ANSWER_MS 3000
+
+/* Yanıt satırlarını out'a ekler. Dönüş: init'in sonucu 0 | 1; -1: kanal yok, -2: yanıt yok */
+static int ask(const char *cmd, const char *name, char *out, int size) {
+    static char buf[2048];
+    static int serial;
+    char line[72], want[40];
+    int fd = event_open(0), used = 0, t0 = uptime_ms();
+    out[0] = '\0';
+    if (fd < 0) return -1;
+
+    int id = getpid() * 100 + serial++ % 100;
+    int n = snprintf(line, sizeof(line), "servis-istek %d %s %s", id, cmd, name ? name : "");
+    snprintf(want, sizeof(want), " app servis-yanit %d ", id);
+    if (n >= (int)sizeof(line) || write(fd, line, n) < 0) { int e = errno; close(fd); errno = e; return -1; }
+
+    for (int left; (left = ANSWER_MS - (uptime_ms() - t0)) > 0; ) {
+        struct pollfd p = { fd, POLLIN, 0 };
+        if (poll(&p, 1, left) <= 0) break;
+        if ((n = read(fd, buf, sizeof(buf) - 1)) <= 0) break;
+        buf[n] = '\0';
+        for (char *l = buf, *nl; l && *l; l = nl ? nl + 1 : 0) {
+            if ((nl = strchr(l, '\n'))) *nl = '\0';
+            char *a = strstr(l, want);
+            if (!a) continue;
+            a += strlen(want);
+            if (a[0] == '=' && a[1] == ' ') { close(fd); return a[2] != '0'; }
+            int k = strlen(a);
+            if (used + k + 2 > size) continue;
+            memcpy(out + used, a, k);
+            used += k;
+            out[used++] = '\n';
+            out[used] = '\0';
+        }
+    }
+    close(fd);
+    return -2;
+}
+
+static int self_test(void) {
+    static char out[2048];
+    app_check(ask("liste", 0, out, sizeof(out)) == 0 && strstr(out, "httpd never durdu"), "servis: init servisleri listeliyor");
+    app_check(ask("baslat", "httpd", out, sizeof(out)) == 0, "servis: baslat");
+    app_check(ask("liste", 0, out, sizeof(out)) == 0 && strstr(out, "httpd never calisiyor"), "servis: servis calisiyor");
+    app_check(ask("durdur", "httpd", out, sizeof(out)) == 0, "servis: durdur");
+    int stopped = 0;
+    for (int i = 0; i < 30 && !stopped; i++) {
+        sleep(100);
+        stopped = ask("liste", 0, out, sizeof(out)) == 0 && strstr(out, "httpd never durdu") != 0;
+    }
+    app_check(stopped, "servis: durdurulan servis yeniden baslamaz");
+    app_check(ask("baslat", "yok-boyle", out, sizeof(out)) == 1 && ask("durdur", "desktop", out, sizeof(out)) == 1 &&
+              ask("sacma", "httpd", out, sizeof(out)) == 1, "servis: gecersiz istek reddedilir");
+    app_check(ask("yenile", 0, out, sizeof(out)) == 0 && ask("liste", 0, out, sizeof(out)) == 0 && strstr(out, "httpd never durdu"), "servis: dosya yeniden okunur");
+    return g_apptest_fail != 0;
+}
+
+static void print_list(char *out) {
+    printf("%-14s %-8s %s\n", "SERVIS", "POLITIKA", "DURUM");
+    for (char *l = out, *nl; l && *l; l = nl ? nl + 1 : 0) {
+        if ((nl = strchr(l, '\n'))) *nl = '\0';
+        char *b = strchr(l, ' '), *c = b ? strchr(b + 1, ' ') : 0;
+        if (!c) continue;
+        *b++ = *c++ = '\0';
+        printf("%-14s %-8s %s\n", l, b, c);
+    }
+}
+
+int main(int argc, char **argv) {
+    static char out[2048];
+    if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
+    const char *cmd = argc > 1 ? argv[1] : "liste";
+    int one = !strcmp(cmd, "baslat") || !strcmp(cmd, "durdur") || !strcmp(cmd, "yeniden");
+    if (argc != (one ? 3 : argc > 1 ? 2 : 1) || (!one && strcmp(cmd, "liste") && strcmp(cmd, "yenile")) || (one && strchr(argv[2], ' '))) {
+        printf("Kullanim: servis [liste | baslat AD | durdur AD | yeniden AD | yenile]\n");
+        return 2;
+    }
+    int r = ask(cmd, one ? argv[2] : 0, out, sizeof(out));
+    if (r == -1) { printf("servis: %s\n", errno == EACCES ? "bu islem icin sistem yetkisi gerekir" : strerror(errno)); return 1; }
+    if (r == -2) { printf("servis: init yanit vermedi\n"); return 1; }
+    if (!strcmp(cmd, "liste")) print_list(out);
+    else printf("%s%s%s", one ? argv[2] : "", one ? ": " : "", out);
+    return r;
+}

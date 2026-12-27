@@ -27,8 +27,8 @@ TEST_SMP ?= 4
 
 # "make run" ile telnet: telnet 127.0.0.1 2323   (yalnızca bu bilgisayardan erişilir)
 TELNET_PORT ?= 2323
-# İmaja sabit giriş bilgisi koymak için: make TELNET_LOGIN=zerux:parolam
-# Boşsa ZeruX ilk açılışta rastgele parola üretir (cat /disk/fat0/cfg/login.cfg).
+# system hesabına parola koyar ve telneti açar: make run TELNET_LOGIN=system:parolam
+# Boşsa telnet kapalıdır; ZeruX içinde Ayarlar > Uzak bağlantı açar.
 TELNET_LOGIN ?=
 
 # İmaja konacak müzik (Müzik uygulamasının klasörüne): make run MUSIC="a.mp3;b.wav"
@@ -62,7 +62,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
 	$(BUILD_DIR)/window.o $(BUILD_DIR)/gui_syscall.o $(BUILD_DIR)/splash.o \
-	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o \
+	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o \
 	$(BUILD_DIR)/bmp.o
 
 

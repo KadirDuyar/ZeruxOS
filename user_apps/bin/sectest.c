@@ -112,6 +112,10 @@ int main(int argc, char **argv) {
     app_check(run(caps) == 0, "yetki: yetkili programi baslatmak yetki kazandirmaz");
     app_check(run(again) == 0, "yetki: execve ile yetkili programa donusmek yetki kazandirmaz");
 
+    static const char *const root[] = { "sudo", "systest", "child-caps", 0 };
+    app_check(run(root) == 0 && no_open(FAT "/cfg/boot.cfg", O_RDONLY) && no_open("/live/dmesg", O_RDONLY) && refused(sec_attempt("system", 1)),
+              "yetki: system'in yetkisiz programi sudo ile de yetki kazanamaz");
+
     /* Terminalin ara işlemi verilen kernel komutunu çalıştırır; izinsiz çağıran için çalıştırmamalı */
     int st = -1, pid = spawnvp("sectest", (const char **)victim);
     snprintf(cmd, sizeof(cmd), "kill %d", pid);

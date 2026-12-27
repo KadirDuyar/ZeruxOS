@@ -15,6 +15,8 @@ global ap_tramp_end
 global smp_ipi_stub
 global smp_spurious_stub
 extern g_lapic
+extern watchdog_tick
+global watchdog_stub
 
 [BITS 16]
 ap_tramp_start:
@@ -71,6 +73,14 @@ smp_ipi_stub:
     mov eax, [g_lapic]
     mov dword [eax + 0xB0], 0            ; EOI
     pop eax
+    iretd
+
+; Nöbetçi çekirdeğin APIC sayacı (watchdog.c)
+watchdog_stub:
+    pushad
+    cld
+    call watchdog_tick
+    popad
     iretd
 
 ; Sahte APIC kesmesi EOI istemez

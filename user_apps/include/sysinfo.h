@@ -26,6 +26,14 @@ int         net_cfg_load(net_cfg_t *c);                      /* 0; dosya yoksa D
 const char *net_cfg_check(const net_cfg_t *c);               /* NULL: geçerli, yoksa neden değil (kernel'in kurallarıyla aynı) */
 int         net_cfg_save(const net_cfg_t *c);                /* yazar ve uygulatır; ZX_CAP_NETWORK. 0 | -1 */
 
+/* cfg/uzak.cfg: "TELNET=0|1", "FTP=0|1". init saniyede bir okur ve uygular */
+enum { REMOTE_TELNET, REMOTE_FTP, REMOTE_COUNT };
+int         remote_cfg(int which);                           /* dosyadaki değer; satır yoksa -1 */
+int         remote_running(int which);                       /* servis şu an çalışıyor mu */
+int         remote_on(int which);                            /* açık olması isteniyor mu; dosyada yoksa çalışıyor mu */
+/* ready: girebilecek hesap var mı (hesap_remote_ready). NULL: oldu, yoksa neden olmadığı */
+const char *remote_set(int which, int on, int ready);
+
 #define SOUND_OUTPUTS 6
 typedef struct {
     char state[8];                       /* "ready" | "none" | "off" | "error" */
@@ -47,5 +55,13 @@ int         sound_mute(int on);
 /* cfg/sound.cfg: init açılışta yükler, masaüstü değişince kaydeder */
 int         sound_save(const sound_info_t *v);
 int         sound_load(void);
+
+/* ── Makinenin adı (cfg/hostname.cfg) ve kabuk istemi ───────────────────── */
+#define HOST_MAX 32
+void        host_name(char out[HOST_MAX]);                   /* dosya yoksa ya da bozuksa "zerux" */
+const char *host_set(const char *ad);                        /* NULL: oldu, yoksa neden olmadığı */
+
+/* Linux'taki gibi "ali@zerux:~$ "; system için sondaki işaret '#' (terminal, telnetd) */
+void        shell_prompt(char *out, int cap);
 
 #endif /* _SYSINFO_H */

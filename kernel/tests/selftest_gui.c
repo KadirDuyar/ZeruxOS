@@ -172,6 +172,9 @@ void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
         full = full && w->y + WM_TITLEBAR_H == sh - 150;
     }
     chk(full, "calisma alani: buyutulen ve tasinan pencere cubugun altina girmez");
+    window_t sized = { .x = 100, .w = 300 }, fixed = { .x = 100, .w = 300, .flags = ZX_WIN_FLAG_NO_RESIZE };
+    chk(wm_min_button_x(&sized) == 400 - 3 * WM_TITLEBAR_H && wm_min_button_x(&fixed) == 400 - 2 * WM_TITLEBAR_H,
+        "baslik: buyutme dugmesi yoksa yerinde bosluk kalmaz");
 
     /* 7. Öne getir, küçült, geri getir: üst çubuk ve dock bunları kullanır */
     int32_t app2 = wm_create_window_ex("app2", 60, 100, 200, 120, 0, ZX_WIN_LAYER_NORMAL, true, 9996, NULL);

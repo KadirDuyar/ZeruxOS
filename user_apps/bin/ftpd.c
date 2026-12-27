@@ -3,7 +3,7 @@
  * =============================================================================
  * Komutlar: USER PASS SYST TYPE PWD CWD NOOP PASV EPSV LIST NLST SIZE RETR STOR QUIT
  *
- * Kimlik dogrulama: /disk/fat0/cfg/login.cfg (telnetd ile ortak, bkz. login.h)
+ * Kimlik dogrulama: parolasi olan yonetici hesaplari (hesap.h)
  * Dosya sistemi   : yalnizca /disk/fat0 kok dizini; alt dizin yok (CFG okunamaz)
  *
  * Ayni anda tek istemci: oturum bitmeden sonraki kabul edilmez. Susan istemci
@@ -16,7 +16,6 @@
 #include "string.h"
 #include "dirent.h"
 #include "ftp_common.h"
-#include "login.h"
 #include "hesap.h"
 #include <poll.h>
 #include <sys/stat.h>
@@ -178,7 +177,7 @@ static void do_stor(int ctrl, const char *path) {
 /* Bir istemci oturumu: QUIT gelene, baglanti kopana ya da zaman asimina kadar */
 static void handle_session(int ctrl) {
     int authed = 0;
-    char user[LOGIN_USER_MAX] = "", line[LINE_BUF], path[300];
+    char user[32] = "", line[LINE_BUF], path[300];
     g_passive = 0;
     ftp_send_line(ctrl, "220 ZeruX FTP Sunucusuna Hos Geldiniz");
 
@@ -194,9 +193,8 @@ static void handle_session(int ctrl) {
             strncpy(user, arg, sizeof(user));
             ftp_send_line(ctrl, "331 Sifre gerekli");
         } else if (!strcmp(line, "PASS")) {
-            char who[ZX_USER_MAX];
             hesap_t h;                              /* servis bütün diski açar: standart hesap giremez */
-            authed = login_check(user, arg, who) && hesap_find(who, &h) == 0 && h.rol != ROL_KULLANICI;
+            authed = hesap_remote(user, arg) == 1 && hesap_find(user, &h) == 0 && h.rol != ROL_KULLANICI;
             if (!authed) sleep(1000);               /* parola denemelerini yavaslat */
             ftp_send_line(ctrl, authed ? "230 Giris basarili" : "530 Giris basarisiz");
         } else if (!strcmp(line, "QUIT")) {
@@ -248,10 +246,6 @@ static int listen_on(int port) {
 }
 
 int main(void) {
-    if (login_ensure() < 0) {
-        printf("[ftpd] %s okunamadi veya gecersiz; servis acilmadi\n", LOGIN_FILE);
-        return 1;
-    }
     int ctrl_listen = listen_on(FTP_CTRL_PORT);
     g_data_listen = listen_on(FTP_DATA_PORT);
     if (ctrl_listen < 0 || g_data_listen < 0) return 1;

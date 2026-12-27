@@ -15,7 +15,8 @@
 #include "stdlib.h"
 #include "syscall.h"
 #include "ftp_common.h"
-#include "login.h"
+#include "hesap.h"
+#include "sysinfo.h"
 #include "net.h"
 #include "http.h"
 #include <poll.h>
@@ -835,10 +836,10 @@ static int ftp_fetch(int c, const char *cmd, void *buf, int cap, int passive, in
     return ftp_cmd(c, 0);
 }
 
-static char g_user[LOGIN_USER_MAX], g_password[LOGIN_PASS_MAX];
+static const char g_user[] = HESAP_SYSTEM, g_password[] = "sinama parolasi 9";
 
 static int ftp_login(int c) {
-    char cmd[LOGIN_PASS_MAX + 8];
+    char cmd[HESAP_PASS_MAX + 8];
     if (ftp_cmd(c, 0) != 220) return -1;
     snprintf(cmd, sizeof(cmd), "USER %s", g_user);
     ftp_cmd(c, cmd);
@@ -863,14 +864,14 @@ static void test_ftpd(void) {
 
     check(ftp_cmd(c, "LIST") == 530 && ftp_cmd(c, "RETR notes.txt") == 530 && ftp_cmd(c, "STOR x.txt") == 530,
           "ftpd: giris yapmadan LIST/RETR/STOR reddedilir");
-    char line[LOGIN_USER_MAX + 8];
+    char line[ZX_USER_MAX + 8];
     snprintf(line, sizeof(line), "USER %s", g_user);
     ftp_cmd(c, line);
     check(ftp_cmd(c, "PASS yanlis") == 530 && ftp_cmd(c, "LIST") == 530, "ftpd: yanlis sifre reddedilir");
     ftp_cmd(c, line);
-    char pass[LOGIN_PASS_MAX + 8];
+    char pass[HESAP_PASS_MAX + 8];
     snprintf(pass, sizeof(pass), "PASS %s", g_password);
-    if (!check(ftp_cmd(c, pass) == 230, "ftpd: login.cfg parolasiyla giris")) { close(c); return; }
+    if (!check(ftp_cmd(c, pass) == 230, "ftpd: hesap parolasiyla giris")) { close(c); return; }
 
     check(ftp_store(c, "sysftp.bin", out, FTP_LEN, 0) == 226, "ftpd: STOR 10000 bayt");
     check(ftp_fetch(c, "RETR sysftp.bin", in, sizeof(in), 0, &got) == 226 && got == FTP_LEN && !memcmp(in, out, FTP_LEN),
@@ -961,7 +962,7 @@ static void test_ftp_client(void) {
     code = run_piped(av, script);                          /* quit yok: girdi bitince de çıkmalı */
     check(code == 1 && strstr(g_resp, "550 ") && stat("/disk/fat0/yok.bin", &st) < 0,
           "ftp: olmayan dosyada hata, bos yerel dosya birakmaz, EOF'ta cikar");
-    code = run_piped(av, "user zerux\npass yanlis\nls\nquit\n");
+    code = run_piped(av, "user system\npass yanlis\nls\nquit\n");
     check(code == 1 && strstr(g_resp, "530 "), "ftp: yanlis sifrede hata kodu");
     for (int i = 0; i < 3; i++) unlink(files[i]);
 }
@@ -1003,7 +1004,7 @@ static int tn_expect(int s, const char *needle, int timeout_ms) {
 static void tn_send(int s, const char *text) { write_all(s, text, strlen(text)); }
 
 static int tn_login(int s, const char *password) {
-    char line[LOGIN_PASS_MAX + 4];
+    char line[HESAP_PASS_MAX + 4];
     if (!tn_expect(s, "kullanici: ", 5000)) return 0;
     snprintf(line, sizeof(line), "%s\r\n", g_user);
     tn_send(s, line);
@@ -1023,7 +1024,7 @@ static void test_telnet(void) {
 
     int ok = 1;
     for (int i = 0; i < 3; i++) {
-        tn_send(s, "zerux\r\n");
+        tn_send(s, "system\r\n");
         if (!tn_expect(s, "parola: ", 5000)) ok = 0;
         tn_send(s, "yanlis\r\n");
         if (!tn_expect(s, "Hatali giris", 5000)) ok = 0;
@@ -1033,11 +1034,11 @@ static void test_telnet(void) {
     close(s);
 
     s = tn_open();
-    if (!check(s >= 0 && tn_login(s, g_password), "telnetd: login.cfg parolasiyla giris")) { if (s >= 0) close(s); return; }
+    if (!check(s >= 0 && tn_login(s, g_password), "telnetd: hesap parolasiyla giris")) { if (s >= 0) close(s); return; }
     check(!strstr(g_resp, g_password), "telnetd: parola ekrana yansimaz");
 
     tn_send(s, "version\r\n");
-    check(tn_expect(s, "\nzerux:/# ", 5000) && strstr(g_resp, "ZeruX"), "telnetd: kernel komutu (version)");
+    check(tn_expect(s, "system@zerux:/# ", 5000) && strstr(g_resp, "ZeruX"), "telnetd: kernel komutu (version)");
     tn_send(s, "ecx\x7Fho  merhaba dunya\r");             /* geri silme + yalnızca CR */
     write_all(s, "", 1);                                   /* CR NUL */
     check(tn_expect(s, "\r\nmerhaba dunya\r\n", 5000) && tn_expect(s, "zerux:/# ", 5000),
@@ -1105,7 +1106,7 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "ses", "muzik", "agpanel", "sespanel", "settings", "aurora", "init", "giris", "desktop", "editor", "ayar" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "ses", "muzik", "agpanel", "sespanel", "settings", "aurora", "init", "giris", "desktop", "editor", "ayar", "olay", "servis" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");
@@ -1120,6 +1121,14 @@ int main(int argc, char **argv) {
         unlink("/disk/fat0/autest.htm");
     }
 
+    /* Uzak bağlantı kapalı gelir; hesaba parola koyup açınca init servisi başlatır */
+    check(remote_cfg(REMOTE_TELNET) < 0 && !remote_running(REMOTE_TELNET) && dial(23) < 0, "uzak: telnet kendiliginden acik degil");
+    check(!hesap_remote_ready(0) && remote_set(REMOTE_TELNET, 1, hesap_remote_ready(0)) && remote_cfg(REMOTE_TELNET) < 0, "uzak: parolali hesap yokken acilmaz");
+    int remote = hesap_password(g_user, g_password) == 0 && !remote_set(REMOTE_TELNET, 1, hesap_remote_ready(1));
+    int port = dial_wait(23);
+    if (port >= 0) close(port);
+    check(remote && port >= 0, "uzak: acilinca telnetd basladi");
+
     int fd = open("/live/tasks", O_RDONLY);
     read_all(fd, g_resp, sizeof(g_resp));
     if (fd >= 0) close(fd);
@@ -1131,14 +1140,18 @@ int main(int argc, char **argv) {
     test_http_client();
     test_httpd();
 
-    /* login.cfg'yi telnetd ilk açılışta üretir: port açıldıysa dosya hazırdır */
-    int s = dial_wait(23);
-    if (s >= 0) close(s);
-    if (check(login_load(g_user, g_password) == 0 && strlen(g_password) >= 8, "giris: login.cfg uretilmis, parola en az 8 karakter")) {
+    if (remote) {
         test_ftpd();
         test_ftp_client();
         test_telnet();
     }
+    int left = tn_open();                                  /* girişte bekleyen oturum da kapanmalı */
+    remote = !remote_set(REMOTE_TELNET, 0, 0);
+    for (int i = 0; i < 50 && remote_running(REMOTE_TELNET); i++) sleep(100);
+    check(remote && left >= 0 && !remote_running(REMOTE_TELNET) && dial(23) < 0, "uzak: kapatinca servis ve acik oturumlar biter");
+    if (left >= 0) close(left);
+    unlink("/disk/fat0/cfg/uzak.cfg");
+    check(hesap_password(g_user, "") == 0, "uzak: sinama parolasi kaldirildi");
 
     printf("=== SONUC: %d/%d sistem testi basarili ===\n", g_pass, g_pass + g_fail);
     return g_fail;

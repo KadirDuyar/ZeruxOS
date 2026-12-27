@@ -17,6 +17,7 @@
 #include "security.h"
 #include "framebuffer.h"
 #include "task.h"
+#include "events.h"
 #include "scheduler.h"
 #include "pcm.h"
 #include "vfs.h"
@@ -780,7 +781,10 @@ static int32_t sys_stat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     if (r < 0) return r;
     vfs_node_t *node = vfs_lookup(path);
     if (!node) return -ZX_ENOENT;
-    fill_stat(node, (struct zx_stat *)arg2);
+    struct zx_stat *st = (struct zx_stat *)arg2;
+    char owner[ZX_USER_MAX];
+    fill_stat(node, st);
+    st->st_mode |= sec_mode(path, st->st_mode == ZX_S_IFDIR, owner);
     return 0;
 }
 
@@ -919,6 +923,19 @@ static int32_t sys_pcm_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     return slot;
 }
 
+/* SYS_EVENT_OPEN (62): (gecmis) */
+static int32_t sys_event_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+    (void)a2; (void)a3;
+    task_t *curr = task_get_current();
+    if (!curr) return -ZX_ESRCH;
+    int slot = fd_slot_alloc(curr, 0);
+    if (slot < 0) return slot;
+    int32_t kfd = event_open(a1 != 0);
+    if (kfd < 0) return kfd;
+    curr->fds[slot] = kfd;
+    return slot;
+}
+
 /* SYS_RENAME (57): (oldpath, newpath) */
 static int32_t sys_rename_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
@@ -960,6 +977,20 @@ static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
         if (strnlen_user(curr, (const char *)a2, ZX_USER_MAX) < 0) return -ZX_EFAULT;
         return sec_login(curr, (const char *)a2, a3);
     }
+    if (a1 == ZX_SEC_ATTEMPT) {
+        if (strnlen_user(curr, (const char *)a2, ZX_USER_MAX) < 0) return -ZX_EFAULT;
+        int r = sec_check(ZX_CAP_USERS, "password attempt");
+        return r < 0 ? r : sec_attempt((const char *)a2, a3 == 1, timer_get_uptime_ms());
+    }
+    if (a1 == ZX_SEC_OWNER) {
+        char path[ZX_PATH_MAX], owner[ZX_USER_MAX];
+        if (!user_writable(curr, a3, ZX_USER_MAX)) return -ZX_EFAULT;
+        int r = user_path_resolve(curr, (const char *)a2, path);
+        if (r < 0) return r;
+        sec_mode(path, 0, owner);
+        kmemcpy((void *)a3, owner, ZX_USER_MAX);
+        return 0;
+    }
     if (a1 > ZX_SEC_DROP) return -ZX_EINVAL;
     if (a1 == ZX_SEC_DROP) curr->caps &= ~a2;
     return (int32_t)curr->caps;
@@ -997,7 +1028,9 @@ static int32_t sys_poll_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     if (nfds > 0 && !user_writable(curr, arg1, nfds * sizeof(struct zx_pollfd))) return -ZX_EFAULT;
 
     struct zx_pollfd *fds = (struct zx_pollfd *)arg1;
-    uint32_t start = timer_get_uptime_ms();
+    uint32_t start = timer_get_uptime_ms(), step = POLL_RECHECK_MS;
+    for (uint32_t i = 0; i < nfds; i++)                     /* konsolun bekleme kuyruğu yok */
+        if (fds[i].fd >= 0 && fds[i].fd < TASK_MAX_FDS && curr->fds[fds[i].fd] == TASK_FD_CONSOLE_IN) step = 10;
     for (;;) {
         int32_t count = 0;
         for (uint32_t i = 0; i < nfds; i++) {
@@ -1007,8 +1040,9 @@ static int32_t sys_poll_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
             if (re) count++;
         }
         if (count > 0 || timeout == 0) return count;
-        if (timeout > 0 && timer_get_uptime_ms() - start >= (uint32_t)timeout) return 0;
-        task_sleep_ms(5);
+        uint32_t passed = timer_get_uptime_ms() - start;
+        if (timeout > 0 && passed >= (uint32_t)timeout) return 0;
+        poll_wait(timeout > 0 && (uint32_t)timeout - passed < step ? (uint32_t)timeout - passed : step);
     }
 }
 
@@ -1119,6 +1153,7 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_RENAME]  = sys_rename_handler;
     syscall_table[ZX_SYS_UMOUNT]  = sys_umount_handler;
     syscall_table[ZX_SYS_PCM_OPEN] = sys_pcm_open_handler;
+    syscall_table[ZX_SYS_EVENT_OPEN] = sys_event_open_handler;
     syscall_table[ZX_SYS_KILL]    = sys_kill_handler;
     syscall_table[ZX_SYS_SEC]     = sys_sec_handler;
     syscall_table[ZX_SYS_GETPPID] = sys_getppid_handler;

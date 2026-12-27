@@ -14,6 +14,7 @@
 #include "redir.h"
 #include "string.h"
 #include "syscall.h"
+#include "sysinfo.h"
 #include "zui.h"
 
 #define LINE_CAP  256
@@ -26,9 +27,9 @@ static int32_t g_len, g_cur;
 static int  g_hist_n, g_hist_pos, g_scroll, g_quit;
 
 static void prompt(void) {
-    char cwd[PATH_MAX];
-    scr_puts(getcwd(cwd, sizeof(cwd)) ? cwd : "?");
-    scr_puts("> ");
+    char text[PATH_MAX + 64];
+    shell_prompt(text, sizeof(text));
+    scr_puts(text);
 }
 
 /* Satırı sözcüklere ayırır ("tırnak içi" tek sözcük). p değişir. */
@@ -64,7 +65,7 @@ static void run_line(const char *line) {
     if (!strcmp(w[0], "clear")) { scr_clear(); return; }
     if (!strcmp(w[0], "pwd"))   { scr_puts(getcwd(path, sizeof(path)) ? path : "?"); scr_puts("\n"); return; }
     if (!strcmp(w[0], "cd")) {
-        if (chdir(n > 1 ? w[1] : "/") < 0) error_line("cd");
+        if (chdir(n > 1 ? w[1] : getenv("HOME") ? getenv("HOME") : "/") < 0) error_line("cd");
         return;
     }
     if (!strcmp(w[0], "edit") || !strcmp(w[0], "selftest")) {
@@ -72,7 +73,7 @@ static void run_line(const char *line) {
         return;
     }
     if (!strcmp(w[0], "help"))
-        scr_puts("Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: ayar. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n"
+        scr_puts("Terminal: cd, pwd, clear, exit; komut > dosya. Ayarlar: ayar. Yetki: sudo KOMUT. Ctrl+C durdurur, Ctrl+D girdiyi bitirir.\n"
                  "Programlar: ls /disk/fat0/bin. Kernel komutlari:\n");
 
     int found = path_find(w[0], path, sizeof(path)) == 0;
@@ -248,6 +249,7 @@ int main(int argc, char **argv) {
     }
     zwin_set_min_size(win.id, 320, 180);
     scr_set_width((win.surf.w - 2 * PAD) / 8);
+    if (getenv("HOME")) chdir(getenv("HOME"));
     scr_clear();
     scr_puts("ZeruX Terminal - 'help' ile komutlari gor, Ctrl+C programi durdurur\n");
     prompt();

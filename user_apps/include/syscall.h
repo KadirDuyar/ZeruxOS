@@ -118,6 +118,7 @@ int   unlink(const char *path);
 int   mkdir(const char *path);
 int   rmdir(const char *path);
 int   pcm_open(void);                  /* ses çıkışı (48 kHz, 16 bit, stereo); ENOENT: aygıt yok, EBUSY: 8 program açık */
+int   event_open(int history);         /* kernel olaylarını dinle (read / poll); history: son 64 olay da gelsin */
 int   umount(const char *path);        /* USB belleği güvenle ayır; açık dosya varsa EBUSY */
 int   rename(const char *from, const char *to);   /* hedef varsa EEXIST, başka diskse EXDEV */
 int   chdir(const char *path);
@@ -140,6 +141,8 @@ int   sec_caps(void);
 int   sec_data_dir(char *out, int size);   /* programın kendi klasörü; yoksa oluşturur. 0 | -1 */
 int   sec_user(char *out, int size);       /* işlemin kullanıcısı; 0 | -1 */
 int   sec_login(const char *user, int keep);   /* kimliği değiştirir (hesap.h: hesap_login). Kalan yetkiler | -1 */
+int   sec_attempt(const char *user, int ok);   /* parola denemesi: beklenecek ms | -1; bkz. ZX_SEC_ATTEMPT */
+int   sec_owner(const char *path, char out[ZX_USER_MAX]);
 int   sec_drop(int caps);                  /* kalan yetkileri döndürür */
 
 /* İşlem oluşturma: spawn = posix_spawn benzeri (yeni işlem, ebeveyn devam eder);

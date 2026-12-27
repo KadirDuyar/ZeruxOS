@@ -25,7 +25,7 @@ import time
 
 import run_logged
 
-USER = "zerux"
+USER = "system"
 PASSWORD = secrets.token_hex(8)       # her çalıştırmada farklı, yalnızca bu imajda
 HOST = "127.0.0.1"                    # ZeruX'a bağlanılan adres (test_lan.py değiştirir)
 HERE = "10.0.2.2"                     # ZeruX'un bu bilgisayarı gördüğü adres
@@ -116,11 +116,20 @@ class Telnet:
         if self.expect("parola: ") is None:
             return False
         self.send(password + "\r\n")
-        return self.expect("zerux:/# ") is not None
+        self.prompt = f"{user}@zerux:/" + ("# " if user == "system" else "$ ")
+        return self.expect(self.prompt) is not None
 
     def command(self, line, timeout=15):
         self.send(line + "\r\n")
-        return self.expect("zerux:/# ", timeout) or ""
+        return self.expect(self.prompt, timeout) or ""
+
+    def sudo(self, line, password, timeout=20):
+        """Yalnızca parola sorusundan sonrası; soru gelmezse bütün çıktı"""
+        self.send(f"sudo {line}\r\n")
+        if self.expect("parolasi: ") is None:
+            return ""
+        self.send(password + "\r\n")
+        return self.expect(self.prompt, timeout) or ""
 
     def close(self):
         self.sock.close()
@@ -134,13 +143,14 @@ def free_port():
 
 def make_image(image, fat_lba, build, services):
     """İmajın FAT bölümünü bu testin ayar dosyalarıyla yeniden yazar."""
-    part = os.path.join(build, "fat32_net.img")
+    part = os.path.join(build, os.path.basename(image) + ".fat")      # testler birlikte koşabilir
     env = dict(os.environ, ZERUX_LOGIN=f"{USER}:{PASSWORD}", ZERUX_SERVICES=services)
-    with open(os.path.join(build, "mkfat32_net.log"), "w", encoding="utf-8") as log:
+    with open(part + ".log", "w", encoding="utf-8") as log:
         subprocess.run([sys.executable, "tools/mkfat32.py", part], env=env, stdout=log, check=True)
     with open(part, "rb") as src, open(image, "r+b") as dst:
         dst.seek(fat_lba * 512)
         dst.write(src.read())
+    os.unlink(part)
 
 
 def wait_boot(port, qemu):
@@ -205,6 +215,8 @@ def test_telnet(rep, port):
 def add_account(t, name, kind, password):
     """Terminaldeki gibi: hesap açar, parolasını sorulunca yazar. Parola ekranda görünmemeli"""
     ok = "tamam" in t.command(f"ayar kullanici ekle {name} {kind}")
+    if not password:
+        return ok
     t.send(f"ayar kullanici parola {name}\r\n")
     for _ in range(2):
         ok = t.expect("eniden: " if _ else "parolasiz): ") is not None and ok
@@ -247,11 +259,29 @@ def test_accounts(rep, port, ftp_port):
         t.close()
     t = Telnet(port)
     if rep.check(t.login(ayse, "ayse"), "hesap: yonetici hesabi giriyor"):
-        rep.check("merhaba" in t.command("cat /disk/fat0/users/ali/not.txt") and "tamam" in t.command("ayar kullanici sil bos"),
-                  "hesap: yonetici dosyalari gorur, hesap siler")
-        out = t.command("ayar kullanici tur ayse kullanici")
-        rep.check("oturum" in out, "hesap: yonetici kendi turunu degistiremez", repr(out))
+        out = t.command("cat /disk/fat0/users/ali/not.txt") + t.command("ayar kullanici sil bos") + t.command("echo x > /disk/fat0/index.html")
+        rep.check("merhaba" not in out and "tamam" not in out and "yetkiniz yok" in out, "sudo: yonetici oturumu sudo'suz yetkisiz", repr(out))
+        rep.check("ayse" in t.command("whoami").split("\n", 1)[-1].split("@")[0] and "\nzerux\r\n" in t.command("hostname"), "hesap: whoami ve hostname")
+        t.send("sudo whoami\r\n")
+        t.expect("parolasi: ")
+        t.send("yanlis\r\n")
+        wrong = t.expect("parolasi: ") or ""
+        t.send(ayse + "\r\n")
+        out = t.expect(t.prompt) or ""
+        rep.check("Parola yanlis" in wrong and "\nsystem\r\n" in out and ayse not in out, "sudo: yanlis parola reddedilir, dogrusu system yapar", repr(wrong + out))
+        rep.check("merhaba" in t.sudo("cat /disk/fat0/users/ali/not.txt", ayse) and "tamam" in t.sudo("ayar kullanici sil bos", ayse), "sudo: baskasinin dosyasi ve hesap silme")
+        rep.check("policy" in t.sudo("firewall status", ayse) and "\nayse\r\n" in t.command("whoami"), "sudo: kernel komutu calisir, oturum yetkisiz surer")
+        out = t.command("ls -l /disk/fat0/bin")
+        rep.check(re.search(r"-rwsr-xr-x +system +\d+ +sudo\.elf", out) and re.search(r"-rwxr--r-- +system +\d+ +init\.elf", out), "hesap: ls -l izinleri ve SUID'i gosterir", repr(out[:300]))
+        rep.check("uzaktan" in t.command("su") and "uzaktan" in t.command("sudo -s"), "sudo: uzaktan yerel ekranda system terminali acilamaz")
         t.close()
+    t = Telnet(port)
+    rep.check(not t.login(PASSWORD), "sudo: yonetici varken system'e dogrudan girilemez")
+    t.close()
+    t = Telnet(port)
+    if t.login(ali, "ali"):
+        rep.check("yonetici degil" in t.command("sudo whoami") and "islem izni yok" in t.command("sudo reboot"), "sudo: standart hesaba parola bile sormaz")
+    t.close()
     results = []
     for user, password in (("ali", ali), ("ayse", ayse)):
         ftp = ftplib.FTP()
@@ -266,6 +296,9 @@ def test_accounts(rep, port, ftp_port):
     admin.command("ayar kullanici sil ayse")
     t = Telnet(port)
     rep.check("ayse" not in admin.command("ayar kullanici") and not t.login(ayse, "ayse"), "hesap: silinen hesap giremez")
+    t.close()
+    t = Telnet(port)
+    rep.check(t.login(PASSWORD), "sudo: yonetici kalmayinca system yine girebilir")
     t.close()
     admin.close()
 
@@ -289,6 +322,30 @@ def test_settings(rep, port):
     out = t.command("ayar ag.adres") + t.command("cat /live/netstats")
     rep.check("ag.adres = otomatik" in out and '"dhcp":1' in out and "10.0.2.15" in out, "ayar: dosyayi elle yazmak da ayni ayari degistirir", repr(out))
     t.close()
+
+
+def test_remote(rep, port, ftp_port):
+    """Uzak bağlantı 'ayar' ile kapanır; en son çalışır, çünkü kendi oturumunu da kapatır"""
+    t = Telnet(port)
+    t.login(PASSWORD)
+    out = t.command("servis")
+    rep.check(re.search(r"telnetd +always +calisiyor", out) and re.search(r"httpd +never +durdu", out), "servis: liste", repr(out))
+    rep.check("bekliyor" not in out and "yonetilmez" in t.command("servis durdur desktop"), "servis: masaustu durdurulamaz")
+    out = t.command("servis yeniden ftpd")
+    time.sleep(3)
+    rep.check("baslatiliyor" in out and re.search(r"ftpd +always +calisiyor", t.command("servis")), "servis: yeniden baslatma", repr(out))
+    t.command("ayar uzak.ftp hayir")
+    time.sleep(3)
+    out = t.command("servis") + t.command("cat /disk/fat0/cfg/uzak.cfg")
+    rep.check(re.search(r"ftpd +never +durdu", out) and "TELNET=1" in out and "FTP=0" in out, "uzak: ftp kapandi, telnet acik kaldi", repr(out))
+    t.send("ayar uzak.telnet hayir\r\n")
+    while t.expect("\n", 5) is not None:
+        pass
+    rep.check(t.closed, "uzak: telnet kapaninca acik oturum da kapanir")
+    t.close()
+    again = Telnet(port)
+    rep.check(again.expect("kullanici: ", 5) is None, "uzak: kapali telnet yeni baglanti kabul etmez")
+    again.close()
 
 
 class ForwardedFTP(ftplib.FTP):
@@ -481,6 +538,7 @@ def main():
                 except (OSError, EOFError, ftplib.Error) as e:
                     rep.check(False, f"{name}: test yarida kaldi", f"{type(e).__name__}: {e}")
             rep.check(is_silent(http_port, b"GET /api/shell HTTP/1.1\r\n\r\n"), "http: web yonetimi kapali (port 80)")
+            test_remote(rep, telnet_port, ftp_port)
             rep.check(qemu.poll() is None, "sistem: testlerden sonra hala calisiyor")
     finally:
         qemu.terminate()

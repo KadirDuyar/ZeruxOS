@@ -19,6 +19,7 @@
 #include "fat32.h"
 #include "dhcp.h"
 #include "firewall.h"
+#include "watchdog.h"
 #include "tcp.h"
 #include <stddef.h>
 
@@ -251,6 +252,7 @@ static void arp_release(uint32_t ip, const uint8_t *mac);
 
 static void netd_main(void) {
     for (;;) {
+        watchdog_beat("netd");
         net_poll();
         tcp_timer_poll();
         dhcp_poll();

@@ -16,6 +16,7 @@
 #include "serial.h"
 #include "poll.h"
 #include "task.h"
+#include "events.h"
 #include "timer.h"
 #include "zerux/abi.h"
 #include "cpu.h"
@@ -99,6 +100,7 @@ int vfs_register_mount(const char *path, vfs_node_t *root_node) {
     g_mounts[g_mount_count].root_node = root_node;
     g_mount_count++;
     irq_restore(fl);
+    kevent_mount(path, 1);
 
     kdbg("vfs", "Registered mount point '%s' -> Root Node '%s' (%p)",
                   path, root_node->name, root_node);
@@ -109,6 +111,7 @@ void vfs_unregister_mount(const vfs_node_t *root_node) {
     uint32_t fl = irq_save();
     for (uint32_t i = 0; i < g_mount_count; i++) {
         if (g_mounts[i].root_node != root_node) continue;
+        kevent_mount(g_mounts[i].path, 0);
         for (g_mount_count--; i < g_mount_count; i++) g_mounts[i] = g_mounts[i + 1];
     }
     irq_restore(fl);

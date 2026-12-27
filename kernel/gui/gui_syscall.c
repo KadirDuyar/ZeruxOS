@@ -29,6 +29,7 @@
 #include "framebuffer.h"
 #include "mouse.h"
 #include "task.h"
+#include "events.h"
 #include "security.h"
 #include "vmm.h"
 #include "object.h"
@@ -317,8 +318,9 @@ int32_t sys_win_event_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
         }
         if (r < 0 || !get_owned_window(curr, win_id)) return -ZX_ENOENT;
         if (timeout_ms == 0) return 0;
-        if (timeout_ms > 0 && (timer_get_uptime_ms() - start) >= (uint32_t)timeout_ms) return 0;
-        task_sleep_ms(10);
+        uint32_t passed = timer_get_uptime_ms() - start;
+        if (timeout_ms > 0 && passed >= (uint32_t)timeout_ms) return 0;
+        win_event_wait(win_id, timeout_ms > 0 ? (uint32_t)timeout_ms - passed : POLL_RECHECK_MS);
     }
 }
 

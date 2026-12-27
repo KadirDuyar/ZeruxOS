@@ -220,6 +220,8 @@ def test_ehci(rep, m, stick, url):
     t.command("rm /disk/fat0/veri.bin", 30)
 
     rep.check("can be removed" in t.command("umount /disk/usb0") and "usb0" not in t.command("mount"), "ehci: guvenle cikarildi")
+    text = t.command("cat /live/events")
+    rep.check(0 < text.find(" disk mount /disk/usb0") < text.find(" disk umount /disk/usb0"), "ehci: takma ve cikarma olay kanalinda", repr(text))
     for name in ("veri.bin", "geri.bin"):
         rep.check(read_fat(*stick, name) == DATA, f"ehci: {name} bu bilgisayarda bayt bayt ayni")
     ok, text = fsck(*stick, m.build)

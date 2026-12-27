@@ -101,6 +101,8 @@ void wm_destroy_window(int32_t id);
 
 /* Başlık çubuğu yüksekliği (NO_CHROME ise 0). */
 int32_t wm_chrome_h(const window_t *win);
+/* Küçültme düğmesinin solu: büyütme düğmesi yoksa kapatmanın hemen yanında durur */
+int32_t wm_min_button_x(const window_t *win);
 
 /* NULL if id is invalid or the window was destroyed. */
 gfx_surface_t *wm_get_content_surface(int32_t id);

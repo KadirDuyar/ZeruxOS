@@ -9,12 +9,24 @@
  * services.cfg biçimi — satır başına bir servis, '#' ile başlayan satırlar yorum:
  *
  *     # ad      politika  program                    argümanlar
- *     telnetd   always    /disk/fat0/bin/telnetd.elf 23
+ *     telnetd   always    after=net  /disk/fat0/bin/telnetd.elf 23
  *     httpd     never     /disk/fat0/bin/httpd.elf   80
  *
  *   politika:  always   bittiğinde yeniden başlat (çok sık çöküyorsa bekletilir)
  *              once     bir kez çalıştır, bitince bırak
  *              never    tanımlı ama başlatılmaz (devre dışı)
+ *
+ *   after=a,b  (isteğe bağlı) önce bunlar hazır olsun. "net": ağ adresi alındı;
+ *              servis adı: always ise çalışıyor, once ise başarıyla bitmiş.
+ *
+ * Çalışırken yönetim bin/servis.c iledir. Komutlar olay kanalından gelir: kanala yazmak
+ * ZX_CAP_CONTROL ister, bu yüzden init ayrıca yetki denetlemez.
+ *     istek:  app servis-istek <kimlik> <komut> [ad]
+ *     yanıt:  app servis-yanit <kimlik> <metin>      son satır: "= 0" ya da "= 1" (hata)
+ *     duyuru: app servis <ad> basladi | durdu | hata
+ *
+ * Uzak bağlantı (cfg/uzak.cfg: TELNET=0|1, FTP=0|1) telnetd ve ftpd satırlarının politikasından
+ * önce gelir; dosya saniyede bir okunur, elle değiştirmek de yeter.
  *
  * Dosya yoksa init varsayılan bir dosya oluşturur.
  * =============================================================================
@@ -26,6 +38,7 @@
 #include "apptest.h"
 #include "sysinfo.h"
 #include "zwin.h"
+#include "poll.h"
 
 #define CFG_DIR   "/disk/fat0/cfg"
 #define CFG_FILE  "/disk/fat0/cfg/services.cfg"
@@ -34,36 +47,53 @@
 
 enum { POL_ALWAYS, POL_ONCE, POL_NEVER };
 
+#define BACKOFF_MAX 60      /* sn: sürekli çöken servisin en uzun beklemesi */
+
 typedef struct {
     char  name[16];
+    char  after[48];        /* "net,ses" ya da boş */
     char  path[96];
     char  argbuf[160];
     const char *argv[MAX_ARGS + 2];
     int   policy;
     int   pid;              /* 0 = çalışmıyor */
-    int   restarts;         /* son penceredeki yeniden başlatma sayısı */
-    int   window_start;     /* GetTickCount benzeri: init döngü sayacı (saniye) */
+    int   wanted;           /* çalışması isteniyor (politika ya da "servis baslat") */
+    int   done;             /* once: başarıyla bitti */
+    int   again;            /* durunca yeniden başlat ("servis yeniden") */
+    int   failures;         /* art arda kısa süren çalışma */
+    int   started;          /* sn */
+    int   not_before;       /* sn: bundan önce başlatma */
+    int   listed;           /* yenileme sırasında: dosyada hâlâ var */
 } service_t;
 
 static service_t g_svc[MAX_SVC];
 static int g_nsvc = 0;
-static int g_uptime_s = 0;
+static int g_events = -1;            /* olay kanalı; açılamazsa -1 ve komut alınmaz */
+static int g_net_up;
+static int g_headless;               /* grafik ekran yok: masaüstü başlatılmaz */
+static int g_remote[REMOTE_COUNT] = { -1, -1 };      /* uzak.cfg'nin uygulanan değerleri */
+
+static int now_s(void) { return uptime_ms() / 1000; }
 
 #define LOGIN_ELF "/disk/fat0/bin/giris.elf"
 #define DESKTOP_LINE "desktop   always    " LOGIN_ELF
+#define TELNETD_LINE "telnetd   never     after=net /disk/fat0/bin/telnetd.elf 23"
+#define FTPD_LINE    "ftpd      never     after=net /disk/fat0/bin/ftpd.elf"
 static const char DEFAULT_CFG[] =
     "# ZeruX servis tanimlari (init tarafindan okunur)\n"
     "# ad      politika  program                    argumanlar\n"
     "# politika: always (bitince yeniden baslat) | once | never (devre disi)\n"
-    "# telnetd: tek uzaktan yonetim yolu; kullanici/parola cfg/login.cfg dosyasinda\n"
-    "# httpd:   yalnizca web dosyalari (yonetim yok);  ftpd: login.cfg ile giris\n"
+    "# after=net: ag adresi alininca baslat (after=AD: o servis hazir olunca)\n"
+    "# calisirken yonetmek icin terminalde: servis\n"
+    "# telnetd, ftpd: Ayarlar > Uzak baglanti (cfg/uzak.cfg) acar; parolasi olan hesaplar girer\n"
+    "# httpd:   yalnizca web dosyalari (yonetim yok)\n"
     "# desktop: giris ekrani ve masaustu (satir silinse de baslar; kapatmak icin never)\n"
     "# ses:     acilis sesi (istemiyorsaniz never)\n"
     DESKTOP_LINE "\n"
     "ses       once      /disk/fat0/bin/ses.elf acilis\n"
-    "telnetd   always    /disk/fat0/bin/telnetd.elf 23\n"
+    TELNETD_LINE "\n"
     "httpd     never     /disk/fat0/bin/httpd.elf   80\n"
-    "ftpd      never     /disk/fat0/bin/ftpd.elf\n";
+    FTPD_LINE "\n";
 
 static int is_space(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 
@@ -92,29 +122,52 @@ static int split(char *line, char **words, int max) {
     return n;
 }
 
+static service_t *find_by_name(const char *name) {
+    for (int i = 0; i < g_nsvc; i++) if (!strcmp(g_svc[i].name, name)) return &g_svc[i];
+    return 0;
+}
+
 static void parse_line(char *line) {
     while (is_space(*line)) line++;
     if (!*line || *line == '#') return;
-    if (g_nsvc >= MAX_SVC) return;
 
-    char *w[3 + MAX_ARGS];
-    int n = split(line, w, 3 + MAX_ARGS);
-    if (n < 3) { printf("[init] ignoring malformed line (need: name policy program)\n"); return; }
+    char *w[4 + MAX_ARGS];
+    int n = split(line, w, 4 + MAX_ARGS), p = 2;
+    const char *after = "";
+    if (n > p && !strncmp(w[p], "after=", 6)) after = w[p++] + 6;
+    if (n <= p) { printf("[init] ignoring malformed line (need: name policy program)\n"); return; }
 
-    service_t *s = &g_svc[g_nsvc];
-    memset(s, 0, sizeof(*s));
-    strncpy(s->name, w[0], sizeof(s->name));
+    int policy;
+    if (!strcmp(w[1], "always"))     policy = POL_ALWAYS;
+    else if (!strcmp(w[1], "once"))  policy = POL_ONCE;
+    else if (!strcmp(w[1], "never")) policy = POL_NEVER;
+    else { printf("[init] %s: unknown policy '%s'\n", w[0], w[1]); return; }
+    if (g_headless && !strcmp(w[0], "desktop")) policy = POL_NEVER;
+    if (strlen(w[0]) >= (int)sizeof(g_svc[0].name) || strlen(after) >= (int)sizeof(g_svc[0].after)) {
+        printf("[init] %s: name or after= too long\n", w[0]);
+        return;
+    }
+
+    /* Aynı adlı servis güncellenir: çalışan süreç ve sayaçları korunur */
+    service_t *s = find_by_name(w[0]);
+    if (!s) {
+        if (g_nsvc >= MAX_SVC) { printf("[init] too many services, ignoring %s\n", w[0]); return; }
+        s = &g_svc[g_nsvc++];
+        memset(s, 0, sizeof(*s));
+        strcpy(s->name, w[0]);
+        s->policy = -1;
+    }
+    if (s->policy != policy) { s->wanted = policy != POL_NEVER; s->done = 0; }
+    s->policy = policy;
+    s->listed = 1;
+    strcpy(s->after, after);
     /* Eski services.cfg masaüstünü doğrudan başlatır: giriş ekranı ve parola atlanmasın */
-    strncpy(s->path, strcasecmp(w[2], "/disk/fat0/bin/desktop.elf") ? w[2] : LOGIN_ELF, sizeof(s->path));
-    if (!strcmp(w[1], "always"))     s->policy = POL_ALWAYS;
-    else if (!strcmp(w[1], "once"))  s->policy = POL_ONCE;
-    else if (!strcmp(w[1], "never")) s->policy = POL_NEVER;
-    else { printf("[init] %s: unknown policy '%s'\n", s->name, w[1]); return; }
+    strncpy(s->path, strcasecmp(w[p], "/disk/fat0/bin/desktop.elf") ? w[p] : LOGIN_ELF, sizeof(s->path) - 1);
 
     /* argv[0] = servis adı, ardından argümanlar (argbuf içine kopyalanır) */
     int o = 0, a = 0;
     s->argv[a++] = s->name;
-    for (int i = 3; i < n && a < MAX_ARGS + 1; i++) {
+    for (int i = p + 1; i < n && a < MAX_ARGS + 1; i++) {
         int l = strlen(w[i]);
         if (o + l + 1 > (int)sizeof(s->argbuf)) break;
         memcpy(s->argbuf + o, w[i], l + 1);
@@ -122,7 +175,6 @@ static void parse_line(char *line) {
         o += l + 1;
     }
     s->argv[a] = 0;
-    g_nsvc++;
 }
 
 static void load_config(void) {
@@ -143,21 +195,255 @@ static void load_config(void) {
     }
 }
 
+/* ── Olay kanalı ────────────────────────────────────────────────────────── */
+
+static void announce(const char *name, const char *what) {
+    char line[64];
+    int n = snprintf(line, sizeof(line), "servis %s %s", name, what);
+    if (g_events >= 0) write(g_events, line, n);
+}
+
+static void reply(const char *id, const char *text) {
+    char line[80];
+    int n = snprintf(line, sizeof(line), "servis-yanit %s %s", id, text);
+    if (n >= (int)sizeof(line)) n = sizeof(line) - 1;
+    if (g_events >= 0) write(g_events, line, n);
+}
+
+/* ── Bağımlılık ─────────────────────────────────────────────────────────── */
+
+/* "a,b" listesindeki sıradaki ad; 0: bitti */
+static int next_name(const char **list, char out[16]) {
+    const char *p = *list;
+    int n = 0;
+    while (*p == ',') p++;
+    while (*p && *p != ',') { if (n < 15) out[n++] = *p; p++; }
+    out[n] = '\0';
+    *list = p;
+    return n > 0;
+}
+
+static int is_ready(const char *name) {
+    if (!strcmp(name, "net")) return g_net_up;
+    const service_t *d = find_by_name(name);
+    if (!d) return 1;                              /* check_deps() açılışta uyardı; sistemi kilitleme */
+    return d->policy == POL_ONCE ? d->done : d->pid > 0;
+}
+
+/* Beklenen ilk ad out'a yazılır; 0: beklenen yok */
+static int waiting_for(const service_t *s, char out[16]) {
+    const char *l = s->after;
+    while (next_name(&l, out)) if (!is_ready(out)) return 1;
+    return 0;
+}
+
+static int depends_on(const service_t *s, const char *name, int depth) {
+    char d[16];
+    const char *l = s->after;
+    while (next_name(&l, d)) {
+        const service_t *t = find_by_name(d);
+        if (!strcmp(d, name) || (t && depth < MAX_SVC && depends_on(t, name, depth + 1))) return 1;
+    }
+    return 0;
+}
+
+/* Tanımsız ada uyarır; birbirini bekleyen servislerin beklemesini kaldırır. Dönüş: bozulan döngü */
+static int check_deps(void) {
+    int loops = 0;
+    for (int i = 0; i < g_nsvc; i++) {
+        char d[16];
+        const char *l = g_svc[i].after;
+        while (next_name(&l, d))
+            if (strcmp(d, "net") && !find_by_name(d)) printf("[init] %s: after=%s is not defined, ignored\n", g_svc[i].name, d);
+        if (!depends_on(&g_svc[i], g_svc[i].name, 0)) continue;
+        printf("[init] %s: circular after=, ignored\n", g_svc[i].name);
+        g_svc[i].after[0] = '\0';
+        loops++;
+    }
+    return loops;
+}
+
+static const char *read_tasks(void) {
+    static char text[4200];
+    int fd = open("/live/tasks", O_RDONLY), n = 0, r;
+    while (fd >= 0 && n < (int)sizeof(text) - 1 && (r = read(fd, text + n, sizeof(text) - 1 - n)) > 0) n += r;
+    if (fd >= 0) close(fd);
+    text[n] = '\0';
+    return text;
+}
+
+/* ── Başlatma ve izleme ─────────────────────────────────────────────────── */
+
+/* Art arda n. başarısızlıktan sonra beklenecek süre: 1, 2, 4 ... BACKOFF_MAX sn */
+static int backoff(int n) { return n < 1 ? 0 : n > 6 ? BACKOFF_MAX : 1 << (n - 1) < BACKOFF_MAX ? 1 << (n - 1) : BACKOFF_MAX; }
+
 static void start_service(service_t *s) {
     int pid = spawn(s->path, s->argv);
+    s->started = now_s();
     if (pid < 0) {
-        printf("[init] %s: cannot start %s: %s (retry in 10 s)\n", s->name, s->path, strerror(errno));
         s->pid = 0;
-        s->window_start = g_uptime_s + 10;   /* her saniye denemeyi önle */
+        s->not_before = s->started + backoff(++s->failures);
+        printf("[init] %s: cannot start %s: %s (retry in %d s)\n", s->name, s->path, strerror(errno), backoff(s->failures));
+        announce(s->name, "hata");
         return;
     }
     s->pid = pid;
     printf("[init] %s started (pid %d)\n", s->name, pid);
+    announce(s->name, "basladi");
+}
+
+static void start_ready(void) {
+    char d[16];
+    for (int i = 0; i < g_nsvc; i++) {
+        service_t *s = &g_svc[i];
+        if (s->wanted && !s->pid && now_s() >= s->not_before && !waiting_for(s, d)) start_service(s);
+    }
+}
+
+static void on_exit(service_t *s, int status) {
+    int quick = now_s() - s->started < 60;
+    s->pid = 0;
+    printf("[init] %s exited (status %d)\n", s->name, status);
+    announce(s->name, "durdu");
+    if (s->again) { s->again = 0; s->wanted = 1; s->failures = 0; s->not_before = 0; return; }
+    if (s->policy == POL_ONCE || s->policy == POL_NEVER) {
+        s->wanted = 0;
+        s->done = status == 0;
+        return;
+    }
+    if (!s->wanted) return;                        /* "servis durdur" */
+    s->failures = quick ? s->failures + 1 : 0;
+    s->not_before = now_s() + backoff(s->failures);
+    if (s->failures > 1) printf("[init] %s: restart in %d s\n", s->name, backoff(s->failures));
 }
 
 static service_t *find_by_pid(int pid) {
     for (int i = 0; i < g_nsvc; i++) if (g_svc[i].pid == pid) return &g_svc[i];
     return 0;
+}
+
+static void check_net(void) {
+    static char buf[512];
+    int fd = open("/live/netstats", O_RDONLY), n = fd >= 0 ? read(fd, buf, sizeof(buf) - 1) : 0;
+    if (fd >= 0) close(fd);
+    buf[n > 0 ? n : 0] = '\0';
+    g_net_up = strstr(buf, "\"up\":1") != 0;
+}
+
+/* /live/tasks içinde adı name olan bütün işlemleri sonlandırır (telnet oturumları ayrı işlemlerdir) */
+static void kill_named(const char *name) {
+    char want[40];
+    const char *p = read_tasks();
+    int n = snprintf(want, sizeof(want), "  Name: %s ", name);
+    while ((p = strstr(p, "PID: "))) {
+        int pid = atoi(p += 5);
+        while (*p >= '0' && *p <= '9') p++;
+        if (pid > 1 && !strncmp(p, want, n)) kill_pid(pid);
+    }
+}
+
+/* uzak.cfg'de değişen satırı uygular; dosyada olmayan services.cfg'ye kalır */
+static void apply_remote(void) {
+    static const struct { const char *name, *line, *task; } R[REMOTE_COUNT] = { { "telnetd", TELNETD_LINE, "telnetd.elf" }, { "ftpd", FTPD_LINE, "ftpd.elf" } };
+    for (int i = 0; i < REMOTE_COUNT; i++) {
+        int on = remote_cfg(i);
+        if (on < 0 || on == g_remote[i]) continue;
+        g_remote[i] = on;
+        if (!find_by_name(R[i].name)) { char line[96]; strcpy(line, R[i].line); parse_line(line); }
+        service_t *s = find_by_name(R[i].name);
+        if (!s) continue;
+        s->policy = on ? POL_ALWAYS : POL_NEVER;
+        s->wanted = on;
+        s->again = s->failures = s->not_before = 0;
+        if (on) continue;
+        if (s->pid) kill_pid(s->pid);
+        kill_named(R[i].task);
+    }
+}
+
+/* Dosyadan silinen ya da "never" yapılan servis durdurulur; silinen, bitince listeden düşer */
+static void reload(void) {
+    for (int i = 0; i < g_nsvc; i++) g_svc[i].listed = 0;
+    load_config();
+    for (int i = 0; i < g_nsvc; i++) {
+        service_t *s = &g_svc[i];
+        if (s->listed || !strcmp(s->name, "desktop")) continue;
+        s->wanted = s->again = 0;
+        s->policy = POL_NEVER;
+    }
+    for (int i = 0; i < REMOTE_COUNT; i++) g_remote[i] = -1;
+    apply_remote();
+    for (int i = 0; i < g_nsvc; i++)
+        if (g_svc[i].pid && !g_svc[i].wanted && strcmp(g_svc[i].name, "desktop")) kill_pid(g_svc[i].pid);
+    check_deps();
+}
+
+static void describe(const service_t *s, char *out, int size) {
+    static const char *const pol[] = { "always", "once", "never" };
+    char d[16], state[40];
+    if (s->pid)                                  snprintf(state, sizeof(state), "calisiyor pid %d", s->pid);
+    else if (s->wanted && waiting_for(s, d))     snprintf(state, sizeof(state), "bekliyor: %s", d);
+    else if (s->wanted)                          snprintf(state, sizeof(state), "%d sn sonra denenecek", s->not_before > now_s() ? s->not_before - now_s() : 0);
+    else                                         snprintf(state, sizeof(state), "%s", s->done ? "tamamlandi" : "durdu");
+    snprintf(out, size, "%s %s %s", s->name, pol[s->policy], state);
+}
+
+/* Dönüş: 0 | 1; msg her zaman doldurulur ("liste" dışında) */
+static int command(const char *cmd, const char *name, char *msg, int size) {
+    if (!strcmp(cmd, "yenile")) { reload(); snprintf(msg, size, "services.cfg yeniden okundu"); return 0; }
+    service_t *s = name ? find_by_name(name) : 0;
+    if (!s) { snprintf(msg, size, name ? "boyle bir servis yok" : "servis adi gerekli"); return 1; }
+    /* Giriş ekranı masaüstünün ebeveynidir: durdurulursa açık oturum sahipsiz kalır */
+    if (!strcmp(s->name, "desktop")) { snprintf(msg, size, "masaustu buradan yonetilmez"); return 1; }
+
+    int stop = !strcmp(cmd, "durdur"), again = !strcmp(cmd, "yeniden");
+    if (!stop && !again && strcmp(cmd, "baslat")) { snprintf(msg, size, "bilinmeyen komut"); return 1; }
+    if (!stop && !again && s->pid) { snprintf(msg, size, "zaten calisiyor"); return 0; }
+    s->failures = s->not_before = 0;
+    s->wanted = !stop;
+    s->again = again && s->pid;
+    if ((stop || again) && s->pid) {
+        if (kill_pid(s->pid) < 0) { snprintf(msg, size, "durdurulamadi: %s", strerror(errno)); return 1; }
+    }
+    snprintf(msg, size, stop ? "durduruldu" : again ? "yeniden baslatiliyor" : "baslatiliyor");
+    return 0;
+}
+
+/* "<sira> <ms> app servis-istek <kimlik> <komut> [ad]": konu kernel'indir, taklit edilemez */
+static void on_event(char *line) {
+    char *w[7], text[72];
+    int n = split(line, w, 7);
+    if (n < 3) return;
+    if (!strcmp(w[2], "net")) check_net();
+    if (n < 6 || strcmp(w[2], "app") || strcmp(w[3], "servis-istek")) return;
+    int r = 0;
+    if (!strcmp(w[5], "liste")) {
+        for (int i = 0; i < g_nsvc; i++) {
+            if (!g_svc[i].listed && !g_svc[i].pid) continue;
+            describe(&g_svc[i], text, sizeof(text));
+            reply(w[4], text);
+        }
+    } else {
+        r = command(w[5], n > 6 ? w[6] : 0, text, sizeof(text));
+        reply(w[4], text);
+        start_ready();
+    }
+    reply(w[4], r ? "= 1" : "= 0");
+}
+
+/* Olay gelene ya da süre dolana dek bekler ve gelenleri işler */
+static void pump(int timeout_ms) {
+    static char buf[2048];
+    struct pollfd p = { g_events, POLLIN, 0 };
+    if (g_events < 0) { sleep(timeout_ms); check_net(); return; }
+    if (poll(&p, 1, timeout_ms) <= 0 || !(p.revents & POLLIN)) return;
+    int n = read(g_events, buf, sizeof(buf) - 1);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    for (char *line = buf, *nl; line && *line; line = nl ? nl + 1 : 0) {
+        if ((nl = strchr(line, '\n'))) *nl = '\0';
+        on_event(line);
+    }
 }
 
 /* /live/tasks metninde bizden önce başlamış, yaşayan bir init var mı? */
@@ -182,11 +468,30 @@ static int self_test(void) {
     app_check(older_init(T, 9) == 5 && older_init(T, 5) == 0, "init: ikinci servis yoneticisi birinciyi goruyor");
     app_check(older_init("[PCB] PID: 5  Name: init.elf  State: ZOMBIE\n[PCB] PID: 6  Name: x  State: READY\n", 9) == 0 &&
               older_init("", 9) == 0, "init: bitmis init engel degil");
-    char old[] = "desktop always /disk/fat0/bin/desktop.elf", now[] = DESKTOP_LINE;
+    char now2[] = DESKTOP_LINE, old[] = "desktop always /disk/fat0/bin/desktop.elf", now[] = DESKTOP_LINE;
     parse_line(old);
+    int login = g_nsvc == 1 && !strcmp(g_svc[0].path, LOGIN_ELF);
     parse_line(now);
-    app_check(g_nsvc == 2 && !strcmp(g_svc[0].path, LOGIN_ELF) && !strcmp(g_svc[1].path, LOGIN_ELF) && g_svc[0].policy == POL_ALWAYS,
+    app_check(login && g_nsvc == 1 && !strcmp(g_svc[0].path, LOGIN_ELF) && g_svc[0].policy == POL_ALWAYS,
               "init: eski services.cfg giris ekranini atlamaz");
+    app_check(g_svc[0].wanted && !g_svc[0].after[0], "init: ayni adli satir servisi gunceller");
+
+    g_nsvc = 0;
+    char l1[] = "a always after=net,b /x/a.elf 1 2", l2[] = "b once /x/b.elf", l3[] = "c always after=d /x/c.elf",
+         l4[] = "d always after=c /x/d.elf", l5[] = "e always after=net";
+    parse_line(l1); parse_line(l2); parse_line(l3); parse_line(l4); parse_line(l5);
+    char d[16];
+    app_check(g_nsvc == 4 && !strcmp(g_svc[0].path, "/x/a.elf") && !strcmp(g_svc[0].argv[2], "2") && !g_svc[0].argv[3], "init: after= okunuyor, programsiz satir reddedilir");
+    app_check(waiting_for(&g_svc[0], d) && !strcmp(d, "net"), "init: ag gelmeden baslamaz");
+    g_net_up = 1;
+    int b_wait = waiting_for(&g_svc[0], d) && !strcmp(d, "b");
+    g_svc[1].done = 1;
+    app_check(b_wait && !waiting_for(&g_svc[0], d), "init: once servisi bitince bekleyen hazir");
+    app_check(check_deps() == 1 && !g_svc[2].after[0] && g_svc[3].after[0], "init: birbirini bekleyen servisler kilitlenmez");
+    g_headless = 1;
+    parse_line(now2);
+    app_check(find_by_name("desktop") && !find_by_name("desktop")->wanted, "init: ekransiz makinede masaustu yeniden okumada da baslamaz");
+    app_check(backoff(0) == 0 && backoff(1) == 1 && backoff(4) == 8 && backoff(6) == 32 && backoff(100) == BACKOFF_MAX, "init: bekleme suresi katlanir ve sinirli");
     return g_apptest_fail != 0;
 }
 
@@ -194,64 +499,38 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     /* Tek servis yöneticisi: ikincisi aynı servisleri başlatıp portlar için çekişirdi */
-    static char tasks[4200];
-    int fd = open("/live/tasks", O_RDONLY), n = 0, r;
-    while (fd >= 0 && n < (int)sizeof(tasks) - 1 && (r = read(fd, tasks + n, sizeof(tasks) - 1 - n)) > 0) n += r;
-    if (fd >= 0) close(fd);
-    int other = older_init(tasks, getpid());
+    int other = older_init(read_tasks(), getpid());
     if (other) { printf("[init] already running (pid %d)\n", other); return 1; }
 
     printf("[init] ZeruX service manager (pid %d)\n", getpid());
+    struct zx_screen_info scr;
+    g_headless = zwin_get_screen(&scr) < 0;
     ensure_default_cfg();
     load_config();
     sound_load();                                                              /* açılış sesinden önce */
 
     /* Masaüstünü bilmeyen eski services.cfg ekranı boş bırakmasın */
     int listed = 0;
-    struct zx_screen_info scr;
     for (int i = 0; i < g_nsvc; i++) if (!strcmp(g_svc[i].name, "desktop")) listed = 1;
     if (!listed) { char line[] = DESKTOP_LINE; parse_line(line); }
-    if (zwin_get_screen(&scr) < 0)                                             /* grafik ekran yok */
-        for (int i = 0; i < g_nsvc; i++) if (!strcmp(g_svc[i].name, "desktop")) g_svc[i].policy = POL_NEVER;
+    apply_remote();
+    check_deps();
+    if ((g_events = event_open(0)) < 0) printf("[init] no event channel: 'servis' will not work\n");
+    check_net();                                       /* kanal açıldıktan sonra: arada gelen adres kaçmaz */
+    start_ready();
 
     int active = 0;
-    for (int i = 0; i < g_nsvc; i++) {
-        if (g_svc[i].policy == POL_NEVER) continue;
-        start_service(&g_svc[i]);
-        if (g_svc[i].pid) active++;
-    }
+    for (int i = 0; i < g_nsvc; i++) active += g_svc[i].pid > 0;
     printf("[init] %d service(s) running; config: %s\n", active, CFG_FILE);
 
     for (;;) {
-        int status = 0;
-        int pid = wait_nohang(-1, &status);
-        if (pid > 0) {
+        int status = 0, pid;
+        while ((pid = wait_nohang(-1, &status)) > 0) {
             service_t *s = find_by_pid(pid);
-            if (!s) continue;                       /* servis olmayan bir çocuk */
-            s->pid = 0;
-            printf("[init] %s exited (status %d)\n", s->name, status);
-            if (s->policy == POL_ALWAYS) {
-                /* Çökme döngüsü koruması: 60 sn içinde 5'ten fazla ise 30 sn bekle */
-                if (g_uptime_s - s->window_start > 60) { s->window_start = g_uptime_s; s->restarts = 0; }
-                if (++s->restarts > 5) {
-                    printf("[init] %s restarting too often; pausing 30 s\n", s->name);
-                    s->window_start = g_uptime_s + 30;
-                    s->restarts = 0;
-                    continue;
-                }
-                start_service(s);
-            }
-            continue;
+            if (s) on_exit(s, status);                 /* yoksa servis olmayan bir çocuk */
         }
-
-        /* Bekletilen (çökme döngüsündeki) servisleri zamanı gelince başlat */
-        for (int i = 0; i < g_nsvc; i++) {
-            service_t *s = &g_svc[i];
-            if (s->policy == POL_ALWAYS && s->pid == 0 && g_uptime_s >= s->window_start) {
-                start_service(s);
-            }
-        }
-        sleep(1000);
-        g_uptime_s++;
+        apply_remote();
+        start_ready();
+        pump(1000);
     }
 }

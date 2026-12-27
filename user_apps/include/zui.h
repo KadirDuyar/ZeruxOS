@@ -121,6 +121,8 @@ void zui_win_present_rect(zui_window_t *w, int32_t x, int32_t y, int32_t rw, int
 int  zui_win_poll(zui_window_t *w, struct zx_event *ev, int32_t timeout_ms);
 
 /* Üst çubuktaki bir simgenin altında açılan panel: başlıksız, sağ üstte */
+/* Panelin çıkış kodu: "Ayarlar'ı aç". Masaüstü açar: panel kendisi başlatsaydı Ayarlar panelin yetkisiyle sınırlı kalırdı */
+#define ZUI_POPUP_SETTINGS 10
 int  zui_popup_open(zui_window_t *w, const char *title, int32_t cw, int32_t ch);
 int  zui_popup_dismissed(const zui_window_t *w, const struct zx_event *ev);   /* Esc, odak kaybı, dışına tık; ev NULL olabilir */
 

@@ -114,6 +114,9 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Sistem Çağrıları | ✅ | `int 0x80`, 30+ çağrı, pointer doğrulama |
 | Nesne Yöneticisi | ✅ | Referans sayımlı, tip güvenli handle tablosu |
 | VFS | ✅ | vnode soyutlaması, mount tablosu, poll/select |
+| Servis yönetimi | ✅ | `servis` komutu: çalışırken başlatma, durdurma, yeniden okuma; `after=net` bağımlılığı |
+| Bekçi | ✅ | kesmeleri kapatıp takılan kernel kodunu ikinci çekirdek yakalar; takılan servis ve aşırı ısınma `olay` komutunda görünür |
+| Olay kanalı | ✅ | disk, ağ, bellek ve çökme olayları: `/live/events`, `olay` komutu |
 | FAT32 | ✅ | Okuma **ve** yazma, mkdir, create, delete |
 | RAM FS | ✅ | `/user` yazılabilir, `/live` procfs, `/wire` devfs |
 | Pipe | ✅ | `SYS_PIPE`, VFS düğümü olarak halka tampon |
@@ -270,7 +273,7 @@ Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
 16. cpu_sti()                              ← kesmeler burada açılır
 17. boot.png açılış logosu (2 sn)
 18. boot.cfg içinde test=1 ise selftest thread'i başlar (make test)
-19. klogd → usb_init() (tanıma ayrı görevde sürer) → shell_init()
+19. klogd, flushd, watchdogd → usb_init() (tanıma ayrı görevde sürer) → shell_init()
 20. init.elf → servisler (giriş ekranı → masaüstü, telnetd)
 21. ═══ IDLE LOOP ═══
       her 3 tick : wm_update() → compositor_compose() → vbe_refresh_screen()
@@ -491,6 +494,7 @@ Böylece ilk `switch_to` doğrudan `popad; popfd; ret` ile göreve dalar.
 **Kernel'in kendini koruması:** kod ve sabitler salt okunur, 0. sayfa haritada yok, her kernel yığınının altında 16 KB boş koruma alanı var.
 Yığın taşması çift hata olarak ayrı yığında işlenir ve yalnızca taşan görev ölür. Kesme işleyicisindeki hata o işleyiciyi kapatır.
 `boot.cfg` içinde `panic_reboot=10`: panic'ten 10 saniye sonra yeniden başlar (varsayılan kapalı).
+`watchdog=20`: ikinci çekirdek, saat 20 saniye ilerlemezse kilitlenen görevi bitirir (varsayılan 10, `0` kapatır; tek çekirdekte çalışmaz).
 
 ```c
 void schedule(void) {
@@ -917,7 +921,7 @@ typedef struct vfs_node {
 **Düğüm tipleri:** `FILE` · `DIRECTORY` · `CHARDEVICE` · `BLOCKDEVICE` · `PIPE` · `MOUNTPOINT`
 **Limitler:** 64 global FD · 256 karakter yol · 128 karakter isim
 
-`sys_poll()` ve `sys_select()` (fd_set ile) uygulanmıştır; poll callback'i sürücü seviyesinde çalışır (TCP dahil).
+`sys_poll()` ve `sys_select()` (fd_set ile) uygulanmıştır; poll callback'i sürücü seviyesinde çalışır (TCP dahil). Bekleyen program, veri gelince hemen uyanır (`kernel/fs/events.c`).
 
 ### 7.2 Mount Ağacı
 
@@ -1334,11 +1338,36 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 | Tür | Yapabildiği |
 |---|---|
 | `system` | Tektir, silinemez. Her şey |
-| `yonetici` | Hesapları, ağı ve sistemi yönetir, başkalarının dosyalarını açar. `system` hesabının parolasına ve dosyalarına yazamaz |
-| `kullanici` (standart) | Kendi klasörü (`/disk/fat0/users/<ad>`), kendi parolası, ses düzeyi, bilgisayarı kapatma |
+| `yonetici` | Oturumu standart hesapla **aynı** sınırlardadır; farkı, kendi parolasıyla `sudo` kullanabilmesidir |
+| `kullanici` (standart) | Kendi klasörü (`/disk/fat0/users/<ad>`), kendi parolası, ses düzeyi, bilgisayarı kapatma. `sudo` ona parola bile sormaz |
 
-Yalnızca `system` varsa ve parolası yoksa masaüstü doğrudan açılır. Parola koyunca ya da ikinci hesap açınca giriş ekranı gelir. Oturum
-kapanınca o hesabın programları da kapanır. Parolalar tuzlu PBKDF2-HMAC-SHA256 özeti olarak saklanır.
+**system'e geçiş yalnızca `sudo` iledir:**
+
+```
+ayse@zerux:~$ sudo ayar kullanici ekle veli     tek komut (program ya da kernel komutu)
+ayse@zerux:~$ su                                system terminali açar (sudo -s)
+ayse@zerux:~$ whoami                            oturumun hesabı;  hostname: makinenin adı
+ayse@zerux:~$ ls -l /disk/fat0/bin              izinler ve sahipleri
+```
+
+Ayarlar'da aynı işi soldaki *Yönetici olarak* düğmesi görür.
+
+- Yalnızca `system` varsa ve parolası yoksa masaüstü doğrudan açılır. İkinci hesap ancak `system` hesabına parola konunca açılabilir.
+- Parolalı bir yönetici varsa `system` giriş ekranında görünmez; telnet ve FTP ile de giremez.
+- Beş yanlış paroladan sonra o hesap 5, 10, 20, 40, 60 saniye bekletilir. Sayaç kernel'dedir ve giriş ekranı, telnet, FTP, `sudo` için ortaktır.
+- Oturum kapanınca o hesabın programları da kapanır. Parolalar tuzlu PBKDF2-HMAC-SHA256 özeti olarak saklanır; özeti hesabın kendisi bile okuyamaz.
+
+| | Okuma | Yazma | Çalıştırma |
+|---|---|---|---|
+| `users/<ad>` | yalnızca sahibi | yalnızca sahibi | yalnızca sahibi, yetkisiz |
+| `bin` | herkes | system | herkes; servisler (`init`, `giris`, `httpd`, `ftpd`) yalnızca system |
+| `cfg` | hesap listesi, tema, ses, ağ, uzak, giriş ve makine adı dosyaları | system | - |
+| `cfg/parola`, `var` (loglar), öteki `cfg` dosyaları | system | system | - |
+| diskin geri kalanı | herkes | system | system |
+| USB bellek | herkes | herkes | hiç kimse |
+
+FAT32'de izin bitinin yeri yoktur: `rwx` ve SUID (`s`) bitleri kernel'in tablosundan hesaplanır, `chmod` yoktur. SUID yalnızca `bin/sudo.elf` dosyasındadır;
+kopyası ya da aynı adlı başka bir dosya güç kazanmaz.
 
 **Her ayar bir dosyadır.** Ayarlar uygulaması ile `ayar` komutu aynı dosyaları aynı kodla (`libsysinfo`, `libhesap`) değiştirir:
 
@@ -1346,17 +1375,21 @@ kapanınca o hesabın programları da kapanır. Parolalar tuzlu PBKDF2-HMAC-SHA2
 ayar                              bütün ayarlar, değerleri ve dosyaları
 ayar ses.duzey 40                 cfg/sound.cfg    (yalnızca şimdilik: echo volume 40 > /live/sound)
 ayar ag.adres sabit|otomatik      cfg/net.cfg
+ayar uzak.telnet evet|hayir       cfg/uzak.cfg     (uzak.ftp de böyle; açık oturumlar da kapanır)
+ayar makine.ad zerux              cfg/hostname.cfg (istemde görünür)
+ayar giris.otomatik system|-      cfg/giris.cfg    (açılışta parola sormadan açılacak hesap; yalnızca system değiştirir)
 ayar kullanici                    cfg/users.cfg    (hesaplar)
 ayar kullanici ekle ali [yonetici]
-ayar kullanici parola ali         cfg/parola/ali   (yazılan görünmez; boş parola kaldırır)
+ayar kullanici parola ali         cfg/parola/ali   (yazılan görünmez; boş parola kaldırır, system ve yönetici parolasız kalamaz)
 ayar kullanici tur ali yonetici
 ayar kullanici sil ali            users/ali klasörü yerinde kalır
 ```
 
-`system` parolası unutulursa: telnet'e `login.cfg` ile girip `rm /disk/fat0/cfg/parola/system`.
+Parola unutulursa: seri konsolda (UART) `rm /disk/fat0/cfg/parola/system`, sonra `ayar kullanici parola system`. Seri bağlantı yoksa disk başka bir
+bilgisayara takılıp aynı dosya silinir; ikinci hesap varken parolasız `system` açılmadığı için `cfg/users.cfg` de silinmelidir.
 
 > **Sınırı:** disk şifreli değildir ve seri konsol (UART) parola sormaz. Bilgisayara ya da diske elle ulaşabilen biri hesapları aşabilir.
-> Yönetici hesabı terminalden sistem dosyalarını değiştirebildiği için güvendiğiniz kişilere verilmelidir.
+> FTP servisi diskin kök dizinini açar: parolasını bilen yönetici oraya `sudo` olmadan dosya koyabilir.
 
 ---
 
@@ -1592,11 +1625,11 @@ FTP, kernel'de değil **tamamen Ring 3'te** çalışan iki ELF uygulamasıdır. 
 #define FTP_DATA_PORT   2122
 ```
 
-Kullanıcı adı ve parola `/disk/fat0/cfg/login.cfg` dosyasındadır (telnet ile ortak). Parolası olan yönetici hesapları da girebilir; standart hesaplar giremez, çünkü `ftpd` bütün diski açar.
+`system` ve yönetici hesapları kendi parolalarıyla girer; parolasız ve standart hesaplar giremez, çünkü `ftpd` bütün diski açar.
 
 **Sabit veri portu:** Veri kanalı her zaman 2122'dir. Standart istemciler (curl, lftp, Python ftplib) `EPSV` ya da `PASV` yollar ve aynı portu yanıtta görür; ZeruX'in kendi `ftp` programı doğrudan bağlanır. Aktif kip (`PORT`) yoktur.
 
-`ftpd` varsayılan olarak kapalıdır: `ftpd` yazarak ya da `services.cfg` içinde `always` yaparak açılır.
+`ftpd` varsayılan olarak kapalıdır: Ayarlar / Uzak bağlantı ya da `ayar uzak.ftp evet` ile açılır.
 
 **Veri kanalı akışı:**
 
@@ -1646,7 +1679,7 @@ Auth yoksa: `530 Once giris yapin (USER/PASS)`. Argüman eksikse: `501 Dosya adi
 
 **Komut ayrıştırma:** komut adı **yerinde büyük harfe** çevrilir, argüman pointer'ı döndürülür, çoklu boşluk atlanır.
 
-**Path traversal koruması:** `RETR`, `STOR` ve `SIZE` yalnızca kök dizindeki sade adları kabul eder; içinde `/` ya da `..` olan ad `553` alır. Böylece `cfg/login.cfg` FTP ile okunamaz.
+**Path traversal koruması:** `RETR`, `STOR` ve `SIZE` yalnızca kök dizindeki sade adları kabul eder; içinde `/` ya da `..` olan ad `553` alır. Böylece `cfg` ve hesap klasörleri FTP ile okunamaz.
 
 ### 13.4 İstemci (`ftp`)
 
@@ -1682,19 +1715,23 @@ FTP ikilisi, ZeruX'in Ring 3 yeteneklerinin **en kapsamlı canlı testidir**:
 Dışarıya açık **tek** yönetim yolu `telnetd` servisidir (`user_apps/bin/telnetd.c`, port 23). Metin tabanlıdır; dışarıya masaüstü verilmez, web yönetim arayüzü yoktur.
 
 ```bash
-make run TELNET_LOGIN=zerux:parolam     # imaja giriş bilgisi yazar
+make run TELNET_LOGIN=system:parolam    # system hesabına parola koyar, telneti açar
 telnet 127.0.0.1 2323                   # başka bir terminalde (QEMU 2323 -> 23)
 ```
 
-`TELNET_LOGIN` verilmezse ZeruX ilk açılışta rastgele bir parola üretir. Görmek için yerel konsolda:
+Telnet **varsayılan olarak kapalıdır**. ZeruX içinde: Kullanıcılar bölümünde hesaba parola koyun, sonra Ayarlar / Uzak bağlantı'dan açın.
+Terminalde aynısı:
 
 ```
-cat /disk/fat0/cfg/login.cfg
+ayar kullanici parola
+ayar uzak.telnet evet
 ```
 
-Bu, `system` yetkili bakım girişidir. Parolası olan hesaplar da kendi adlarıyla girer ve kendi yetkileriyle çalışır; parolasız hesap uzaktan giremez.
+Ayrı bir telnet parolası yoktur: herkes kendi hesabının adı ve parolasıyla girer, kendi yetkileriyle çalışır; sistem işleri `sudo` ister. Parolasız hesap uzaktan giremez.
+Diskte yalnızca parolanın tuzlu özeti durur. Eski sürümden kalan `cfg/login.cfg` artık okunmaz, silebilirsiniz.
 
-İmaj her `make run` ile yeniden oluşturulduğundan rastgele parola da değişir. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
+`TELNET_LOGIN` ile üretilen imaj masaüstünü parola sormadan açar (`cfg/giris.cfg`); kapatmak için `ayar giris.otomatik -`.
+İmaj her `make run` ile yeniden oluşturulur. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
 
 | Özellik | Davranış |
 |---|---|
@@ -1705,8 +1742,8 @@ Bu, `system` yetkili bakım girişidir. Parolası olan hesaplar da kendi adları
 | Çalışmayanlar | `edit`, `selftest` (yalnızca yerel konsol), tam ekran programlar |
 
 > **Güvenlik:** Telnet şifreleme yapmaz; parola ve komutlar ağda açık gider. Yalnızca güvendiğiniz yerel
-> ağda kullanın, internete açmayın. Kapatmak için `/disk/fat0/cfg/services.cfg` içinde `telnetd` satırını
-> `never` yapın. SSH yol haritasındadır.
+> ağda kullanın, internete açmayın. İşiniz bitince Ayarlar / Uzak bağlantı'dan kapatın.
+> SSH yol haritasındadır, aynı bölüme gelecek.
 
 ---
 
@@ -1972,7 +2009,7 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 
 - FTP **tek eşzamanlı oturum** (sequential accept)
 - FTP veri portu sabit (2122), alt dizin desteklenmiyor, aynı anda tek istemci
-- Telnet ve FTP şifrelenmez; `login.cfg` parolayı düz metin tutar
+- Telnet ve FTP şifrelenmez: parola ağda açık gider
 - Shell komut adları 32 karakterle sınırlı
 - `/BIN` fallback senkron (`task_waitpid` ile bloklar) — arka plan `&` operatörü yok
 

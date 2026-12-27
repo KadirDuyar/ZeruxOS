@@ -9,6 +9,7 @@
  * =============================================================================
  */
 
+#include "events.h"
 #include "klog.h"
 #include "procfs.h"
 #include "version.h"
@@ -21,7 +22,7 @@
 #include "serial.h"
 #include "cpu.h"
 
-#define PROCFS_MAX_ENTRIES 9
+#define PROCFS_MAX_ENTRIES 10
 
 static vfs_node_t g_proc_nodes[PROCFS_MAX_ENTRIES];
 static struct dirent g_proc_dirents[PROCFS_MAX_ENTRIES];
@@ -260,6 +261,16 @@ static int32_t proc_dmesg_read(vfs_node_t *node, uint32_t offset, uint32_t size,
     return r;
 }
 
+/* /live/events: son olaylar; canlı dinlemek için ZX_SYS_EVENT_OPEN */
+static int32_t proc_events_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    char *text = (char *)kmalloc(EVENT_RING * EVENT_LINE);
+    if (!text) return -1;
+    int32_t r = proc_slice(text, events_dump(text, EVENT_RING * EVENT_LINE), offset, size, buffer);
+    kfree(text);
+    return r;
+}
+
 /* =============================================================================
  * /live/netstats — ağ durumu ve sayaçlar (JSON)
  * =============================================================================
@@ -479,6 +490,7 @@ static vfs_node_ops_t g_proc_meminfo_ops  = { .read = proc_meminfo_read };
 static vfs_node_ops_t g_proc_cpus_ops     = { .read = proc_cpus_read };
 static vfs_node_ops_t g_proc_version_ops  = { .read = proc_version_read };
 static vfs_node_ops_t g_proc_dmesg_ops    = { .read = proc_dmesg_read };
+static vfs_node_ops_t g_proc_events_ops   = { .read = proc_events_read };
 static vfs_node_ops_t g_proc_netstats_ops = { .read = proc_netstats_read };
 static vfs_node_ops_t g_proc_sound_ops    = { .read = proc_sound_read, .write = proc_sound_write };
 static vfs_node_ops_t g_proc_pcap_ops     = { .read = proc_pcap_read };
@@ -490,6 +502,7 @@ static const struct { const char *name; vfs_node_ops_t *ops; } g_proc_table[PROC
     { "version",  &g_proc_version_ops },
     { "cpus",     &g_proc_cpus_ops },
     { "dmesg",    &g_proc_dmesg_ops },
+    { "events",   &g_proc_events_ops },
     { "netstats", &g_proc_netstats_ops },
     { "sound",    &g_proc_sound_ops },
     { "pcap",     &g_proc_pcap_ops },

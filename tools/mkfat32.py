@@ -11,6 +11,7 @@ Adlar diske verildiği gibi yazılır: 8.3'e sığanlar tek girdide (küçük ha
 NTRes bitlerinde), ötekiler uzun ad (LFN) girdileriyle. kernel/fs/fat32.c ile aynı kural.
 """
 
+import hashlib
 import glob
 import io
 import os
@@ -133,21 +134,25 @@ class Volume:
 def config_files():
     """/cfg: yalnızca verilen ortam değişkenlerinin dosyaları yazılır (satırlar ';' ile
     ayrılır, ör. ZERUX_BOOT_CFG="test=1;loglevel=debug"). Eksikleri init (services.cfg)
-    ve telnetd (login.cfg) ilk açılışta kendisi kurar."""
-    login = os.environ.get("ZERUX_LOGIN", "")        # "kullanici:parola"
-    if login:
-        user, _, password = login.partition(":")
-        if not user or not password or len(user) > 31 or len(password) > 63 \
-                or not login.isascii() or any(c.isspace() or c == ";" for c in login):
-            raise RuntimeError("mkfat32.py: ZERUX_LOGIN 'kullanici:parola' olmali (en fazla 31/63 ASCII karakter, boslusuz)")
-        login = f"user={user};password={password}"
+    ilk açılışta kendisi kurar."""
+    login = os.environ.get("ZERUX_LOGIN", "")        # "system:parola" ya da yalnız "parola"
+    user, sep, password = login.partition(":")
+    if not sep:
+        user, password = "system", login
+    if login and (user != "system" or not password or len(password) > 63 or not login.isascii() or any(c.isspace() for c in login)):
+        raise RuntimeError("TELNET_LOGIN 'system:parola' olmali (en fazla 63 ASCII karakter, boslusuz); baska hesaplar ZeruX icinde acilir")
     texts = {
         "boot.cfg": os.environ.get("ZERUX_BOOT_CFG", ""),
         "services.cfg": os.environ.get("ZERUX_SERVICES", ""),
-        "login.cfg": login,
+        "uzak.cfg": "TELNET=1;FTP=0" if login and not os.environ.get("ZERUX_SERVICES") else "",
+        "giris.cfg": "OTOMATIK=system" if login else "",      # masaüstü yine parola sormadan açılsın
         "theme.cfg": open("config/theme.cfg", encoding="ascii").read(),
     }
-    return {name: ("\n".join(text.split(";")) + "\n").encode("ascii") for name, text in texts.items() if text}
+    files = {name: ("\n".join(text.split(";")) + "\n").encode("ascii") for name, text in texts.items() if text}
+    if login:                                        # biçim: user_apps/libc/hesap.c
+        salt = os.urandom(16)
+        files["parola"] = {"system": f"1 8192 {salt.hex()} {hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 8192).hex()}\n".encode()}
+    return files
 
 
 def picture(src, max_w, max_h):

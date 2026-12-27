@@ -18,7 +18,7 @@
 #define DATA_DIR "/disk/fat0/data"
 #define DISK_DIR "/disk/fat0"
 #define DISKS_DIR "/disk"                /* USB bellekler: /disk/usbN */
-#define VAR_DIR "/disk/fat0/var"         /* geçici dosyalar: herkesin */
+#define VAR_DIR "/disk/fat0/var"
 #define PASS_DIR CFG_DIR "/parola"       /* dosya adı = kullanıcı adı */
 #define USERS_CFG CFG_DIR "/users.cfg"
 
@@ -26,29 +26,35 @@
 #define ADMIN_SET (ZX_CAP_NETWORK | ZX_CAP_SOUND | ZX_CAP_ACCOUNT | FILE_ALL)       /* FILES: hesabın ev klasörünü açar */
 
 /* İzni olan programlar. Burada adı olmayan programın hiçbir yetkisi yoktur. */
-static const struct { const char *name; uint32_t caps; } g_programs[] = {
-    { "init.elf",     ZX_CAP_ALL },        /* servisleri başlatır: onlara verebilmek için hepsi gerekir */
-    { "giris.elf",    ZX_CAP_ALL },        /* giriş ekranı: oturumu o açar */
-    { "desktop.elf",  ZX_CAP_ALL },        /* terminali ve diğer programları o açar */
-    { "terminal.elf", ZX_CAP_ALL },        /* bilgisayarın başındaki kullanıcı */
-    { "telnetd.elf",  ZX_CAP_ALL },        /* parolayla girilen yönetim oturumu */
-    { "systest.elf",  ZX_CAP_ALL },        /* aşağıdaki programları kendi yetkileriyle sınar */
-    { "taskmgr.elf",  ZX_CAP_PROCESS | ZX_CAP_USERS },
-    { "firewall.elf", ZX_CAP_NETWORK },
-    { "agpanel.elf",  ZX_CAP_NETWORK },
-    { "sespanel.elf", ZX_CAP_SOUND },
-    { "settings.elf", ADMIN_SET },
-    { "ayar.elf",     ADMIN_SET },         /* aynı ayarlar terminalden */
-    { "ftpd.elf",     ZX_CAP_SECRETS | ZX_CAP_ACCOUNT | FILE_ALL },
-    { "explorer.elf", FILE_ALL },
-    { "editor.elf",   FILE_ALL },
-    { "abitest.elf",  FILE_ALL },
+#define P_SUID 1        /* başlatanın yetkisiyle sınırlanmaz, system kimliğine geçebilir */
+#define P_SYS  2        /* yalnızca system çalıştırır */
+static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
+    { "init.elf",     ZX_CAP_ALL, P_SYS },          /* servisleri başlatır: onlara verebilmek için hepsi gerekir */
+    { "giris.elf",    ZX_CAP_ALL, P_SYS },          /* giriş ekranı: oturumu o açar */
+    { "desktop.elf",  ZX_CAP_ALL, 0 },              /* terminali ve diğer programları o açar */
+    { "terminal.elf", ZX_CAP_ALL, 0 },              /* bilgisayarın başındaki kullanıcı */
+    { "telnetd.elf",  ZX_CAP_ALL, 0 },              /* parolayla girilen yönetim oturumu */
+    { "systest.elf",  ZX_CAP_ALL, P_SYS },          /* aşağıdaki programları kendi yetkileriyle sınar */
+    { "sudo.elf",     ZX_CAP_ALL, P_SUID },         /* yöneticinin parolasını sorar, komutu system olarak çalıştırır */
+    { "httpd.elf",    0, P_SYS },
+    { "servis.elf",   ZX_CAP_CONTROL, 0 },          /* init'e olay kanalından servis komutu yazar */
+    { "taskmgr.elf",  ZX_CAP_PROCESS | ZX_CAP_USERS, 0 },
+    { "firewall.elf", ZX_CAP_NETWORK, 0 },
+    { "agpanel.elf",  ZX_CAP_NETWORK, 0 },
+    { "sespanel.elf", ZX_CAP_SOUND, 0 },
+    { "settings.elf", ADMIN_SET, 0 },
+    { "ayar.elf",     ADMIN_SET, 0 },               /* aynı ayarlar terminalden */
+    { "hostname.elf", ZX_CAP_USERS, 0 },
+    { "ftpd.elf",     ZX_CAP_ACCOUNT | FILE_ALL, P_SYS },
+    { "explorer.elf", FILE_ALL, 0 },
+    { "editor.elf",   FILE_ALL, 0 },
+    { "abitest.elf",  FILE_ALL, 0 },
     /* Bunlar yalnızca terminal ve telnetten çalışınca geçerli olur */
-    { "cat.elf",      ZX_CAP_SECRETS | ZX_CAP_ACCOUNT | FILE_ALL },
-    { "ls.elf",       FILE_ALL },
-    { "cp.elf",       FILE_ALL },
-    { "wget.elf",     FILE_ALL },
-    { "ftp.elf",      FILE_ALL },
+    { "cat.elf",      ZX_CAP_SECRETS | ZX_CAP_ACCOUNT | FILE_ALL, 0 },
+    { "ls.elf",       FILE_ALL, 0 },
+    { "cp.elf",       FILE_ALL, 0 },
+    { "wget.elf",     FILE_ALL, 0 },
+    { "ftp.elf",      FILE_ALL, 0 },
 };
 
 static const char *const g_cap_names[] = {
@@ -76,11 +82,22 @@ static const char *inside(const char *path, const char *dir) {
     return *rest ? rest + 1 : rest;
 }
 
-uint32_t sec_image_caps(const char *path) {
+/* Tablodaki sırası | -1 */
+static int program(const char *path) {
     const char *name = inside(path, BIN_DIR);
-    if (!name || !*name) return 0;
-    for (uint32_t i = 0; i < sizeof(g_programs) / sizeof(g_programs[0]); i++)
-        if (same(name, g_programs[i].name)) return g_programs[i].caps;
+    for (uint32_t i = 0; name && i < sizeof(g_programs) / sizeof(g_programs[0]); i++)
+        if (same(name, g_programs[i].name)) return (int)i;
+    return -1;
+}
+
+static uint32_t flags(const char *path) {
+    int i = program(path);
+    return i < 0 ? 0 : g_programs[i].flags;
+}
+
+uint32_t sec_image_caps(const char *path) {
+    int i = program(path);
+    if (i >= 0) return g_programs[i].caps;
     /* boot.cfg ile seçilen başka bir init de servislerini başlatabilmeli */
     const char *init = boot_cfg_get("init", NULL);
     return init && !kstrcmp(path, init) ? ZX_CAP_ALL : 0;
@@ -100,25 +117,41 @@ static int home_data(const char *path) {
 }
 
 int sec_path_foreign(const char *user, const char *path, int write) {
-    const char *who = inside(path, KENV_USERS_DIR);
-    if (!who || !*who) who = inside(path, PASS_DIR);
+    int root = !kstrcmp(user, KENV_USER);
+    const char *who = inside(path, PASS_DIR);
+    /* Kendi özetini yazabilen program parolayı bilmeden sudo'yu geçerdi: oturumun kendisi için de kapalı */
+    if (who && *who) return !first_is(who, KENV_USER) ? 1 : root ? 0 : write ? 2 : 1;
+    if (!who) who = inside(path, KENV_USERS_DIR);
     if (who && *who) return first_is(who, user) ? 0 : write && first_is(who, KENV_USER) ? 2 : 1;
-    if (who) return 1;                                                     /* parola klasörünün kendisi */
+    if (who) return write || inside(path, PASS_DIR);                       /* klasörlerin kendisi */
     if (same(path, USERS_CFG)) return write;
-    if (inside(path, DATA_DIR)) return kstrcmp(user, KENV_USER) != 0;
-    if (inside(path, CFG_DIR) || inside(path, BIN_DIR) || inside(path, VAR_DIR)) return 0;
+    if (same(path, CFG_DIR "/giris.cfg")) return write && !root ? 2 : 0;
+    if (inside(path, DATA_DIR) || inside(path, VAR_DIR)) return !root;     /* var: loglar ve system'in geçici dosyaları */
+    if (inside(path, CFG_DIR) || inside(path, BIN_DIR)) return 0;
     return write && inside(path, DISK_DIR);
+}
+
+/* cfg içinde herkesin okuyabildikleri. Listede olmayan dosya kapalıdır */
+static int cfg_public(const char *name) {
+    static const char *const OPEN[] = { "", "users.cfg", "theme.cfg", "sound.cfg", "net.cfg", "uzak.cfg", "giris.cfg", "hostname.cfg" };
+    for (uint32_t i = 0; i < sizeof(OPEN) / sizeof(OPEN[0]); i++) if (same(name, OPEN[i])) return 1;
+    return 0;
 }
 
 uint32_t sec_path_need(const char *path, int write) {
     if (same(path, "/live/ctl")) return ZX_CAP_CONTROL | ZX_CAP_NETWORK | ZX_CAP_UI_SYSTEM | ZX_CAP_ACCOUNT;   /* komutu procfs ayrıca süzer */
     if (same(path, "/live/pcap") || same(path, "/wire/kbd")) return ZX_CAP_MONITOR;
+    if (same(path, "/live/dmesg")) return ZX_CAP_CONTROL | ZX_CAP_USERS;
+    if (inside(path, VAR_DIR "/log")) return ZX_CAP_USERS;
     const char *cfg = inside(path, CFG_DIR);
-    if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* LOGIN~1.CFG takma adı dahil */
+    if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* eski sürümden kalmış düz parola olabilir */
     if (inside(path, PASS_DIR) || (write && same(path, USERS_CFG))) return ZX_CAP_ACCOUNT;
     if (write && cfg && same(cfg, "sound.cfg")) return ZX_CAP_SYSFILES | ZX_CAP_SOUND;
-    if (write && cfg && same(cfg, "net.cfg"))   return ZX_CAP_SYSFILES | ZX_CAP_NETWORK;
+    if (write && cfg && same(cfg, "hostname.cfg")) return ZX_CAP_SYSFILES | ZX_CAP_USERS;
+    if (write && cfg && same(cfg, "giris.cfg")) return ZX_CAP_ACCOUNT;
+    if (write && cfg && (same(cfg, "net.cfg") || same(cfg, "uzak.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_NETWORK;
     if (write && (cfg || inside(path, BIN_DIR))) return ZX_CAP_SYSFILES;
+    if (cfg && !cfg_public(cfg)) return ZX_CAP_SYSFILES | ZX_CAP_USERS | ZX_CAP_CONTROL;
     if (inside(path, DATA_DIR) || home_data(path) || (write && inside(path, DISKS_DIR))) return ZX_CAP_FILES;
     return 0;
 }
@@ -180,7 +213,9 @@ static void copy_text(char *out, uint32_t cap, const char *in) {
 
 void sec_set_identity(task_t *t, const char *path, const task_t *launcher) {
     uint32_t caps = sec_image_caps(path);
-    if (launcher && launcher->is_user) caps &= launcher->caps;
+    /* system'in yetkisiz bir programı sudo ile yetki kazanamasın: SUID yalnızca öteki hesaplar içindir */
+    int suid = (flags(path) & P_SUID) && launcher && kstrcmp(launcher->user, KENV_USER);
+    if (launcher && launcher->is_user && !suid) caps &= launcher->caps;
     t->caps = caps;
     copy_text(t->app, sizeof(t->app), path);
     if (launcher != t) copy_text(t->user, sizeof(t->user), launcher && launcher->is_user ? launcher->user : KENV_USER);
@@ -259,9 +294,70 @@ int sec_login(task_t *t, const char *user, uint32_t keep) {
     if (!n) return -ZX_EINVAL;
     int r = sec_check(ZX_CAP_USERS, "login");
     if (r < 0) return r;
-    if (!kstrcmp(user, KENV_USER) && kstrcmp(t->user, KENV_USER)) return refuse(ZX_CAP_USERS, "login system");
+    if (!kstrcmp(user, KENV_USER) && kstrcmp(t->user, KENV_USER) && !(flags(t->app) & P_SUID)) return refuse(ZX_CAP_USERS, "login system");
+    kinfo("audit", "pid %u: user '%s' -> '%s'", t->pid, t->user, user);
     copy_text(t->user, sizeof(t->user), user);
     t->caps &= keep;
-    kinfo("audit", "pid %u is now user '%s'", t->pid, user);
     return (int)t->caps;
+}
+
+/* ── Çalıştırma ─────────────────────────────────────────────────────────── */
+
+int sec_can_exec(const char *user, const char *path) {
+    int root = !kstrcmp(user, KENV_USER);
+    if (inside(path, BIN_DIR)) return root || !(flags(path) & P_SYS);
+    const char *who = inside(path, KENV_USERS_DIR);
+    if (who && *who) return first_is(who, user);
+    return root && inside(path, DISK_DIR) && !inside(path, VAR_DIR);
+}
+
+int sec_check_exec(const char *path) {
+    const task_t *t = task_get_current();
+    return !t || !t->is_user || sec_can_exec(t->user, path) ? 0 : refuse(ZX_CAP_SYSFILES, path);
+}
+
+/* ── stat() görünümü ────────────────────────────────────────────────────── */
+
+uint32_t sec_mode(const char *path, int dir, char owner[ZX_USER_MAX]) {
+    static const char OTHER[] = "-";                                       /* hiçbir hesabın adı olamaz */
+    const char *who = inside(path, KENV_USERS_DIR);
+    uint32_t n = 0;
+    if (!who || !*who) who = KENV_USER;
+    for (; who[n] && who[n] != '/' && n < ZX_USER_MAX - 1; n++) owner[n] = lower(who[n]);
+    owner[n] = '\0';
+
+    const char *end = path;
+    while (*end) end++;
+    int elf = !dir && end - path > 4 && same(end - 4, ".elf"), live = inside(path, "/live") != NULL;
+    uint32_t mode = live ? 0400 : 0600, other = 0;
+    if (!sec_path_need(path, 0) && !sec_path_foreign(OTHER, path, 0)) other |= 4;
+    if (!live && !(sec_path_need(path, 1) & ~(uint32_t)ZX_CAP_FILES) && !sec_path_foreign(OTHER, path, 1)) other |= 2;
+    if (dir ? other & 4 : elf && sec_can_exec(OTHER, path)) other |= 1;
+    if (dir || (elf && sec_can_exec(owner, path))) mode |= 0100;
+    return mode | other << 3 | other | (flags(path) & P_SUID ? ZX_S_ISUID : 0);
+}
+
+/* ── Parola denemeleri ──────────────────────────────────────────────────── */
+
+#define TRY_FREE   5                     /* beklemesiz deneme */
+#define TRY_FORGET (15u * 60 * 1000)
+
+/* Sayaç kernel'dedir: giriş ekranı, telnet, FTP ve sudo aynı hesabı ayrı ayrı deneyemez, program
+ * yeniden başlatılınca da sıfırlanmaz. Deneme sonucu beklenmeden sayılır: koşut denemeler kazandırmaz. */
+int sec_attempt(const char *user, int ok, uint32_t now) {
+    static struct { char user[ZX_USER_MAX]; uint32_t fails, at; } s_try[16];
+    uint32_t fl = irq_save(), k = 0;
+    for (uint32_t i = 0; i < 16; i++) {
+        if (s_try[i].fails && now - s_try[i].at > TRY_FORGET) s_try[i].fails = 0;
+        if (s_try[i].fails && !kstrcmp(s_try[i].user, user)) { k = i; break; }
+        if (s_try[i].fails < s_try[k].fails) k = i;                        /* yoksa en az denenenin yeri */
+    }
+    if (!s_try[k].fails || kstrcmp(s_try[k].user, user)) { copy_text(s_try[k].user, ZX_USER_MAX, user); s_try[k].fails = 0; }
+    uint32_t n = s_try[k].fails, over = n < TRY_FREE ? 0 : n - TRY_FREE, wait = n < TRY_FREE ? 0 : over > 3 ? 60000 : 5000u << over;
+    uint32_t past = now - s_try[k].at, left = past < wait ? wait - past : 0;
+    if (ok) s_try[k].fails = 0;
+    else if (!left) { s_try[k].fails++; s_try[k].at = now; }
+    irq_restore(fl);
+    if (!ok && !left && n >= TRY_FREE) kwarn("audit", "%u failed passwords for '%s'", n, user);
+    return ok ? 0 : (int)left;
 }

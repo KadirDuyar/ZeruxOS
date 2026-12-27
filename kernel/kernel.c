@@ -37,6 +37,7 @@
 #include "vmm.h"
 #include "kheap.h"
 #include "task.h"
+#include "watchdog.h"
 #include "scheduler.h"
 #include "syscall.h"
 #include "disk.h"
@@ -88,6 +89,7 @@ static void desktop_thread(void) {
     const uint32_t FRAME_MS = 20;
     uint32_t next = timer_get_uptime_ms();
     for (;;) {
+        watchdog_beat("desktop");
         wm_update();
         compositor_compose();
         vbe_refresh_screen();
@@ -98,17 +100,6 @@ static void desktop_thread(void) {
         int32_t left = (int32_t)(next - timer_get_uptime_ms());
         if (left < 10) { next = timer_get_uptime_ms() + 10; left = 10; }
         task_sleep_ms((uint32_t)left);
-    }
-}
-
-/* Diske yazan arka plan işleri: programların biriken yazmaları (saniyede bir), değişen güvenlik duvarı kuralları (en geç 1 sn sonra) ve
- * 5 saniyede bir dmesg halkası (/disk/fat0/var/log/boot.log) */
-static void klogd_thread(void) {
-    for (uint32_t n = 1;; n++) {
-        task_sleep_ms(1000);
-        fw_config_poll();
-        if (n % 5 == 0) klog_flush_to_disk();
-        fat32_sync_all();
     }
 }
 
@@ -261,7 +252,7 @@ void kernel_main(boot_info_t *boot_info) {
     /* Konsol ve INIT başlamadan: onların çıktısı özetin ortasına karışmasın */
     print_boot_summary();
 
-    kthread_create(klogd_thread, "klogd");
+    services_start();
     usb_init();                   /* usb ve hda aygıt belleğini haritalar: ilk kullanıcı görevinden önce olmalı */
     hda_init();
     shell_init();

@@ -48,7 +48,7 @@ int     bar_open(int32_t sw);
 void    bar_tick(int wins_changed);
 void    bar_settings(const char *page);  /* Ayarlar'ı o bölümde açar */
 void    bar_save_sound(void);            /* düzey değiştiyse sonraki açılış için saklar */
-void    bar_reaped(int pid);             /* çocuk bitti: ağ ya da ses paneli kapanmış olabilir */
+void    bar_reaped(int pid, int status); /* çocuk bitti: ağ ya da ses paneli kapanmış, Ayarlar'ı istemiş olabilir */
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
 #define DOCK_APPS 9

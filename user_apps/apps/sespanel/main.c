@@ -16,7 +16,6 @@
 #include "zui.h"
 
 #define TITLE        "Ses"
-#define SETTINGS_APP "/disk/fat0/bin/settings.elf"
 #define WIDTH    300
 #define HEIGHT   196
 #define SLIDER_X 56
@@ -97,11 +96,7 @@ static int on_event(const struct zx_event *ev) {
     for (int i = 0; i < B_COUNT; i++) {
         int b = zui_button_event(&g_btn[i], ev);
         if (b == 1 && i == B_MUTE) toggle_mute();
-        if (b == 1 && i == B_SETTINGS) {
-            const char *av[] = { SETTINGS_APP, "ses", 0 };
-            if (spawn(SETTINGS_APP, av) >= 0) return 1;
-            g_note = "Ayarlar açılamadı";
-        }
+        if (b == 1 && i == B_SETTINGS) return ZUI_POPUP_SETTINGS;
         if (b) dirty = -1;
     }
     return dirty;
@@ -144,7 +139,7 @@ int main(int argc, char **argv) {
         if (r < 0) break;
         for (; r == 1 && !quit; r = zui_win_poll(&g_win, &ev, 0)) {
             int e = on_event(&ev);
-            quit = e == 1;
+            if (e > 0) quit = e;
             dirty |= e;
         }
         while (wait_nohang(-1, &st) > 0) { }
@@ -153,5 +148,5 @@ int main(int argc, char **argv) {
         if (dirty && !quit) draw();
     }
     zui_win_close(&g_win);
-    return 0;
+    return quit == ZUI_POPUP_SETTINGS ? quit : 0;
 }

@@ -198,6 +198,29 @@ def test_music(rep, m, out, work):
         rep.check(d <= 8, f"muzik: kapanis sesi sonuna kadar caldi (en buyuk fark {d})")
 
 
+def test_panel(rep, m, t):
+    """Ağ panelinden açılan Ayarlar da sesi değiştirebilmeli: panelin yetkisiyle sınırlı kalmamalı"""
+    time.sleep(3)
+    for x, y in ((796, 18), (928, 343)):                # üst çubukta ağ simgesi, panelde "Ağ ayarları"
+        for _ in range(12):
+            m.monitor("mouse_move -100 -100")
+        for _ in range(x // 100):
+            m.monitor("mouse_move 100 0")
+        for _ in range(y // 100):
+            m.monitor("mouse_move 0 100")
+        m.monitor(f"mouse_move {x % 100} {y % 100}")
+        m.monitor("mouse_button 1")
+        time.sleep(0.2)
+        m.monitor("mouse_button 0")
+        time.sleep(2)
+    rep.check("settings.elf" in t.command("cat /live/tasks"), "panel: 'Ag ayarlari' Ayarlar'i acti")
+    for key in ("down", "right"):                       # Ses bölümü, düzey +5 (sessizi de kaldırır)
+        m.monitor("sendkey " + key)
+        time.sleep(0.5)
+    text = t.command("cat /live/sound")
+    rep.check('"volume":55, "mute":0' in text and "refused" not in m.log(), "panel: oradan acilan Ayarlar sesi degistiriyor", repr(text))
+
+
 def main():
     image, fat_lba, build, mem = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     rep = Report(os.path.join(build, "test-ses.log"))
@@ -243,6 +266,8 @@ def main():
         t = Telnet(again.port) if wait_boot(again.port, again.qemu) else None
         text = t.command("cat /live/sound") if t and t.login(PASSWORD) else ""
         rep.check('"volume":50, "mute":1' in text, "yeniden: ses duzeyi yeniden acilista korundu", repr(text))
+        if text:
+            test_panel(rep, again, t)
     finally:
         again.stop()
     rep.line(f"=== SONUC: {rep.passed}/{rep.passed + rep.failed} ses testi basarili ===")

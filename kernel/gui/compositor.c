@@ -56,7 +56,7 @@ static void paint_window(gfx_surface_t *screen, window_t *win) {
 
         /* Küçültme düğmesi */
         if (win->w >= 3 * WM_TITLEBAR_H + 16) {
-            int32_t min_x = close_x - 2 * WM_TITLEBAR_H;
+            int32_t min_x = wm_min_button_x(win);
             gfx_fill_rect(screen, min_x, win->y, WM_TITLEBAR_H, WM_TITLEBAR_H, THEME_PANEL);
             gfx_fill_rect(screen, min_x + 6, win->y + WM_TITLEBAR_H - 8, WM_TITLEBAR_H - 12, 2, THEME_TEXT);
         }

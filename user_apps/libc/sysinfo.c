@@ -4,6 +4,7 @@
  * =============================================================================
  */
 #include "sysinfo.h"
+#include "errno.h"
 #include "kctl.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -11,7 +12,9 @@
 #include "syscall.h"
 
 #define SOUND_FILE "/live/sound"
+#define HOST_CFG "/disk/fat0/cfg/hostname.cfg"
 #define SOUND_CFG  "/disk/fat0/cfg/sound.cfg"
+#define REMOTE_CFG "/disk/fat0/cfg/uzak.cfg"
 #define NET_CFG    "/disk/fat0/cfg/net.cfg"
 
 static int read_text(const char *path, char *text, int cap) {
@@ -118,6 +121,39 @@ int net_cfg_save(const net_cfg_t *c) {
     return r == n && kctl("service network restart", 0, 0) >= 0 ? 0 : -1;
 }
 
+/* ── Uzak bağlantı ──────────────────────────────────────────────────────── */
+
+static const struct { const char *key, *task; } REMOTE[REMOTE_COUNT] = { { "TELNET=", "Name: telnetd.elf " }, { "FTP=", "Name: ftpd.elf " } };
+
+int remote_cfg(int which) {
+    char text[128], v[NET_IP_TEXT];
+    if (read_text(REMOTE_CFG, text, sizeof(text)) < 0) return -1;
+    cfg_value(text, REMOTE[which].key, v);
+    return v[0] ? v[0] == '1' : -1;
+}
+
+int remote_running(int which) {
+    static char tasks[4200];
+    return read_text("/live/tasks", tasks, sizeof(tasks)) > 0 && strstr(tasks, REMOTE[which].task) != 0;
+}
+
+int remote_on(int which) {
+    int v = remote_cfg(which);
+    return v < 0 ? remote_running(which) : v;
+}
+
+const char *remote_set(int which, int on, int ready) {
+    char text[64];
+    int n = 0;
+    if (on && !ready) return which == REMOTE_FTP ? "Önce bir yönetici hesabına parola koyun." : "Önce bir hesaba parola koyun (Kullanıcılar).";
+    for (int i = 0; i < REMOTE_COUNT; i++) n += snprintf(text + n, sizeof(text) - n, "%s%d\n", REMOTE[i].key, i == which ? on != 0 : remote_on(i));
+    int fd = open(REMOTE_CFG, O_CREAT | O_WRONLY | O_TRUNC);
+    if (fd < 0) return errno == EPERM || errno == EACCES ? "Yetkiniz yok; yönetici hesabı gerekir." : strerror(errno);
+    int r = write(fd, text, n);
+    close(fd);
+    return r == n ? 0 : "Dosya yazılamadı.";
+}
+
 /* ── Ses ────────────────────────────────────────────────────────────────── */
 
 int sound_info_parse(const char *json, sound_info_t *v) {
@@ -189,4 +225,43 @@ int sound_load(void) {
     if ((p = strstr(text, "volume "))) sound_volume(atoi(p + 7));
     if ((p = strstr(text, "mute ")))   sound_mute(atoi(p + 5));
     return 0;
+}
+
+/* ── Makinenin adı ve istem ─────────────────────────────────────────────── */
+
+static int host_ok(const char *s, int n) {
+    for (int i = 0; i < n; i++)
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (i && ((s[i] >= '0' && s[i] <= '9') || (s[i] == '-' && i < n - 1))))) return 0;
+    return n > 0 && n < HOST_MAX;
+}
+
+void host_name(char out[HOST_MAX]) {
+    char text[64];
+    int n = 0;
+    if (read_text(HOST_CFG, text, sizeof(text)) < 0) text[0] = '\0';
+    while (text[n] > ' ') n++;
+    if (!host_ok(text, n)) { strcpy(out, "zerux"); return; }
+    memcpy(out, text, n);
+    out[n] = '\0';
+}
+
+const char *host_set(const char *ad) {
+    int n = strlen(ad);
+    if (!host_ok(ad, n)) return "ad a-z ile baslar, a-z 0-9 - icerir, en cok 31 harf";
+    int fd = open(HOST_CFG, O_CREAT | O_WRONLY | O_TRUNC);
+    if (fd < 0) return "yetkiniz yok; yonetici hesabiyla: sudo hostname AD";
+    int r = write(fd, ad, n);
+    close(fd);
+    return r == n ? 0 : "yazilamadi";
+}
+
+void shell_prompt(char *out, int cap) {
+    char ad[ZX_USER_MAX], host[HOST_MAX], cwd[PATH_MAX];
+    const char *home = getenv("HOME"), *rest = cwd;
+    if (sec_user(ad, sizeof(ad)) < 0) strcpy(ad, "?");
+    if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, "?");
+    host_name(host);
+    int n = home ? strlen(home) : 0, in_home = n > 1 && !strncmp(cwd, home, n) && (!cwd[n] || cwd[n] == '/');
+    if (in_home) rest = cwd + n;
+    snprintf(out, cap, "%s@%s:%s%s%s ", ad, host, in_home ? "~" : "", rest, strcmp(ad, "system") ? "$" : "#");
 }

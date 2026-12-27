@@ -753,7 +753,7 @@ int main(int argc, char **argv) {
             if (!(r == 1 && ev.type == ZX_EV_MOUSE_MOVE && next.type == ZX_EV_MOUSE_MOVE)) on_event(&ev);
             ev = next;
         }
-        while ((pid = wait_nohang(-1, &st)) > 0) bar_reaped(pid);
+        while ((pid = wait_nohang(-1, &st)) > 0) bar_reaped(pid, st);
         menu_tick();
         dialog_tick();
         int now = uptime_ms(), changed = 0;

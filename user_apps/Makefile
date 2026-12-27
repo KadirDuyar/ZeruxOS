@@ -58,7 +58,7 @@ $(SYS_LIB): libc/sysinfo.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(ACC_LIB): libc/hesap.o libc/login.o libc/sha256.o
+$(ACC_LIB): libc/hesap.o libc/sha256.o
 	rm -f $@
 	$(AR) rcs $@ $^
 

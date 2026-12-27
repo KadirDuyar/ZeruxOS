@@ -12,8 +12,12 @@
  * program (init, masaüstü simgeleri) yalnızca kendi iznini alır.
  *
  * Her işlem bir de kullanıcınındır (task_t.user, başlatandan miras). Giriş ekranı ve telnetd, parolayı
- * doğruladıktan sonra sec_login() ile kimliği değiştirir ve hesabın sahip olmadığı yetkileri bırakır:
- * standart hesabın hiçbir programı ZX_CAP_USERS, SYSFILES, CONTROL... taşıyamaz. Parola ve hesap
+ * doğruladıktan sonra sec_login() ile kimliği değiştirir ve oturumun yetkilerini bırakır: system dışındaki
+ * hiçbir oturum (yönetici dahil) ZX_CAP_USERS, SYSFILES, CONTROL... taşıyamaz.
+ *
+ * Bunun tek istisnası SUID programdır: başlatanın yetkisiyle sınırlanmaz ve system kimliğine geçebilir.
+ * Yalnızca bin/sudo.elf böyledir; parolayı kendisi sorar. İzin biti diskte değil security.c'nin
+ * tablosundadır: dosyayı yazmak, kopyalamak ya da adını almak kimseye bu gücü vermez. Parola ve hesap
  * türü kernel'in bilmediği dosyalardır (cfg/parola, cfg/users.cfg; user_apps/libc/hesap.c).
  *
  * Kernel thread'leri denetlenmez. boot.cfg: security=enforce (varsayılan) | log
@@ -24,6 +28,7 @@
 
 #include <stdint.h>
 #include "task.h"
+#include "zerux/abi.h"
 
 /* Yoldaki programın izni. Yalnızca /disk/fat0/bin içindeki dosyaların izni olabilir:
  * oraya yazmak da izin istediğinden dosyayı kopyalamak ya da adını almak bir şey kazandırmaz. */
@@ -49,6 +54,17 @@ int      sec_has(uint32_t need);
 /* 0 | -ZX_EPERM. Ret loga "audit" etiketiyle yazılır; security=log ise yalnızca yazılır. */
 int      sec_check(uint32_t need, const char *object);
 int      sec_check_path(const char *path, int write);
+
+/* Program çalıştırılabilir mi: bin ve kullanıcının kendi klasörü; var, USB bellek ve başkasının klasörü değil.
+ * Servisler (init, giris, httpd...) yalnızca system oturumunda. */
+int      sec_check_exec(const char *path);
+int      sec_can_exec(const char *user, const char *path);
+
+/* stat() için rwx bitleri ve sahibi: yukarıdaki kuralların görünümü */
+uint32_t sec_mode(const char *path, int dir, char owner[ZX_USER_MAX]);
+
+/* Parola denemesi: ZX_SEC_ATTEMPT */
+int      sec_attempt(const char *user, int ok, uint32_t now_ms);
 
 /* stat ve chdir: başka programın veri klasöründe hangi dosyaların olduğu da öğrenilemesin */
 int      sec_check_visit(const char *path);

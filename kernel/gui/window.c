@@ -15,6 +15,7 @@
 #include "framebuffer.h"
 #include "vmm.h"
 #include "task.h"
+#include "events.h"
 #include "timer.h"
 #include <stddef.h>
 
@@ -158,6 +159,7 @@ static int32_t push_event_nl(window_t *win, const struct zx_event *ev) {
     win->ev_q[win->ev_head] = *ev;
     win->ev_q[win->ev_head].win_id = win->id;
     win->ev_head = next;
+    win_event_ready(win->id);
     return 0;
 }
 
@@ -746,6 +748,10 @@ static uint32_t current_mouse_buttons(void) {
     return b;
 }
 
+int32_t wm_min_button_x(const window_t *win) {
+    return win->x + win->w - ((win->flags & ZX_WIN_FLAG_NO_RESIZE) ? 2 : 3) * WM_TITLEBAR_H;
+}
+
 static uint8_t hit_resize_edges(const window_t *w, int32_t mx, int32_t my) {
     if (!w || (w->flags & ZX_WIN_FLAG_NO_RESIZE) || (w->flags & ZX_WIN_FLAG_NO_CHROME)) return 0;
     if (w->state != ZX_WIN_STATE_NORMAL) return 0;
@@ -806,13 +812,13 @@ void wm_update(void) {
             uint8_t edges = hit_resize_edges(win, mx, my);
             int32_t close_x0 = win->x + win->w - WM_TITLEBAR_H;
             int32_t max_x0   = close_x0 - WM_TITLEBAR_H;
-            int32_t min_x0   = max_x0 - WM_TITLEBAR_H;
+            int32_t min_x0   = wm_min_button_x(win);
             bool on_titlebar = has_chrome && (my >= win->y && my < win->y + chrome_h);
             bool show_btns   = has_chrome && (win->w >= 3 * WM_TITLEBAR_H + 16);
             bool on_close    = on_titlebar && mx >= close_x0 && mx < win->x + win->w;
             bool on_max      = on_titlebar && !(win->flags & ZX_WIN_FLAG_NO_RESIZE) &&
                                mx >= max_x0 && mx < close_x0 && win->w >= 2 * WM_TITLEBAR_H + 16;
-            bool on_min      = on_titlebar && show_btns && mx >= min_x0 && mx < max_x0;
+            bool on_min      = on_titlebar && show_btns && mx >= min_x0 && mx < min_x0 + WM_TITLEBAR_H;
 
             if (on_close) {
                 uint32_t now = timer_get_uptime_ms();

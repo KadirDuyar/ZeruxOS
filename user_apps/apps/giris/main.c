@@ -6,7 +6,7 @@
  * hesabın kimliğiyle açılır; oturum kapanınca kalan programlar kapatılıp giriş ekranına dönülür.
  *
  * Tek hesap system ise ve parolası yoksa açılışta doğrudan girilir: parola koymak ya da hesap
- * açmak giriş ekranını getirir.
+ * açmak giriş ekranını getirir. cfg/giris.cfg (OTOMATIK=ad) açılışta o hesabı parola sormadan açar.
  *
  *   giris                 init başlatır
  *   giris --oturum AD     iç kullanım: hesaba geçer ve masaüstüne dönüşür
@@ -72,10 +72,18 @@ static void pick(int i) {
     zui_textbox_set(&g_pass, "");
 }
 
+/* Ekranda görünen hesaplar: parolalı yönetici varsa system yoktur, ona yalnızca sudo ile geçilir */
+static int visible(hesap_t *out) {
+    int n = hesap_list(out, HESAP_MAX);
+    if (hesap_direct(HESAP_SYSTEM)) return n;
+    memmove(out, out + 1, sizeof(*out) * (n - 1));
+    return n - 1;
+}
+
 static void load(void) {
     char was[ZX_USER_MAX] = "";
     if (g_count) strcpy(was, g_list[g_sel].ad);
-    g_count = hesap_list(g_list, HESAP_MAX);
+    g_count = visible(g_list);
     g_sel = g_top = 0;
     int at = 0;
     for (int i = 0; i < g_count; i++) if (!strcmp(g_list[i].ad, was)) at = i;
@@ -127,7 +135,14 @@ static void sound(const char *name) {
 /* 1 = girdi */
 static int try_login(void) {
     g_locked = hesap_has_password(g_list[g_sel].ad);         /* bu arada terminalden değişmiş olabilir */
-    if (hesap_check(g_list[g_sel].ad, g_locked ? g_pass.text : "")) return 1;
+    int r = hesap_try(g_list[g_sel].ad, g_locked ? g_pass.text : "");
+    if (r == 1) return 1;
+    if (!g_locked) { strcpy(g_msg, "Kapalı: parolasını system koymalı."); return 0; }      /* parolasız yönetici ya da system */
+    if (r < 0) {
+        snprintf(g_msg, sizeof(g_msg), "Çok fazla deneme: %d sn bekleyin.", -r);
+        zui_textbox_set(&g_pass, "");
+        return 0;
+    }
     printf("[giris] %s: parola yanlis\n", g_list[g_sel].ad);
     strcpy(g_msg, "Parola yanlış.");
     zui_textbox_set(&g_pass, "");
@@ -194,7 +209,7 @@ static int login_screen(void) {
         if (!done && uptime_ms() - checked >= 2000) {        /* hesaplar telnetten değişebilir */
             static hesap_t now[HESAP_MAX];
             checked = uptime_ms();
-            int n = hesap_list(now, HESAP_MAX), same = n == g_count && g_locked == hesap_has_password(g_list[g_sel].ad);
+            int n = visible(now), same = n == g_count && g_locked == hesap_has_password(g_list[g_sel].ad);
             for (int i = 0; same && i < n; i++) same = now[i].rol == g_list[i].rol && !strcmp(now[i].ad, g_list[i].ad);
             if (!same) { load(); dirty = 1; }
         }
@@ -267,7 +282,7 @@ static int self_test(void) {
 
     layout(1024, 768);
     load();
-    app_check(g_count >= 1 && !strcmp(g_list[0].ad, HESAP_SYSTEM), "giris: hesaplar listeleniyor");
+    app_check(g_count >= 1 && (strcmp(g_list[0].ad, HESAP_SYSTEM) == 0) == hesap_direct(HESAP_SYSTEM), "giris: hesaplar listeleniyor");
     for (int i = 0; i < HESAP_MAX; i++) { snprintf(g_list[i].ad, ZX_USER_MAX, "sinama-%d", i); g_list[i].rol = ROL_KULLANICI; }
     g_count = HESAP_MAX;
     pick(HESAP_MAX - 1);
@@ -294,9 +309,12 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--oturum")) return run_desktop(argv[2]);
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
-    int direct = hesap_list(g_list, HESAP_MAX) == 1 && !hesap_has_password(HESAP_SYSTEM);
+    char first[ZX_USER_MAX];
+    int n = hesap_list(g_list, HESAP_MAX), direct = hesap_auto(first) == 0;
+    if (direct && !hesap_direct(first)) direct = 0;
+    if (!direct && n == 1 && !hesap_has_password(HESAP_SYSTEM)) { strcpy(first, HESAP_SYSTEM); direct = 1; }
     for (;; direct = 0) {
-        if (direct) g_sel = 0;
+        if (direct) for (g_sel = 0; strcmp(g_list[g_sel].ad, first); ) g_sel++;
         else if (login_screen() < 0) { printf("[giris] ekran acilamadi: %s\n", strerror(errno)); return 1; }
         else sound("oturum");
         char ad[ZX_USER_MAX];

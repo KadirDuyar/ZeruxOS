@@ -6,7 +6,7 @@
  *
  * Kullanım:  telnetd [port]              (init başlatır; varsayılan port 23)
  *
- * Giriş: /disk/fat0/cfg/login.cfg (bakım girişi, bkz. login.h) ya da parolası olan bir hesap (hesap.h).
+ * Giriş: parolası olan bir hesap (hesap.h). Ayarlar > Uzak bağlantı ya da "ayar uzak.telnet" açar.
  * Oturum o hesabın kimliği ve yetkileriyle sürer. Telnet
  * şifreleme yapmaz: parola ağda açık gider, yalnızca güvenilen ağda kullanılmalıdır.
  *
@@ -21,8 +21,8 @@
 #include "string.h"
 #include "stdlib.h"
 #include "syscall.h"
-#include "login.h"
 #include "hesap.h"
+#include "sysinfo.h"
 #include "redir.h"
 #include <poll.h>
 
@@ -398,11 +398,12 @@ static int do_login(const char *peer, char *who) {
         if (line_read(&user, 0, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
         out_str("parola: ");
         if (line_read(&pass, 1, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
-        int ok = login_check(user.buf, pass.buf, who);
+        int ok = hesap_remote(user.buf, pass.buf);
         memset(&pass, 0, sizeof(pass));
-        if (ok) return 1;
+        if (ok == 1) { strcpy(who, user.buf); return 1; }        /* hesap adı: en çok 15 harf */
         printf("[telnetd] %s: hatali giris (%d/%d)\n", peer, i + 1, LOGIN_TRIES);
         sleep(1000);
+        if (ok < 0) { out_str("Cok fazla hatali deneme; biraz bekleyin.\n"); return 0; }
         out_str("Hatali giris.\n");
     }
     return 0;
@@ -411,7 +412,7 @@ static int do_login(const char *peer, char *who) {
 /* telnetd --session <soket> <dinleyici> <adres> */
 static int session(char **argv) {
     static line_t l;
-    char prompt[PATH_MAX + 16], cwd[PATH_MAX];
+    char prompt[PATH_MAX + 64];
     const char *peer = argv[4];
     char who[ZX_USER_MAX];
     hesap_t me;
@@ -424,13 +425,14 @@ static int session(char **argv) {
     out_str("\nZeruX - uzaktan yonetim\nUyari: telnet sifrelenmez; yalnizca guvendiginiz agda kullanin.\n\n");
     if (!do_login(peer, who)) { close(g_sock); return 0; }
     if (hesap_login(who) < 0) { out_str("Oturum acilamadi.\n"); close(g_sock); return 1; }
-    if (hesap_me(&me) < 0 || me.rol == ROL_KULLANICI) sec_drop(ZX_CAP_UI_SYSTEM);    /* uzaktan kapatma yöneticinindir */
+    if (hesap_me(&me) < 0 || me.rol != ROL_SYSTEM) sec_drop(ZX_CAP_UI_SYSTEM);    /* uzaktan kapatma: sudo reboot */
 
     printf("[telnetd] %s: oturum acildi: %s (pid %d)\n", peer, who, getpid());
+    setenv("UZAK", peer, 1);                                /* sudo -s yerel ekranda pencere açmasın */
     chdir("/");
     out_str("\nHos geldiniz. Yardim icin 'help', cikis icin 'exit'.\n");
     while (!g_closed) {
-        snprintf(prompt, sizeof(prompt), "zerux:%s# ", getcwd(cwd, sizeof(cwd)) ? cwd : "?");
+        shell_prompt(prompt, sizeof(prompt));
         out_str(prompt);
         int r = line_read(&l, 0, 1, IDLE_TIMEOUT);
         if (r == L_EOF) break;
@@ -452,13 +454,6 @@ int main(int argc, char **argv) {
 
     int port = argc > 1 ? atoi(argv[1]) : 23;
     if (argc > 2 || port <= 0 || port > 65535) { printf("kullanim: telnetd [port]\n"); return 2; }
-
-    int cred = login_ensure();
-    if (cred < 0) {
-        printf("[telnetd] %s okunamadi veya gecersiz (user= ve password= gerekli); servis acilmadi\n", LOGIN_FILE);
-        return 1;
-    }
-    if (cred > 0) printf("[telnetd] yeni parola uretildi; gormek icin yerel konsolda: cat %s\n", LOGIN_FILE);
 
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in sin;

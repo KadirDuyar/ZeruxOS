@@ -31,6 +31,8 @@ static void say(int bad, const char *text) { g_bad = bad; snprintf(g_note, sizeo
 static void say_error(void) {
     say(1, errno == EEXIST ? "Bu adda bir hesap zaten var." : errno == EINVAL ? "Ad a-z ile başlamalı; a-z 0-9 _ - ve en çok 15 harf." :
            errno == EPERM ? "Yetkiniz yok; yönetici hesabı gerekir." : errno == ENOSPC ? "En çok 16 hesap olabilir." :
+           errno == EACCES ? "Şu anki parola yanlış." : errno == EAGAIN ? "Çok fazla yanlış parola: biraz bekleyin." :
+           errno == HESAP_ENEED ? "Önce parola koyun (hesap açmadan önce: system hesabına)." : errno == HESAP_EKEEP ? "Bu hesap parolasız olamaz." :
            errno == EBUSY ? "Oturumu açık olan hesap değiştirilemez." : strerror(errno));
 }
 
@@ -113,7 +115,7 @@ static void draw(zui_surface_t *s) {
     }
     form_draw(s, &g_form);
     for (int i = from; i <= to; i++) zui_button_draw(s, &g_btn[i]);
-    note(s, g_note[0] ? g_note : g_mode == MODE_NEW ? "Hesap türünü değiştirmek için üzerine tıklayın." : g_admin ? "" : "Öteki hesapları yalnızca yönetici değiştirebilir.",
+    note(s, g_note[0] ? g_note : g_mode == MODE_NEW ? "Hesap türünü değiştirmek için üzerine tıklayın." : g_admin ? "" : g_me.rol == ROL_YONETICI ? "Öteki hesaplar için: Yönetici olarak." : "Öteki hesapları yalnızca yönetici değiştirebilir.",
          g_bad ? t->warn : g_note[0] ? t->ok : t->text_dim);
 }
 
@@ -156,12 +158,14 @@ static void apply(void) {
         say(0, "Hesap silindi.");
     } else if (g_mode == MODE_NEW) {
         if (!hesap_name_ok(b[0].text)) { errno = EINVAL; say_error(); return; }
+        if (g_new_rol == ROL_YONETICI && !b[1].text[0]) { say(1, "Yönetici hesabı parolasız olamaz."); return; }
         if (hesap_add(b[0].text, g_new_rol) < 0) { say_error(); return; }
         if (b[1].text[0] && hesap_password(b[0].text, b[1].text) < 0) say(1, "Hesap açıldı ama parola yazılamadı.");
         else say(0, "Hesap oluşturuldu. Oturumu kapatınca seçilebilir.");
     } else {
-        if (n == 3 && !hesap_check(ad, b[0].text)) { sleep(1000); say(1, "Şu anki parola yanlış."); return; }
-        if (hesap_password(ad, b[n - 2].text) < 0) { say_error(); return; }
+        int own = !(sec_caps() & ZX_CAP_USERS);              /* kendi parolası: eskisini sudo denetler */
+        if (!own && n == 3 && !hesap_check(ad, b[0].text)) { sleep(1000); say(1, "Şu anki parola yanlış."); return; }
+        if ((own ? hesap_password_own(n == 3 ? b[0].text : "", b[n - 2].text) : hesap_password(ad, b[n - 2].text)) < 0) { say_error(); return; }
         say(0, b[n - 2].text[0] ? "Parola değiştirildi." : "Parola kaldırıldı.");
     }
     leave();

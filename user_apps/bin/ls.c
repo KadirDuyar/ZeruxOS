@@ -4,9 +4,23 @@
 #include "dirent.h"
 #include <sys/stat.h>
 
-/* ls [dizin] — göreli yollar cwd'ye göre çözülür; dizinler '/' ile işaretlenir. */
+/* ls [-l] [dizin] — göreli yollar cwd'ye göre çözülür; dizinler '/' ile işaretlenir.
+ * -l: izinler (sahibi, öteki hesaplar), sahibi, boyut. İzinleri kernel'in kuralları belirler, chmod yoktur. */
+static int g_long;
+
+static void details(const char *path, const struct stat *st) {
+    char bits[11] = "----------", owner[ZX_USER_MAX] = "?";
+    if (S_ISDIR(st->st_mode)) bits[0] = 'd';
+    else if (S_ISCHR(st->st_mode)) bits[0] = 'c';
+    for (int i = 0; i < 9; i++) if (st->st_mode & (0400u >> i)) bits[1 + i] = "rwx"[i % 3];
+    if (st->st_mode & ZX_S_ISUID) bits[3] = 's';
+    sec_owner(path, owner);
+    printf("%s  %-15s %9u  ", bits, owner, st->st_size);
+}
+
 int main(int argc, char **argv) {
     static char cwd[PATH_MAX];
+    if (argc > 1 && !strcmp(argv[1], "-l")) { g_long = 1; argc--; argv++; }
     const char *path = (argc > 1) ? argv[1] : (getcwd(cwd, sizeof(cwd)) ? cwd : "/");
 
     int fd = open(path, O_RDONLY);
@@ -17,7 +31,8 @@ int main(int argc, char **argv) {
 
     struct stat st;
     if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) {
-        printf("%s  %u bayt\n", path, st.st_size);
+        if (g_long && stat(path, &st) == 0) { details(path, &st); printf("%s\n", path); }
+        else printf("%s  %u bayt\n", path, st.st_size);
         close(fd);
         return 0;
     }
@@ -36,7 +51,10 @@ int main(int argc, char **argv) {
         full[o] = '\0';
 
         int ok = stat(full, &st) == 0;
-        if (ok && S_ISDIR(st.st_mode)) {
+        if (g_long && ok) {
+            details(full, &st);
+            printf("%s%s\n", ent->name, S_ISDIR(st.st_mode) ? "/" : "");
+        } else if (ok && S_ISDIR(st.st_mode)) {
             printf("  %s/\n", ent->name);
         } else if (ok) {
             printf("  %s  (%u)\n", ent->name, st.st_size);

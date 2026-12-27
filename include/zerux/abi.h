@@ -100,26 +100,29 @@
 #define ZX_SEC_DROP         1    /* arg'daki yetkileri bırak; geri alınamaz */
 #define ZX_SEC_DATA_DIR     2    /* (buf, size): programın kendi veri klasörünün yolu -> uzunluk */
 #define ZX_SEC_LOGIN        3    /* (ad, kalacak yetkiler): bu işlem ve sonraki çocukları o kullanıcınındır.
-                                  * ZX_CAP_USERS ister; "system" kimliğine yalnızca system geçer */
+                                  * ZX_CAP_USERS ister; "system" kimliğine yalnızca system ve SUID program geçer */
 #define ZX_SEC_USER         4    /* (buf, size): işlemin kullanıcısı -> uzunluk */
+#define ZX_SEC_ATTEMPT      5    /* (ad, tamam): parola denemesi. 0: denenebilir (sayılır), >0: beklenecek ms; tamam=1 sayacı siler. ZX_CAP_USERS */
+#define ZX_SEC_OWNER        6    /* (yol, char ad[ZX_USER_MAX]): dosyanın sahibi -> 0 */
 #define ZX_USER_MAX         16   /* a-z 0-9 _ - ; sondaki '\0' dahil */
 
 #define ZX_CAP_CONTROL      0x01 /* /live/ctl: her kernel komutu (kill, reboot, rm...) */
 #define ZX_CAP_NETWORK      0x02 /* /live/ctl: ağ ayarı komutları; cfg/net.cfg */
 #define ZX_CAP_PROCESS      0x04 /* başkasının programını sonlandırma */
-#define ZX_CAP_SECRETS      0x08 /* /disk/fat0/cfg/login.cfg */
+#define ZX_CAP_SECRETS      0x08 /* /disk/fat0/cfg/login.cfg (eski sürümün düz parolası) */
 #define ZX_CAP_SYSFILES     0x10 /* /disk/fat0/bin ve /disk/fat0/cfg içine yazma */
 #define ZX_CAP_MONITOR      0x20 /* /wire/kbd, /live/pcap: tuşları ve ağı izleme */
 #define ZX_CAP_UI_SYSTEM    0x40 /* görev çubuğu ve masaüstü katmanı; kapatma */
 #define ZX_CAP_FILES        0x80 /* bütün disklerde her yere yazma, başka programların veri klasörü */
 #define ZX_CAP_SOUND        0x100 /* /live/sound: genel ses düzeyi */
-#define ZX_CAP_ACCOUNT      0x200 /* kendi parola dosyası; /live/ctl: yalnızca bilgi veren komutlar */
+#define ZX_CAP_ACCOUNT      0x200 /* parola dosyaları (ZX_CAP_USERS ile); /live/ctl: yalnızca bilgi veren komutlar */
 #define ZX_CAP_USERS        0x400 /* yönetici: başka kullanıcının dosyası, hesabı, programı; diskin ortak yerleri */
 #define ZX_CAP_ALL          0x7FF
 
 /* ── Diskler ────────────────────────────────────────────────────────────── */
 #define ZX_SYS_UMOUNT       60   /* (yol)  USB belleği güvenle ayır; ZX_CAP_FILES -> 0 | -EBUSY: açık dosya var */
 #define ZX_SYS_PCM_OPEN     61   /* ()     48 kHz 16 bit stereo ses çıkışı; açanlar karıştırılır -> fd | -ENOENT: aygıt yok | -EBUSY: 8 program açık */
+#define ZX_SYS_EVENT_OPEN   62   /* (gecmis) kernel olayları: satır satır metin, bkz. docs/ABI.md -> fd | -EBUSY: 16 dinleyici var */
 #define ZX_SYS_MAX          64
 
 /* ── Hata kodları (Linux errno değerleriyle birebir) ───────────────────── */
@@ -185,6 +188,9 @@
 #define ZX_S_IFDIR   0040000
 #define ZX_S_IFCHR   0020000
 #define ZX_S_IFIFO   0010000
+/* stat(): kernel'in kurallarından hesaplanır (FAT32'de yeri yok), chmod yoktur. fstat() yalnızca türü bildirir.
+ * 0700 sahibi, 0070 ve 0007 öteki hesaplar */
+#define ZX_S_ISUID   0004000 /* başlatanın yetkisiyle sınırlanmaz: bin/sudo.elf */
 
 /* ── Limitler ───────────────────────────────────────────────────────────── */
 #define ZX_PATH_MAX      256    /* Sonlandırıcı dahil */

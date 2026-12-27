@@ -16,6 +16,8 @@
 #include "cpu.h"
 #include "keyboard.h"
 #include "task.h"
+#include "events.h"
+#include "watchdog.h"
 #include "scheduler.h"
 #include <stdbool.h>
 
@@ -264,6 +266,7 @@ static void panic_screen(const char *reason, registers_t *regs, task_t *t) {
  */
 void kernel_panic(const char *reason, registers_t *regs) {
     cpu_cli();
+    watchdog_stop();
     task_t *t = task_get_current();
 
     if (regs) {
@@ -325,6 +328,7 @@ void isr_handler(registers_t *regs) {
     }
 
     if (regs->int_no == 7 && fpu_handle_nm()) return;
+    if (regs->int_no == 2 && watchdog_nmi(&reason)) return;
 
     task_t *t = task_get_current();
     int user_mode = ((regs->cs & 3) == 3);
@@ -352,6 +356,7 @@ void isr_handler(registers_t *regs) {
     serial_printf("  -> '%s' (pid %u) sonlandirildi%s, sistem calismaya devam ediyor.\n\n", t->name, t->pid,
                   nested ? " (temizlik de hata verdi: kaynaklari birakilmadi)" : "");
     fat32_release_locks_of(t);   /* ölen görev dosya sistemi kilidini tutuyor olabilir */
+    kevent_num("proc", "crash", t->name, t->pid);
     if (nested) task_exit_raw();
     task_exit(-1);               /* geri dönmez */
 }

@@ -19,7 +19,6 @@
 #include "zui.h"
 
 #define TITLE        "Ağ Durumu"                          /* masaüstü paneli bu başlıkla bulur */
-#define SETTINGS_APP "/disk/fat0/bin/settings.elf"
 #define WIDTH  340
 #define HEIGHT 330
 #define ROW_H  22
@@ -74,15 +73,10 @@ static void draw(void) {
 
 /* ── Olaylar ────────────────────────────────────────────────────────────── */
 
-/* 1 = panel kapanmalı */
+/* 0 değilse panel bu çıkış koduyla kapanır */
 static int command(int id) {
-    if (id == B_RENEW) {
-        g_note = kctl("dhcp", 0, 0) < 0 ? "Adres istenemedi." : "Yeni adres istendi.";
-        return 0;
-    }
-    const char *av[] = { SETTINGS_APP, "ag", 0 };
-    if (spawn(SETTINGS_APP, av) >= 0) return 1;
-    g_note = "Ayarlar açılamadı.";
+    if (id == B_SETTINGS) return ZUI_POPUP_SETTINGS;
+    g_note = kctl("dhcp", 0, 0) < 0 ? "Adres istenemedi." : "Yeni adres istendi.";
     return 0;
 }
 
@@ -134,5 +128,5 @@ int main(int argc, char **argv) {
         if (dirty && !quit) draw();
     }
     zui_win_close(&g_win);
-    return 0;
+    return quit == ZUI_POPUP_SETTINGS ? quit : 0;
 }

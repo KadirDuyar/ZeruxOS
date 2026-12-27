@@ -7,6 +7,7 @@
 #include "wait.h"
 #include "timer.h"
 #include "cpu.h"
+#include "events.h"
 
 void init_waitqueue_head(wait_queue_head_t *q) {
     if (q) {
@@ -72,6 +73,7 @@ void wake_up(wait_queue_head_t *q) {
     if (!q) return;
     uint32_t fl = irq_save();
     if (q->head) wake_first(q);
+    poll_notify(q);
     irq_restore(fl);
 }
 
@@ -79,5 +81,6 @@ void wake_up_all(wait_queue_head_t *q) {
     if (!q) return;
     uint32_t fl = irq_save();
     while (q->head) wake_first(q);
+    poll_notify(q);
     irq_restore(fl);
 }

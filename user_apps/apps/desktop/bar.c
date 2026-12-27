@@ -170,7 +170,13 @@ static void tray_click(int hit, int settings) {
     }
 }
 
-void bar_reaped(int pid) { for (int i = 0; i < TRAY; i++) if (pid == g_tray[i].pid) g_tray[i].pid = 0; }
+void bar_reaped(int pid, int status) {
+    for (int i = 0; i < TRAY; i++) {
+        if (pid != g_tray[i].pid) continue;
+        g_tray[i].pid = 0;
+        if (status == ZUI_POPUP_SETTINGS) bar_settings(g_tray[i].page);
+    }
+}
 
 void bar_settings(const char *page) {
     const char *av[] = { BIN_DIR "settings.elf", page, 0 };

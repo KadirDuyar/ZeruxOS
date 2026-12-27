@@ -1652,7 +1652,8 @@ static void test_security(void) {
           "listede olmayan ya da baska yerdeki program izinsiz");
     check(sec_path_need(SBIN "ls.elf", 1) == ZX_CAP_SYSFILES && !sec_path_need(SBIN "ls.elf", 0) &&
           sec_path_need("/disk/fat0/Cfg", 1) == ZX_CAP_SYSFILES && sec_path_need(SCFG "login.cfg", 0) == ZX_CAP_SECRETS &&
-          sec_path_need(SCFG "LOGIN~1.CFG", 1) == ZX_CAP_SECRETS && !sec_path_need(SCFG "boot.cfg", 0), "bin ve cfg korunuyor");
+          sec_path_need(SCFG "LOGIN~1.CFG", 1) == ZX_CAP_SECRETS && sec_path_need(SCFG "boot.cfg", 0) && sec_path_need(SCFG "yeni.cfg", 0) && sec_path_foreign("ali", SCFG "hostname.cfg", 0) == 0 && sec_path_need(SCFG "hostname.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_USERS) && !sec_path_need(SCFG "Theme.cfg", 0) && !sec_path_need("/disk/fat0/cfg", 0),
+          "bin ve cfg korunuyor, cfg icinde yalnizca listedekiler okunur");
     check(sec_path_need("/disk/fat0/binary.txt", 1) == ZX_CAP_FILES && sec_path_need("/disk/fat0/cfgx/login.cfg", 1) == ZX_CAP_FILES &&
           !sec_path_need("/disk/fat0/binary.txt", 0) && sec_path_need("/disk/usb0/x", 1) == ZX_CAP_FILES && !sec_path_need("/disk/usb0/x", 0) && !sec_path_need("/diskx/x", 1) && !sec_path_need("/user/x", 1) &&
           !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diskte okuma serbest, yazma izinli");
@@ -1685,12 +1686,16 @@ static void test_security(void) {
           sec_path_foreign("ali", UDIR "system/a", 0) == 1 && sec_path_foreign("ali", UDIR "system/a", 1) == 2 &&
           !sec_path_foreign(KENV_USER, UDIR "system/a", 1) && sec_path_foreign(KENV_USER, UDIR "ali/a", 1) == 1, "kullanici klasorleri: baskasininki ve system");
     check(sec_path_foreign("ali", "/disk/fat0/a.txt", 1) == 1 && !sec_path_foreign("ali", "/disk/fat0/a.txt", 0) && !sec_path_foreign("ali", "/disk/usb0/a", 1) &&
-          !sec_path_foreign("ali", "/disk/fat0/var/a", 1) && sec_path_foreign("ali", "/disk/fat0/data/aurora", 0) == 1 && sec_path_foreign("ali", UDIR "yeni", 1) == 1,
-          "ortak yerler: herkes okur, yonetici yazar");
-    check(sec_path_need(SCFG "parola/ali", 0) == ZX_CAP_ACCOUNT && sec_path_need(SCFG "PAROLA", 0) == ZX_CAP_ACCOUNT && !sec_path_foreign("ali", SCFG "parola/ali", 1) &&
+          sec_path_foreign("ali", "/disk/fat0/var/a", 0) == 1 && !sec_path_foreign(KENV_USER, "/disk/fat0/var/a", 1) && sec_path_need("/disk/fat0/var/log/boot.log", 0) == ZX_CAP_USERS &&
+          sec_path_need("/live/dmesg", 0) && sec_path_foreign("ali", "/disk/fat0/data/aurora", 0) == 1 && sec_path_foreign("ali", UDIR "yeni", 1) == 1,
+          "ortak yerler: herkes okur, system yazar; var ve kernel gunlugu kapali");
+    check(sec_path_need(SCFG "parola/ali", 0) == ZX_CAP_ACCOUNT && sec_path_need(SCFG "PAROLA", 0) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "parola/ali", 1) == 1 && sec_path_foreign("ali", SCFG "parola/ali", 0) == 1 && !sec_path_foreign(KENV_USER, SCFG "parola/system", 1) &&
           sec_path_foreign("ali", SCFG "parola/veli", 0) == 1 && sec_path_foreign("ali", SCFG "parola/system", 1) == 2 && sec_path_foreign("ali", SCFG "parola", 0) == 1 &&
           sec_path_need(SCFG "users.cfg", 1) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "Users.cfg", 1) == 1 && !sec_path_need(SCFG "users.cfg", 0),
           "parola ve hesap dosyalari");
+    check(sec_path_need(SCFG "uzak.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_NETWORK) && !sec_path_need(SCFG "uzak.cfg", 0) && sec_path_need(SCFG "giris.cfg", 1) == ZX_CAP_ACCOUNT &&
+          sec_path_foreign("ali", SCFG "GIRIS.CFG", 1) == 2 && !sec_path_foreign("ali", SCFG "giris.cfg", 0) && !sec_path_foreign(KENV_USER, SCFG "giris.cfg", 1),
+          "uzak baglanti ve otomatik giris dosyalari");
     bool ok;
     static task_t p, c;                       /* yığına konmayacak kadar büyük */
     p.is_user = c.is_user = 1;
@@ -1706,6 +1711,38 @@ static void test_security(void) {
     sec_set_identity(&c, SBIN "terminal.elf", &p);
     check(ok && !kstrcmp(c.user, "ali") && c.caps == (ZX_CAP_FILES | ZX_CAP_USERS), "giris yapan kullanici ve kalan yetki cocuklara gecer");
     check(sec_login(&p, KENV_USER, ZX_CAP_ALL) == -ZX_EPERM && !kstrcmp(p.user, "ali"), "baska kullanici system olamaz");
+    p.caps = 0;
+    sec_set_identity(&c, SBIN "sudo.elf", &p);
+    ok = c.caps == ZX_CAP_ALL && !kstrcmp(c.user, "ali") && sec_login(&c, KENV_USER, ZX_CAP_ALL) == ZX_CAP_ALL && !kstrcmp(c.user, KENV_USER);
+    sec_set_identity(&c, "/disk/fat0/users/ali/sudo.elf", &p);
+    ok = ok && c.caps == 0;
+    kstrcpy(p.user, KENV_USER);
+    sec_set_identity(&c, SBIN "sudo.elf", &p);
+    check(ok && c.caps == 0, "SUID: yalnizca bin/sudo.elf; system'in yetkisiz programina guc vermez");
+    check(sec_can_exec("ali", SBIN "ls.elf") && sec_can_exec("ali", UDIR "ali/a.elf") && !sec_can_exec("ali", UDIR "veli/a.elf") && !sec_can_exec("ali", "/disk/usb0/a.elf") &&
+          !sec_can_exec("ali", "/disk/fat0/var/a.elf") && !sec_can_exec("ali", "/disk/fat0/a.elf") && !sec_can_exec("ali", SBIN "Init.elf") && !sec_can_exec("ali", SBIN "httpd.elf") &&
+          sec_can_exec(KENV_USER, SBIN "init.elf") && !sec_can_exec(KENV_USER, "/disk/usb0/a.elf") && !sec_can_exec(KENV_USER, "/disk/fat0/var/a.elf"), "calistirma: bin ve kendi klasoru");
+    char who[ZX_USER_MAX];
+    ok = sec_mode(SBIN "sudo.elf", 0, who) == 04755 && !kstrcmp(who, KENV_USER) && sec_mode(SBIN "init.elf", 0, who) == 0744 && sec_mode(SCFG "boot.cfg", 0, who) == 0600 &&
+         sec_mode(SCFG "users.cfg", 0, who) == 0644 && sec_mode("/disk/usb0/a.txt", 0, who) == 0666;
+    check(ok && sec_mode(UDIR "Ali/a.elf", 0, who) == 0700 && !kstrcmp(who, "ali") && sec_mode(SCFG "parola", 1, who) == 0700 && !kstrcmp(who, KENV_USER), "stat: rwx bitleri ve sahibi kurallarla ayni");
+    ok = true;
+    for (int i = 0; i < 5; i++) ok = ok && !sec_attempt("sinama", 0, 1000);
+    ok = ok && sec_attempt("sinama", 0, 1000) == 5000 && sec_attempt("sinama", 0, 5999) == 1 && !sec_attempt("baska", 0, 1000) && !sec_attempt("sinama", 0, 6000) &&
+         sec_attempt("sinama", 0, 6000) == 10000;
+    for (uint32_t now = 100000, i = 0; i < 10; i++, now += 60000) ok = ok && !sec_attempt("sinama", 0, now);
+    check(ok && sec_attempt("sinama", 0, 640000) == 60000 && !sec_attempt("sinama", 1, 640000) && !sec_attempt("sinama", 0, 640000) && !sec_attempt("sinama", 1, 0) && !sec_attempt("baska", 1, 0),
+          "parola denemeleri: bes yanlistan sonra artan bekleme, dogru parola sifirlar");
+}
+
+static void test_events(void) {
+    extern void selftest_events(bool (*chk)(bool cond, const char *what));
+    selftest_events(check);
+}
+
+static void test_watchdog(void) {
+    extern void selftest_watchdog(bool (*chk)(bool cond, const char *what));
+    selftest_watchdog(check);
 }
 
 static const test_group_t g_groups[] = {
@@ -1720,6 +1757,8 @@ static const test_group_t g_groups[] = {
     { "oops",     test_oops     },
     { "vfs",      test_vfs      },
     { "pipe",     test_pipe     },
+    { "olay",     test_events   },
+    { "bekci",    test_watchdog },
     { "disk",     test_disk     },
     { "blok",     test_blk      },
     { "usb",      test_usb      },
@@ -1811,21 +1850,11 @@ static int run_program(const char *path, const char *name) {
     return (done && st > 0) ? st : 1;
 }
 
-static bool port_listening(uint16_t port) {
-    for (int i = 0; i < MAX_TCP_SOCKETS; i++)
-        if (g_tcp_sockets[i].active && g_tcp_sockets[i].state == TCP_STATE_LISTEN &&
-            g_tcp_sockets[i].local_port == port) return true;
-    return false;
-}
-
 static void test_mode_thread(void) {
     /* Servisler ve DHCP otursun: adres testin ortasında değişirse loopback
      * bağlantıları kopar, açılıştaki ayırmalar da sızıntı gibi görünürdü. */
     for (int i = 0; i < 50 && !dhcp_is_bound(); i++) task_sleep_ms(100);
 
-    /* telnetd ilk açılışta login.cfg üretir ve soketini açar; bu bir testin
-     * ortasına denk gelirse kalıcı belleği o testin sızıntısı sayılırdı. */
-    for (int i = 0; i < 200 && !port_listening(23); i++) task_sleep_ms(100);
     /* Masaüstü de resimlerini yüklemiş olsun */
     for (int i = 0; i < 200 && !wm_has_user_layer(ZX_WIN_LAYER_DESKTOP); i++) task_sleep_ms(100);
     task_sleep_ms(3000);

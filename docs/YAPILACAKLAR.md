@@ -231,7 +231,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
       `/cfg` yedeklensin, açılış çökerse yedekten başlansın ("Son Bilinen İyi Yapılandırma").
 - [ ] Ortam değişkenleri dosyası (`/cfg/environ`) — kernel'deki `kenv` buradan beslensin.
 - [ ] `open <dosya>` komutu + kütüphane fonksiyonu (ShellExecute benzeri).
-- [ ] Ağ yapılandırması `/disk/fat0/etc/network/net.cfg` (küçük harfli, Linux tarzı) →
+- [x] Ağ yapılandırması `/disk/fat0/etc/network/net.cfg` (küçük harfli, Linux tarzı) →
       `/cfg` düzenine taşınsın.
 
 ---
@@ -1110,7 +1110,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [x] Yazmak `ZX_CAP_FILES` ister: Aurora gibi programlar kullanıcının dosyalarını okuyabilir, değiştiremez
 - [x] Kali: `make test` 628/0, `test-net` 37/37, `test-lan` 77/77, `test-fault` 8/8, heap artışı 0
 - [x] ★★ İkinci hesap: `users/<ad>` oluşturma, giriş ekranı, başkasının klasörünü okumaya da kapatma (18.5 adım 4)
-- [ ] ★ Telnet ve FTP parolasındaki kullanıcı adı (`cfg/login.cfg`) ile `system` aynı hesap olmalı
+- [x] ★ Telnet ve FTP parolasındaki kullanıcı adı (`cfg/login.cfg`) ile `system` aynı hesap olmalı
 
 ---
 
@@ -1261,9 +1261,103 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 **Kalanlar**
 
-- [ ] ★★ Bakım girişi `cfg/login.cfg` hâlâ düz metin; hesap parolası konunca kapatılabilmeli
+- [x] ★★ Bakım girişi `cfg/login.cfg` hâlâ düz metin; hesap parolası konunca kapatılabilmeli
 - [ ] ★★ Seri konsol parola sormaz; disk şifreli değildir
 - [ ] ★★ Ekran kilidi; aynı anda iki oturum (kullanıcı değiştirme)
 - [ ] ★ Parola tuzu CSPRNG'den değil zamanlayıcı oynamasından gelir (tuz için yeterli, anahtar üretmek için değil)
 - [ ] ★ Görev Yöneticisi'nde kullanıcı sütunu; hesap başına FTP kök klasörü; hesap resmi
 - [ ] ★ Ayarlar'a yeni bölümler geldikçe `ayar` tablosuna da eklenmeli (görünüm, klavye, saat, servisler)
+
+---
+
+## 34. Olay kanalı ve sıradaki işler (2026-12-27)
+
+- [x] ★★★ Olay kanalı (`kernel/fs/events.c`, dışarıda yazdırıldı, incelenip uyarlandı): disk, ağ, bellek ve çökme olayları.
+      `/live/events` geçmişi verir, `ZX_SYS_EVENT_OPEN` (62) canlı dinler, `olay` komutu gösterir
+- [x] ★★★ `poll` ve pencere olayları artık 5-10 ms'de bir bakmaz, veri gelince uyanır (bölüm 11 "gerçek uyku" ve bölüm 20 `poll` maddelerinin parçası)
+- [x] ★★★ Ağ panelinden açılan Ayarlar ses düzeyini değiştiremiyordu: panelin yetkisiyle sınırlanıyordu. Artık Ayarlar'ı masaüstü açar
+- [x] ★★ Ayarlar penceresi büyütülebilir; büyütme düğmesi olmayan pencerelerin başlığında boşluk kalmaz
+
+**Olay kanalının devamı (önerilen sıra)**
+
+- [ ] ★★★ `init`: servisi çalışırken başlatma / durdurma, "önce ağ gelsin" bağımlılığı, servis başına kullanıcı ve bellek sınırı.
+      Saniyede bir bakmak yerine olay kanalını dinler
+- [ ] ★★ Masaüstü 25 ms'de bir kendiliğinden uyanıyor; olayla uyanmalı. USB bellek takılınca bildirim ve "güvenle çıkar"
+- [x] ★★ `flushd`: disk eşitleme `klogd`'den ayrılsın; yavaş disk logu ve güvenlik duvarı kaydını bekletmesin
+- [ ] ★★ Ağ yöneticisi: DHCP kira yenileme, kablo takılınca adresi yeniden isteme
+- [x] ★★ Bekçi (`watchdogd`): takılan görev, azalan bellek, işlemci sıcaklığı
+- [ ] ★ Dinleyici yeri 16: iki program hepsini doldurabilir; program başına sınır konmalı
+- [x] ★ `telnetd` varsayılan olarak kapalı olsun mu? (karar: uzaktan yönetim ihtiyacına göre)
+- [ ] ★ Zamanlanmış görevler, saat eşitleme (NTP)
+
+**Ekran çözünürlüğü ayarı**
+
+- [ ] ★★ Bugün 1024x768 sabit: modu açılışta `boot2.asm` BIOS'tan seçer, gölge tamponu da bu boydadır (`g_vbe_shadow`).
+      1. Gölge tamponu moda göre ayrılsın. 2. `boot2.asm` BIOS'un mod listesini kernel'e versin, seçimi diskten okusun.
+      3. Ayarlar / Ekran ve `ayar ekran.cozunurluk 1280x1024`: yeniden başlatınca geçerli olur; açılmazsa 1024x768'e döner.
+      Çalışırken değiştirmek BIOS'suz olmaz: Intel ekran sürücüsü ister (QEMU'da Bochs VBE ile kolaydır)
+
+**Kayıt defteri: durum**
+
+- Windows'taki gibi tek büyük kayıt dosyası yapılmayacak (bölüm 14 kararı): her ayar `/disk/fat0/cfg` içinde ayrı metin dosyasıdır.
+  `boot.cfg`, `services.cfg`, `net.cfg`, `sound.cfg`, `users.cfg`, `theme.cfg` çalışıyor; `ayar` ve Ayarlar aynı dosyaları değiştirir
+- [ ] ★★ Eksik olan: varsayılan uygulamalar (uzantı → program, "Birlikte aç"). Bugün `user_apps/libc/files.c` içinde sabit; `cfg/uygulamalar.cfg` olmalı
+- [ ] ★ Eksik olan: `cfg` yedeği; açılış çökerse son çalışan ayarlarla başlama
+
+**x86_64: tek kaynaktan iki mimari**
+
+Yapılabilir: `make` 32 bit, `make ARCH=x86_64` 64 bit üretir. Ortak kod aynı kalır, mimariye özel olan ayrı klasöre girer.
+clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağında yaklaşık 330 yer adresi 32 bit sayı sayıyor.
+Üçte ikisi 10 dosyada (`syscall.c`, `gui_syscall.c`, `task.c`, `vmm.c`, libc `syscalls.c`...). Ağ, dosya sistemi, ses ve pencere kodunun çoğu olduğu gibi derleniyor.
+
+- [ ] ★★★ **1. Hazırlık (32 bitte, davranış değişmeden):** adres tutan `uint32_t`'ler `uintptr_t` olsun, 330 yer sıfıra insin.
+      Bundan sonra yazılan kod da bu kurala uysun; `-m64` ile denetim testlere girsin
+- [ ] ★★★ **2. Ayırma:** `kernel/arch/x86/` ve `kernel/arch/x86_64/`; ortak kod yalnızca `arch.h` üzerinden konuşsun
+      (GDT, IDT, TSS, sayfa tablosu, görev değiştirme, sistem çağrısı girişi, diğer çekirdeklerin açılışı). Assembly yaklaşık 500 satır
+- [ ] ★★★ **3. 64 bit kernel:** uzun kipe geçiş, 4 düzeyli sayfa tablosu (NX dahil), ELF64, yeni görev değiştirme; sonra kullanıcı programları
+- [ ] ★★ **4.** Bütün testler iki mimaride de koşsun
+- Kazanç: 6 GB RAM'in tamamı ve NX. i3-540 64 bittir. Sıra: 1. adım hemen başlayabilir; 3. adım görevleri çekirdeklere dağıtmaktan
+  (bölüm 10) **önce** gelmeli, yoksa o kod iki kez yazılır
+
+## 35. Servis yönetimi ve uzak bağlantı (2026-12-27)
+
+- [x] ★★★ `init` servisleri çalışırken yönetir (dışarıda yazdırıldı, incelenip uyarlandı): `servis` komutu, `after=net` bağımlılığı,
+      art arda çökende 1-60 sn artan bekleme, `services.cfg` dosyasını yeniden okuma (bölüm 34'teki `init` maddesinin ilk iki parçası)
+- [x] ★★★ Uyarlarken düzeltilenler: "never" yapılan servis yeniden okumada durmuyordu; ekransız makinede yeniden okuma masaüstünü başlatıyordu
+- [x] ★★★ Telnet ve FTP'nin parolası hesabın kendi parolası; düz metin `cfg/login.cfg` kalktı. Telnet varsayılan olarak kapalı
+- [x] ★★★ Ayarlar / Uzak bağlantı: Telnet ve FTP aç / kapat, girebilen hesaplar, SSH'nin yeri. Terminalde `ayar uzak.telnet`, `ayar uzak.ftp`
+- [x] ★★ `ayar giris.otomatik`: açılışta parola sormadan açılacak hesap; yalnızca `system` değiştirebilir
+- [ ] ★★★ SSH: aynı bölüme gelecek, parola yine hesabın parolası. Sıra: 1. güvenilir rastgele sayı (RDTSC + kesme zamanları; i3-540'ta RDRAND yok),
+      2. X25519, Ed25519, ChaCha20-Poly1305 (Ring 3 kitaplığı, bilinen değerlerle test), 3. `sshd` telnetd'nin kabuğunu kullanır,
+      4. anahtarla giriş (`users/<ad>/.ssh`). Çalışınca telnet yalnızca acil durum için kalır
+- [ ] ★★ Servis başına kullanıcı ve bellek sınırı (bölüm 34'teki `init` maddesinden kalan). `telnetd` bugün hesabı değiştirebilmek için `system` olarak çalışıyor
+- [ ] ★★ Hatalı girişler: adres başına bekleme süresi artsın, `/live/events` içine yazılsın
+- [ ] ★ Ayarlar'a Servisler bölümü (`servis` komutunun penceresi) ve üst çubukta "uzak bağlantı açık" simgesi
+- [ ] ★ `system` parolası unutulunca seri konsol gerekiyor; açılışta klavyeden kurtarma seçeneği
+
+## 36. Bekçi ve `flushd` (2026-12-27)
+
+- [x] ★★★ Kilitlenme bekçisi (dışarıda yazdırıldı, incelenip uyarlandı): kesmeleri kapatıp takılan kernel kodunu ikinci çekirdek fark eder,
+      NMI gönderir; yalnızca suçlu görev ya da kesme işleyicisi biter. `make test-fault FAULT="11 12"`
+- [x] ★★★ Arka plan işleri ayrıldı (`kernel/services.c`): `klogd` log, `flushd` disk eşitleme ve güvenlik duvarı kuralları, `watchdogd` izleme (diske dokunmaz)
+- [x] ★★ Takılan kernel servisi (`watchdog stuck AD`) ve işlemci sıcaklığı (`cpu hot N`) olay kanalında duyurulur
+- [ ] ★★★ Gerçek kartta doğrula: logda `CPU 1 is watching` ve `cpu ... C, limit ... C` satırları (QEMU'da sıcaklık algılayıcısı yok)
+- [ ] ★★ Tek çekirdekte ya da `smp=0` ile kilitlenme yakalanamıyor; PMU sayacıyla NMI üretilebilir
+- [ ] ★★ Görevler çekirdeklere dağıtılınca bekçi her çekirdeği izlemeli (bugün yalnızca ilk çekirdek görev çalıştırıyor)
+- [ ] ★★ Takılan `netd` ya da `desktop` yalnızca bildiriliyor; elindeki kilitler bilinince güvenle yeniden başlatılabilir
+- [ ] ★ Sıcaklık Görev Yöneticisi'nde ve üst çubukta gösterilsin
+- [ ] ★ `panic_reboot` açıkken üç NMI'nin sonuçsuz kaldığı son çare (yeniden başlatma) denenmedi
+
+## 37. Hesap güvenliği: sudo, izinler, istem (2026-12-27)
+
+- [x] ★★★ `system`'e geçiş yalnızca `sudo` / `su` ile; standart hesap hiç geçemez. Yönetici oturumu da dar yetkiyle çalışır
+- [x] ★★★ Parolalı yönetici varken `system` giriş ekranında, telnette ve FTP'de kapalı; parolasız `system` ikinci hesap varken açılmaz
+- [x] ★★★ SUID (yalnızca `sudo.elf`; bit kernel tablosunda, diskte değil), ayrı okuma / yazma / çalıştırma kuralları, USB ve `var` içinden program çalışmaz
+- [x] ★★★ Parola özetleri hesabın kendisine de kapalı; beş yanlıştan sonra artan bekleme (giriş ekranı, telnet, FTP, sudo ortak)
+- [x] ★★ `whoami`, `hostname`, `ls -l`, `ali@zerux:~$` istemi; `ayar makine.ad`; Ayarlar'da *Yönetici olarak*
+- [ ] ★★★ Seri konsol (UART) da parola sorsun; disk şifreleme olmadan elle ulaşan biri hesapları hâlâ aşar
+- [ ] ★★ FTP oturumu girenin kimliğine geçsin (bugün yönetici diskin kök dizinine `sudo`suz yazabilir)
+- [ ] ★★ Terminalden bağımsız kabuk programı: `sudo -s` pencere açmadan telnette de çalışsın
+- [ ] ★★ `sudo` komut geçmişi ayrı bir denetim dosyasında dursun
+- [ ] ★ Dosya sahibi ve izinleri diskte tutan bir dosya sistemi (FAT32'de yeri yok): dosya başına izin ve `chmod`
+- [ ] ★ Gezgin'de "Yönetici olarak aç" ve özelliklerde sahibi / izinler

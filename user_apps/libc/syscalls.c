@@ -64,6 +64,7 @@ int pipe(int fds[2])                          { return sc_ret(syscall1(SYS_PIPE,
 int unlink(const char *path)                  { return sc_ret(syscall1(SYS_UNLINK, (int)path)); }
 int mkdir(const char *path)                   { return sc_ret(syscall1(SYS_MKDIR, (int)path)); }
 int pcm_open(void)                            { return sc_ret(syscall0(ZX_SYS_PCM_OPEN)); }
+int event_open(int history)                   { return sc_ret(syscall1(ZX_SYS_EVENT_OPEN, history)); }
 int umount(const char *path)                  { return sc_ret(syscall1(ZX_SYS_UMOUNT, (int)path)); }
 int rmdir(const char *path)                   { return sc_ret(syscall1(SYS_RMDIR, (int)path)); }
 int rename(const char *from, const char *to)  { return sc_ret(syscall2(ZX_SYS_RENAME, (int)from, (int)to)); }
@@ -76,6 +77,8 @@ int sec_data_dir(char *out, int size) {
 }
 int sec_user(char *out, int size)             { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_USER, (int)out, size)) < 0 ? -1 : 0; }
 int sec_login(const char *user, int keep)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_LOGIN, (int)user, keep)); }
+int sec_attempt(const char *user, int ok)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_ATTEMPT, (int)user, ok)); }
+int sec_owner(const char *path, char out[ZX_USER_MAX]) { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_OWNER, (int)path, (int)out)); }
 int sec_drop(int caps)                        { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_DROP, caps)); }
 int chdir(const char *path)                   { return sc_ret(syscall1(SYS_CHDIR, (int)path)); }
 int stat(const char *path, struct stat *st)   { return sc_ret(syscall2(SYS_STAT, (int)path, (int)st)); }
