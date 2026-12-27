@@ -6,7 +6,7 @@
  * FAT32 (File Allocation Table 32):
  *   - Windows, Linux ve macOS tarafından yerleşik desteklenen dosya sistemi.
  *   - BPB (BIOS Parameter Block) parse etme, FAT Tablosu okuma,
- *     Cluster Chain (Küme Zinciri) takibi ve 8.3 Dizin yapısı desteği.
+ *     Cluster Chain (Küme Zinciri) takibi, 8.3 ve uzun ad (LFN) desteği.
  * =============================================================================
  */
 
@@ -94,14 +94,12 @@ typedef struct {
 } fat32_dir_entry_t;
 #pragma pack(pop)
 
-/* Public API Bildirimleri */
+/* Dosya işlemleri VFS üzerindendir (vfs.h); burada yalnızca sürücünün kendisi */
 void     fat32_init(void);
-void     fat32_run_test_suite(void);
-uint32_t fat32_create(uint32_t dir_cluster, const char *name);
-uint32_t fat32_mkdir(uint32_t dir_cluster, const char *name);
-int      fat32_unlink(uint32_t dir_cluster, const char *name);
-/* Root cluster accessor for shell use */
-uint32_t fat32_get_root_cluster(void);
-uint32_t fat32_find_entry(uint32_t dir_cluster, const char *name);
+uint32_t fat32_total_bytes(void);
+/* Sürücü kilidi: görev sonlandırılırken kullanılır (task.c, isr.c) */
+struct task;
+int      fat32_lock_held_by(const struct task *t);
+void     fat32_release_locks_of(struct task *t);
 
 #endif /* FAT32_H */

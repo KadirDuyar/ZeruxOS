@@ -9,8 +9,10 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "tss.h"
 #include "gdt.h"
+#include "smp.h"
 #include "serial.h"
 
 static tss_entry_t g_tss;
@@ -42,8 +44,6 @@ void tss_init(uint16_t kernel_ss, uint32_t kernel_esp) {
     /* Assembly `ltr` instruction ile Task Register (TR) yazmacına 0x28 yükle */
     tss_flush();
 
-    serial_printf("[TSS] TSS Descriptor installed at GDT Index 5 (0x28).\n");
-    serial_printf("[TSS] Task Register (TR) loaded via LTR instruction.\n");
 }
 
 /* =============================================================================
@@ -67,14 +67,35 @@ uint16_t tss_get_tr(void) {
 }
 
 /* =============================================================================
- * dump_tss() — TSS Durumunu Seri Port'a Detaylı Raporlar
+ * Çift hata (#DF)
  * =============================================================================
+ * Yığın taşınca CPU hata çerçevesini de yazamaz. Kapı aynı yığını kullansaydı
+ * üçüncü hata makineyi raporsuz sıfırlardı; görev kapısı ayrı yığına geçer.
  */
-void dump_tss(void) {
-    serial_printf("-------------------------------------------\n");
-    serial_printf("[TSS DUMP] Address: %p  TR Selector: 0x%x\n", (void*)&g_tss, tss_get_tr());
-    serial_printf("[TSS] Ring 0 Stack (ESP0) : %p\n", (void*)g_tss.esp0);
-    serial_printf("[TSS] Ring 0 Segment (SS0): 0x%x\n", g_tss.ss0);
-    serial_printf("[TSS] I/O Map Offset       : %u bytes\n", g_tss.iomap_base);
-    serial_printf("-------------------------------------------\n");
+static tss_entry_t g_df_tss;
+static tss_entry_t g_ap_tss[SMP_MAX_CPUS];
+static uint8_t     g_df_stack[8192] __attribute__((aligned(16)));
+
+extern void double_fault_entry(void);        /* isr_asm.asm */
+
+tss_entry_t *tss_get_main(void) { return &g_tss; }
+
+void tss_init_double_fault(uint32_t cr3) {
+    g_df_tss.cr3    = cr3;
+    g_df_tss.eip    = (uint32_t)double_fault_entry;
+    g_df_tss.eflags = 0x2;
+    g_df_tss.esp    = (uint32_t)g_df_stack + sizeof(g_df_stack);
+    g_df_tss.esp0   = g_df_tss.esp;
+    g_df_tss.cs     = GDT_KERNEL_CODE_SEL;
+    g_df_tss.ss0 = g_df_tss.ss = g_df_tss.ds = g_df_tss.es = g_df_tss.fs = g_df_tss.gs = GDT_KERNEL_DATA_SEL;
+    g_df_tss.iomap_base = sizeof(tss_entry_t);
+    gdt_set_gate(GDT_DF_TSS_SEL / 8, (uint32_t)&g_df_tss, sizeof(tss_entry_t) - 1, 0x89, 0x00);
+}
+
+void tss_load_ap(int cpu) {
+    if (cpu <= 0 || cpu >= SMP_MAX_CPUS) return;
+    g_ap_tss[cpu].ss0 = GDT_KERNEL_DATA_SEL;
+    g_ap_tss[cpu].iomap_base = sizeof(tss_entry_t);
+    gdt_set_gate(GDT_AP_TSS_FIRST + cpu, (uint32_t)&g_ap_tss[cpu], sizeof(tss_entry_t) - 1, 0x89, 0x00);
+    __asm__ volatile ("ltr %w0" : : "r"((GDT_AP_TSS_FIRST + cpu) * 8));
 }

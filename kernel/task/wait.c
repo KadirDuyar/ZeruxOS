@@ -5,7 +5,8 @@
  */
 
 #include "wait.h"
-#include "kheap.h"
+#include "timer.h"
+#include "cpu.h"
 
 void init_waitqueue_head(wait_queue_head_t *q) {
     if (q) {
@@ -14,73 +15,69 @@ void init_waitqueue_head(wait_queue_head_t *q) {
     }
 }
 
-/* Blocks the current task and adds it to the wait queue */
-void wait_event_interruptible(wait_queue_head_t *q) {
-    if (!q) return;
-    
+void wait_cancel(task_t *t) {
+    if (!t) return;
+    uint32_t fl = irq_save();
+    wait_queue_head_t *q = (wait_queue_head_t *)t->wait_q;
+    if (q) {
+        task_t *prev = NULL, *e = q->head;
+        while (e && e != t) { prev = e; e = e->wait_next; }
+        if (e) {
+            if (prev) prev->wait_next = e->wait_next; else q->head = e->wait_next;
+            if (q->tail == e) q->tail = prev;
+        }
+        t->wait_next = NULL;
+        t->wait_q = NULL;
+    }
+    irq_restore(fl);
+}
+
+int wait_event_timeout(wait_queue_head_t *q, uint32_t timeout_ms) {
     task_t *curr = task_get_current();
-    if (!curr) return;
-    
-    wait_queue_entry_t *entry = kmalloc(sizeof(wait_queue_entry_t));
-    if (!entry) return;
-    
-    entry->task = curr;
-    entry->next = NULL;
-    
-    /* CLI to protect queue modification */
-    uint32_t flags;
-    __asm__ __volatile__("pushf; cli; pop %0" : "=r"(flags));
-    
-    if (!q->head) {
-        q->head = entry;
-        q->tail = entry;
-    } else {
-        q->tail->next = entry;
-        q->tail = entry;
-    }
-    
-    /* Restore interrupts if they were enabled */
-    if (flags & (1 << 9)) __asm__ __volatile__("sti");
-    
-    /* Block task */
-    task_block();
+    if (!q || !curr) return 0;
+
+    /* Kuyruğa girme ile uyuma arasında kesmeler açılmaz: arada gelen bir
+     * wake_up() kaybolur ve görev sonsuza dek uyurdu. */
+    uint32_t fl = irq_save();
+    curr->wait_next = NULL;
+    if (q->tail) q->tail->wait_next = curr; else q->head = curr;
+    q->tail = curr;
+    curr->wait_q = q;
+
+    if (timeout_ms == WAIT_FOREVER) task_block();
+    else                            task_sleep_ms(timeout_ms);
+
+    /* wake_up() kaydı kuyruktan çıkarıp wait_q'yu temizler; duruyorsa süre dolmuştur */
+    int woken = (curr->wait_q == NULL);
+    if (!woken) wait_cancel(curr);
+    irq_restore(fl);
+    return woken;
 }
 
-/* Wakes up the first task in the wait queue */
+void wait_event_interruptible(wait_queue_head_t *q) {
+    wait_event_timeout(q, WAIT_FOREVER);
+}
+
+/* Baştaki görevi kuyruktan çıkarıp uyandır (kesmeler kapalı çağrılır) */
+static void wake_first(wait_queue_head_t *q) {
+    task_t *t = q->head;
+    q->head = t->wait_next;
+    if (!q->head) q->tail = NULL;
+    task_unblock(t);                    /* wait_q'ya bakar: temizlemeden önce */
+    t->wait_next = NULL;
+    t->wait_q = NULL;
+}
+
 void wake_up(wait_queue_head_t *q) {
-    if (!q || !q->head) return;
-    
-    uint32_t flags;
-    __asm__ __volatile__("pushf; cli; pop %0" : "=r"(flags));
-    
-    wait_queue_entry_t *entry = q->head;
-    if (entry) {
-        q->head = entry->next;
-        if (!q->head) q->tail = NULL;
-        
-        task_unblock(entry->task);
-        kfree(entry);
-    }
-    
-    if (flags & (1 << 9)) __asm__ __volatile__("sti");
+    if (!q) return;
+    uint32_t fl = irq_save();
+    if (q->head) wake_first(q);
+    irq_restore(fl);
 }
 
-/* Wakes up all tasks in the wait queue */
 void wake_up_all(wait_queue_head_t *q) {
-    if (!q || !q->head) return;
-    
-    uint32_t flags;
-    __asm__ __volatile__("pushf; cli; pop %0" : "=r"(flags));
-    
-    wait_queue_entry_t *entry = q->head;
-    while (entry) {
-        wait_queue_entry_t *next = entry->next;
-        task_unblock(entry->task);
-        kfree(entry);
-        entry = next;
-    }
-    q->head = NULL;
-    q->tail = NULL;
-    
-    if (flags & (1 << 9)) __asm__ __volatile__("sti");
+    if (!q) return;
+    uint32_t fl = irq_save();
+    while (q->head) wake_first(q);
+    irq_restore(fl);
 }

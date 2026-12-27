@@ -11,6 +11,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "devfs.h"
 #include "vfs.h"
 #include "serial.h"
@@ -23,12 +24,6 @@ static vfs_node_t g_dev_nodes[DEVFS_MAX_DEVICES];
 static struct dirent g_dev_dirents[DEVFS_MAX_DEVICES];
 
 /* String Helpers */
-static size_t kstrlen(const char *s) {
-    size_t len = 0;
-    while (s && s[len]) len++;
-    return len;
-}
-
 static int kstrcmp(const char *s1, const char *s2) {
     while (*s1 && (*s1 == *s2)) {
         s1++; s2++;
@@ -162,34 +157,8 @@ void devfs_init(void) {
     kstrncpy(g_dev_dirents[3].name, "zero", VFS_MAX_NAME_LEN);
     g_dev_dirents[3].ino  = 4;
 
-    /* 4. VFS'e "/wire" olarak mount et */
+    /* VFS'e "/wire" olarak mount et */
     vfs_register_mount("/wire", &g_devfs_root);
 
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Device File System (/wire)\n");
-    serial_printf("===========================================\n");
-    serial_printf("[DEVFS] Mounted dynamic devices: /wire/serial0, /wire/kbd, /wire/null, /wire/zero\n");
-    serial_printf("===========================================\n\n");
-}
-
-/* =============================================================================
- * devfs_run_test_suite() — Adım 4.3 devfs Cihaz Düğümü Testi
- * =============================================================================
- */
-void devfs_run_test_suite(void) {
-    serial_printf("[DEVFS TEST] Writing to '/wire/serial0' char device...\n");
-    int fd = vfs_open("/wire/serial0", 0);
-    if (fd >= 0) {
-        const char *msg = ">>> Hello from /wire/serial0 VFS device node! <<<\n";
-        int32_t written = vfs_write(fd, msg, kstrlen(msg));
-        vfs_close(fd);
-
-        if (written > 0) {
-            serial_printf("\n=======================================================\n");
-            serial_printf(" [DEVFS TEST PASSED] Device File System (/wire) Verified!\n");
-            serial_printf("   - /wire/serial0 char device node written successfully\n");
-            serial_printf("   - VFS successfully routed write() to UART hardware driver\n");
-            serial_printf("=======================================================\n\n");
-        }
-    }
+    kdbg("vfs", "Mounted dynamic devices: /wire/serial0, /wire/kbd, /wire/null, /wire/zero");
 }

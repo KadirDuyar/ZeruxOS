@@ -10,6 +10,8 @@
  * =============================================================================
  */
 
+#include "cpu.h"
+#include "klog.h"
 #include "ata.h"
 #include "ports.h"
 #include "serial.h"
@@ -34,7 +36,7 @@ static int ata_wait_bsy(void) {
         }
     }
 
-    serial_printf("[ATA ERROR] BSY timeout!\n");
+    kerr("ata", "timeout waiting for BSY to clear");
     return -1;
 }
 
@@ -45,14 +47,14 @@ static int ata_wait_drq(void) {
         uint8_t status = inb(ATA_PRIMARY_COMMAND_STAT);
         if (status == 0xFF) return -1; /* Floating bus */
         if (status & ATA_SR_ERR) {
-            serial_printf("[ATA ERROR] ATA Controller reported Hardware Error (ERR bit set)!\n");
+            kerr("ata", "controller reported error (ERR bit)");
             return -1;
         }
         if (status & ATA_SR_DRQ) {
             return 0; /* Ready for Data Transfer */
         }
     }
-    serial_printf("[ATA ERROR] DRQ timeout!\n");
+    kerr("ata", "timeout waiting for DRQ");
     return -1;
 }
 
@@ -60,10 +62,29 @@ static int ata_wait_drq(void) {
  * ata_init() — Primary Master Hard Disk IDENTIFY Taraması
  * =============================================================================
  */
+static uint32_t g_ata_sectors = 0;
+
+uint32_t ata_get_sector_count(void) {
+    return g_ata_sectors;
+}
+
+/* Disk yoksa sayı 0'dır: hiçbir sektör geçerli değildir */
+static int ata_range_ok(uint32_t lba, uint32_t count) {
+    if (count >= 1 && count <= 256 && lba < g_ata_sectors && count <= g_ata_sectors - lba) return 1;
+    kerr("ata", "LBA %u (+%u) is beyond the disk (%u sectors)", lba, count, g_ata_sectors);
+    return 0;
+}
+
+/* Yazma ve önbellek boşaltma komutunun sonucu */
+static int ata_finish(uint32_t lba) {
+    if (ata_wait_bsy() != 0) return -1;
+    uint8_t status = inb(ATA_PRIMARY_COMMAND_STAT);
+    if (!(status & (ATA_SR_ERR | ATA_SR_DF))) return 0;
+    kerr("ata", "write LBA %u failed (status 0x%x)", lba, status);
+    return -1;
+}
+
 void ata_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Primary ATA/IDE Controller (PIO Mode)\n");
-    serial_printf("===========================================\n");
 
     /* 1. Drive 0 (Master) Seç */
     outb(ATA_PRIMARY_DRIVE_HEAD, 0xA0);
@@ -77,23 +98,23 @@ void ata_init(void) {
 
     uint8_t status = inb(ATA_PRIMARY_COMMAND_STAT);
     if (status == 0 || status == 0xFF) {
-        serial_printf("[ATA] Primary Master Device: NOT PRESENT (Status 0x%02x)\n\n", status);
+        kwarn("ata", "no primary master disk (status 0x%x)", status);
         return;
     }
 
     if (ata_wait_bsy() != 0) {
-        serial_printf("[ATA] Primary Master Device: BSY wait failed (no device)\n\n");
+        kwarn("ata", "no primary master disk (busy)");
         return;
     }
 
     status = inb(ATA_PRIMARY_COMMAND_STAT);
     if (status & ATA_SR_ERR) {
-        serial_printf("[ATA] Primary Master Device: IDENTIFY Error (Status 0x%x)\n\n", status);
+        kerr("ata", "IDENTIFY failed (status 0x%x)", status);
         return;
     }
 
     if (ata_wait_drq() != 0) {
-        serial_printf("[ATA] Primary Master Device: DRQ wait failed\n\n");
+        kerr("ata", "IDENTIFY: no data");
         return;
     }
 
@@ -105,49 +126,38 @@ void ata_init(void) {
 
     uint32_t total_sectors = ((uint32_t)identify_buf[61] << 16) | identify_buf[60];
 
-    serial_printf("[ATA] Primary Master Hard Disk Found!\n");
-    serial_printf("[ATA] Total LBA28 Sectors : %u (%u MB / %u KB)\n",
-                  total_sectors, total_sectors * 512 / (1024 * 1024), total_sectors * 512 / 1024);
-    serial_printf("===========================================\n\n");
+    g_ata_sectors = total_sectors;
+    kinfo("ata", "disk: %u MB (%u sectors, PIO)", total_sectors / 2048, total_sectors);
 }
 
 /* =============================================================================
  * ata_read_sector() — LBA Adresinden 1 Sektör (512 Bayt) Oku
  * =============================================================================
  */
-int ata_read_sector(uint32_t lba, uint8_t *buf) {
-    if (!buf) return -1;
+int ata_read_sector(uint32_t lba, uint8_t *buf) { return ata_read_sectors(lba, 1, buf); }
 
+/* 1..256 ardışık sektör, tek komut (PIO: her sektör için ayrı DRQ) */
+int ata_read_sectors(uint32_t lba, uint32_t count, uint8_t *buf) {
+    if (!buf || !ata_range_ok(lba, count)) return -1;
     if (ata_wait_bsy() != 0) return -1;
 
-    /* Select Drive 0 (Master) + Highest 4 bits of LBA */
     outb(ATA_PRIMARY_DRIVE_HEAD, 0xE0 | ((lba >> 24) & 0x0F));
-    outb(ATA_PRIMARY_SEC_COUNT, 1);
+    outb(ATA_PRIMARY_SEC_COUNT, (uint8_t)count);              /* 256 -> 0 */
     outb(ATA_PRIMARY_LBA_LO,  (uint8_t)(lba & 0xFF));
     outb(ATA_PRIMARY_LBA_MID, (uint8_t)((lba >> 8) & 0xFF));
     outb(ATA_PRIMARY_LBA_HI,  (uint8_t)((lba >> 16) & 0xFF));
-
-    /* Send READ SECTORS Command (0x20) */
     outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_READ_SECTORS);
-    ata_delay();
 
-    if (ata_wait_bsy() != 0) {
-        serial_printf("[ATA FATAL] BSY Timeout in ata_read_sector!\n");
-        return -1;
+    for (uint32_t s = 0; s < count; s++) {
+        ata_delay();
+        if (ata_wait_bsy() != 0 || ata_wait_drq() != 0) {
+            kerr("ata", "read LBA %u: timeout or error", lba + s);
+            return -1;
+        }
+        void *dst = buf + s * 512;
+        uint32_t n = 256;
+        __asm__ volatile ("rep insw" : "+D"(dst), "+c"(n) : "d"(ATA_PRIMARY_DATA) : "memory");
     }
-    if (ata_wait_drq() != 0) {
-        serial_printf("[ATA FATAL] DRQ Timeout in ata_read_sector!\n");
-        return -1;
-    }
-
-    /* Read 256 words (512 bytes) from Data Port (0x1F0) */
-    uint16_t *ptr = (uint16_t*)buf;
-    __asm__ volatile ("cli");
-    for (int i = 0; i < 256; i++) {
-        ptr[i] = inw(ATA_PRIMARY_DATA);
-    }
-    __asm__ volatile ("sti");
-
     return 0;
 }
 
@@ -156,7 +166,7 @@ int ata_read_sector(uint32_t lba, uint8_t *buf) {
  * =============================================================================
  */
 int ata_write_sector(uint32_t lba, const uint8_t *buf) {
-    if (!buf) return -1;
+    if (!buf || !ata_range_ok(lba, 1)) return -1;
 
     if (ata_wait_bsy() != 0) return -1;
 
@@ -175,43 +185,17 @@ int ata_write_sector(uint32_t lba, const uint8_t *buf) {
 
     /* Write 256 words (512 bytes) to Data Port (0x1F0) */
     const uint16_t *ptr = (const uint16_t*)buf;
-    __asm__ volatile ("cli");
+    uint32_t fl = irq_save();
     for (int i = 0; i < 256; i++) {
         outw(ATA_PRIMARY_DATA, ptr[i]);
     }
-    __asm__ volatile ("sti");
+    irq_restore(fl);          /* çağıranın kesme durumunu koru */
+
+    ata_delay();
+    if (ata_finish(lba) != 0) return -1;
 
     /* Cache Flush (0xE7) */
     outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_CACHE_FLUSH);
     ata_delay();
-    if (ata_wait_bsy() != 0) return -1;
-
-    return 0;
-}
-
-/* =============================================================================
- * ata_run_test_suite() — Adım 4.1 ATA Sürücü Doğrulama Testi
- * =============================================================================
- */
-void ata_run_test_suite(void) {
-    serial_printf("[ATA TEST] Running Primary Hard Disk sector read test suite...\n");
-
-    uint8_t sector_buf[512];
-    if (ata_read_sector(0, sector_buf) == 0) {
-        uint16_t magic = (sector_buf[511] << 8) | sector_buf[510];
-        serial_printf("[ATA TEST] Read Sector 0 (MBR Sector) via Primary ATA PIO Driver!\n");
-        serial_printf("[ATA TEST] MBR Magic Signature Check: 0x%x (Expected 0xAA55)\n", magic);
-
-        if (magic == 0xAA55) {
-            serial_printf("\n=======================================================\n");
-            serial_printf(" [ATA TEST PASSED] Primary ATA/IDE Hard Disk Driver Verified!\n");
-            serial_printf("   - Sector 0 (MBR Sector) Read Successfully\n");
-            serial_printf("   - Bootloader Signature Magic 0xAA55 Verified\n");
-            serial_printf("=======================================================\n\n");
-        } else {
-            serial_printf("[ATA TEST FAILED] Invalid MBR Signature!\n");
-        }
-    } else {
-        serial_printf("[ATA TEST FAILED] Failed to read Sector 0!\n");
-    }
+    return ata_finish(lba);
 }

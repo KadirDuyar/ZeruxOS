@@ -32,20 +32,6 @@
 #include "ports.h"    /* inb() / outb() I/O port primitifleri */
 #include "klog.h"     /* dmesg kernel log ring buffer kancası */
 
-/* VBE terminal mirror: ayarlandığında serial_putchar her karakter için çağrılır */
-static void (*s_vbe_mirror_fn)(char c) = 0;
-
-void serial_set_vbe_mirror(void (*fn)(char c)) {
-    s_vbe_mirror_fn = fn;
-}
-
-/* API capture mirror: ayarlandığında çıktı buraya da gönderilir */
-static void (*s_capture_mirror_fn)(char c) = 0;
-
-void serial_set_capture_fn(void (*fn)(char c)) {
-    s_capture_mirror_fn = fn;
-}
-
 /* =============================================================================
  * UART Register Offset Sabitleri
  * =============================================================================
@@ -128,18 +114,27 @@ static int      com_ready = 0;                  /* 1 = init başarılı, 0 = dev
 static int s_uart_output_enabled = 1;           /* 1 = UART çıkışı aktif, 0 = susturulmuş */
 
 /* =============================================================================
- * serial_wait_tx() — THR (Transmit Holding Register) boşalana kadar bekle
+ * serial_wait_tx() — gönderme FIFO'sunda yer açılana kadar bekle
  * =============================================================================
- * Polling: LSR'nin THRE bitini sürekli okur.
- * THRE=1 → UART yeni bir byte kabul edebilir durumda.
- *
- * Bu busy-wait döngüsü IDT + PIT kurulmadan önce güvenli tek yaklaşımdır.
- * PIT Timer kurulduktan sonra timeout mekanizması eklenebilir.
+ * THRE=1 iken FIFO boştur ve 16 bayt alır; bu yüzden LSR her 16 baytta bir okunur.
+ * Gerçek 38400 baud hatta 16 bayt ~4 ms sürer; beklenmezse karakterler kaybolur.
+ * Bekleme sınırlıdır: THRE'yi hiç kurmayan bir UART kernel'i kilitleyemez, üç
+ * zaman aşımından sonra bekleme tamamen bırakılır.
  */
-static inline void serial_wait_tx(void) {
-    /* LSR bit 5 (THRE) set olana kadar döngüde kal */
-    while (!(inb(com_base + UART_LSR) & LSR_THRE))
-        ;
+#define UART_FIFO_SIZE   16
+#define UART_WAIT_SPINS  50000      /* ISA'da bir inb ~1 us: en az ~50 ms */
+#define UART_MAX_STALLS  3
+
+static void serial_wait_tx(void) {
+    static uint32_t room = 0, stalls = 0;
+    if (room > 0) { room--; return; }
+    if (stalls < UART_MAX_STALLS) {
+        uint32_t spins = 0;
+        while (!(inb(com_base + UART_LSR) & LSR_THRE) && spins < UART_WAIT_SPINS) spins++;
+        if (spins < UART_WAIT_SPINS) stalls = 0;
+        else stalls++;
+    }
+    room = UART_FIFO_SIZE - 1;
 }
 
 /* =============================================================================
@@ -184,11 +179,8 @@ int serial_init(void) {
  * =============================================================================
  */
 void serial_putchar_raw(char c) {
-    /* Write directly to COM1 port 0x3F8.
-     * We use the literal address as a safety net — if com_base was
-     * somehow corrupted, this still outputs to the correct UART port.
-     * We skip serial_wait_tx() because on WSL+QEMU, LSR polling can loop forever. */
-    outb(0x3F8 + UART_THR, (uint8_t)c);
+    serial_wait_tx();
+    outb(com_base + UART_THR, (uint8_t)c);
 }
 
 /* =============================================================================
@@ -203,10 +195,12 @@ void serial_putchar_raw(char c) {
  * Sadece \n gönderilirse: imleç satır başına dönmez, bir sonraki satırın
  * başında değil orta-alt noktasından yazmaya devam eder ("staircase efekti").
  */
-/* s_uart_output_enabled is declared at top of file, near other driver state vars */
+/* Sessiz mod: log seviyesinin altındaki mesajlar yalnızca dmesg halkasına
+ * yazılır (UART'a ve aynalara gitmez). klog_printf() tarafından kullanılır. */
+static volatile int s_serial_quiet = 0;
 
-void serial_set_uart_output(int enabled) {
-    s_uart_output_enabled = enabled;
+void serial_set_quiet(int quiet) {
+    s_serial_quiet = quiet;
 }
 
 void serial_putchar(char c) {
@@ -214,22 +208,13 @@ void serial_putchar(char c) {
      * Bu, UART fiziksel olarak bağlı olmasa/devre dışı bırakılsa bile
      * kernel'in tüm geçmiş çıktısının 'dmesg' ile geri getirilebilmesini sağlar. */
     klog_putchar(c);
+    if (s_serial_quiet) return;
 
     if (s_uart_output_enabled && com_ready) {
         if (c == '\n') {
             serial_putchar_raw('\r');   /* önce CR: imleci satır başına al */
         }
         serial_putchar_raw(c);          /* sonra LF (veya normal karakter) */
-    }
-
-    /* VBE terminal aynalama: etkinleştirilmişse her karakteri terminale de yaz */
-    if (s_vbe_mirror_fn) {
-        s_vbe_mirror_fn(c);
-    }
-    
-    /* API capture aynalama: etkinleştirilmişse yakala */
-    if (s_capture_mirror_fn) {
-        s_capture_mirror_fn(c);
     }
 }
 
@@ -298,7 +283,7 @@ static void print_uint(uint32_t val) {
 /* int32_t → signed decimal string → seri porta yazar */
 static void print_int(int32_t val) {
     if (val < 0) {
-        serial_putchar_raw('-');
+        serial_putchar('-');
         /*
          * INT32_MIN (-2147483648) için -val overflow oluşur (INT32_MAX = 2147483647).
          * Güvenli yaklaşım: önce +1 ekle, uint'e cast et, negasyonu al, sonra +1 ekle.
@@ -368,10 +353,10 @@ static void print_hex_compact(uint32_t val, int uppercase) {
 static void print_bin(uint32_t val) {
     int i;
     for (i = 31; i >= 0; i--) {
-        serial_putchar_raw((char)('0' + ((val >> i) & 1U)));  /* bit'i '0'/'1' karakterine çevir */
+        serial_putchar((char)('0' + ((val >> i) & 1U)));  /* bit'i '0'/'1' karakterine çevir */
         /* Her 8 bitten sonra '_' ekle (bit 0 hariç — son grup) */
         if (i > 0 && i % 8 == 0) {
-            serial_putchar_raw('_');
+            serial_putchar('_');
         }
     }
 }
@@ -394,8 +379,12 @@ static void print_bin(uint32_t val) {
  */
 void serial_printf(const char *fmt, ...) {
     va_list args;
-    va_start(args, fmt);   /* variadic argüman listesini fmt'den sonraki argümanla başlat */
+    va_start(args, fmt);
+    serial_vprintf(fmt, args);
+    va_end(args);
+}
 
+void serial_vprintf(const char *fmt, va_list args) {
     while (*fmt) {
 
         if (*fmt != '%') {
@@ -481,6 +470,4 @@ void serial_printf(const char *fmt, ...) {
 
         fmt++;   /* specifier karakterini atla */
     }
-
-    va_end(args);   /* variadic argüman listesini kapat */
 }

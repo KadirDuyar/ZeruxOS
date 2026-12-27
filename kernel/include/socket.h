@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #define AF_INET     2
 #define SOCK_STREAM 1
@@ -55,8 +56,11 @@ int bind(int sockfd, const struct sockaddr *addr, uint32_t addrlen);
 int listen(int sockfd, int backlog);
 int accept(int sockfd, struct sockaddr *addr, uint32_t *addrlen);
 int connect(int sockfd, const struct sockaddr *addr, uint32_t addrlen);
-int send(int sockfd, const void *buf, size_t len, int flags);
 int recv(int sockfd, void *buf, size_t len, int flags);
 int close(int sockfd);
+
+/* Yalnızca SOCK_DGRAM. Adresler makine bayt sırasında; ip = port = 0: connect() adresi */
+int sendto(int sockfd, const void *buf, size_t len, uint32_t ip, uint16_t port);
+int recvfrom(int sockfd, void *buf, size_t len, uint32_t *ip, uint16_t *port, bool wait);
 
 #endif /* SOCKET_H */

@@ -17,6 +17,5 @@
 #include "vfs.h"
 
 void procfs_init(void);
-void procfs_run_test_suite(void);
 
 #endif /* PROCFS_H */

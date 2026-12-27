@@ -26,39 +26,65 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <zerux/abi.h>
 #include "surface.h"
 
-#define WM_MAX_WINDOWS   16
-#define WM_TITLEBAR_H    24   /* px */
-#define WM_BORDER_W      1    /* px, drawn by the compositor around each window */
-#define WM_TITLE_MAXLEN  64
+#define WM_MAX_WINDOWS       16
+#define WM_TITLEBAR_H        24   /* px */
+#define WM_BORDER_W          1    /* px, drawn by the compositor around each window */
+#define WM_TITLE_MAXLEN      64
+#define WM_EVENT_QUEUE_SIZE  64
+#define WM_MIN_W             120
+#define WM_MIN_H             60
+
+/* Kullanıcı alanında paylaşılan pencere yüzeylerinin haritalandığı bölge */
+#define USER_GUI_BASE        0x78000000u
+#define USER_GUI_END         0x7F000000u
 
 typedef struct window window_t; /* forward declare so callback typedefs can reference it */
 
-typedef void (*wm_key_handler_t)(window_t *win, char c);
-typedef void (*wm_click_handler_t)(window_t *win, int32_t local_x, int32_t local_y);
 typedef void (*wm_destroy_handler_t)(window_t *win);
-typedef void (*wm_update_handler_t)(window_t *win); /* called once per frame */
-typedef void (*wm_resize_handler_t)(window_t *win);
 
 struct window {
     int32_t  id;              /* == its own slot index; -1 if this slot is free */
     int32_t  x, y;             /* top-left of the WHOLE window (chrome included) */
     int32_t  w, h;              /* WHOLE window size (chrome included)          */
+    int32_t  min_w, min_h;      /* en küçük toplam boyut                        */
     char     title[WM_TITLE_MAXLEN];
-    gfx_surface_t *content;     /* client area: w x (h - WM_TITLEBAR_H)          */
+    gfx_surface_t *content;     /* client area: w x (h - chrome_h)              */
     bool     visible;
     bool     focused;
     bool     dirty;             /* sticky: needs to be included in next compose */
     bool     maximized;
+    uint32_t state;             /* ZX_WIN_STATE_*                               */
+    uint32_t flags;             /* ZX_WIN_FLAG_*                                */
+    uint8_t  layer;             /* ZX_WIN_LAYER_*                               */
     int32_t  orig_x, orig_y, orig_w, orig_h; /* State before maximize */
 
-    void *app_data;             /* app-owned state (e.g. terminal_state_t*)      */
-    wm_key_handler_t     on_key;     /* NULL = window ignores keyboard input     */
-    wm_click_handler_t   on_click;   /* NULL = window ignores content clicks     */
+    /* Kullanıcı alanı (ELF) pencere sahiplenme ve paylaşılan yüzey bilgisi */
+    bool     is_user;
+    int32_t  owner_pid;         /* kernel penceresi için -1                     */
+    void    *owner_pdir;        /* page_directory_t*; süreç ölünce NULL olur    */
+    uint32_t mapped_va;         /* sahip sürecin sanal adresi (0 = haritasız)   */
+    uint32_t mapped_bytes;      /* haritalanan sayfa katı bayt sayısı           */
+    gfx_surface_t *mapped_surf; /* programın gördüğü yüzey. Boyut değişince content
+                                 * yenilenir; eskisi program WIN_MAP çağırana kadar yaşar,
+                                 * yoksa çizmekte olan program sayfa hatasıyla ölürdü. */
+    uint32_t serial;            /* yuva yeniden kullanılınca değişen kimlik     */
+    uint32_t close_asked_ms;    /* okunmamış kapatma isteğinin zamanı (0 = yok) */
+    volatile int32_t resize_req_w; /* >0 ise desktop_thread yeniden boyutlandırır */
+    volatile int32_t resize_req_h;
+
+    /* Pencere başına halka olay kuyruğu */
+    struct zx_event ev_q[WM_EVENT_QUEUE_SIZE];
+    uint16_t ev_head;
+    uint16_t ev_tail;
+    uint32_t ev_dropped;
+
+    void *app_data;             /* sahibinin verisi (pencere nesnesi)        */
     wm_destroy_handler_t on_destroy; /* NULL = nothing to free besides content   */
-    wm_update_handler_t  on_update;  /* NULL = no per-frame work                 */
-    wm_resize_handler_t  on_resize;  /* NULL = ignores resize events             */
+    volatile bool close_requested;   /* başka bir görev kapatılmasını istedi: yüzeyi
+                                      * çizen masaüstü thread'i wm_update() içinde yok eder */
 };
 
 void wm_init(void);
@@ -67,45 +93,54 @@ void wm_init(void);
  * (>= 0), or -1 on failure (table full / out of memory). New windows are
  * placed on top of the z-order and given focus. */
 int32_t wm_create_window(const char *title, int32_t x, int32_t y, int32_t w, int32_t h);
-int32_t wm_find_window_by_title(const char *title);
+/* Kullanıcı alanı / katmanlı pencere oluşturma (cw, ch = içerik alanı). */
+int32_t wm_create_window_ex(const char *title, int32_t x, int32_t y, int32_t cw, int32_t ch,
+                            uint32_t flags, uint32_t layer, bool is_user,
+                            int32_t owner_pid, void *owner_pdir);
 void wm_destroy_window(int32_t id);
+
+/* Başlık çubuğu yüksekliği (NO_CHROME ise 0). */
+int32_t wm_chrome_h(const window_t *win);
 
 /* NULL if id is invalid or the window was destroyed. */
 gfx_surface_t *wm_get_content_surface(int32_t id);
 
-/* Direct pointer to the window_t for a given id, or NULL. Prefer this over
- * wm_get_window_by_zorder() when you already have the id (e.g. right after
- * wm_create_window() returns it) — it's O(1) and doesn't depend on the
- * window still being on top of the z-order. */
 window_t *wm_get_window(int32_t id);
 
-/* Call after drawing new content into a window's surface so the
- * compositor picks it up on the next compositor_compose(). */
-void wm_invalidate(int32_t id);
+void wm_mark_content_damage(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h);
 
 void wm_toggle_maximize(int32_t id);
+void wm_minimize_window(int32_t id, bool minimized);
+void wm_set_state(int32_t id, uint32_t state);
+void wm_set_title(int32_t id, const char *title);
+void wm_set_min_size(int32_t id, int32_t min_w, int32_t min_h);
+void wm_set_layer(int32_t id, uint32_t layer);
+void wm_resize_content(int32_t id, int32_t cw, int32_t ch);
 
 void wm_move_window(int32_t id, int32_t new_x, int32_t new_y);
 void wm_focus_window(int32_t id);           /* raises to front of z-order        */
+void wm_raise_window(int32_t id);
 void wm_show_window(int32_t id, bool visible);
 
-/* Application hooks — set these right after wm_create_window() to build a
- * real app (see terminal_app.h / explorer_app.h for examples):
- *   on_key      — called for each keystroke while this window has focus
- *   on_click    — called with CONTENT-relative coords on a fresh left click
- *                 inside the client area (titlebar/close are handled by the
- *                 WM itself and never reach this callback)
- *   on_destroy  — called right before wm_destroy_window() frees the content
- *                 surface; free your app_data here to avoid leaking it
- *   on_resize   — called when the window is maximized or resized
- */
+/* Olay kuyruğu (kilitli, asla beklemez) */
+int32_t  wm_push_event(int32_t id, const struct zx_event *ev);
+int32_t  wm_pop_event(int32_t id, struct zx_event *out);
+uint32_t wm_get_dropped_events(int32_t id);
+
+/* Belirli katmanda en az bir canlı kullanıcı penceresi var mı? */
+bool wm_has_user_layer(uint32_t layer);
+
+/* Sahip süreçteki eşlemeyi kaldırır; boyut değişiminden kalan eski yüzeyi serbest bırakır. */
+void wm_unmap_owner_surface(window_t *win);
+
+/* Süreç bitiyor, öldürülüyor ya da execve ile görüntü değiştiriyor: pencerelerinin
+ * eşlemesini kaldırır ve kapatma kuyruğuna alır. Sayfa dizini serbest kalmadan ÖNCE çağrılır. */
+void wm_release_owner_windows(int32_t owner_pid);
+
+/* Kernel nesnesi olan pencereler (syscall.c) için. on_destroy, yüzey serbest kalmadan
+ * hemen önce çağrılır; app_data orada bırakılır. */
 void  wm_set_app_data(int32_t id, void *data);
-void *wm_get_app_data(int32_t id);
-void  wm_set_key_handler(int32_t id, wm_key_handler_t handler);
-void  wm_set_click_handler(int32_t id, wm_click_handler_t handler);
 void  wm_set_destroy_handler(int32_t id, wm_destroy_handler_t handler);
-void  wm_set_update_handler(int32_t id, wm_update_handler_t handler);
-void  wm_set_resize_handler(int32_t id, wm_resize_handler_t handler);
 
 int32_t wm_get_focused(void);
 
@@ -126,17 +161,8 @@ window_t  *wm_get_window_by_zorder(uint32_t index);
 
 /* Reads mouse_x / mouse_y / mouse_left_btn (mouse.h) and the keyboard
  * queue (keyboard.h) once per call. Handles click-to-focus, drag-by-
- * titlebar, the close button, dispatches content clicks to the clicked
- * window's on_click, and dispatches every pending keystroke to the
- * FOCUSED window's on_key. Call once per frame, before compositor_compose(). */
+ * titlebar, the close button, and queues mouse and key events to the program
+ * that owns the window. Call once per frame, before compositor_compose(). */
 void wm_update(void);
-
-/* Optional smoke test: opens two overlapping windows with different
- * background colors and some text drawn into their content surfaces, so
- * you can immediately see z-order, chrome, and drag-to-move working end
- * to end. Not part of the "real" API — call it once after wm_init() while
- * bringing this subsystem up, then delete the call once you're building
- * real windows. */
-void wm_spawn_demo_windows(void);
 
 #endif /* WINDOW_H */

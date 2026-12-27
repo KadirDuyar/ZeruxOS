@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "rtc.h"
 #include "ports.h"
 #include "serial.h"
@@ -94,51 +95,4 @@ void rtc_read_time(rtc_time_t *time) {
     } else {
         time->year += (time->year > 69) ? 1900 : 2000; /* simple heuristics */
     }
-}
-
-void rtc_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — RTC (Real Time Clock) init\n");
-    serial_printf("===========================================\n");
-    rtc_time_t now;
-    rtc_read_time(&now);
-    
-    char h1, h2, m1, m2, s1, s2;
-    char d1, d2, mo1, mo2;
-    h1  = '0' + (now.hour   / 10); h2  = '0' + (now.hour   % 10);
-    m1  = '0' + (now.minute / 10); m2  = '0' + (now.minute % 10);
-    s1  = '0' + (now.second / 10); s2  = '0' + (now.second % 10);
-    d1  = '0' + (now.day    / 10); d2  = '0' + (now.day    % 10);
-    mo1 = '0' + (now.month  / 10); mo2 = '0' + (now.month  % 10);
-
-    /* year digits */
-    uint32_t yr = now.year;
-    char y1 = '0' + (yr / 1000) % 10;
-    char y2 = '0' + (yr / 100)  % 10;
-    char y3 = '0' + (yr / 10)   % 10;
-    char y4 = '0' + (yr)        % 10;
-
-    serial_printf("[RTC] Current System Time: %c%c:%c%c:%c%c  %c%c/%c%c/%c%c%c%c\n",
-                  h1, h2, m1, m2, s1, s2, d1, d2, mo1, mo2, y1, y2, y3, y4);
-    serial_printf("===========================================\n\n");
-}
-
-void rtc_print_time(void) {
-    rtc_time_t now;
-    rtc_read_time(&now);
-    char h1, h2, m1, m2, s1, s2, d1, d2, mo1, mo2, y1, y2, y3, y4;
-    h1 = '0' + (now.hour / 10); h2 = '0' + (now.hour % 10);
-    m1 = '0' + (now.minute / 10); m2 = '0' + (now.minute % 10);
-    s1 = '0' + (now.second / 10); s2 = '0' + (now.second % 10);
-    d1 = '0' + (now.day / 10); d2 = '0' + (now.day % 10);
-    mo1 = '0' + (now.month / 10); mo2 = '0' + (now.month % 10);
-    
-    uint32_t yr = now.year;
-    y1 = '0' + (yr / 1000) % 10;
-    y2 = '0' + (yr / 100)  % 10;
-    y3 = '0' + (yr / 10)   % 10;
-    y4 = '0' + (yr)        % 10;
-
-    serial_printf("%c%c%c%c-%c%c-%c%c %c%c:%c%c:%c%c\n", 
-                  y1, y2, y3, y4, mo1, mo2, d1, d2, h1, h2, m1, m2, s1, s2);
 }

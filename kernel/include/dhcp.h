@@ -12,6 +12,7 @@
 
 void dhcp_init(void);
 void dhcp_discover(void);
+void dhcp_poll(void);       /* netd çağırır: yanıt gelmezse yeniden dener */
 bool dhcp_is_bound(void);
 
 #endif /* DHCP_H */

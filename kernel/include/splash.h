@@ -1,0 +1,23 @@
+/* =============================================================================
+ * ZeruX OS — Açılış ekranı
+ * File: kernel/include/splash.h
+ * =============================================================================
+ */
+#ifndef SPLASH_H
+#define SPLASH_H
+
+#include "surface.h"
+
+#define SPLASH_CELLS  24      /* çubuktaki kare sayısı            */
+#define SPLASH_CELL   12      /* karenin kenarı (piksel)          */
+#define SPLASH_GAP     4      /* kareler arası boşluk             */
+#define SPLASH_BAR_W  (SPLASH_CELLS * (SPLASH_CELL + SPLASH_GAP) - SPLASH_GAP)
+#define SPLASH_STEP_MS 60     /* bir karenin dolma süresi         */
+
+/* Logoyu gösterir, altındaki çubuğu kare kare doldurur (24 x 60 ms) ve döner. */
+void splash_run(void);
+
+/* Çubuğu (x, y)'den başlayarak ilk 'filled' karesi dolu çizer. */
+void splash_draw_bar(gfx_surface_t *s, int32_t x, int32_t y, uint32_t filled);
+
+#endif /* SPLASH_H */

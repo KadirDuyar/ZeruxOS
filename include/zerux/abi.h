@@ -1,0 +1,380 @@
+/* =============================================================================
+ * ZeruX OS — Kernel <-> Userland ABI (TEK KAYNAK)
+ * File: include/zerux/abi.h
+ * =============================================================================
+ * Bu dosya hem kernel (-Iinclude) hem de kullanıcı alanı (user_apps,
+ * -I../include) tarafından kullanılır. Syscall numaraları, hata kodları,
+ * open() bayrakları ve paylaşılan struct düzenleri YALNIZCA burada tanımlanır.
+ *
+ * Kural (Linux'taki "userspace'i bozma" ilkesi):
+ *   - Mevcut bir numaranın anlamı ASLA değiştirilmez, yeni çağrılar sona eklenir.
+ *   - Struct düzenleri değiştirilmez; gerekirse yeni struct + yeni syscall.
+ *
+ * Çağrı kuralı (i386, Linux ile aynı):
+ *   int 0x80, EAX = numara, EBX/ECX/EDX = argüman 1/2/3, dönüş EAX.
+ *   Hata durumunda dönüş değeri -ZX_Exxx (negatif errno). libc bunu
+ *   errno'ya yazar ve -1 döndürür.
+ *
+ * Ayrıntılı açıklama: docs/ABI.md
+ * =============================================================================
+ */
+
+#ifndef ZERUX_ABI_H
+#define ZERUX_ABI_H
+
+#include <stdint.h>
+
+/* ── Syscall numaraları ─────────────────────────────────────────────────── */
+#define ZX_SYS_WRITE         1   /* (fd, buf, len)              -> bayt | -errno */
+#define ZX_SYS_GETPID        2   /* ()                          -> pid           */
+#define ZX_SYS_YIELD         3   /* ()                          -> 0             */
+#define ZX_SYS_SLEEP         4   /* (ms)                        -> 0             */
+#define ZX_SYS_EXIT          5   /* (status)                    -> dönmez        */
+#define ZX_SYS_SPAWN         6   /* (path, argv)                -> pid | -errno  (ortamı miras alır) */
+#define ZX_SYS_WAITPID       7   /* (pid)                       -> çıkış kodu | -errno */
+#define ZX_SYS_OPEN          8   /* (path, flags)               -> fd | -errno   */
+#define ZX_SYS_READ          9   /* (fd, buf, len)              -> bayt | -errno (0 = EOF) */
+#define ZX_SYS_CLOSE        10   /* (fd)                        -> 0 | -errno    */
+#define ZX_SYS_READDIR      11   /* (fd, index, struct zx_dirent*) -> 1 | 0 (son) | -errno */
+#define ZX_SYS_PIPE         12   /* (int fds[2])                -> 0 | -errno    */
+#define ZX_SYS_SBRK         13   /* (increment)                 -> eski brk | -1 */
+#define ZX_SYS_SOCKET       14   /* (domain, type, proto)       -> fd            */
+#define ZX_SYS_BIND         15   /* (fd, addr, len)                              */
+#define ZX_SYS_LISTEN       16   /* (fd, backlog)                                */
+#define ZX_SYS_ACCEPT       17   /* (fd, addr, lenp)            -> fd            */
+#define ZX_SYS_CONNECT      18   /* (fd, addr, len)                              */
+#define ZX_SYS_CREAT_LEGACY 19   /* (path) -> 0 | -errno  ESKİ: yeni kod open(O_CREAT) kullanmalı */
+#define ZX_SYS_CLOSE_HANDLE 20   /* (handle) ZXAPI nesne handle'ı; fd verilirse close() gibi davranır */
+/* 21..32: ZXAPI (Win32 tarzı) nesne çağrıları — bkz. user_apps/api */
+#define ZX_SYS_GUI          29
+#define ZX_SYS_TIME         30
+#define ZX_SYS_INFO         31
+#define ZX_SYS_ENV          32   /* Kullanılmıyor: ortam değişkenleri libc'de (environ) yönetilir */
+
+/* Aşama 1 — POSIX çekirdeği */
+#define ZX_SYS_SPAWNVE      33   /* (path, argv, envp)          -> pid | -errno  */
+#define ZX_SYS_EXECVE       34   /* (path, argv, envp)          -> başarıda dönmez | -errno */
+#define ZX_SYS_STAT         35   /* (path, struct zx_stat*)     -> 0 | -errno    */
+#define ZX_SYS_FSTAT        36   /* (fd, struct zx_stat*)       -> 0 | -errno    */
+#define ZX_SYS_LSEEK        37   /* (fd, offset, whence)        -> yeni ofset | -errno */
+#define ZX_SYS_DUP          38   /* (fd)                        -> yeni fd | -errno */
+#define ZX_SYS_DUP2         39   /* (oldfd, newfd)              -> newfd | -errno */
+#define ZX_SYS_CHDIR        40   /* (path)                      -> 0 | -errno    */
+#define ZX_SYS_GETCWD       41   /* (buf, size)                 -> uzunluk | -errno */
+#define ZX_SYS_MKDIR        42   /* (path)                      -> 0 | -errno    */
+#define ZX_SYS_UNLINK       43   /* (path)                      -> 0 | -errno    */
+#define ZX_SYS_RMDIR        44   /* (path)                      -> 0 | -errno    */
+#define ZX_SYS_GETPPID      45   /* ()                          -> ppid          */
+
+/* Aşama B — servisler (init, telnetd) için */
+#define ZX_SYS_POLL         46   /* (struct zx_pollfd*, nfds, timeout_ms) -> hazır fd sayısı | -errno */
+#define ZX_SYS_WAIT         47   /* (pid, int *status, options) -> toplanan pid | 0 (WNOHANG) | -ECHILD */
+#define ZX_WNOHANG          1
+
+/* UDP (SOCK_DGRAM) soketleri: her çağrı bir paket taşır */
+#define ZX_SYS_SENDTO       48   /* (fd, const struct zx_msg*)  -> bayt | -errno */
+#define ZX_SYS_RECVFROM     49   /* (fd, struct zx_msg*)        -> bayt | -errno (gönderen adres doldurulur) */
+#define ZX_MSG_DONTWAIT     1    /* recvfrom: paket yoksa bekleme, -EAGAIN */
+#define ZX_UDP_MAX          1472 /* tek Ethernet paketine sığan en büyük UDP yükü */
+
+/* Masaüstü / pencere sistemi API'si (50..56) */
+#define ZX_SYS_WIN_CREATE   50   /* (const struct zx_win_create*) -> win_id | -errno */
+#define ZX_SYS_WIN_DESTROY  51   /* (win_id)                      -> 0 | -errno */
+#define ZX_SYS_WIN_MAP      52   /* (win_id, struct zx_win_surface*) -> 0 | -errno */
+#define ZX_SYS_WIN_DAMAGE   53   /* (win_id, const struct zx_rect*)  -> 0 | -errno (NULL = tam yüzey) */
+#define ZX_SYS_WIN_EVENT    54   /* (win_id, struct zx_event*, timeout_ms) -> 1 | 0 | -errno */
+#define ZX_SYS_WIN_SET      55   /* (win_id, cmd, arg)            -> 0 | -errno */
+#define ZX_SYS_WIN_GET      56   /* (win_id, cmd, arg)            -> değer | -errno */
+
+/* Dosya ya da dizini yeniden adlandırır / aynı diskte taşır. POSIX'ten farkı:
+ * hedef varsa üzerine yazmaz, -EEXIST döner (yanlışlıkla veri kaybolmasın). */
+#define ZX_SYS_RENAME       57   /* (oldpath, newpath)            -> 0 | -errno */
+
+/* Bir kullanıcı programını sonlandırır (çıkış kodu -1). Kendi çocukları serbesttir;
+ * başkasının programı için ZX_CAP_PROCESS gerekir. */
+#define ZX_SYS_KILL         58   /* (pid)                         -> 0 | -errno */
+
+/* Program yetkileri. Kernel verir, program yalnızca bırakabilir. */
+#define ZX_SYS_SEC          59   /* (ZX_SEC_*, arg)               -> kalan yetkiler | -errno */
+#define ZX_SEC_GET          0    /* kendi yetki maskesi */
+#define ZX_SEC_DROP         1    /* arg'daki yetkileri bırak; geri alınamaz */
+
+#define ZX_CAP_CONTROL      0x01 /* /live/ctl: her kernel komutu (kill, reboot, rm...) */
+#define ZX_CAP_NETWORK      0x02 /* /live/ctl: yalnızca "firewall" ve "dhcp" */
+#define ZX_CAP_PROCESS      0x04 /* başkasının programını sonlandırma */
+#define ZX_CAP_SECRETS      0x08 /* /disk/fat0/cfg/login.cfg */
+#define ZX_CAP_SYSFILES     0x10 /* /disk/fat0/bin ve /disk/fat0/cfg içine yazma */
+#define ZX_CAP_MONITOR      0x20 /* /wire/kbd, /live/pcap: tuşları ve ağı izleme */
+#define ZX_CAP_UI_SYSTEM    0x40 /* görev çubuğu ve masaüstü katmanı */
+#define ZX_CAP_ALL          0x7F
+
+#define ZX_SYS_MAX          64
+
+/* ── Hata kodları (Linux errno değerleriyle birebir) ───────────────────── */
+#define ZX_EPERM         1
+#define ZX_ENOENT        2
+#define ZX_ESRCH         3
+#define ZX_EINTR         4
+#define ZX_EIO           5
+#define ZX_E2BIG         7
+#define ZX_ENOEXEC       8
+#define ZX_EBADF         9
+#define ZX_ECHILD       10
+#define ZX_EAGAIN       11
+#define ZX_ENOMEM       12
+#define ZX_EACCES       13
+#define ZX_EFAULT       14
+#define ZX_EBUSY        16
+#define ZX_EEXIST       17
+#define ZX_EXDEV        18
+#define ZX_ENOTDIR      20
+#define ZX_EISDIR       21
+#define ZX_EINVAL       22
+#define ZX_ENFILE       23
+#define ZX_EMFILE       24
+#define ZX_ENOSPC       28
+#define ZX_ESPIPE       29
+#define ZX_EROFS        30
+#define ZX_EPIPE        32
+#define ZX_ERANGE       34
+#define ZX_ENAMETOOLONG 36
+#define ZX_ENOSYS       38
+#define ZX_ENOTEMPTY    39
+#define ZX_EPROTO       71
+#define ZX_EMSGSIZE     90
+#define ZX_EPROTONOSUPPORT 93
+#define ZX_EOPNOTSUPP   95
+#define ZX_EADDRINUSE   98
+#define ZX_ENOTCONN     107
+#define ZX_ETIMEDOUT    110
+#define ZX_ECONNREFUSED 111
+
+/* ── open() bayrakları (kernel/include/fcntl.h ile aynı değerler) ──────── */
+#define ZX_O_RDONLY    0x0000
+#define ZX_O_WRONLY    0x0001
+#define ZX_O_RDWR      0x0002
+#define ZX_O_ACCMODE   0x0003
+#define ZX_O_CREAT     0x0100
+#define ZX_O_EXCL      0x0200
+#define ZX_O_TRUNC     0x1000
+#define ZX_O_APPEND    0x2000
+#define ZX_O_NONBLOCK  0x4000
+
+/* ── lseek() whence ─────────────────────────────────────────────────────── */
+#define ZX_SEEK_SET 0
+#define ZX_SEEK_CUR 1
+#define ZX_SEEK_END 2
+
+/* ── st_mode dosya tipleri (POSIX değerleri) ────────────────────────────── */
+#define ZX_S_IFMT    0170000
+#define ZX_S_IFSOCK  0140000
+#define ZX_S_IFREG   0100000
+#define ZX_S_IFBLK   0060000
+#define ZX_S_IFDIR   0040000
+#define ZX_S_IFCHR   0020000
+#define ZX_S_IFIFO   0010000
+
+/* ── Limitler ───────────────────────────────────────────────────────────── */
+#define ZX_PATH_MAX      256    /* Sonlandırıcı dahil */
+#define ZX_NAME_MAX      128
+#define ZX_ARG_MAX       8192   /* argv + envp toplamı (dizeler + işaretçiler) */
+#define ZX_ARGV_MAX      64     /* En fazla argüman sayısı */
+#define ZX_ENVP_MAX      64     /* En fazla ortam değişkeni sayısı */
+#define ZX_OPEN_MAX      16     /* İşlem başına fd sayısı */
+
+/* ── Paylaşılan yapılar ─────────────────────────────────────────────────── */
+struct zx_stat {
+    uint32_t st_ino;
+    uint32_t st_mode;    /* ZX_S_IF* */
+    uint32_t st_size;    /* Bayt */
+    uint32_t st_nlink;
+};
+
+struct zx_dirent {
+    char     d_name[ZX_NAME_MAX];
+    uint32_t d_ino;
+};
+
+/* sendto()/recvfrom() parametreleri; port ve addr ağ bayt sırasındadır.
+ * sendto'da ikisi de 0 ise connect() ile seçilen adrese gider. */
+struct zx_msg {
+    uint32_t buf;
+    uint32_t len;
+    uint32_t flags;      /* ZX_MSG_* */
+    uint32_t addr;
+    uint16_t port;
+    uint16_t reserved;   /* 0 */
+};
+
+/* poll() — kernel/include/poll.h ile aynı değerler */
+#define ZX_POLLIN    0x001
+#define ZX_POLLOUT   0x004
+#define ZX_POLLERR   0x008
+#define ZX_POLLHUP   0x010
+#define ZX_POLLNVAL  0x020
+#define ZX_POLL_MAX  16
+
+struct zx_pollfd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+};
+
+/* ── Masaüstü / Pencere Sistemi API sabitleri ve yapıları ──────────────── */
+#define ZX_WIN_MAX            16
+#define ZX_WIN_TITLE_MAX      64
+#define ZX_WIN_MAX_DIM        2048
+
+/* zx_win_create.x / .y: konumu pencere yöneticisi seçsin */
+#define ZX_WIN_POS_AUTO       (-32768)
+
+/* Pencere katmanları */
+#define ZX_WIN_LAYER_DESKTOP  0   /* en altta (duvar kağıdı, simgeler) */
+#define ZX_WIN_LAYER_NORMAL   1   /* normal uygulama penceresi */
+#define ZX_WIN_LAYER_TASKBAR  2   /* en üstte (görev çubuğu / panel) */
+
+/* Pencere bayrakları */
+#define ZX_WIN_FLAG_NO_CHROME  0x01  /* başlık çubuğu ve kenarlık yok */
+#define ZX_WIN_FLAG_NO_RESIZE  0x02  /* boyutlandırma kapalı */
+#define ZX_WIN_FLAG_HIDDEN     0x04  /* gizli oluştur */
+#define ZX_WIN_FLAG_NO_FOCUS   0x08  /* odak almaz (ör. masaüstü / çubuk) */
+
+/* Pencere durumları */
+#define ZX_WIN_STATE_NORMAL    0
+#define ZX_WIN_STATE_MINIMIZED 1
+#define ZX_WIN_STATE_MAXIMIZED 2
+
+/* ZX_SYS_WIN_SET komutları */
+#define ZX_WIN_SET_TITLE       1   /* arg = const char * */
+#define ZX_WIN_SET_POS         2   /* arg = const struct zx_rect * (x, y) */
+#define ZX_WIN_SET_SIZE        3   /* arg = const struct zx_rect * (w, h — içerik) */
+#define ZX_WIN_SET_MIN_SIZE    4   /* arg = const struct zx_rect * (w, h) */
+#define ZX_WIN_SET_STATE       5   /* arg = ZX_WIN_STATE_* */
+#define ZX_WIN_SET_FOCUS       6   /* arg = 0 (öne getir ve odakla) */
+#define ZX_WIN_SET_VISIBLE     7   /* arg = 0 / 1 */
+#define ZX_WIN_SET_LAYER       8   /* arg = ZX_WIN_LAYER_* */
+#define ZX_WIN_SET_RAISE       9   /* arg = 0 (öne getir) */
+#define ZX_WIN_SET_MINIMIZE   10   /* arg = 0 (küçült) / 1 (geri getir) */
+
+/* ZX_SYS_WIN_GET komutları */
+#define ZX_WIN_GET_INFO        1   /* arg = struct zx_win_info * */
+#define ZX_WIN_GET_SCREEN      2   /* win_id = -1, arg = struct zx_screen_info * */
+#define ZX_WIN_GET_LIST        3   /* win_id = max_count, arg = struct zx_win_info * -> sayı */
+#define ZX_WIN_GET_MOUSE       4   /* win_id = -1, arg = struct zx_mouse_state * */
+#define ZX_WIN_GET_FOCUSED     5   /* win_id = -1, arg = 0 -> odaktaki id veya -1 */
+
+/* Olay türleri */
+#define ZX_EV_NONE             0
+#define ZX_EV_KEY_DOWN         1   /* a = ZX_KEY_* veya ASCII (ASCII dışı harfte 0), b = Unicode karakter, mods */
+#define ZX_EV_KEY_UP           2
+#define ZX_EV_MOUSE_MOVE       3   /* x, y = içerik koordinatı, buttons */
+#define ZX_EV_MOUSE_DOWN       4   /* x, y, button = ZX_BTN_* */
+#define ZX_EV_MOUSE_UP         5   /* x, y, button = ZX_BTN_* */
+#define ZX_EV_MOUSE_WHEEL      6   /* x, y, delta = tekerlek (+ yukarı / - aşağı) */
+#define ZX_EV_RESIZE           7   /* x, y = yeni içerik boyutu (en, boy); ardından WIN_MAP çağrılır */
+#define ZX_EV_FOCUS            8   /* a = 1 (odak kazandı) / 0 (kaybetti) */
+#define ZX_EV_CLOSE            9   /* kapatma isteği (X düğmesi); 3 sn okunmazsa ikinci tık programı sonlandırır */
+
+/* Tuş değiştiricileri */
+#define ZX_MOD_SHIFT           0x01
+#define ZX_MOD_CTRL            0x02
+#define ZX_MOD_CAPS            0x04
+#define ZX_MOD_ALT             0x08
+
+/* Fare düğmeleri */
+#define ZX_BTN_LEFT            0x01
+#define ZX_BTN_RIGHT           0x02
+#define ZX_BTN_MIDDLE          0x04
+
+/* Özel tuş kodları (ASCII 0..127 dışındadır) */
+#define ZX_KEY_NONE            0
+#define ZX_KEY_BACKSPACE       8
+#define ZX_KEY_TAB             9
+#define ZX_KEY_ENTER           10
+#define ZX_KEY_ESC             27
+#define ZX_KEY_UP              0x101
+#define ZX_KEY_DOWN            0x102
+#define ZX_KEY_LEFT            0x103
+#define ZX_KEY_RIGHT           0x104
+#define ZX_KEY_HOME            0x105
+#define ZX_KEY_END             0x106
+#define ZX_KEY_PGUP            0x107
+#define ZX_KEY_PGDN            0x108
+#define ZX_KEY_INSERT          0x109
+#define ZX_KEY_DELETE          0x10A
+#define ZX_KEY_F1              0x111
+#define ZX_KEY_F2              0x112
+#define ZX_KEY_F3              0x113
+#define ZX_KEY_F4              0x114
+#define ZX_KEY_F5              0x115
+#define ZX_KEY_F6              0x116
+#define ZX_KEY_F7              0x117
+#define ZX_KEY_F8              0x118
+#define ZX_KEY_F9              0x119
+#define ZX_KEY_F10             0x11A
+#define ZX_KEY_F11             0x11B
+#define ZX_KEY_F12             0x11C
+
+/* Paylaşılan GUI yapıları */
+struct zx_rect {
+    int32_t x, y, w, h;
+};
+
+struct zx_win_create {
+    int32_t  x, y;
+    int32_t  w, h;                 /* içerik alanı genişlik x yükseklik */
+    uint32_t flags;                /* ZX_WIN_FLAG_* */
+    uint32_t layer;                /* ZX_WIN_LAYER_* */
+    char     title[ZX_WIN_TITLE_MAX];
+};
+
+struct zx_win_surface {
+    uint32_t pixels;               /* kullanıcı sanal adresi (32bpp 0xAARRGGBB/0x00RRGGBB) */
+    uint32_t width;
+    uint32_t height;
+    uint32_t pitch;                /* satır başına piksel */
+    uint32_t byte_size;            /* haritalanan toplam bayt (sayfa katı) */
+};
+
+struct zx_event {
+    uint32_t type;                 /* ZX_EV_* */
+    int32_t  win_id;
+    int32_t  x, y;                 /* fare konumu veya resize (w, h) */
+    int32_t  a;                    /* key: code, mouse: button, wheel: delta, focus: gained */
+    int32_t  b;                    /* key: Unicode karakter (yoksa 0), mouse: buttons mask */
+    uint32_t mods;                 /* ZX_MOD_* */
+};
+
+struct zx_win_info {
+    int32_t  id;
+    int32_t  owner_pid;
+    int32_t  x, y, w, h;           /* bütün pencere (çerçeve dahil) */
+    int32_t  content_w, content_h;
+    uint32_t flags;
+    uint32_t layer;
+    uint32_t state;                /* ZX_WIN_STATE_* */
+    uint32_t visible;
+    uint32_t focused;
+    char     title[ZX_WIN_TITLE_MAX];
+};
+
+struct zx_screen_info {
+    uint32_t width;
+    uint32_t height;
+    uint32_t bpp;
+    uint32_t titlebar_h;
+    uint32_t taskbar_h;
+};
+
+struct zx_mouse_state {
+    int32_t  x, y;
+    uint32_t buttons;              /* ZX_BTN_* */
+};
+
+/* ── İşlem başlangıç yığını (crt0'ın gördüğü) ───────────────────────────
+ *   [esp+0] = argc
+ *   [esp+4] = char **argv   (NULL ile biter)
+ *   [esp+8] = char **envp   ("AD=DEĞER", NULL ile biter)
+ */
+
+#endif /* ZERUX_ABI_H */

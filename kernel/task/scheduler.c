@@ -11,60 +11,94 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "scheduler.h"
 #include "tss.h"
 #include "irq.h"
 #include "timer.h"
 #include "serial.h"
 #include "cpu.h"
+#include "uhci.h"
+#include "fpu.h"
 
 static volatile uint32_t g_schedule_count    = 0;
 static volatile uint8_t  g_scheduler_enabled = 0;
+static volatile uint8_t  g_need_resched      = 0;
+static uint8_t           g_idle_ready        = 0;
+static uint32_t          g_last_rr           = 0;
+static task_t           *g_rr_cursor         = NULL;   /* sıradan en son seçilen görev */
+#define BOOST_TICKS      2u
+#define TIME_SLICE_TICKS 2u      /* 20 ms */
 
-/* =============================================================================
- * scheduler_enable() / scheduler_disable()
- * =============================================================================
- */
-void scheduler_enable(void) {
-    g_scheduler_enabled = 1;
+static inline int is_runnable(const task_t *t, const task_t *current) {
+    if (t->pid == 0 && g_idle_ready) return 0;
+    return t->state == TASK_STATE_READY || (t == current && t->state == TASK_STATE_RUNNING);
 }
 
-void scheduler_disable(void) {
-    g_scheduler_enabled = 0;
+/* Listeden çıkarılan görev imleçte kalmasın (kesmeler kapalı çağrılır) */
+void scheduler_forget(task_t *t) {
+    if (g_rr_cursor == t) g_rr_cursor = (t->prev != t) ? t->prev : NULL;
 }
 
-/* =============================================================================
- * schedule() — Preemptive Round-Robin Görev Seçici & Context Switch
- * =============================================================================
- */
-/* =============================================================================
- * schedule() — Preemptive Round-Robin Görev Seçici & Context Switch
- * =============================================================================
- */
-void schedule(void) {
+/* Kesmeler kapalı çağrılmalı: "aktif görev" göstergesi değişip stack henüz
+ * değişmemişken gelen bir zamanlayıcı kesmesi schedule()'a yeniden girer ve
+ * iki görevin kayıtlı stack'ini birbirine karıştırırdı. */
+static void schedule_nl(void) {
     if (!g_scheduler_enabled) return;
 
     task_t *current = task_get_current();
     if (!current || !current->next) return;
 
-    /* Dairesel Bağlı Listeden Bir Sonraki READY/RUNNING Görevi Bul */
-    task_t *next = current->next;
-    while (next != current) {
-        /* FIX 2: Removed 'next->pid != 0' so we CAN switch to kernel_main (idle task) if needed */
-        if (next->state == TASK_STATE_READY || next->state == TASK_STATE_RUNNING) {
-            break;
-        }
-        next = next->next;
+    g_need_resched = 0;
+
+    /* Seçim sırası:
+     *   1. yeni uyandırılmış görev (gecikme düşük kalsın),
+     *   2. round-robin sırası; imleç, araya giren uyandırılmış görevlerden
+     *      etkilenmez, yoksa sık uyanan bir görev sıranın yarısını hep atlatırdı,
+     *   3. PID 0, yalnızca başka hazır görev yoksa.
+     * Sürekli birbirini uyandıran görevler işlemciyi yutmasın diye en geç
+     * BOOST_TICKS'te bir seçim round-robin sırasından yapılır. */
+    task_t *woken = NULL, *idle = NULL, *t = current;
+    do {
+        t = t->next;
+        if (t->pid == 0 && g_idle_ready) idle = t;
+        else if (t->woken && t->state == TASK_STATE_READY) { woken = t; break; }
+    } while (t != current);
+
+    task_t *start = g_rr_cursor ? g_rr_cursor : current, *rr = NULL;
+    if (start->time_slice > 0 && is_runnable(start, current)) rr = start;   /* dilimi bitmedi */
+    for (t = start->next; !rr; t = t->next) {
+        if (is_runnable(t, current)) rr = t;
+        if (t == start) break;
     }
 
-    /* Çalıştırılacak başka hazır görev yoksa devam et */
-    if (next == current || next->state == TASK_STATE_ZOMBIE) return;
+    uint32_t now = timer_get_ticks();
+    task_t *next = current;
+    if (woken && (woken == rr || !rr || now - g_last_rr < BOOST_TICKS)) next = woken;
+    else if (rr) {
+        next = rr;
+        g_last_rr = now;
+        g_rr_cursor = rr;
+        if (rr->time_slice == 0) rr->time_slice = TIME_SLICE_TICKS;
+    }
+    else if (current->state != TASK_STATE_RUNNING && idle) next = idle;
+
+    /* Çalıştırılacak başka hazır görev yoksa geri dön.
+     * DİKKAT: current ZOMBIE/WAITING/BLOCKED olabilir; bu durumda çağıran
+     * (task_exit/task_sleep_ms/task_block) schedule()'ı hlt ile döngüde
+     * tekrar çağırmakla yükümlüdür — görev kendi akışına devam etmemelidir. */
+    if (next == current) {
+        /* Uyumaya hazırlanırken uyandırılmış olabilir: çalışmayı sürdürüyor */
+        if (current->state == TASK_STATE_READY) { current->state = TASK_STATE_RUNNING; current->woken = 0; }
+        return;
+    }
 
     /* Görev Durumlarını Güncelle */
     if (current->state == TASK_STATE_RUNNING) {
         current->state = TASK_STATE_READY;
     }
     next->state = TASK_STATE_RUNNING;
+    next->woken = 0;
 
     /* Ring 3 -> Ring 0 Güvenliği: TSS.esp0'ı yeni görevin stack tepesi ile güncelle! */
     tss_set_kernel_stack(next->kernel_stack_top);
@@ -81,16 +115,38 @@ void schedule(void) {
         vmm_switch_page_directory(next->page_directory);
     }
 
+    fpu_on_switch(next);
+
     /* Assembly `switch_to` ile Register'ları ve Stack Pointer'ı Değiştir */
     switch_to(old, next);
 }
 
-/* =============================================================================
- * sys_yield() — Görevin Gönüllü Olarak CPU'yu Bırakması
- * =============================================================================
- */
-void sys_yield(void) {
-    schedule();
+void schedule(void) {
+    uint32_t fl = irq_save();
+    if (irq_in_handler()) g_need_resched = 1;   /* sürücü kesmesi yarıda bırakılmaz */
+    else {
+        task_t *c = task_get_current();
+        if (c && c->state == TASK_STATE_RUNNING) c->time_slice = 0;   /* sırasını kendisi bıraktı */
+        schedule_nl();
+    }
+    irq_restore(fl);
+}
+
+void scheduler_request(void) { g_need_resched = 1; }
+
+/* irq_handler() sonunda, kesmeler kapalı çağrılır */
+void scheduler_irq_exit(void) { if (g_need_resched) schedule_nl(); }
+
+/* PID 0'ın son durağı: yalnızca kesme bekler. Görev uyandıran kesme çıkışta geçişi yapar. */
+void scheduler_idle_loop(void) {
+    g_idle_ready = 1;
+    for (;;) cpu_hlt();
+}
+
+void task_make_ready(task_t *t) {
+    t->state = TASK_STATE_READY;
+    t->woken = 1;
+    g_need_resched = 1;
 }
 
 /* =============================================================================
@@ -100,7 +156,8 @@ void sys_yield(void) {
 static void scheduler_timer_callback(registers_t *regs) {
     (void)regs;
 
-    timer_increment_tick(); /* FIX: Increment the global timer ticks since we overwrote timer.c's IRQ0 handler! */
+    timer_increment_tick();
+    uhci_poll();             /* USB fare (UHCI yoksa etkisiz) */
 
     if (!g_scheduler_enabled) return;
 
@@ -112,8 +169,8 @@ static void scheduler_timer_callback(registers_t *regs) {
     task_t *curr_task = current;
     do {
         if (curr_task->state == TASK_STATE_WAITING) {
-            if (current_tick >= curr_task->wake_tick) {
-                curr_task->state = TASK_STATE_READY;
+            if ((int32_t)(current_tick - curr_task->wake_tick) >= 0) {   /* sayaç taşmasına dayanıklı */
+                task_make_ready(curr_task);
             }
         }
         curr_task = curr_task->next;
@@ -125,8 +182,7 @@ static void scheduler_timer_callback(registers_t *regs) {
     }
 
     if (current->time_slice == 0) {
-        current->time_slice = 2; /* 2 tick (20ms) time-slice */
-        schedule();
+        scheduler_request();
     }
 }
 
@@ -135,13 +191,10 @@ static void scheduler_timer_callback(registers_t *regs) {
  * =============================================================================
  */
 void scheduler_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Preemptive Round-Robin Scheduler\n");
-    serial_printf("===========================================\n");
 
     /* PIT IRQ0 Kesmesine Scheduler Callback'ini Bağla */
     irq_install_handler(IRQ0_TIMER, scheduler_timer_callback);
 
     g_scheduler_enabled = 1;
-    serial_printf("[SCHEDULER] Preemptive Scheduler Hooked to IRQ0 Timer (100 Hz / 10ms Time-Slicing).\n");
+    kdbg("task", "preemptive round-robin scheduler on IRQ0 (20 ms slice)");
 }

@@ -11,16 +11,11 @@
 #include <stddef.h>
 #include "task.h"
 
-/* Wait Queue Entry */
-typedef struct wait_queue_entry {
-    task_t *task;
-    struct wait_queue_entry *next;
-} wait_queue_entry_t;
-
-/* Wait Queue Head */
+/* Görevler task_t.wait_next ile bağlanır: beklemek ve uyandırmak bellek ayırmaz,
+ * heap doluyken de çalışır. Bir görev aynı anda tek kuyrukta bekler. */
 typedef struct {
-    wait_queue_entry_t *head;
-    wait_queue_entry_t *tail;
+    task_t *head;
+    task_t *tail;
 } wait_queue_head_t;
 
 #define INIT_WAIT_QUEUE_HEAD(name) { NULL, NULL }
@@ -28,6 +23,14 @@ typedef struct {
 /* Public API */
 void init_waitqueue_head(wait_queue_head_t *q);
 void wait_event_interruptible(wait_queue_head_t *q);
+
+/* Süreli bekleme. Dönüş: 1 = wake_up() ile uyandı, 0 = süre doldu.
+ * WAIT_FOREVER: süresiz. Çağıran koşulunu her dönüşte yeniden sınamalıdır. */
+#define WAIT_FOREVER 0xFFFFFFFFu
+int  wait_event_timeout(wait_queue_head_t *q, uint32_t timeout_ms);
+
+/* Görevi beklediği kuyruktan çıkarır (öldürülürken; beklemiyorsa etkisiz) */
+void wait_cancel(task_t *t);
 void wake_up(wait_queue_head_t *q);
 void wake_up_all(wait_queue_head_t *q);
 

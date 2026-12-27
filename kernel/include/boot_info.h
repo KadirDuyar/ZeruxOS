@@ -34,7 +34,7 @@ typedef struct {
 typedef struct {
     uint32_t magic;         /* 0x5A455255 ("ZERU") olmalıdır */
     uint32_t e820_count;    /* BIOS tarafından dönen E820 kayıt sayısı */
-    uint32_t e820_addr;     /* E820 dizisinin fiziki bellek adresi (0x9000) */
+    uint32_t e820_addr;     /* E820 dizisinin fiziki bellek adresi (boot2.asm: E820_BUF) */
 
     /* VBE / VESA Parameters (Adim 5) */
     uint32_t vbe_mode;      /* Mode number (0 if failed) */

@@ -113,108 +113,199 @@ static const isr_stub_t isr_stubs[32] = {
  * isr_init() — Tüm CPU Exception Kapılarını IDT'ye Kaydet
  * =============================================================================
  */
+#include "klog.h"
+#include "timer.h"
+#include "vbe.h"
+#include "selftest.h"
+#include "smp.h"
+#include "tss.h"
+#include "gdt.h"
+#include "irq.h"
+#include "fpu.h"
+#include "vmm.h"
+#include "ports.h"
+#include "boot_cfg.h"
+
 void isr_init(void) {
     for (int i = 0; i < 32; i++) {
         idt_set_gate((uint8_t)i, (uint32_t)isr_stubs[i], 0x08, IDT_FLAGS_KERNEL_INT);
     }
-    serial_printf("[ISR] Registered CPU Exception gates 0..31\n");
+    idt_set_gate(8, 0, GDT_DF_TSS_SEL, IDT_ATTR_PRESENT | 0x05);   /* görev kapısı */
 }
 
-/* =============================================================================
- * kernel_panic() — Birleşik Kernel Panik & Register Dump Mekanizması
- * =============================================================================
- */
-void kernel_panic(const char *reason, registers_t *regs) {
-    /* 1. Tüm donanım interrupt'larını anında kapat */
-    cpu_cli();
+/* ── Küçük biçimlendirme yardımcıları (panik anında heap kullanılmaz) ───── */
+static void hex8(char *out, uint32_t v) {
+    const char *d = "0123456789abcdef";
+    for (int i = 7; i >= 0; i--) { out[i] = d[v & 0xF]; v >>= 4; }
+    out[8] = '\0';
+}
 
-    /* 2. Seri Port'a Detaylı Panic Logu Yaz */
-    serial_printf("\n");
-    serial_printf("=======================================================\n");
-    serial_printf(" !!! KERNEL PANIC: %s !!!\n", reason ? reason : "Unknown Error");
-    serial_printf("=======================================================\n");
+static int str_append(char *dst, int pos, int cap, const char *src) {
+    while (*src && pos < cap - 1) dst[pos++] = *src++;
+    dst[pos] = '\0';
+    return pos;
+}
 
-    if (regs) {
-        serial_printf("[FAULT] Vector      : %u (0x%x)\n", regs->int_no, regs->int_no);
-        serial_printf("[FAULT] Error Code  : 0x%x (%u)\n", regs->err_code, regs->err_code);
-        serial_printf("[FAULT] Instruction : EIP=%p  CS=0x%x\n", (void*)regs->eip, regs->cs);
-        serial_printf("[FAULT] Flags       : EFLAGS=%b\n", regs->eflags);
-        serial_printf("[REGS]  EAX=0x%x  EBX=0x%x  ECX=0x%x  EDX=0x%x\n",
-                      regs->eax, regs->ebx, regs->ecx, regs->edx);
-        serial_printf("[REGS]  ESI=0x%x  EDI=0x%x  EBP=0x%x  ESP=0x%x\n",
-                      regs->esi, regs->edi, regs->ebp, regs->esp);
+static int hex_append(char *dst, int pos, int cap, uint32_t v) {
+    char h[9];
+    hex8(h, v);
+    pos = str_append(dst, pos, cap, "0x");
+    return str_append(dst, pos, cap, h);
+}
 
-        /* Intel SDM Vol.3A §6.12.1: SS ve UserESP sadece Ring 3 -> Ring 0 geçişinde CPU tarafından push edilir */
-        if ((regs->cs & 0x03) == 3) {
-            serial_printf("[SEGS]  DS=0x%x   SS=0x%x   UserESP=0x%x\n", regs->ds, regs->ss, regs->useresp);
-        } else {
-            serial_printf("[SEGS]  DS=0x%x   SS=0x10 (Kernel SS)\n", regs->ds);
+static uint32_t read_cr2(void) {
+    uint32_t v;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(v));
+    return v;
+}
+
+/* EBP zinciri üzerinden çağrı yığını (kernel -fno-omit-frame-pointer ile derlenir).
+ * Yalnızca hata anındaki yığın bölgesi içinde kalan çerçeveler izlenir. */
+static int collect_backtrace(registers_t *regs, uint32_t *out, int max) {
+    int n = 0;
+    if ((regs->cs & 3) == 3) return 0;           /* kullanıcı yığınına güvenme */
+    uint32_t lo = regs->esp, hi = regs->esp + TASK_STACK_SIZE;
+    /* Yığının üstündeki koruma alanı okunursa rapor yazılırken ikinci hata olurdu */
+    uint32_t top = (lo - KSTACK_BASE) / KSTACK_SLOT * KSTACK_SLOT + KSTACK_BASE + KSTACK_SLOT;
+    if (lo >= KSTACK_BASE && lo < KSTACK_END && hi > top) hi = top;
+    uint32_t ebp = regs->ebp;
+    while (n < max && ebp >= lo && ebp + 8 <= hi && (ebp & 3) == 0) {
+        uint32_t next = ((uint32_t *)ebp)[0];
+        uint32_t ret  = ((uint32_t *)ebp)[1];
+        if (ret == 0) break;
+        out[n++] = ret;
+        if (next <= ebp) break;
+        ebp = next;
+    }
+    return n;
+}
+
+/* Hata raporu: UART'a tek blok halinde yazılır (log seviyesinden bağımsız) */
+static void fault_report(const char *kind, const char *reason, registers_t *regs, task_t *t) {
+    uint32_t ms = timer_get_uptime_ms();
+    serial_printf("\n[t=%u ms] *** %s: %s ***\n", ms, kind, reason);
+    if (t) {
+        serial_printf("  task   : pid=%u '%s' (%s%s)\n", t->pid, t->name,
+                      t->is_user ? "user" : "kernel", t->critical ? ", critical" : "");
+    }
+    serial_printf("  eip    : %p  cs=0x%x  err=0x%x  eflags=0x%x\n",
+                  (void *)regs->eip, regs->cs, regs->err_code, regs->eflags);
+    if (regs->int_no == 14) {
+        uint32_t cr2 = read_cr2();
+        serial_printf("  addr   : %p (%s, %s, %s)\n", (void *)cr2,
+                      (regs->err_code & 1) ? "protection" : "not-present",
+                      (regs->err_code & 2) ? "write" : "read",
+                      (regs->err_code & 4) ? "user" : "kernel");
+    }
+    serial_printf("  regs   : eax=%x ebx=%x ecx=%x edx=%x\n", regs->eax, regs->ebx, regs->ecx, regs->edx);
+    serial_printf("           esi=%x edi=%x ebp=%x esp=%x\n", regs->esi, regs->edi, regs->ebp,
+                  ((regs->cs & 3) == 3) ? regs->useresp : regs->esp);
+
+    uint32_t bt[12];
+    int n = collect_backtrace(regs, bt, 12);
+    if (n > 0) {
+        serial_printf("  stack  :");
+        for (int i = 0; i < n; i++) serial_printf(" %p", (void *)bt[i]);
+        serial_printf("\n  (adresleri cozmek icin: addr2line -e build/kernel.elf <adres>)\n");
+    }
+}
+
+/* Panik ekranı: VBE etkinse framebuffer'a, değilse VGA metin moduna çizilir */
+static void panic_screen(const char *reason, registers_t *regs, task_t *t) {
+    char line[96];
+    int p;
+
+    if (g_vbe_enabled) {
+        uint32_t bg = 0x7A1010, fg = 0xFFFFFF, dim = 0xFFC8C8;
+        vbe_fill_rect(0, 0, g_vbe_width, g_vbe_height, bg);
+        int x = 48, y = 64;
+        vbe_draw_string(x, y, "ZeruX - KERNEL PANIC", 0xFFE066, bg); y += 40;
+        vbe_draw_string(x, y, reason ? reason : "Unknown fatal error", fg, bg); y += 32;
+        if (t) {
+            p = str_append(line, 0, sizeof(line), "Task: ");
+            p = str_append(line, p, sizeof(line), t->name);
+            p = str_append(line, p, sizeof(line), t->critical ? " (critical)" : "");
+            vbe_draw_string(x, y, line, dim, bg); y += 20;
         }
-        serial_printf("[CONTROL] CR0       : 0x%x\n", cpu_read_cr0());
-
-        /* ── Sadece Page Fault (#PF, Vektör 14) Durumunda CR2 Okuma & Decode ── */
-        if (regs->int_no == 14) {
-            uint32_t cr2_fault_addr;
-            __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2_fault_addr));
-
-            serial_printf("[PAGE FAULT] CR2 (Linear Address) : %p\n", (void*)cr2_fault_addr);
-            serial_printf("[PAGE FAULT] Cause Details       :\n");
-            serial_printf("  - Cause  : %s\n", (regs->err_code & 1) ? "Page-level protection violation" : "Page not present");
-            serial_printf("  - Access : %s\n", (regs->err_code & 2) ? "Write operation" : "Read operation");
-            serial_printf("  - Mode   : %s\n", (regs->err_code & 4) ? "User Mode (Ring 3)" : "Supervisor Mode (Ring 0)");
-            serial_printf("  - Rsvd   : %s\n", (regs->err_code & 8) ? "Reserved bit overwrite detected" : "No reserved bit violation");
-            serial_printf("  - Fetch  : %s\n", (regs->err_code & 16) ? "Instruction fetch (NX violation)" : "Data access");
+        if (regs) {
+            p = str_append(line, 0, sizeof(line), "EIP: ");
+            p = hex_append(line, p, sizeof(line), regs->eip);
+            p = str_append(line, p, sizeof(line), "   ERR: ");
+            p = hex_append(line, p, sizeof(line), regs->err_code);
+            if (regs->int_no == 14) {
+                p = str_append(line, p, sizeof(line), "   CR2: ");
+                p = hex_append(line, p, sizeof(line), read_cr2());
+            }
+            vbe_draw_string(x, y, line, dim, bg); y += 20;
         }
-    } else {
-        serial_printf("[PANIC] No register frame available.\n");
+        y += 24;
+        vbe_draw_string(x, y, "Sistem, veri bozulmasini onlemek icin durduruldu.", fg, bg); y += 20;
+        vbe_draw_string(x, y, "Ayrintili rapor seri portta (COM1).", fg, bg);
+        vbe_refresh_screen();
+        return;
     }
 
-    serial_printf("=======================================================\n");
-    serial_printf("[SYSTEM HALTED] Execution suspended permanently.\n\n");
-
-    /* 3. VGA Ekranına Kırmızı Panik Paneli Çiz */
     vga_init(COLOR_WHITE, COLOR_RED);
     vga_puts_centered(2, "  ! ! !   K E R N E L   P A N I C   ! ! !  ", vga_attr(COLOR_YELLOW, COLOR_RED));
     vga_puts_centered(4, reason ? reason : "Unknown Fatal Error", vga_attr(COLOR_WHITE, COLOR_RED));
+    if (t) vga_puts_centered(6, t->name, vga_attr(COLOR_LIGHT_GREY, COLOR_RED));
+    if (regs) {
+        p = str_append(line, 0, sizeof(line), "EIP ");
+        p = hex_append(line, p, sizeof(line), regs->eip);
+        vga_puts_centered(8, line, vga_attr(COLOR_LIGHT_CYAN, COLOR_RED));
+    }
+    vga_puts_centered(22, "Ayrintili rapor seri portta (COM1).", vga_attr(COLOR_YELLOW, COLOR_RED));
+}
+
+/* =============================================================================
+ * kernel_panic() — Kurtarılamaz hata: raporla ve dur
+ * =============================================================================
+ */
+void kernel_panic(const char *reason, registers_t *regs) {
+    cpu_cli();
+    task_t *t = task_get_current();
 
     if (regs) {
-        char info_buf[80];
-        vga_puts_centered(7, "The system has been halted to prevent damage.", vga_attr(COLOR_LIGHT_GREY, COLOR_RED));
-        vga_puts_centered(10, "--- Exception Details ---", vga_attr(COLOR_YELLOW, COLOR_RED));
-
-        /* EIP Basımı */
-        vga_puts_at(15, 12, "Fault EIP  : ", vga_attr(COLOR_WHITE, COLOR_RED));
-        vga_puts_at(15, 13, "Vector #   : ", vga_attr(COLOR_WHITE, COLOR_RED));
-        vga_puts_at(15, 14, "Error Code : ", vga_attr(COLOR_WHITE, COLOR_RED));
-
-        /* EIP hex adresi manuel yerleştirme */
-        vga_puts_at(30, 12, "0x", vga_attr(COLOR_LIGHT_CYAN, COLOR_RED));
-        // Simple hex print in VGA for EIP
-        const char *hex_digits = "0123456789abcdef";
-        info_buf[8] = '\0';
-        uint32_t val = regs->eip;
-        for (int i = 7; i >= 0; i--) {
-            info_buf[i] = hex_digits[val & 0xF];
-            val >>= 4;
-        }
-        vga_puts_at(32, 12, info_buf, vga_attr(COLOR_LIGHT_CYAN, COLOR_RED));
+        fault_report("KERNEL PANIC", reason ? reason : "Unknown", regs, t);
+    } else {
+        serial_printf("\n*** KERNEL PANIC: %s ***\n", reason ? reason : "Unknown");
+        if (t) serial_printf("  task   : pid=%u '%s'\n", t->pid, t->name);
     }
+    serial_printf("  Sistem durduruldu.\n");
+    selftest_on_panic();   /* test modunda QEMU'yu hata koduyla kapatır, aksi halde etkisiz */
 
-    vga_puts_centered(22, "Check COM1 Serial Port for complete Register Dump", vga_attr(COLOR_YELLOW, COLOR_RED));
+    panic_screen(reason, regs, t);
 
-    /* 4. İşlemciyi kalıcı olarak askıya al, klavye LED'lerini flaşla */
+    /* BOOT.CFG: panic_reboot=N -> N saniye sonra yeniden başlat (0: bekle) */
+    int left = boot_cfg_int("panic_reboot", 0);
+    int reboot = left > 0;
     bool led_state = false;
     while (1) {
         keyboard_set_leds(led_state, led_state, led_state);
         led_state = !led_state;
-        for (volatile int i = 0; i < 20000000; i++) {} /* Delay */
+        /* Kesmeler kapalı, sayaç durmuş: saniyeyi RTC'den say (RTC yoksa döngü sınırlı) */
+        outb(0x70, 0x80);
+        uint8_t sec = inb(0x71);
+        for (int i = 0; i < 40000000 && inb(0x71) == sec; i++) { }
+        if (reboot && --left <= 0) outb(0x64, 0xFE);  /* 8042: işlemciyi sıfırla */
     }
 }
 
 /* =============================================================================
- * isr_handler() — Ortak Assembly Stub'tan Çağrılan C Dispatcher
+ * isr_handler() — CPU exception politikası
  * =============================================================================
+ *  - Ring 3'te hata             : yalnızca o işlem sonlandırılır.
+ *  - Ring 0'da, kritik olmayan  : "oops" — hatalı görev (kernel thread'i veya
+ *    görevde                       syscall yürüten işlem) sonlandırılır, sistem
+ *                                  çalışmaya devam eder (Linux oops modeli).
+ *  - Kesme işleyicisinde        : işleyici devre dışı kalır, kesilen görev sürer.
+ *  - Oops temizliğinde ikinci hata: görev, kaynakları bırakılmadan bitirilir.
+ *  - Kurtarma noktası olan kritik görev (reaper): o noktadan sürer.
+ *  - Yığın taşması (çift hata)   : yalnızca taşan görev biter.
+ *  - PID 0, makine denetimi, üst üste kurtarılamayan hata: kernel panic.
  */
+#include "fat32.h"
+
 void isr_handler(registers_t *regs) {
     if (!regs) return;
 
@@ -223,24 +314,90 @@ void isr_handler(registers_t *regs) {
         reason = exception_names[regs->int_no];
     }
 
-    /* Check if the exception originated from Ring 3 (User Mode) */
-    if ((regs->cs & 3) == 3) {
-        uint32_t cr2 = 0;
-        if (regs->int_no == 14) {
-            __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
-        }
-        serial_printf("\n=======================================================\n");
-        serial_printf("[FAULT] User Mode Exception %u: %s\n", regs->int_no, reason);
-        serial_printf("[FAULT] EIP: 0x%x, Error Code: 0x%x, CR2: 0x%x\n", regs->eip, regs->err_code, cr2);
-        serial_printf("[FAULT] EAX: 0x%x, EBX: 0x%x, ECX: 0x%x, EDX: 0x%x\n", regs->eax, regs->ebx, regs->ecx, regs->edx);
-        serial_printf("[FAULT] ESP: 0x%x, EBP: 0x%x\n", regs->useresp, regs->ebp);
-        serial_printf("[FAULT] Terminating offending process...\n");
-        serial_printf("=======================================================\n");
-        task_exit(-1);
-        schedule();
-        return; /* Should not reach here if schedule() succeeds, but just in case */
+    /* Diğer çekirdekler görev çalıştırmaz: hata ilk çekirdekteki görevin suçu değildir */
+    int cpu = smp_cpu_index();
+    if (cpu != 0) {
+        fault_report("CPU fault", reason, regs, NULL);
+        serial_printf("  -> CPU %d durduruldu, sistem calismaya devam ediyor.\n\n", cpu);
+        smp_halt_self();
     }
 
-    /* If it originated from Ring 0 (Kernel), panic the whole system */
-    kernel_panic(reason, regs);
+    if (regs->int_no == 7 && fpu_handle_nm()) return;
+
+    task_t *t = task_get_current();
+    int user_mode = ((regs->cs & 3) == 3);
+
+    if (irq_in_handler()) {
+        fault_report("kernel oops (kesme isleyicisi)", reason, regs, t);
+        irq_recover_from_fault();        /* kurtarabildiyse dönmez */
+        kernel_panic(reason, regs);
+    }
+
+    if (regs->int_no == 8 || regs->int_no == 18 || !t || t->pid == 0) kernel_panic(reason, regs);
+
+    if (!user_mode && t->critical) {
+        if (!t->recover || ++t->oops_count > 8) kernel_panic(reason, regs);
+        fault_report("kernel oops", reason, regs, t);
+        serial_printf("  -> kritik gorev '%s' kurtarma noktasindan suruyor.\n\n", t->name);
+        fat32_release_locks_of(t);
+        __builtin_longjmp(t->recover, 1);
+    }
+
+    int nested = user_mode ? 0 : t->oops_count++;
+    if (nested > 1) kernel_panic(reason, regs);
+
+    fault_report(user_mode ? "process fault" : "kernel oops", reason, regs, t);
+    serial_printf("  -> '%s' (pid %u) sonlandirildi%s, sistem calismaya devam ediyor.\n\n", t->name, t->pid,
+                  nested ? " (temizlik de hata verdi: kaynaklari birakilmadi)" : "");
+    fat32_release_locks_of(t);   /* ölen görev dosya sistemi kilidini tutuyor olabilir */
+    if (nested) task_exit_raw();
+    task_exit(-1);               /* geri dönmez */
+}
+
+/* =============================================================================
+ * double_fault_handler() — ayrı yığında çalışır (bkz. tss.c)
+ * =============================================================================
+ * Sıradan nedeni kernel yığınının koruma alanına taşmasıdır. Taşan görev kendi
+ * yığınının BAŞINA alınıp bitirilir; başka her durumda panic.
+ */
+static void stack_overflow_exit(void) {
+    __asm__ volatile ("clts");               /* donanımsal görev geçişi TS'yi kurar */
+    task_t *t = task_get_current();
+    irq_abandon();
+    fpu_on_switch(t);
+    fat32_release_locks_of(t);
+    t->oops_count++;
+    task_exit(-1);
+}
+
+void double_fault_handler(void) {
+    tss_entry_t *m = tss_get_main();
+    int cpu = smp_cpu_index();
+    if (cpu != 0) {
+        serial_printf("\n*** CPU %d: cift hata, durduruldu ***\n", cpu);
+        smp_halt_self();
+    }
+
+    registers_t r;
+    uint8_t *z = (uint8_t *)&r;
+    for (uint32_t i = 0; i < sizeof(r); i++) z[i] = 0;
+    r.int_no = 8;  r.eip = m->eip; r.cs = m->cs;   r.eflags = m->eflags;
+    r.eax = m->eax; r.ebx = m->ebx; r.ecx = m->ecx; r.edx = m->edx;
+    r.esi = m->esi; r.edi = m->edi; r.ebp = m->ebp; r.esp = m->esp;
+
+    task_t *t = task_get_current();
+    uint32_t cr2 = read_cr2(), base = t ? (uint32_t)t->kernel_stack : 0;
+    int overflow = t && kstack_is_guard(cr2) && cr2 < base && base - cr2 <= KSTACK_SLOT;
+    if (!overflow || t->critical || t->oops_count) kernel_panic(overflow ? "Kernel Stack Overflow" : "Double Fault (#DF)", &r);
+
+    fault_report("kernel oops", "Kernel Stack Overflow", &r, t);
+    serial_printf("  -> '%s' (pid %u) sonlandirildi, sistem calismaya devam ediyor.\n\n", t->name, t->pid);
+
+    m->eip    = (uint32_t)stack_overflow_exit;
+    m->esp    = t->kernel_stack_top - 16;
+    m->ebp    = 0;
+    m->eflags = 0x2;                          /* IF kapalı */
+    m->cs     = GDT_KERNEL_CODE_SEL;
+    m->ss = m->ds = m->es = m->fs = m->gs = GDT_KERNEL_DATA_SEL;
+    m->cr3    = (uint32_t)t->page_directory;  /* CPU giden bağlamın CR3'ünü kaydetmez */
 }

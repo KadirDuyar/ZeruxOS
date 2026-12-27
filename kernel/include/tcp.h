@@ -91,7 +91,7 @@ typedef struct {
     
     /* Flow & Congestion Control */
     uint16_t    window;         /* Our Receive Window */
-    uint16_t    snd_wnd;        /* Peer's Receive Window (Send Window) */
+    uint32_t    snd_wnd;        /* Peer's Receive Window (Send Window) */
     uint32_t    cwnd;           /* Congestion Window */
     uint32_t    ssthresh;       /* Slow Start Threshold */
     uint8_t     dup_acks;       /* Duplicate ACK count for Fast Retransmit */
@@ -116,6 +116,8 @@ typedef struct {
     bool        blocking;
     bool        connected;
     bool        closed_by_peer;
+    bool        owned;          /* Bir fd (veya kernel kullanıcısı) bu soketi tutuyor:
+                                 * slot, sahibi tcp_close() çağırana dek yeniden verilmez */
     bool        keep_alive;
     
     /* Timers & Retransmission Placeholder */
@@ -134,9 +136,6 @@ typedef struct {
     int         accept_head;
     int         accept_tail;
     
-    int         syn_queue[16];
-    int         syn_head;
-    int         syn_tail;
     
     /* Event Flags */
     bool        read_ready;
@@ -162,7 +161,8 @@ int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags);
 int tcp_recv(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags);
 int tcp_poll(int socket_id, short events);
 void tcp_close(int socket_id);
-bool tcp_is_connected(int socket_id);
+void tcp_get_peer(int socket_id, uint32_t *ip, uint16_t *port);   /* karşı uç, host sırası */
+bool tcp_is_connected(uint32_t ip, uint16_t port, uint16_t local_port);
 
 void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t dest_ip);
 void tcp_timer_poll(void);

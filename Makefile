@@ -3,7 +3,9 @@ LD := ld
 OBJCOPY := objcopy
 AS := nasm
 
-CFLAGS := -ffreestanding -O2 -Wall -Wextra -Wunused-function -m32 -nostdlib -fno-stack-protector -fno-builtin -fno-pic -fno-pie -Iinclude -Ikernel/include
+# Her .o ile birlikte başlık bağımlılıkları (.d) da üretilir: bir .h değişince
+# onu kullanan dosyalar 'make clean' gerekmeden yeniden derlenir.
+CFLAGS := -MMD -MP -ffreestanding -O2 -fno-omit-frame-pointer -Wall -Wextra -Wunused-function -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -nostdlib -fno-stack-protector -fno-builtin -fno-pic -fno-pie -Iinclude -Ikernel/include
 LDFLAGS := -T kernel/linker.ld -m elf_i386 --no-undefined
 ASFLAGS := -f bin
 
@@ -15,38 +17,53 @@ BOOT2_BIN := $(BUILD_DIR)/boot2.bin
 LINKER_LD := kernel/linker.ld
 DISK_IMAGE := zerux.img
 
+# QEMU belleği. Örnek: make run MEM=128M,  make test TEST_MEM=256M
+MEM      ?= 64M
+TEST_MEM ?= 64M
+
+# Çekirdek sayısı (hedef makine: 2 çekirdek / 4 iş parçacığı). Örnek: make test TEST_SMP=1
+SMP      ?= 4
+TEST_SMP ?= 4
+
+# "make run" ile telnet: telnet 127.0.0.1 2323   (yalnızca bu bilgisayardan erişilir)
+TELNET_PORT ?= 2323
+# İmaja sabit giriş bilgisi koymak için: make TELNET_LOGIN=zerux:parolam
+# Boşsa ZeruX ilk açılışta rastgele parola üretir (cat /disk/fat0/cfg/login.cfg).
+TELNET_LOGIN ?=
+
+# Disk düzeni (sektör): 0 boot, 1-4 boot2, 5.. kernel, FAT_LBA.. FAT32 bölümü.
+# FAT_LBA: fat32.c + boot.asm, KERNEL_MAX: boot2.asm (KERNEL_SECTORS * 512) ile aynı olmalı.
+FAT_LBA    := 2048
+KERNEL_MAX := 409600
+
 INFLATE_OBJ := $(BUILD_DIR)/inflate.o
 PNG_OBJ     := $(BUILD_DIR)/png.o
 
 ALL_OBJS := \
 	$(INFLATE_OBJ) $(PNG_OBJ) \
 	$(BUILD_DIR)/kernel.o $(BUILD_DIR)/serial.o $(BUILD_DIR)/arch_ports.o $(BUILD_DIR)/idt.o $(BUILD_DIR)/isr.o \
-	$(BUILD_DIR)/isr_asm.o $(BUILD_DIR)/debug_tests.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/pci.o $(BUILD_DIR)/rtc.o \
-	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/vbe_terminal.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
+	$(BUILD_DIR)/isr_asm.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/acpi.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/smp_asm.o $(BUILD_DIR)/pci.o $(BUILD_DIR)/rtc.o \
+	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
 	$(BUILD_DIR)/usb.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/usb_hid_mouse.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
-	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/http_parser.o \
-	$(BUILD_DIR)/http_client.o $(BUILD_DIR)/http_server.o $(BUILD_DIR)/websocket.o $(BUILD_DIR)/klog.o \
-	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/irq_asm.o $(BUILD_DIR)/timer.o \
+	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
+	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/irq_asm.o $(BUILD_DIR)/timer.o \
 	$(BUILD_DIR)/keyboard.o $(BUILD_DIR)/boot_info.o $(BUILD_DIR)/pmm.o $(BUILD_DIR)/vmm.o \
-	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/gdt.o $(BUILD_DIR)/gdt_asm.o $(BUILD_DIR)/tss.o $(BUILD_DIR)/object.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
+	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/gdt.o $(BUILD_DIR)/gdt_asm.o $(BUILD_DIR)/tss.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
 	$(BUILD_DIR)/scheduler.o $(BUILD_DIR)/switch_asm.o $(BUILD_DIR)/usermode.o $(BUILD_DIR)/usermode_asm.o \
-	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/syscall_asm.o $(BUILD_DIR)/usermode_app.o $(BUILD_DIR)/ata.o \
+	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/syscall_asm.o $(BUILD_DIR)/ata.o \
 	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/rootfs.o \
 	$(BUILD_DIR)/userfs.o $(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
-	$(BUILD_DIR)/gui.o $(BUILD_DIR)/window.o \
-	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/test_tcp.o \
-	$(BUILD_DIR)/terminal_app.o $(BUILD_DIR)/explorer_app.o $(BUILD_DIR)/bmp.o \
-	$(BUILD_DIR)/aurora_url.o $(BUILD_DIR)/aurora_http_client.o \
-	$(BUILD_DIR)/aurora_dom.o $(BUILD_DIR)/aurora_html_parser.o \
-	$(BUILD_DIR)/browser_app.o $(BUILD_DIR)/desktop_ui.o $(BUILD_DIR)/firewall_app.o \
-	$(BUILD_DIR)/taskmgr_app.o
+	$(BUILD_DIR)/window.o $(BUILD_DIR)/gui_syscall.o $(BUILD_DIR)/splash.o \
+	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o \
+	$(BUILD_DIR)/bmp.o \
+	$(BUILD_DIR)/desktop_ui.o
 
 
-.PHONY: all clean run debug info user_apps_build
+.PHONY: all clean run run-disk run-tap test test-mem test-net test-lan test-fault user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -58,7 +75,7 @@ $(BOOT2_BIN): $(BOOT2_SRC) | $(BUILD_DIR)
 	@echo "[AS]  $< --> $@"
 	$(AS) $(ASFLAGS) $< -o $@
 
-VPATH = kernel:kernel/arch:kernel/drivers:kernel/fs:kernel/mm:kernel/task:kernel/gui:kernel/net:kernel/apps:kernel/debug:kernel/tests/net:kernel/shell:kernel/commands
+VPATH = kernel:kernel/arch:kernel/drivers:kernel/fs:kernel/mm:kernel/task:kernel/gui:kernel/net:kernel/tests:kernel/shell:kernel/commands:kernel/security
 
 $(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
 	@echo "[CC]  $< --> $@"
@@ -72,31 +89,11 @@ $(BUILD_DIR)/arch_ports.o: kernel/arch/ports.c | $(BUILD_DIR)
 	@echo "[CC]  $< --> $@"
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/debug_tests.o: kernel/debug/tests.c | $(BUILD_DIR)
-	@echo "[CC]  $< --> $@"
-	$(CC) $(CFLAGS) -c $< -o $@
-
 $(INFLATE_OBJ): kernel/drivers/inflate.c kernel/include/inflate.h | $(BUILD_DIR)
 	@echo "[CC]  $< --> $@"
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(PNG_OBJ): kernel/drivers/png.c kernel/include/png.h kernel/include/inflate.h kernel/include/surface.h kernel/include/vfs.h kernel/include/kheap.h | $(BUILD_DIR)
-	@echo "[CC]  $< --> $@"
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/aurora_url.o: apps/aurora/url.c | $(BUILD_DIR)
-	@echo "[CC]  $< --> $@"
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/aurora_http_client.o: apps/aurora/http_client.c | $(BUILD_DIR)
-	@echo "[CC]  $< --> $@"
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/aurora_dom.o: apps/aurora/dom.c | $(BUILD_DIR)
-	@echo "[CC]  $< --> $@"
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/aurora_html_parser.o: apps/aurora/html_parser.c | $(BUILD_DIR)
 	@echo "[CC]  $< --> $@"
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -107,6 +104,10 @@ $(BUILD_DIR)/kernel.elf: $(ALL_OBJS) $(LINKER_LD) | $(BUILD_DIR)
 $(BUILD_DIR)/kernel.bin: $(BUILD_DIR)/kernel.elf | $(BUILD_DIR)
 	@echo "[OC]  $< --> $@"
 	$(OBJCOPY) -O binary $< $@
+	@size=$$(wc -c < $@); if [ $$size -gt $(KERNEL_MAX) ]; then \
+		echo "HATA: kernel.bin $$size bayt; boot2.asm en fazla $(KERNEL_MAX) bayt yukluyor."; \
+		rm -f $@; exit 1; \
+	fi; echo "[OK]  kernel.bin $$size / $(KERNEL_MAX) bayt"
 
 $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	@echo "[DD]  Creating disk image: $(DISK_IMAGE)"
@@ -114,8 +115,9 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BOOT_BIN)    of=$(DISK_IMAGE) bs=512 count=1  conv=notrunc status=none
 	dd if=$(BOOT2_BIN)   of=$(DISK_IMAGE) bs=512 seek=1   conv=notrunc status=none
 	dd if=$(BUILD_DIR)/kernel.bin  of=$(DISK_IMAGE) bs=512 seek=5   conv=notrunc status=none
-	python3 tools/mkfat32.py || python tools/mkfat32.py
-	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=512 conv=notrunc status=none
+	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" python3 tools/mkfat32.py; \
+	else ZERUX_LOGIN="$(TELNET_LOGIN)" python tools/mkfat32.py; fi
+	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 
 user_apps_build:
 	$(MAKE) -C user_apps
@@ -123,13 +125,96 @@ user_apps_build:
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
+# Her "make run" loglarını logs/<tarih_saat>/ klasörüne yazar (tools/run_logged.py)
+LOG_DIR ?= logs
+
+QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 -drive format=raw,file=$(DISK_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
+	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1
+
+# QEMU'nun kendi NAT ağı: ek kurulum ve root yetkisi gerekmez
 run: $(DISK_IMAGE)
-	qemu-system-i386 -drive format=raw,file=$(DISK_IMAGE) -m 64M -no-reboot -no-shutdown -device VGA,vgamem_mb=16 -serial stdio -netdev tap,id=n1,ifname=tap0,script=no,downscript=no -device rtl8139,netdev=n1
+	$(QEMU_RUN) -netdev user,id=n1,hostfwd=tcp:127.0.0.1:$(TELNET_PORT)-:23
 
-run-vbe: $(DISK_IMAGE)
-	qemu-system-i386 -drive format=raw,file=$(DISK_IMAGE) -m 64M -no-reboot -no-shutdown -device VGA,vgamem_mb=16 -serial stdio -netdev user,id=n1 -device rtl8139,netdev=n1
+# Diski yeniden oluşturmadan açar: önceki "make run"da değişen dosya ve ayarlar durur
+run-disk:
+	@test -f $(DISK_IMAGE) || { echo "$(DISK_IMAGE) yok: once 'make run'"; exit 1; }
+	$(QEMU_RUN) -netdev user,id=n1,hostfwd=tcp:127.0.0.1:$(TELNET_PORT)-:23
 
+# Köprü ağı: önce tap0 arayüzünü sizin oluşturmanız gerekir
+run-tap: $(DISK_IMAGE)
+	$(QEMU_RUN) -netdev tap,id=n1,ifname=tap0,script=no,downscript=no
 
 clean:
-	rm -rf $(BUILD_DIR) $(DISK_IMAGE)
+	rm -rf $(BUILD_DIR) $(DISK_IMAGE) zerux-test.img zerux-net.img zerux-lan.img
 	$(MAKE) -C user_apps clean
+
+# =============================================================================
+# make test — otomatik test (ekran gerekmez)
+# =============================================================================
+# Diskine cfg/boot.cfg içinde "test=1" yazılmış ayrı bir imajla QEMU'yu açar.
+# Kernel önce kendi testlerini, ardından abitest.elf ve systest.elf'i
+# çalıştırır ve başarısız test sayısını isa-debug-exit aygıtına yazar.
+# Tam çıktı: build/test.log
+TEST_IMAGE   := zerux-test.img
+TEST_TIMEOUT ?= 300
+
+test: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) $(TEST_IMAGE)
+	ZERUX_BOOT_CFG="test=1" python3 tools/mkfat32.py $(BUILD_DIR)/fat32_test.img > $(BUILD_DIR)/mkfat32_test.log
+	dd if=$(BUILD_DIR)/fat32_test.img of=$(TEST_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
+	@rm -f $(BUILD_DIR)/test.log
+	@echo "[TEST] QEMU calisiyor (en fazla $(TEST_TIMEOUT) sn)..."
+	@timeout $(TEST_TIMEOUT) qemu-system-i386 -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
+		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16 \
+		-serial file:$(BUILD_DIR)/test.log -debugcon file:$(BUILD_DIR)/test-debug.log -netdev user,id=n1 -device rtl8139,netdev=n1 \
+		-device isa-debug-exit,iobase=0xf4,iosize=0x04; \
+	python3 tools/test_report.py $(BUILD_DIR)/test.log $$?
+
+# =============================================================================
+# make test-mem — aynı testler farklı RAM miktarlarıyla
+# =============================================================================
+# 6G hedef makinenin (Foxconn H55) belleğidir; QEMU bunu bu bilgisayardan ancak
+# dokunuldukça alır. Yetmezse: make test-mem TEST_MEMS="256M 1G"
+TEST_MEMS ?= 128M 256M 1G 6G
+
+test-mem: $(DISK_IMAGE)
+	@for m in $(TEST_MEMS); do \
+		echo "=== RAM: $$m ==="; \
+		if timeout 2 qemu-system-i386 -m $$m -S -display none -monitor none -serial none -nic none 2>&1 \
+			| grep -q "cannot set up guest memory"; then \
+			echo "[TEST] ATLANDI: bu bilgisayarda $$m bos bellek yok (ZeruX hatasi degil)"; continue; \
+		fi; \
+		$(MAKE) --no-print-directory test TEST_MEM=$$m; r=$$?; \
+		cp -f $(BUILD_DIR)/test.log $(BUILD_DIR)/test-$$m.log 2>/dev/null; \
+		[ $$r -eq 0 ] || exit $$r; \
+	done
+
+# =============================================================================
+# make test-net — dışarıdan ağ testi
+# =============================================================================
+# QEMU'yu ekransız açar ve ZeruX'a bu bilgisayardan, sanal ağ kartı üzerinden
+# bağlanır: telnet oturumu, standart FTP istemcisi (Python ftplib) ve kapalı olması
+# gereken portlar. Tam çıktı: build/test-net.log, build/test-net-serial.log
+NET_IMAGE := zerux-net.img
+
+test-net: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) $(NET_IMAGE)
+	python3 tools/test_net.py $(NET_IMAGE) $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-lan — ZeruX ve bu bilgisayar aynı yerel ağda (tap, DHCP)
+# =============================================================================
+# sudo gerekmez, bilgisayarın ağ ayarları değişmez. Çıktı: build/test-lan.log
+test-lan: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-lan.img
+	python3 tools/test_lan.py zerux-lan.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-fault — dayaniklilik (hata enjeksiyonu) ve verim olcumu
+# =============================================================================
+# Tek senaryo: make test-fault FAULT=3   (9 = verim)
+FAULT ?=
+test-fault: $(DISK_IMAGE)
+	python3 tools/test_fault.py $(DISK_IMAGE) $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM) $(FAULT)
+
+-include $(wildcard $(BUILD_DIR)/*.d)

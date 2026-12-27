@@ -143,6 +143,10 @@ void serial_puts(const char *s);
  * @param ...  Format string'e karşılık gelen argümanlar
  */
 void serial_printf(const char *fmt, ...);
+void serial_vprintf(const char *fmt, va_list args);
+
+/* 1 iken çıktı yalnızca dmesg halkasına gider (UART'a ve aynalara değil). */
+void serial_set_quiet(int quiet);
 
 /**
  * serial_has_char() — RX buffer'da okunacak karakter var mı kontrol eder.
@@ -156,11 +160,5 @@ int serial_has_char(void);
  * @return Okunan karakter
  */
 char serial_getchar(void);
-/**
- * serial_set_vbe_mirror() — Set a mirror function to write characters to a graphical terminal
- */
-void serial_set_vbe_mirror(void (*fn)(char c));
-void serial_set_capture_fn(void (*fn)(char c));
-void serial_set_uart_output(int enabled);
 
 #endif /* SERIAL_H */

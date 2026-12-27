@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "png.h"
 #include "inflate.h"
 #include "vfs.h"
@@ -42,26 +43,26 @@ gfx_surface_t *png_load(const char *path) {
 
     vfs_node_t *node = vfs_lookup(path);
     if (!node || node->length < 8) {
-        serial_printf("[PNG] '%s' not found or too small.\n", path);
+        kdbg("png", "'%s' not found or too small.", path);
         return NULL;
     }
 
     uint8_t *file = (uint8_t *)kmalloc(node->length);
-    if (!file) { serial_printf("[PNG] Out of memory reading '%s'.\n", path); return NULL; }
+    if (!file) { kwarn("png", "Out of memory reading '%s'.", path); return NULL; }
 
     int32_t fd = vfs_open(path, 0);
-    if (fd < 0) { serial_printf("[PNG] vfs_open('%s') failed.\n", path); kfree(file); return NULL; }
+    if (fd < 0) { kwarn("png", "vfs_open('%s') failed.", path); kfree(file); return NULL; }
     int32_t got_file = vfs_read(fd, file, node->length);
     vfs_close(fd);
     if (got_file < (int32_t)node->length) {
-        serial_printf("[PNG] Short read on '%s'.\n", path);
+        kdbg("png", "Short read on '%s'.", path);
         kfree(file);
         return NULL;
     }
 
     for (int i = 0; i < 8; i++) {
         if (file[i] != PNG_SIGNATURE[i]) {
-            serial_printf("[PNG] '%s': not a PNG file (bad signature).\n", path);
+            kwarn("png", "'%s': not a PNG file (bad signature).", path);
             kfree(file);
             return NULL;
         }
@@ -83,7 +84,7 @@ gfx_surface_t *png_load(const char *path) {
         if ((uint64_t)data_off + clen + 4 > node->length) break; /* truncated file */
 
         if (chunk_is(ctype, "IHDR")) {
-            if (clen < 13) { serial_printf("[PNG] '%s': malformed IHDR.\n", path); kfree(file); return NULL; }
+            if (clen < 13) { kwarn("png", "'%s': malformed IHDR.", path); kfree(file); return NULL; }
             width      = rd_u32be(file + data_off);
             height     = rd_u32be(file + data_off + 4);
             bit_depth  = file[data_off + 8];
@@ -92,12 +93,11 @@ gfx_surface_t *png_load(const char *path) {
             uint8_t filter_method = file[data_off + 11];
             uint8_t interlace = file[data_off + 12];
             if (compression != 0 || filter_method != 0) {
-                serial_printf("[PNG] '%s': unrecognized compression/filter method.\n", path);
+                kdbg("png", "'%s': unrecognized compression/filter method.", path);
                 kfree(file); return NULL;
             }
             if (interlace != 0) {
-                serial_printf("[PNG] '%s': Adam7-interlaced PNGs are not supported yet. "
-                              "Re-export as non-interlaced.\n", path);
+                kwarn("png", "'%s': interlaced PNG not supported", path);
                 kfree(file); return NULL;
             }
             have_ihdr = 1;
@@ -114,16 +114,15 @@ gfx_surface_t *png_load(const char *path) {
     }
 
     if (!have_ihdr || width == 0 || height == 0) {
-        serial_printf("[PNG] '%s': missing/invalid IHDR.\n", path);
+        kwarn("png", "'%s': missing/invalid IHDR.", path);
         kfree(file); return NULL;
     }
     if (width > PNG_MAX_DIM || height > PNG_MAX_DIM) {
-        serial_printf("[PNG] '%s': %ux%u exceeds the %ux%u safety cap.\n", path, width, height, PNG_MAX_DIM, PNG_MAX_DIM);
+        kwarn("png", "'%s': %ux%u exceeds the %ux%u safety cap.", path, width, height, PNG_MAX_DIM, PNG_MAX_DIM);
         kfree(file); return NULL;
     }
     if (bit_depth != 8) {
-        serial_printf("[PNG] '%s': %u-bit depth not supported (only 8-bit is). "
-                      "Re-export as 8-bit.\n", path, bit_depth);
+        kwarn("png", "'%s': %u-bit depth not supported (8-bit only)", path, bit_depth);
         kfree(file); return NULL;
     }
 
@@ -135,21 +134,21 @@ gfx_surface_t *png_load(const char *path) {
         case 4: channels = 2; break; /* grayscale+alpha */
         case 6: channels = 4; break; /* RGBA            */
         default:
-            serial_printf("[PNG] '%s': unsupported color type %u.\n", path, color_type);
+            kwarn("png", "'%s': unsupported color type %u.", path, color_type);
             kfree(file); return NULL;
     }
     if (color_type == 3 && palette_count == 0) {
-        serial_printf("[PNG] '%s': palette color type but no PLTE chunk found.\n", path);
+        kwarn("png", "'%s': palette color type but no PLTE chunk found.", path);
         kfree(file); return NULL;
     }
     if (idat_total < 2) {
-        serial_printf("[PNG] '%s': no (or too little) IDAT data.\n", path);
+        kwarn("png", "'%s': no (or too little) IDAT data.", path);
         kfree(file); return NULL;
     }
 
     /* ── Pass 2: concatenate all IDAT chunks into one contiguous buffer ── */
     uint8_t *idat = (uint8_t *)kmalloc(idat_total);
-    if (!idat) { serial_printf("[PNG] Out of memory for IDAT (%u bytes).\n", idat_total); kfree(file); return NULL; }
+    if (!idat) { kwarn("png", "Out of memory for IDAT (%u bytes).", idat_total); kfree(file); return NULL; }
 
     uint32_t idat_pos = 0;
     pos = 8;
@@ -175,12 +174,12 @@ gfx_surface_t *png_load(const char *path) {
     uint32_t raw_size = height * (1u + scanline_bytes);
 
     uint8_t *raw = (uint8_t *)kmalloc(raw_size);
-    if (!raw) { serial_printf("[PNG] Out of memory for pixel buffer (%u bytes).\n", raw_size); kfree(idat); return NULL; }
+    if (!raw) { kwarn("png", "Out of memory for pixel buffer (%u bytes).", raw_size); kfree(idat); return NULL; }
 
     int32_t got = inflate_raw(idat + 2, idat_pos - 2, raw, raw_size);
     kfree(idat);
     if (got != (int32_t)raw_size) {
-        serial_printf("[PNG] '%s': inflate failed or size mismatch (got %d, expected %u).\n", path, got, raw_size);
+        kwarn("png", "'%s': inflate failed or size mismatch (got %d, expected %u).", path, got, raw_size);
         kfree(raw);
         return NULL;
     }
@@ -205,7 +204,7 @@ gfx_surface_t *png_load(const char *path) {
                 case 3: recon = (uint8_t)(cur[x] + (uint8_t)(((uint32_t)a + (uint32_t)b) / 2)); break;
                 case 4: recon = (uint8_t)(cur[x] + paeth_predict(a, b, c)); break;
                 default:
-                    serial_printf("[PNG] '%s': invalid filter type %u at row %u.\n", path, filter_type, y);
+                    kwarn("png", "'%s': invalid filter type %u at row %u.", path, filter_type, y);
                     kfree(raw);
                     return NULL;
             }
@@ -215,7 +214,7 @@ gfx_surface_t *png_load(const char *path) {
 
     /* ── Convert unfiltered channel bytes -> 0x00RRGGBB surface ───────── */
     gfx_surface_t *surf = surface_create(width, height);
-    if (!surf) { serial_printf("[PNG] '%s': failed to allocate %ux%u surface.\n", path, width, height); kfree(raw); return NULL; }
+    if (!surf) { kwarn("png", "'%s': failed to allocate %ux%u surface.", path, width, height); kfree(raw); return NULL; }
 
     for (uint32_t y = 0; y < height; y++) {
         const uint8_t *cur = raw + y * (1u + scanline_bytes) + 1;
@@ -253,7 +252,7 @@ gfx_surface_t *png_load(const char *path) {
     }
 
     kfree(raw);
-    serial_printf("[PNG] Loaded '%s': %ux%u, color_type=%u, %d bytes decompressed.\n",
+    kdbg("png", "Loaded '%s': %ux%u, color_type=%u, %d bytes decompressed.",
                   path, width, height, color_type, got);
     return surf;
 }

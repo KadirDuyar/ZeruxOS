@@ -4,7 +4,7 @@
  * =============================================================================
  *
  * PS/2 klavye kontrolcüsünden IRQ1 vasıtasıyla gelen scancode'ları yakalar,
- * Scancode Set 1 tablosu ile ASCII karakterlere çevirir.
+ * seçili düzene (Türkçe Q / ABD) göre karaktere çevirir.
  * =============================================================================
  */
 
@@ -22,12 +22,29 @@
 void keyboard_init(void);
 char keyboard_getchar(void);
 bool keyboard_has_char(void);
-void keyboard_inject_char(char c);
 
-/* VBE terminal klavye dinleyicisi eklemek için */
-typedef void (*keyboard_listener_t)(char);
-void keyboard_set_listener(keyboard_listener_t listener);
+/* Pencere sistemi için tuş olayı (karakter + özel tuş kodu + değiştiriciler) */
+typedef struct {
+    uint32_t code;     /* ZX_KEY_* veya ASCII; ASCII dışı harfte 0 */
+    uint32_t ch;       /* Unicode karakter (yoksa 0) */
+    uint8_t  pressed;  /* 1 = basıldı, 0 = bırakıldı */
+    uint8_t  mods;     /* ZX_MOD_* */
+} kbd_event_t;
 
+bool keyboard_get_event(kbd_event_t *out);
+uint8_t keyboard_get_mods(void);
+
+/* Düzen: "trq" ya da "us"; bilinmeyen adda false */
+bool        keyboard_set_layout(const char *name);
+const char *keyboard_layout(void);
+
+/* Kesmeden gelen (ya da testin verdiği) bir scancode baytını işler */
+void keyboard_feed(uint8_t scancode);
+
+/* Num Lock ve Caps Lock ışıklarını sürücünün durumuna getirir */
+void keyboard_sync_leds(void);
+
+/* Panic ekranı için: kesmesiz, bekleyerek */
 void keyboard_set_leds(bool num_lock, bool caps_lock, bool scroll_lock);
 
 extern volatile bool shell_interrupt_requested;

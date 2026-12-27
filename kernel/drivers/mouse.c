@@ -4,19 +4,20 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "mouse.h"
 #include "isr.h"
 #include "irq.h"
 #include "ports.h"
 #include "vbe.h"
 #include "serial.h"
-#include "gui.h"
 
 int32_t mouse_x = 512;
 int32_t mouse_y = 384;
 bool mouse_left_btn = false;
 bool mouse_right_btn = false;
 bool mouse_middle_btn = false;
+volatile int32_t mouse_wheel_delta = 0;
 
 static uint8_t mouse_cycle = 0;
 static uint8_t mouse_packet[3];
@@ -145,5 +146,5 @@ void mouse_init(void) {
     /* 9. Hook IRQ12 on PIC */
     irq_install_handler(IRQ12_MOUSE, mouse_callback);
 
-    serial_printf("[MOUSE] Mouse Driver initialized (IRQ12 hooked, streaming enabled).\n");
+    kdbg("input", "Mouse Driver initialized (IRQ12 hooked, streaming enabled).");
 }

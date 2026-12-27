@@ -18,6 +18,7 @@
 bool rtl8168_init(void);
 
 /* Queues a raw Ethernet frame for transmission. Returns false on failure/no-link-yet. */
+bool rtl8168_link_up(void);              /* kart var ve kablo takılı */
 bool rtl8168_send_packet(const void *data, uint32_t len);
 
 /* Copies the 6-byte station MAC address into mac_out. */

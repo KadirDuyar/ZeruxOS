@@ -14,6 +14,7 @@
  *     (Bulk/Isochronous yok — USB depolama/ses için ayrı bir iş).
  * ============================================================================= */
 
+#include "klog.h"
 #include "uhci.h"
 #include "usb.h"
 #include "pci.h"
@@ -221,7 +222,7 @@ static int uhci_control_transfer(usb_device_t *dev, const usb_setup_packet_t *se
         uint32_t cs = cur->cs;
         if (!(cs & TD_CS_ACTIVE)) {
             if (cs & TD_CS_ANY_ERROR) {
-                serial_printf("[UHCI] Control transfer failed, cs=0x%x\n", cs);
+                kwarn("usb", "Control transfer failed, cs=0x%x", cs);
                 return -1;
             }
             /* Active=0 ama Terminate de değil ve hata da yok: HC henüz
@@ -229,7 +230,7 @@ static int uhci_control_transfer(usb_device_t *dev, const usb_setup_packet_t *se
         }
     }
 
-    serial_printf("[UHCI] Control transfer TIMEOUT.\n");
+    kwarn("usb", "Control transfer TIMEOUT.");
     return -1;
 }
 
@@ -258,7 +259,7 @@ static int uhci_setup_interrupt_in(usb_device_t *dev, uint8_t endpoint,
                               (dev->low_speed ? TD_CS_LOWSPEED : 0);
 
     g_int_qh.element = phys_of(&g_mouse_td);
-    serial_printf("[UHCI] Interrupt-IN endpoint 0x%x armed for polling.\n", endpoint);
+    kdbg("usb", "Interrupt-IN endpoint 0x%x armed for polling.", endpoint);
     return 0;
 }
 
@@ -279,7 +280,7 @@ void uhci_poll(void) {
         uhci_reg_write16(UHCI_REG_USBSTS, sts); /* W1C: clear bits */
     }
     if (sts & UHCI_STS_HALTED) {
-        serial_printf("[UHCI] FATAL: Host Controller Halted! STS=0x%x\n", sts);
+        kerr("usb", "Host Controller Halted! STS=0x%x", sts);
         /* Hataları temizleyip tekrar başlatmayı dene */
         uhci_reg_write16(UHCI_REG_USBCMD, UHCI_CMD_RS | UHCI_CMD_CF | UHCI_CMD_MAXP64);
         return;
@@ -306,7 +307,7 @@ void uhci_poll(void) {
         }
     } else {
         /* Hata durumunda log yazalım ki sorunu görelim (QEMU vs) */
-        serial_printf("[UHCI POLL] Error in mouse TD! cs=0x%x\n", cs);
+        kwarn("uhcipo", "Error in mouse TD! cs=0x%x", cs);
     }
 
     g_mouse_td.token = td_token(TD_TOK_PID_IN, addr, ep, toggle_next, maxlen);
@@ -322,7 +323,7 @@ static void uhci_reset_and_probe_port(uint16_t port_reg) {
     uint16_t sts = uhci_reg_read16(port_reg);
     if (!(sts & UHCI_PORTSC_CONNECT_STATUS)) return; /* portta cihaz yok */
 
-    serial_printf("[UHCI] Device detected on port (reg=0x%x), resetting...\n", port_reg);
+    kdbg("usb", "Device detected on port (reg=0x%x), resetting...", port_reg);
 
     /* Reset: en az 50ms (USB2.0 Spec 7.1.7.5). Gerçek donanımda güvenli
      * olmak için burada bolca bekliyoruz (rtl8168.c'de PS/2 reset için
@@ -334,7 +335,7 @@ static void uhci_reset_and_probe_port(uint16_t port_reg) {
 
     sts = uhci_reg_read16(port_reg);
     if (!(sts & UHCI_PORTSC_CONNECT_STATUS)) {
-        serial_printf("[UHCI] Device disappeared after reset.\n");
+        kdbg("usb", "Device disappeared after reset.");
         return;
     }
 
@@ -349,7 +350,7 @@ static void uhci_reset_and_probe_port(uint16_t port_reg) {
     sts = uhci_reg_read16(port_reg);
     uhci_reg_write16(port_reg, sts | UHCI_PORTSC_WRITE_CLEAR);
 
-    serial_printf("[UHCI] Port enabled, low_speed=%d. Starting enumeration...\n", low_speed);
+    kdbg("usb", "Port enabled, low_speed=%d. Starting enumeration...", low_speed);
     usb_enumerate_device(&g_uhci_ops, (void*)(uintptr_t)port_reg, low_speed);
 }
 
@@ -359,12 +360,12 @@ static void uhci_reset_and_probe_port(uint16_t port_reg) {
 void uhci_init(void) {
     pci_device_t *pdev = pci_find_device_by_class(0x0C, 0x03, 0x00);
     if (!pdev) {
-        serial_printf("[UHCI] No UHCI controller found on PCI bus.\n");
+        kdbg("usb", "No UHCI controller found on PCI bus.");
         return;
     }
 
     g_io_base = (uint16_t)(pdev->bar4 & 0xFFFFFFFCu);
-    serial_printf("[UHCI] Controller found at bus=%d dev=%d func=%d io_base=0x%x\n",
+    kdbg("usb", "Controller found at bus=%d dev=%d func=%d io_base=0x%x",
                   pdev->bus, pdev->device, pdev->function, g_io_base);
 
     /* PCI bus mastering'i etkinleştir (Command register, bit2) — UHCI'nin
@@ -384,7 +385,7 @@ void uhci_init(void) {
     /* --- Frame list (1024 x 32-bit, 4KB, sayfa hizalı) --- */
     g_frame_list = (uint32_t*)pmm_alloc_block();
     if (!g_frame_list) {
-        serial_printf("[UHCI] Frame list allocation failed.\n");
+        kwarn("usb", "Frame list allocation failed.");
         return;
     }
 
@@ -409,7 +410,7 @@ void uhci_init(void) {
     while ((uhci_reg_read16(UHCI_REG_USBSTS) & UHCI_STS_HALTED) && run_wait--) { }
 
     g_present = true;
-    serial_printf("[UHCI] Controller running. Probing root hub ports...\n");
+    kdbg("usb", "Controller running. Probing root hub ports...");
 
     uhci_reset_and_probe_port(UHCI_REG_PORTSC1);
     uhci_reset_and_probe_port(UHCI_REG_PORTSC2);

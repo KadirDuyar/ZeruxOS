@@ -1,0 +1,41 @@
+/* =============================================================================
+ * ZeruX OS — Program yetkileri
+ * File: kernel/include/security.h
+ * =============================================================================
+ * Her kullanıcı işleminin bir kimliği (çalıştırılan dosyanın tam yolu) ve bir yetki
+ * maskesi (ZX_CAP_*, zerux/abi.h) vardır. İkisini de kernel belirler:
+ *
+ *   yetki = programın kendi izni & başlatanın yetkisi
+ *
+ * Böylece terminalden açılan program terminalin gücünü almaz; izinsiz bir program da
+ * terminali ya da telnetd'yi çalıştırıp onların eliyle iş gördüremez. Kernel'in başlattığı
+ * program (init, masaüstü simgeleri) yalnızca kendi iznini alır.
+ *
+ * Kernel thread'leri denetlenmez. boot.cfg: security=enforce (varsayılan) | log
+ * =============================================================================
+ */
+#ifndef SECURITY_H
+#define SECURITY_H
+
+#include <stdint.h>
+#include "task.h"
+
+/* Yoldaki programın izni. Yalnızca /disk/fat0/bin içindeki dosyaların izni olabilir:
+ * oraya yazmak da izin istediğinden dosyayı kopyalamak ya da adını almak bir şey kazandırmaz. */
+uint32_t sec_image_caps(const char *path);
+
+/* Bu yolu açmak (write: yazmak, silmek, adını değiştirmek) için gereken yetki; 0 = serbest.
+ * Birden çok bit varsa herhangi biri yeter. Yol vfs_path_normalize'dan geçmiş olmalıdır. */
+uint32_t sec_path_need(const char *path, int write);
+
+/* t'ye path'in kimliğini verir. launcher: başlatan görev (execve'de t'nin kendisi) */
+void     sec_set_identity(task_t *t, const char *path, const task_t *launcher);
+
+/* Çalışan görevde need'deki yetkilerden biri var mı? Loga yazmaz. */
+int      sec_has(uint32_t need);
+
+/* 0 | -ZX_EPERM. Ret loga "audit" etiketiyle yazılır; security=log ise yalnızca yazılır. */
+int      sec_check(uint32_t need, const char *object);
+int      sec_check_path(const char *path, int write);
+
+#endif /* SECURITY_H */

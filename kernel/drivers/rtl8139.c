@@ -4,6 +4,8 @@
  * =============================================================================
  */
 
+#include "klog.h"
+#include "cpu.h"
 #include "rtl8139.h"
 #include "pci.h"
 #include "ports.h"
@@ -28,6 +30,8 @@
 #define RTL8139_TIMER            0x48
 #define RTL8139_MISC             0x4C
 #define RTL8139_CONFIG1          0x52
+#define RTL8139_MEDIA_STATUS     0x58
+#define MSR_LINK_FAIL            0x04  /* 1 = kablo yok */
 #define RTL8139_CONFIG0          0x51
 #define RTL8139_HLT_CLK          0x5B
 #define RTL8139_BMCR             0x62
@@ -108,21 +112,18 @@ static void rtl8139_handler(registers_t *regs) {
 }
 
 void rtl8139_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — RTL8139 Network Driver\n");
-    serial_printf("===========================================\n");
 
     /* Find RTL8139 PCI Device (Vendor 0x10EC, Device 0x8139) */
     pci_device_t *pdev = pci_find_device(0x10EC, 0x8139);
     if (!pdev) {
-        serial_printf("[RTL8139] ERROR: Device not found on PCI bus.\n");
+        kerr("nic", "Device not found on PCI bus.");
         return;
     }
 
     rtl_io_base = pdev->bar0 & ~3;
     rtl_irq     = pdev->interrupt_line;
 
-    serial_printf("[RTL8139] Found Device at I/O Base: 0x%x, IRQ: %u\n", rtl_io_base, rtl_irq);
+    kdbg("nic", "Found Device at I/O Base: 0x%x, IRQ: %u", rtl_io_base, rtl_irq);
 
     /* Enable PCI Bus Mastering and I/O space access */
     uint32_t pci_cmd = pci_config_read32(pdev->bus, pdev->device, pdev->function, 0x04);
@@ -138,25 +139,28 @@ void rtl8139_init(void) {
     int reset_timeout = 100000;
     while ((inb(rtl_io_base + RTL8139_COMMAND) & CR_RST) != 0) {
         if (--reset_timeout == 0) {
-            serial_printf("[RTL8139] Reset timeout!\n");
+            kwarn("nic", "Reset timeout!");
             return;
         }
     }
-    serial_printf("[RTL8139] Software reset completed.\n");
+    kdbg("nic", "Software reset completed.");
 
     /* Read MAC Address */
-    serial_printf("[RTL8139] MAC Address: ");
     const char *hex = "0123456789abcdef";
+    char mac_str[18];
     for (int i = 0; i < 6; i++) {
         mac_address[i] = inb(rtl_io_base + RTL8139_MAC_ADDR + i);
         uint8_t b = mac_address[i];
-        serial_printf("%c%c%s", hex[b >> 4], hex[b & 0xF], i == 5 ? "\n" : ":");
+        mac_str[i * 3]     = hex[b >> 4];
+        mac_str[i * 3 + 1] = hex[b & 0xF];
+        mac_str[i * 3 + 2] = (i == 5) ? '\0' : ':';
     }
+    kinfo("nic", "RTL8139 io 0x%x irq %u, MAC %s", rtl_io_base, rtl_irq, mac_str);
 
     /* Allocate RX Buffer (needs to be 8K + 16 bytes = approx 3 pages) */
     rx_buffer = (uint8_t*)pmm_alloc_blocks(3);
     if (!rx_buffer) {
-        serial_printf("[RTL8139] CRITICAL ERROR: Could not allocate RX Buffer!\n");
+        kerr("nic", "Could not allocate RX Buffer!");
         return;
     }
     outl(rtl_io_base + RTL8139_RX_BUF, (uint32_t)rx_buffer);
@@ -176,16 +180,19 @@ void rtl8139_init(void) {
 
     /* Hook IRQ */
     irq_install_handler(rtl_irq, rtl8139_handler);
-    serial_printf("[RTL8139] Hooked IRQ %u.\n", rtl_irq);
+    kdbg("nic", "Hooked IRQ %u.", rtl_irq);
 
     /* Enable Receive and Transmit */
     outb(rtl_io_base + RTL8139_COMMAND, CR_RE | CR_TE);
-    serial_printf("[RTL8139] RX/TX Enabled. Initialization complete.\n");
-    serial_printf("===========================================\n\n");
+    kdbg("nic", "RX/TX Enabled. Initialization complete.");
 }
 
 void rtl8139_get_mac(uint8_t *mac_out) {
     for (int i = 0; i < 6; i++) mac_out[i] = mac_address[i];
+}
+
+bool rtl8139_link_up(void) {
+    return rtl_io_base != 0 && !(inb(rtl_io_base + RTL8139_MEDIA_STATUS) & MSR_LINK_FAIL);
 }
 
 bool rtl8139_send_packet(const void *data, uint32_t len) {
@@ -193,11 +200,10 @@ bool rtl8139_send_packet(const void *data, uint32_t len) {
     if (len > 1792) return false;
 
     /* Claim a TX slot safely (atomic) */
-    uint32_t cpu_flags;
-    asm volatile("pushf; pop %0; cli" : "=r"(cpu_flags));
+    uint32_t cpu_flags = irq_save();
     uint8_t slot = tx_cur_buf;
     tx_cur_buf = (tx_cur_buf + 1) % 4;
-    asm volatile("push %0; popf" :: "r"(cpu_flags));
+    irq_restore(cpu_flags);
 
     /* Wait for the claimed slot to complete previous transmission (TOK or OWN bit) */
     uint32_t status_reg = rtl_io_base + RTL8139_TX_STATUS0 + (slot * 4);
@@ -209,7 +215,7 @@ bool rtl8139_send_packet(const void *data, uint32_t len) {
     }
     
     if (timeout <= 0) {
-        serial_printf("[RTL8139] TX slot %u timeout, dropping packet!\n", slot);
+        kwarn("nic", "TX slot %u timeout, dropping packet!", slot);
         /* We do not revert tx_cur_buf. The stuck slot is abandoned, next send uses next slot. */
         return false;
     }

@@ -10,7 +10,10 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "userfs.h"
+#include "cpu.h"
+#include "zerux/abi.h"
 #include "vfs.h"
 #include "kheap.h"
 #include "serial.h"
@@ -29,6 +32,7 @@ typedef struct userfs_node {
     uint8_t        *data;
     uint32_t        data_len;
     uint32_t        inode;
+    uint32_t        open_count;    /* silinen düğüm ancak 0 iken yeniden kullanılır */
 } userfs_node_t;
 
 static userfs_node_t  g_nodes[USERFS_MAX_NODES];
@@ -45,12 +49,27 @@ static void ufs_strcpy(char *dst, const char *src, int maxn) {
     dst[i] = '\0';
 }
 
+/* Silinmiş ve açık fd'si kalmamış düğümleri yeniden kullanır (kesmeler kapalı çağrılır) */
 static userfs_node_t* ufs_alloc_node(void) {
-    if (g_node_count >= USERFS_MAX_NODES) return NULL;
-    userfs_node_t *n = &g_nodes[g_node_count];
-    n->inode = g_node_count;
-    g_node_count++;
+    userfs_node_t *n = NULL;
+    for (uint32_t i = 1; i < g_node_count && !n; i++) {
+        if (g_nodes[i].deleted && g_nodes[i].open_count == 0) n = &g_nodes[i];
+    }
+    if (!n) {
+        if (g_node_count >= USERFS_MAX_NODES) return NULL;
+        n = &g_nodes[g_node_count];
+        n->inode = g_node_count++;
+    }
+    n->data = NULL;
+    n->data_len = 0;
+    n->open_count = 0;
     return n;
+}
+
+static void ufs_drop_data(userfs_node_t *n) {
+    if (n->data) kfree(n->data);
+    n->data = NULL;
+    n->data_len = 0;
 }
 
 static int32_t ufs_read_op(struct vfs_node *node, uint32_t offset, uint32_t size, uint8_t *buffer);
@@ -58,11 +77,25 @@ static int32_t ufs_write_op(struct vfs_node *node, uint32_t offset, uint32_t siz
 static struct dirent* ufs_readdir_op(struct vfs_node *node, uint32_t index);
 static struct vfs_node* ufs_finddir_op(struct vfs_node *node, const char *name);
 
+static int ufs_truncate_op(struct vfs_node *node);
+static void ufs_open_op(struct vfs_node *node);
+static void ufs_close_op(struct vfs_node *node);
+static int ufs_create_op(struct vfs_node *dir, const char *name);
+static int ufs_mkdir_op(struct vfs_node *dir, const char *name);
+static int ufs_unlink_op(struct vfs_node *dir, const char *name);
+static int ufs_rmdir_op(struct vfs_node *dir, const char *name);
+
 static vfs_node_ops_t g_ufs_dir_ops = {
     .read    = NULL,
     .write   = NULL,
     .readdir = ufs_readdir_op,
     .finddir = ufs_finddir_op,
+    .create  = ufs_create_op,
+    .mkdir   = ufs_mkdir_op,
+    .unlink  = ufs_unlink_op,
+    .rmdir   = ufs_rmdir_op,
+    .open    = ufs_open_op,
+    .close   = ufs_close_op,
 };
 
 static vfs_node_ops_t g_ufs_file_ops = {
@@ -70,6 +103,9 @@ static vfs_node_ops_t g_ufs_file_ops = {
     .write   = ufs_write_op,
     .readdir = NULL,
     .finddir = NULL,
+    .open    = ufs_open_op,
+    .close   = ufs_close_op,
+    .truncate = ufs_truncate_op,
 };
 
 #define USERFS_MAX_VFS_NODES 64
@@ -82,35 +118,57 @@ static vfs_node_t* ufs_get_vnode(uint32_t inode) {
 }
 
 static int32_t ufs_read_op(struct vfs_node *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
-    uint32_t inode = node->inode;
-    if (inode >= g_node_count) return -1;
-    userfs_node_t *n = &g_nodes[inode];
-    if (!n->data || n->deleted) return -1;
-    if (offset >= n->data_len) return 0;
-    uint32_t to_read = n->data_len - offset;
-    if (to_read > size) to_read = size;
-    for (uint32_t i = 0; i < to_read; i++) buffer[i] = n->data[offset + i];
-    return (int32_t)to_read;
+    if (node->inode >= g_node_count) return -1;
+    userfs_node_t *n = &g_nodes[node->inode];
+    uint32_t fl = irq_save();
+    uint32_t len = n->data ? n->data_len : 0;       /* hiç yazılmamış dosya boştur, hata değil */
+    uint32_t got = 0;
+    if (offset < len) {
+        got = len - offset;
+        if (got > size) got = size;
+        for (uint32_t i = 0; i < got; i++) buffer[i] = n->data[offset + i];
+    }
+    irq_restore(fl);
+    return (int32_t)got;
 }
 
 static int32_t ufs_write_op(struct vfs_node *node, uint32_t offset, uint32_t size, const uint8_t *buffer) {
-    uint32_t inode = node->inode;
-    if (inode >= g_node_count) return -1;
-    userfs_node_t *n = &g_nodes[inode];
-    if (n->deleted) return -1;
-    if (!n->data) {
-        n->data = (uint8_t*)kzalloc(USERFS_MAX_DATA);
-        if (!n->data) return -1;
-        n->data_len = 0;
-    }
-    uint32_t end = offset + size;
-    if (end > USERFS_MAX_DATA) end = USERFS_MAX_DATA;
-    uint32_t actual = end - offset;
-    for (uint32_t i = 0; i < actual; i++) n->data[offset + i] = buffer[i];
-    if (end > n->data_len) n->data_len = end;
+    if (node->inode >= g_node_count) return -1;
+    userfs_node_t *n = &g_nodes[node->inode];
+    if (size == 0) return 0;
+    /* Önce ofset sınanır: "MAX - offset" ancak offset < MAX iken anlamlıdır */
+    if (offset >= USERFS_MAX_DATA) return -ZX_ENOSPC;
+    if (size > USERFS_MAX_DATA - offset) size = USERFS_MAX_DATA - offset;
+
+    uint32_t fl = irq_save();
+    if (!n->data) n->data = (uint8_t*)kzalloc(USERFS_MAX_DATA);
+    if (!n->data) { irq_restore(fl); return -1; }
+    for (uint32_t i = 0; i < size; i++) n->data[offset + i] = buffer[i];
+    if (offset + size > n->data_len) n->data_len = offset + size;
     node->length = n->data_len;
-    g_vfs_nodes[inode].length = n->data_len;
-    return (int32_t)actual;
+    irq_restore(fl);
+    return (int32_t)size;
+}
+
+static int ufs_truncate_op(struct vfs_node *node) {
+    if (node->inode >= g_node_count) return -ZX_EIO;
+    uint32_t fl = irq_save();
+    ufs_drop_data(&g_nodes[node->inode]);
+    node->length = 0;
+    irq_restore(fl);
+    return 0;
+}
+
+static void ufs_open_op(struct vfs_node *node) {
+    if (node->inode < g_node_count) g_nodes[node->inode].open_count++;
+}
+
+/* Silinmiş bir dosyanın verisi son fd kapanınca bırakılır (vfs_close kesmeleri kapatır) */
+static void ufs_close_op(struct vfs_node *node) {
+    if (node->inode >= g_node_count) return;
+    userfs_node_t *n = &g_nodes[node->inode];
+    if (n->open_count > 0) n->open_count--;
+    if (n->deleted && n->open_count == 0) ufs_drop_data(n);
 }
 
 static struct dirent* ufs_readdir_op(struct vfs_node *node, uint32_t index) {
@@ -140,91 +198,58 @@ static struct vfs_node* ufs_finddir_op(struct vfs_node *node, const char *name) 
     return NULL;
 }
 
-int userfs_mkdir(uint32_t parent_inode, const char *name) {
-    for (uint32_t i = 0; i < g_node_count; i++) {
-        if (g_nodes[i].parent_inode == parent_inode && !g_nodes[i].deleted
-            && ufs_strcmp(g_nodes[i].name, name) == 0) {
-            return -1;
+/* ── Dizin işlemleri (0 | -ZX_Exxx) ─────────────────────────────────── */
+static int ufs_add(struct vfs_node *dir, const char *name, int is_dir) {
+    if (!name || !name[0]) return -ZX_EINVAL;
+    uint32_t len = 0;
+    while (name[len]) len++;
+    if (len >= USERFS_MAX_NAME) return -ZX_ENAMETOOLONG;   /* kırpılan ad sonradan bulunamazdı */
+
+    int r = -ZX_EEXIST;
+    uint32_t fl = irq_save();
+    if (!ufs_finddir_op(dir, name)) {
+        userfs_node_t *n = ufs_alloc_node();
+        r = n ? 0 : -ZX_ENOSPC;
+        if (n) {
+            ufs_strcpy(n->name, name, USERFS_MAX_NAME);
+            n->is_dir       = (uint8_t)is_dir;
+            n->deleted      = 0;
+            n->parent_inode = dir->inode;
+            vfs_node_t *v = &g_vfs_nodes[n->inode];
+            ufs_strcpy(v->name, name, VFS_MAX_NAME_LEN);
+            v->flags  = is_dir ? VFS_DIRECTORY : VFS_FILE;
+            v->inode  = n->inode;
+            v->length = 0;
+            v->ops    = is_dir ? &g_ufs_dir_ops : &g_ufs_file_ops;
+            v->ptr    = NULL;
+            v->device_data = NULL;
         }
     }
-    userfs_node_t *n = ufs_alloc_node();
-    if (!n) return -1;
-    ufs_strcpy(n->name, name, USERFS_MAX_NAME);
-    n->is_dir       = 1;
-    n->deleted      = 0;
-    n->parent_inode = parent_inode;
-    n->data         = NULL;
-    n->data_len     = 0;
-    vfs_node_t *v = &g_vfs_nodes[n->inode];
-    ufs_strcpy(v->name, name, VFS_MAX_NAME_LEN);
-    v->flags  = VFS_DIRECTORY;
-    v->inode  = n->inode;
-    v->length = 0;
-    v->ops    = &g_ufs_dir_ops;
-    v->ptr    = NULL;
-    v->device_data = NULL;
-    return (int)n->inode;
+    irq_restore(fl);
+    return r;
 }
 
-int userfs_create(uint32_t parent_inode, const char *name) {
-    for (uint32_t i = 0; i < g_node_count; i++) {
-        if (g_nodes[i].parent_inode == parent_inode && !g_nodes[i].deleted
-            && ufs_strcmp(g_nodes[i].name, name) == 0) {
-            return (int)g_nodes[i].inode;
-        }
+static int ufs_remove(struct vfs_node *dir, const char *name, int want_dir) {
+    int r = 0;
+    uint32_t fl = irq_save();
+    vfs_node_t *v = ufs_finddir_op(dir, name);
+    if (!v)                                                      r = -ZX_ENOENT;
+    else if (want_dir && !g_nodes[v->inode].is_dir)              r = -ZX_ENOTDIR;
+    else if (!want_dir && g_nodes[v->inode].is_dir)              r = -ZX_EISDIR;
+    else if (want_dir && ufs_readdir_op(v, 0))                   r = -ZX_ENOTEMPTY;
+    else {
+        userfs_node_t *n = &g_nodes[v->inode];
+        n->deleted = 1;
+        if (n->open_count == 0) ufs_drop_data(n);
     }
-    userfs_node_t *n = ufs_alloc_node();
-    if (!n) return -1;
-    ufs_strcpy(n->name, name, USERFS_MAX_NAME);
-    n->is_dir       = 0;
-    n->deleted      = 0;
-    n->parent_inode = parent_inode;
-    n->data         = NULL;
-    n->data_len     = 0;
-    vfs_node_t *v = &g_vfs_nodes[n->inode];
-    ufs_strcpy(v->name, name, VFS_MAX_NAME_LEN);
-    v->flags  = VFS_FILE;
-    v->inode  = n->inode;
-    v->length = 0;
-    v->ops    = &g_ufs_file_ops;
-    v->ptr    = NULL;
-    v->device_data = NULL;
-    return (int)n->inode;
+    irq_restore(fl);
+    return r;
 }
 
-int userfs_rm(uint32_t inode) {
-    if (inode >= g_node_count) return -1;
-    g_nodes[inode].deleted = 1;
-    return 0;
-}
-
-int userfs_find(uint32_t parent_inode, const char *name) {
-    for (uint32_t i = 0; i < g_node_count; i++) {
-        if (g_nodes[i].parent_inode == parent_inode && !g_nodes[i].deleted
-            && ufs_strcmp(g_nodes[i].name, name) == 0) {
-            return (int)g_nodes[i].inode;
-        }
-    }
-    return -1;
-}
-
-vfs_node_t* userfs_get_vnode(uint32_t inode) {
-    return ufs_get_vnode(inode);
-}
-
-uint32_t userfs_root_inode(void) {
-    return 0;
-}
-
-int userfs_is_dir(uint32_t inode) {
-    if (inode >= g_node_count) return 0;
-    return g_nodes[inode].is_dir;
-}
-
-int userfs_write_file(uint32_t inode, const uint8_t *data, uint32_t len) {
-    if (inode >= g_node_count) return -1;
-    return ufs_write_op(&g_vfs_nodes[inode], 0, len, data);
-}
+static int ufs_create_op(struct vfs_node *dir, const char *name) { return ufs_add(dir, name, 0); }
+static int ufs_mkdir_op(struct vfs_node *dir, const char *name)  { return ufs_add(dir, name, 1); }
+static int ufs_unlink_op(struct vfs_node *dir, const char *name) { return ufs_remove(dir, name, 0); }
+static int ufs_rmdir_op(struct vfs_node *dir, const char *name)  { return ufs_remove(dir, name, 1); }
 
 static vfs_node_t g_userfs_root_vnode;
 
@@ -249,7 +274,7 @@ void userfs_init(void) {
     g_userfs_root_vnode = *v;
     vfs_register_mount("/user", &g_userfs_root_vnode);
 
-    serial_printf("[USERFS] RAM-based writable filesystem mounted at /user\n");
+    kdbg("vfs", "RAM-based writable filesystem mounted at /user");
 
 
 }

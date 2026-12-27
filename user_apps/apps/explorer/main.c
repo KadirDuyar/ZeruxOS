@@ -1,0 +1,563 @@
+/* =============================================================================
+ * ZeruX OS — Dosya Gezgini (pencere)
+ * File: user_apps/apps/explorer/main.c
+ * =============================================================================
+ * explorer [klasör]   pencereyi açar
+ * explorer test       dosya işlemlerini penceresiz dener (systest çağırır)
+ *
+ * Klavye: oklar/PgUp/PgDn/Home/End seçer, Enter açar, Backspace üst klasör, F2 yeniden
+ * adlandırır, F5 yeniler, Delete siler, Ctrl+C/X/V kopyalar, keser, yapıştırır.
+ */
+#include "files.h"
+#include "view.h"
+#include "apptest.h"
+#include "errno.h"
+#include "string.h"
+#include "sys/stat.h"
+#include "zui.h"
+
+#define BAR_H    40
+#define SIDE_W   148
+#define HEAD_H   24
+#define ROW_H    22
+#define STATUS_H 26
+#define LIST_X   SIDE_W
+#define LIST_Y   (BAR_H + HEAD_H)
+#define DBL_MS   500
+#define HIST_MAX 32
+#define HOME_DIR "/disk/fat0"
+#define PICTURE_APP HOME_DIR "/bin/resim.elf"
+#define BROWSER_APP HOME_DIR "/bin/aurora.elf"
+
+enum { B_BACK, B_FWD, B_UP, B_REFRESH, B_COUNT };
+enum { M_OPEN = 1, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_REFRESH };
+enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS };
+
+static const struct { const char *label, *path; } PLACE[] = {
+    { "Disk",       "/disk/fat0" },     { "Programlar",  "/disk/fat0/bin" },
+    { "Ayarlar",    "/disk/fat0/cfg" }, { "Kayıtlar",    "/disk/fat0/var/log" },
+    { "Kök dizin",  "/" },              { "Sistem",      "/live" },
+    { "Aygıtlar",   "/wire" },
+};
+#define PLACES ((int)(sizeof(PLACE) / sizeof(PLACE[0])))
+
+static zui_window_t  g_win;
+static zui_button_t  g_btn[B_COUNT], g_ok, g_cancel;
+static zui_textbox_t g_addr, g_input;
+static zui_menu_t    g_menu;
+static int           g_dlg;
+static char g_dir[ZX_PATH_MAX] = "/";
+static char g_hist[HIST_MAX][ZX_PATH_MAX];
+static int  g_hist_n, g_hist_pos;
+static int  g_sel = -1, g_scroll;
+static char g_clip[ZX_PATH_MAX];                 /* kopyalanan/kesilen yol */
+static int  g_clip_cut;
+static char g_status[160];
+
+/* ── Durum ──────────────────────────────────────────────────────────────── */
+
+static int rows_visible(void) {
+    int n = (g_win.surf.h - LIST_Y - STATUS_H) / ROW_H;
+    return n < 1 ? 1 : n;
+}
+
+static void set_error(const char *what) { snprintf(g_status, sizeof(g_status), "%s: %s", what, strerror(errno)); }
+
+static void show_selected(void) {
+    int vis = rows_visible();
+    if (g_sel >= 0 && g_sel < g_scroll) g_scroll = g_sel;
+    if (g_sel >= g_scroll + vis) g_scroll = g_sel - vis + 1;
+}
+
+static void reload(const char *select) {
+    if (files_list(g_dir) < 0) set_error(g_dir);
+    g_sel = select ? files_index(select) : -1;
+    show_selected();
+}
+
+/* Klasöre geçer; açılamayan klasörde bulunduğu yerde kalır */
+static int enter_dir(const char *path) {
+    char target[ZX_PATH_MAX];                    /* path, g_hist içinden gelebilir */
+    struct stat st;
+    strncpy(target, path, sizeof(target));
+    if (stat(target, &st) < 0) { set_error(target); return -1; }
+    if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; set_error(target); return -1; }
+    strcpy(g_dir, target);
+    zui_textbox_set(&g_addr, g_dir);
+    g_scroll = 0;
+    g_status[0] = '\0';
+    view_close();
+    reload(0);
+    return 0;
+}
+
+static void go(const char *path) {
+    if (enter_dir(path) < 0) return;
+    if (g_hist_n && !strcmp(g_hist[g_hist_pos], g_dir)) return;
+    if (g_hist_n) g_hist_pos++;
+    if (g_hist_pos == HIST_MAX) {
+        memmove(g_hist[0], g_hist[1], sizeof(g_hist) - sizeof(g_hist[0]));
+        g_hist_pos--;
+    }
+    strcpy(g_hist[g_hist_pos], g_dir);
+    g_hist_n = g_hist_pos + 1;
+}
+
+static void go_history(int step) {
+    int p = g_hist_pos + step;
+    if (view_active()) { view_close(); return; }
+    if (p >= 0 && p < g_hist_n && enter_dir(g_hist[p]) == 0) g_hist_pos = p;
+}
+
+static void go_up(void) {
+    char up[ZX_PATH_MAX], from[EX_NAME_MAX];
+    if (view_active()) { view_close(); return; }
+    strncpy(from, path_name(g_dir), sizeof(from));
+    path_parent(g_dir, up);
+    go(up);
+    g_sel = files_index(from);                   /* çıkılan klasör seçili kalsın */
+    show_selected();
+}
+
+static int selected_path(char *out) { return g_sel < 0 ? -1 : path_join(g_dir, files_at(g_sel)->name, out); }
+
+/* Dosyayı hangi program açar? NULL: gezginin kendi metin önizlemesi */
+static const char *app_for(const char *name) {
+    if (path_has_ext(name, "html") || path_has_ext(name, "htm")) return BROWSER_APP;
+    return path_has_ext(name, "PNG") || path_has_ext(name, "BMP") ? PICTURE_APP : 0;
+}
+
+static void open_selected(void) {
+    char path[ZX_PATH_MAX];
+    if (selected_path(path) < 0) return;
+    const ex_file_t *f = files_at(g_sel);
+    if (f->is_dir) { go(path); return; }
+    if (path_has_ext(f->name, "ELF")) {
+        const char *av[] = { path, 0 };
+        if (spawn(path, av) < 0) set_error(f->name);
+        else snprintf(g_status, sizeof(g_status), "%s başlatıldı.", f->name);
+        return;
+    }
+    const char *app = app_for(f->name);
+    if (app) {
+        const char *av[] = { app, path, 0 };
+        if (spawn(app, av) < 0) set_error(path_name(app));
+        else g_status[0] = '\0';
+        return;
+    }
+    if (view_open(path) < 0) set_error(f->name);
+    else snprintf(g_status, sizeof(g_status), "%s   (Esc: listeye dön)", f->name);
+}
+
+/* ── Pano ───────────────────────────────────────────────────────────────── */
+
+static void clip_set(int cut) {
+    if (selected_path(g_clip) < 0) return;
+    g_clip_cut = cut;
+    snprintf(g_status, sizeof(g_status), "%s %s.", files_at(g_sel)->name, cut ? "kesildi" : "kopyalandı");
+}
+
+static void paste(void) {
+    char to[ZX_PATH_MAX], from_dir[ZX_PATH_MAX];
+    if (!g_clip[0]) return;
+    path_parent(g_clip, from_dir);
+    if (g_clip_cut && !strcasecmp(from_dir, g_dir)) return;      /* aynı yere taşımak bir şey değiştirmez */
+    int r = files_free_name(g_dir, path_name(g_clip), to);
+    if (r == 0) r = g_clip_cut ? files_move(g_clip, to) : files_copy(g_clip, to);
+    if (r < 0) set_error("Yapıştırılamadı");
+    else snprintf(g_status, sizeof(g_status), "%s yapıştırıldı.", path_name(to));
+    if (r == 0 && g_clip_cut) g_clip[0] = '\0';
+    reload(path_name(to));
+}
+
+/* ── İletişim kutusu ────────────────────────────────────────────────────── */
+
+static void dialog_open(int kind) {
+    if (kind != DLG_NEWDIR && g_sel < 0) return;
+    g_dlg = kind;
+    zui_textbox_set(&g_input, kind == DLG_RENAME ? files_at(g_sel)->name : "");
+    g_input.state = ZUI_STATE_FOCUSED;
+    g_ok.label = kind == DLG_DELETE ? "Sil" : "Tamam";
+    g_ok.state = g_cancel.state = ZUI_STATE_NORMAL;
+}
+
+static void dialog_accept(void) {
+    char from[ZX_PATH_MAX], to[ZX_PATH_MAX];
+    int kind = g_dlg, r = 0;
+    g_dlg = DLG_NONE;
+    if (kind == DLG_DELETE) {
+        if (selected_path(from) < 0) return;
+        r = files_remove(from);
+        if (r < 0) set_error("Silinemedi");
+        else snprintf(g_status, sizeof(g_status), "%s silindi.", path_name(from));
+        reload(0);
+        return;
+    }
+    if (kind != DLG_NEWDIR && kind != DLG_RENAME) return;
+    if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; set_error("Ad"); return; }
+    r = path_join(g_dir, g_input.text, to);
+    if (r == 0 && kind == DLG_NEWDIR) r = mkdir(to);
+    if (r == 0 && kind == DLG_RENAME) r = selected_path(from) < 0 ? -1 : rename(from, to);
+    if (r == 0) snprintf(g_status, sizeof(g_status), "%s hazır.", g_input.text);
+    else if (errno == ENAMETOOLONG) strcpy(g_status, "Ad çok uzun (en çok 127 bayt).");
+    else set_error(g_input.text);
+    reload(g_input.text);
+}
+
+static void dialog_draw(zui_surface_t *s) {
+    const zui_theme_t *t = zui_theme_get();
+    static const char *const TITLE[] = { "", "Yeni klasör", "Yeniden adlandır", "Silinsin mi?", "Özellikler" };
+    int32_t w = 360, h = 150, x = (s->w - w) / 2, y = (s->h - h) / 2;
+    char line[ZX_PATH_MAX + 32];
+    const ex_file_t *f = g_sel >= 0 ? files_at(g_sel) : 0;
+    zui_draw_panel(s, x, y, w, h, 1);
+    zui_draw_text_over(s, x + 16, y + 12, TITLE[g_dlg], t->accent_hi);
+    g_ok.x = x + w - 200; g_cancel.x = x + w - 104;
+    g_ok.y = g_cancel.y = y + h - 40;
+    if (g_dlg == DLG_NEWDIR || g_dlg == DLG_RENAME) {
+        g_input.x = x + 16; g_input.y = y + 48; g_input.w = w - 32;
+        zui_textbox_draw(s, &g_input);
+    } else if (g_dlg == DLG_DELETE && f) {
+        snprintf(line, sizeof(line), "%s%s", f->name, f->is_dir ? " ve içindekilerin tümü" : "");
+        zui_draw_text_clipped(s, x + 16, y + 44, w - 32, line, t->text, 0, t->panel);
+        zui_draw_text_over(s, x + 16, y + 66, "Bu işlem geri alınamaz.", t->warn);
+    } else if (f) {
+        snprintf(line, sizeof(line), "Ad:    %s", f->name);
+        zui_draw_text_clipped(s, x + 16, y + 38, w - 32, line, t->text, 0, t->panel);
+        if (f->is_dir) strcpy(line, "Tür:   Klasör");
+        else snprintf(line, sizeof(line), "Boyut: %u bayt", f->size);
+        zui_draw_text_over(s, x + 16, y + 58, line, t->text);
+        snprintf(line, sizeof(line), "Yer:   %s", g_dir);
+        zui_draw_text_clipped(s, x + 16, y + 78, w - 32, line, t->text_dim, 0, t->panel);
+    }
+    zui_button_draw(s, &g_ok);
+    if (g_dlg != DLG_PROPS) zui_button_draw(s, &g_cancel);
+}
+
+static int dialog_event(const struct zx_event *ev) {
+    int typing = g_dlg == DLG_NEWDIR || g_dlg == DLG_RENAME, dirty = 0;
+    if (ev->type == ZX_EV_KEY_DOWN) {
+        if (ev->a == ZX_KEY_ESC)   { g_dlg = DLG_NONE; return 1; }
+        if (ev->a == ZX_KEY_ENTER) { dialog_accept(); return 1; }
+    }
+    if (typing && ev->type == ZX_EV_KEY_DOWN) return zui_textbox_event(&g_input, ev) != 0;
+    int r = zui_button_event(&g_ok, ev);
+    if (r == 1) { dialog_accept(); return 1; }
+    dirty |= r;
+    if (g_dlg != DLG_PROPS) {
+        r = zui_button_event(&g_cancel, ev);
+        if (r == 1) { g_dlg = DLG_NONE; return 1; }
+        dirty |= r;
+    }
+    return dirty != 0;
+}
+
+/* ── Sağ tık menüsü ─────────────────────────────────────────────────────── */
+
+static void menu_open(int32_t x, int32_t y) {
+    zui_menu_init(&g_menu);
+    if (g_sel >= 0) {
+        zui_menu_add(&g_menu, M_OPEN, "Aç", 0);
+        zui_menu_add_sep(&g_menu);
+        zui_menu_add(&g_menu, M_COPY, "Kopyala", 0);
+        zui_menu_add(&g_menu, M_CUT, "Kes", 0);
+        zui_menu_add(&g_menu, M_RENAME, "Yeniden adlandır", 0);
+        zui_menu_add(&g_menu, M_DELETE, "Sil", 0);
+        zui_menu_add_sep(&g_menu);
+        zui_menu_add(&g_menu, M_PROPS, "Özellikler", 0);
+    } else {
+        zui_menu_add(&g_menu, M_NEWDIR, "Yeni klasör", 0);
+        zui_menu_add(&g_menu, M_PASTE, "Yapıştır", !g_clip[0]);
+        zui_menu_add(&g_menu, M_REFRESH, "Yenile", 0);
+    }
+    zui_menu_show(&g_menu, x, y, g_win.surf.w, g_win.surf.h);
+}
+
+static void command(int id) {
+    switch (id) {
+        case M_OPEN:    open_selected(); break;
+        case M_COPY:    clip_set(0); break;
+        case M_CUT:     clip_set(1); break;
+        case M_PASTE:   paste(); break;
+        case M_RENAME:  dialog_open(DLG_RENAME); break;
+        case M_DELETE:  dialog_open(DLG_DELETE); break;
+        case M_PROPS:   dialog_open(DLG_PROPS); break;
+        case M_NEWDIR:  dialog_open(DLG_NEWDIR); break;
+        case M_REFRESH: g_status[0] = '\0'; reload(0); break;
+        default: break;
+    }
+}
+
+/* ── Çizim ──────────────────────────────────────────────────────────────── */
+
+static void draw_icon(zui_surface_t *s, int32_t x, int32_t y, const ex_file_t *f, const zui_theme_t *t) {
+    if (f->is_dir) {
+        zui_fill_rect(s, x, y + 2, 7, 3, t->accent);
+        zui_fill_round_rect(s, x, y + 4, 16, 11, 2, t->accent);
+        return;
+    }
+    uint32_t c = path_has_ext(f->name, "ELF") ? t->ok
+               : app_for(f->name) ? t->warn : t->text_dim;
+    zui_fill_rect(s, x + 2, y + 1, 12, 14, c);
+    zui_fill_rect(s, x + 4, y + 5, 8, 1, t->bg);
+    zui_fill_rect(s, x + 4, y + 8, 8, 1, t->bg);
+    zui_fill_rect(s, x + 4, y + 11, 5, 1, t->bg);
+}
+
+static void draw_list(zui_surface_t *s, const zui_theme_t *t) {
+    int count = files_count(), vis = rows_visible();
+    if (g_scroll > count - vis) g_scroll = count - vis;
+    if (g_scroll < 0) g_scroll = 0;
+    int32_t w = s->w - LIST_X, size_x = s->w - 110;
+    zui_fill_rect(s, LIST_X, BAR_H, w, HEAD_H, t->raised);
+    zui_draw_text_over(s, LIST_X + 34, BAR_H + 4, "Ad", t->text);
+    zui_draw_text_over(s, size_x, BAR_H + 4, "Boyut", t->text);
+    if (!count) zui_draw_text_over(s, LIST_X + 34, LIST_Y + 12, "Bu klasör boş.", t->text_dim);
+    for (int i = 0; i < vis && g_scroll + i < count; i++) {
+        const ex_file_t *f = files_at(g_scroll + i);
+        int32_t y = LIST_Y + i * ROW_H;
+        char size[24];
+        int sel = g_scroll + i == g_sel;
+        if (sel)        zui_fill_rect(s, LIST_X, y, w - 14, ROW_H, t->title_top);
+        else if (i & 1) zui_fill_rect(s, LIST_X, y, w - 14, ROW_H, t->bg_deep);
+        draw_icon(s, LIST_X + 10, y + 3, f, t);
+        zui_draw_text_clipped(s, LIST_X + 34, y + 3, size_x - LIST_X - 44, f->name, sel ? t->white : t->text, 0, t->bg);
+        if (f->is_dir)              strcpy(size, "Klasör");
+        else if (f->size < 10240)   snprintf(size, sizeof(size), "%u B", f->size);
+        else                        snprintf(size, sizeof(size), "%u KB", (f->size + 1023) / 1024);
+        zui_draw_text_over(s, size_x, y + 3, size, t->text_dim);
+    }
+    zui_draw_scrollbar(s, s->w - 12, LIST_Y, vis * ROW_H, count, vis, g_scroll);
+}
+
+static void draw(void) {
+    const zui_theme_t *t = zui_theme_get();
+    zui_surface_t *s = &g_win.surf;
+    char line[200];
+    zui_clear(s, t->bg);
+
+    zui_fill_rect(s, 0, 0, s->w, BAR_H, t->panel);
+    for (int i = 0; i < B_COUNT; i++) {
+        int off = !view_active() && ((i == B_BACK && g_hist_pos == 0) || (i == B_FWD && g_hist_pos + 1 >= g_hist_n));
+        if (off) g_btn[i].state |= ZUI_STATE_DISABLED;
+        else     g_btn[i].state &= ~ZUI_STATE_DISABLED;
+        zui_button_draw(s, &g_btn[i]);
+    }
+    g_addr.w = s->w - g_addr.x - 8;
+    zui_textbox_draw(s, &g_addr);
+
+    zui_fill_rect(s, 0, BAR_H, SIDE_W, s->h - BAR_H - STATUS_H, t->panel);
+    for (int i = 0; i < PLACES; i++) {
+        int32_t y = BAR_H + 8 + i * 28;
+        int here = !strcmp(PLACE[i].path, g_dir);
+        if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, 26, 4, t->raised);
+        zui_draw_text_over(s, 16, y + 5, PLACE[i].label, here ? t->accent_hi : t->text);
+    }
+    zui_fill_rect(s, SIDE_W - 1, BAR_H, 1, s->h - BAR_H - STATUS_H, t->border);
+
+    if (view_active()) view_draw(s, LIST_X, BAR_H, s->w - LIST_X, s->h - BAR_H - STATUS_H);
+    else               draw_list(s, t);
+
+    int32_t fy = s->h - STATUS_H;
+    zui_fill_rect(s, 0, fy, s->w, STATUS_H, t->panel);
+    zui_fill_rect(s, 0, fy, s->w, 1, t->border);
+    if (g_status[0]) strncpy(line, g_status, sizeof(line));
+    else snprintf(line, sizeof(line), "%d öğe%s", files_count(), files_count() == EX_MAX_FILES ? " (ilk 512 gösteriliyor)" : "");
+    zui_draw_text_clipped(s, 10, fy + 5, s->w - 20, line, t->text_dim, 0, t->panel);
+
+    zui_menu_draw(s, &g_menu);
+    if (g_dlg) dialog_draw(s);
+    zui_win_present(&g_win);
+}
+
+/* ── Olaylar ────────────────────────────────────────────────────────────── */
+
+static int on_key(const struct zx_event *ev) {
+    int vis = rows_visible(), n = files_count(), to = g_sel;
+    if (view_active()) {
+        if (ev->a == ZX_KEY_ESC || ev->a == ZX_KEY_BACKSPACE) { view_close(); g_status[0] = '\0'; return 1; }
+        if (ev->a == ZX_KEY_UP)   { view_scroll(-1); return 1; }
+        if (ev->a == ZX_KEY_DOWN) { view_scroll(1); return 1; }
+        if (ev->a == ZX_KEY_PGUP) { view_scroll(-20); return 1; }
+        if (ev->a == ZX_KEY_PGDN) { view_scroll(20); return 1; }
+        return 0;
+    }
+    if (ev->mods & ZX_MOD_CTRL) {
+        int c = tolower(ev->a);
+        if (c == 'c') command(M_COPY);
+        else if (c == 'x') command(M_CUT);
+        else if (c == 'v') command(M_PASTE);
+        else return 0;
+        return 1;
+    }
+    switch (ev->a) {
+        case ZX_KEY_ENTER:     open_selected(); return 1;
+        case ZX_KEY_BACKSPACE: go_up(); return 1;
+        case ZX_KEY_F2:        command(M_RENAME); return 1;
+        case ZX_KEY_F5:        command(M_REFRESH); return 1;
+        case ZX_KEY_DELETE:    command(M_DELETE); return 1;
+        case ZX_KEY_UP:        to--; break;
+        case ZX_KEY_DOWN:      to++; break;
+        case ZX_KEY_PGUP:      to -= vis; break;
+        case ZX_KEY_PGDN:      to += vis; break;
+        case ZX_KEY_HOME:      to = 0; break;
+        case ZX_KEY_END:       to = n - 1; break;
+        default: return 0;
+    }
+    if (!n) return 0;
+    g_sel = to < 0 ? 0 : to >= n ? n - 1 : to;
+    show_selected();
+    return 1;
+}
+
+static int on_mouse_down(const struct zx_event *ev) {
+    static int last_ms, last_sel = -1;
+    if (ev->y < BAR_H || ev->y >= g_win.surf.h - STATUS_H) return 0;
+    if (ev->x < SIDE_W) {
+        int i = (ev->y - BAR_H - 8) / 28;
+        if (ev->a == ZX_BTN_LEFT && ev->y >= BAR_H + 8 && i < PLACES) { go(PLACE[i].path); return 1; }
+        return 0;
+    }
+    if (view_active() || ev->y < LIST_Y) return 0;
+    int i = g_scroll + (ev->y - LIST_Y) / ROW_H;
+    g_sel = i < files_count() ? i : -1;
+    if (ev->a == ZX_BTN_RIGHT) { menu_open(ev->x, ev->y); return 1; }
+    int now = uptime_ms(), twice = g_sel >= 0 && g_sel == last_sel && now - last_ms <= DBL_MS;
+    last_ms = now;
+    last_sel = twice ? -1 : g_sel;               /* üçüncü tık yeni bir çift tık sayılmasın */
+    if (twice) open_selected();
+    return 1;
+}
+
+static int on_event(const struct zx_event *ev) {
+    if (ev->type == ZX_EV_RESIZE) { zui_win_remap(&g_win); return 1; }
+    if (g_dlg) return dialog_event(ev);
+    if (g_menu.open) {
+        int id = zui_menu_event(&g_menu, ev);
+        if (id > 0) command(id);
+        return id != 0;
+    }
+    if (ev->type == ZX_EV_MOUSE_WHEEL) {
+        int step = ev->a > 0 ? -3 : 3;
+        if (view_active()) view_scroll(step);
+        else g_scroll += step;
+        return 1;
+    }
+    int dirty = 0, r = zui_textbox_event(&g_addr, ev);
+    if (r == 2) {
+        g_addr.state &= ~ZUI_STATE_FOCUSED;
+        go(g_addr.text);
+        return 1;
+    }
+    if (ev->type == ZX_EV_KEY_DOWN) return (g_addr.state & ZUI_STATE_FOCUSED) ? r : on_key(ev);
+    dirty |= r;
+    for (int i = 0; i < B_COUNT; i++) {
+        r = zui_button_event(&g_btn[i], ev);
+        g_btn[i].state &= ~ZUI_STATE_FOCUSED;    /* klavye listenindir */
+        if (r == 1 && i == B_BACK)    go_history(-1);
+        if (r == 1 && i == B_FWD)     go_history(1);
+        if (r == 1 && i == B_UP)      go_up();
+        if (r == 1 && i == B_REFRESH) command(M_REFRESH);
+        dirty |= r;
+    }
+    if (ev->type == ZX_EV_MOUSE_DOWN) dirty |= on_mouse_down(ev);
+    return dirty != 0;
+}
+
+/* ── Test ───────────────────────────────────────────────────────────────── */
+
+#define T "/disk/fat0/extest"
+
+static int put(const char *path, const char *text) {
+    int fd = creat(path), n = strlen(text);
+    if (fd < 0) return -1;
+    int w = write(fd, text, n);
+    close(fd);
+    return w == n ? 0 : -1;
+}
+
+static int has(const char *path, const char *text) {
+    char b[64];
+    int fd = open(path, O_RDONLY), n = fd < 0 ? -1 : read(fd, b, sizeof(b) - 1);
+    if (fd >= 0) close(fd);
+    if (n < 0) return 0;
+    b[n] = '\0';
+    return !strcmp(b, text);
+}
+
+static int missing(const char *path) { struct stat st; return stat(path, &st) < 0; }
+
+static int self_test(void) {
+    char p[ZX_PATH_MAX];
+    if (!missing(T)) files_remove(T);
+    app_check(mkdir(T) == 0 && mkdir(T "/ZKLASOR") == 0 && put(T "/a.txt", "bir") == 0 && put(T "/ZKLASOR/b.txt", "iki") == 0,
+              "explorer: test dosyalari olusturuldu");
+    app_check(files_list(T) == 2 && files_at(0)->is_dir && !strcmp(files_at(1)->name, "a.txt") && files_at(1)->size == 3,
+              "explorer: liste klasorleri one aliyor, boyut dogru");
+    app_check(files_copy(T "/ZKLASOR", T "/KOPYA") == 0 && has(T "/KOPYA/b.txt", "iki") && has(T "/ZKLASOR/b.txt", "iki"),
+              "explorer: klasor icindekilerle kopyalandi");
+    app_check(files_copy(T "/ZKLASOR", T "/ZKLASOR/IC") < 0 && errno == EINVAL && files_copy(T "/a.txt", T "/KOPYA/b.txt") < 0 &&
+              errno == EEXIST && has(T "/KOPYA/b.txt", "iki"), "explorer: kendi icine ve var olanin ustune kopyalanmaz");
+    app_check(files_move(T "/a.txt", T "/KOPYA/c.txt") == 0 && missing(T "/a.txt") && has(T "/KOPYA/c.txt", "bir"),
+              "explorer: dosya tasindi");
+    app_check(files_move(T "/KOPYA", T "/ZKLASOR/KOPYA") == 0 && has(T "/ZKLASOR/KOPYA/c.txt", "bir") &&
+              files_move(T "/ZKLASOR", T "/ZKLASOR/KOPYA/X") < 0, "explorer: klasor tasindi, kendi altina tasinmaz");
+    app_check(files_free_name(T "/ZKLASOR", "b.txt", p) == 0 && !strcmp(path_name(p), "b (2).txt"), "explorer: dolu ad icin yeni ad bulunuyor");
+    app_check(files_copy("/live/version", T "/v.txt") == 0 && files_copy("/wire/zero", T "/Z") < 0,
+              "explorer: /live dosyasi kopyalanir, aygit kopyalanmaz");
+    app_check(view_open(T "/ZKLASOR/b.txt") == 0 && view_active(), "explorer: metin onizleme aciliyor");
+    view_close();
+    struct stat st;
+    app_check(app_for("logo.png") && app_for("a.bmp") && !app_for("a.txt") && stat(PICTURE_APP, &st) == 0 &&
+              !strcmp(app_for("index.html"), BROWSER_APP) && !strcmp(app_for("A.HTM"), BROWSER_APP) && stat(BROWSER_APP, &st) == 0,
+              "explorer: resimler Resim Goruntuleyici'ye, sayfalar Aurora'ya yonleniyor");
+    go(T);
+    go(T "/ZKLASOR");
+    go_history(-1);
+    int back = !strcmp(g_dir, T);
+    go_history(1);
+    app_check(back && !strcmp(g_dir, T "/ZKLASOR"), "explorer: geri ve ileri");
+    app_check(files_remove(T) == 0 && missing(T), "explorer: klasor icindekilerle silindi");
+    return g_apptest_fail != 0;
+}
+
+int main(int argc, char **argv) {
+    static const char *const LABEL[B_COUNT] = { "<", ">", "Üst", "Yenile" };
+    static const int32_t WIDTH[B_COUNT] = { 28, 28, 44, 68 };
+    int32_t x = 8;
+    for (int i = 0; i < B_COUNT; i++) {
+        zui_button_init(&g_btn[i], i, x, 6, WIDTH[i], 28, LABEL[i], 0);
+        x += WIDTH[i] + 6;
+    }
+    zui_textbox_init(&g_addr, x + 2, 6, 100, 28, "Adres");
+    zui_textbox_init(&g_input, 0, 0, 100, 30, "Ad (en çok 8 harf + 3 uzantı)");
+    zui_button_init(&g_ok, 0, 0, 0, 88, 28, "Tamam", 1);
+    zui_button_init(&g_cancel, 0, 0, 0, 88, 28, "Vazgeç", 0);
+    zui_menu_init(&g_menu);
+
+    if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
+
+    zui_theme_load_cfg(ZUI_THEME_PATH);
+    if (zui_win_open(&g_win, "Dosya Gezgini", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 680, 440, 0, ZX_WIN_LAYER_NORMAL) < 0) {
+        printf("explorer: pencere acilamadi: %s\n", strerror(errno));
+        return 1;
+    }
+    zwin_set_min_size(g_win.id, 480, 280);
+    go(argc > 1 ? argv[1] : HOME_DIR);
+    if (!g_hist_n) go("/");
+    draw();
+
+    for (;;) {
+        struct zx_event ev;
+        int r = zui_win_poll(&g_win, &ev, 500), dirty = 0, st;
+        while (wait_nohang(-1, &st) > 0) { }     /* başlatılıp biten programları topla */
+        if (r < 0) break;
+        for (; r == 1; r = zui_win_poll(&g_win, &ev, 0)) {       /* biriken olaylar tek çizimde */
+            if (ev.type == ZX_EV_CLOSE) { zui_win_close(&g_win); return 0; }
+            dirty |= on_event(&ev);
+        }
+        if (dirty) draw();
+    }
+    zui_win_close(&g_win);
+    return 0;
+}

@@ -6,8 +6,7 @@
 
 #include "shell_cmd.h"
 #include "vfs.h"
-#include "userfs.h"
-#include "fat32.h"
+#include "zerux/abi.h"
 #include "pci.h"
 #include "elf.h"
 #include "task.h"
@@ -18,41 +17,42 @@
 
 char g_cwd[256] = "/";
 
-/* Join base path + child name into out (max 256 chars) */
-void path_join(const char *base, const char *child, char *out, size_t out_sz) {
-    size_t blen = kstrlen(base);
-    int need_slash = (blen > 0 && base[blen - 1] != '/');
-    size_t i = 0;
-    while (i < out_sz - 1 && base[i]) { out[i] = base[i]; i++; }
-    if (need_slash && i < out_sz - 1) { out[i++] = '/'; }
-    size_t j = 0;
-    while (i < out_sz - 1 && child[j]) { out[i++] = child[j++]; }
-    out[i] = '\0';
+/* g_cwd'ye göre mutlak, sadeleştirilmiş yol ("." ".." "//" temizlenir).
+ * Geçersizse out boş kalır; vfs_* boş yolu "yok" sayar. */
+void resolve_path(const char *input, char *out, size_t out_sz) {
+    if (vfs_path_normalize(g_cwd, input, out, (uint32_t)out_sz) < 0) out[0] = '\0';
 }
 
-/* Resolve a path: if starts with '/' it's absolute, else join with g_cwd */
-void resolve_path(const char *input, char *out, size_t out_sz) {
-    if (input[0] == '/') {
-        size_t i = 0;
-        while (i < out_sz - 1 && input[i]) { out[i] = input[i]; i++; }
-        out[i] = '\0';
-    } else {
-        path_join(g_cwd, input, out, out_sz);
+static const char *err_text(int err) {
+    switch (-err) {
+        case ZX_ENOENT:       return "no such file or directory";
+        case ZX_EEXIST:       return "already exists";
+        case ZX_ENOTDIR:      return "not a directory";
+        case ZX_EISDIR:       return "is a directory";
+        case ZX_ENOTEMPTY:    return "directory not empty";
+        case ZX_ENOSPC:       return "no space left";
+        case ZX_EROFS:        return "not supported here (use /disk/fat0 or /user)";
+        case ZX_ENAMETOOLONG: return "name too long (max 127 bytes)";
+        case ZX_EINVAL:       return "invalid name";
+        default:              return "I/O error";
     }
 }
 
-int is_fat32_cwd(void) {
-    return (kstrncmp(g_cwd, "/disk/fat0", 10) == 0);
-}
-
-int is_user_cwd(void) {
-    return (kstrncmp(g_cwd, "/user", 5) == 0);
-}
-
-uint32_t fat32_cwd_cluster(void) {
-    vfs_node_t *node = vfs_lookup(g_cwd);
-    if (!node) return fat32_get_root_cluster();
-    return node->inode;
+/* Dosyanın tamamını yazdırır. /wire/zero gibi bitmeyen aygıtlar için üst sınır var. */
+int cmd_print_file(const char *path, char *out, uint32_t max) {
+    int fd = vfs_open(path, 0);
+    if (fd < 0) return -1;
+    char buf[512];
+    int32_t n = 0;
+    uint32_t total = 0;
+    shell_interrupt_requested = false;
+    while (total < 65536 && !shell_interrupt_requested && (n = vfs_read(fd, buf, sizeof(buf) - 1)) > 0) {
+        buf[n] = '\0';
+        cmd_printf(out, max, "%s", buf);
+        total += (uint32_t)n;
+    }
+    vfs_close(fd);
+    return n < 0 ? -1 : 0;
 }
 
 int cmd_pwd(int argc, char **argv, char *out, uint32_t max) {
@@ -62,37 +62,15 @@ int cmd_pwd(int argc, char **argv, char *out, uint32_t max) {
 }
 
 int cmd_cd(int argc, char **argv, char *out, uint32_t max) {
-    const char *target = (argc > 1) ? argv[1] : "/";
-
-    if (kstrcmp(target, "/") == 0 || target[0] == '\0') {
-        g_cwd[0] = '/'; g_cwd[1] = '\0';
-        return 0;
-    }
-
-    if (kstrcmp(target, "..") == 0) {
-        int len = (int)kstrlen(g_cwd);
-        if (len <= 1) return 0; /* Already at root */
-        if (g_cwd[len - 1] == '/') len--;
-        while (len > 0 && g_cwd[len - 1] != '/') len--;
-        if (len == 0) len = 1;
-        g_cwd[len] = '\0';
-        return 0;
-    }
-
     char resolved[256];
-    resolve_path(target, resolved, sizeof(resolved));
+    resolve_path((argc > 1) ? argv[1] : "/", resolved, sizeof(resolved));
 
-    int fd = vfs_open(resolved, 0);
-    if (fd < 0) {
-        cmd_printf(out, max, "cd: no such directory: '%s'\n", resolved);
+    vfs_node_t *node = vfs_lookup(resolved);
+    if (!node || vfs_node_type(node) != VFS_DIRECTORY) {
+        cmd_printf(out, max, "cd: '%s': %s\n", argv[1], node ? "not a directory" : "no such directory");
         return -1;
     }
-    vfs_close(fd);
-
-    size_t i = 0;
-    while (i < 255 && resolved[i]) { g_cwd[i] = resolved[i]; i++; }
-    if (i > 1 && g_cwd[i - 1] == '/') i--;
-    g_cwd[i] = '\0';
+    for (size_t i = 0; i < sizeof(g_cwd); i++) g_cwd[i] = resolved[i];
     return 0;
 }
 
@@ -132,105 +110,46 @@ int cmd_cat(int argc, char **argv, char *out, uint32_t max) {
     char resolved[256];
     resolve_path(argv[1], resolved, sizeof(resolved));
 
-    int fd = vfs_open(resolved, 0);
-    if (fd < 0) {
-        cmd_printf(out, max, "cat: cannot open '%s': No such file\n", resolved);
+    cmd_printf(out, max, "\n--- [VFS CAT: %s] ---\n", resolved);
+    if (cmd_print_file(resolved, out, max) < 0) {
+        cmd_printf(out, max, "cat: cannot read '%s'\n", resolved);
         return -1;
     }
-
-    char buf[512] = {0};
-    int32_t bytes = vfs_read(fd, buf, sizeof(buf) - 1);
-    vfs_close(fd);
-
-    if (bytes >= 0) {
-        cmd_printf(out, max, "\n--- [VFS CAT: %s] ---\n%s----------------------------------\n", resolved, buf);
-        return 0;
-    }
-    cmd_printf(out, max, "cat: read error on '%s'\n", resolved);
-    return -1;
+    cmd_printf(out, max, "----------------------------------\n");
+    return 0;
 }
 
+/* mkdir / touch / rm: kullanıcı programlarıyla aynı VFS yolu (yetki, ad kuralı ve
+ * "dolu dizin silinmez" denetimleri tek yerde) */
 int cmd_mkdir(int argc, char **argv, char *out, uint32_t max) {
-    if (argc < 2) {
-        cmd_printf(out, max, "Usage: mkdir <dirname>\n");
-        return -1;
-    }
-    const char *name = argv[1];
-
-    if (is_fat32_cwd()) {
-        uint32_t dir_cluster = fat32_cwd_cluster();
-        uint32_t res = fat32_mkdir(dir_cluster, name);
-        if (res == 0) cmd_printf(out, max, "mkdir: failed (disk full or duplicate)\n");
-        else          cmd_printf(out, max, "mkdir: created '%s' on disk\n", name);
-    } else if (is_user_cwd()) {
-        uint32_t parent = userfs_root_inode();
-        if (kstrncmp(g_cwd, "/user/", 6) == 0) {
-            int inode = userfs_find(0, g_cwd + 6);
-            if (inode >= 0) parent = (uint32_t)inode;
-        }
-        int inode = userfs_mkdir(parent, name);
-        if (inode < 0) cmd_printf(out, max, "mkdir: '%s' already exists\n", name);
-        else           cmd_printf(out, max, "mkdir: created '%s'\n", name);
-    } else {
-        cmd_printf(out, max, "mkdir: not supported here (use /disk/fat0 or /user)\n");
-        return -1;
-    }
+    if (argc < 2) { cmd_printf(out, max, "Usage: mkdir <dirname>\n"); return -1; }
+    char path[256];
+    resolve_path(argv[1], path, sizeof(path));
+    int r = vfs_mkdir(path);
+    if (r < 0) { cmd_printf(out, max, "mkdir: '%s': %s\n", argv[1], err_text(r)); return -1; }
+    cmd_printf(out, max, "mkdir: created '%s'\n", path);
     return 0;
 }
 
 int cmd_touch(int argc, char **argv, char *out, uint32_t max) {
-    if (argc < 2) {
-        cmd_printf(out, max, "Usage: touch <filename>\n");
-        return -1;
-    }
-    const char *name = argv[1];
-
-    if (is_fat32_cwd()) {
-        uint32_t dir_cluster = fat32_cwd_cluster();
-        uint32_t res = fat32_create(dir_cluster, name);
-        if (res == 0) cmd_printf(out, max, "touch: failed to create '%s' on disk\n", name);
-        else          cmd_printf(out, max, "touch: created '%s' on disk\n", name);
-    } else if (is_user_cwd()) {
-        uint32_t parent = userfs_root_inode();
-        if (kstrncmp(g_cwd, "/user/", 6) == 0) {
-            int inode = userfs_find(0, g_cwd + 6);
-            if (inode >= 0) parent = (uint32_t)inode;
-        }
-        int inode = userfs_create(parent, name);
-        if (inode < 0) cmd_printf(out, max, "touch: failed to create '%s'\n", name);
-        else           cmd_printf(out, max, "touch: created '%s'\n", name);
-    } else {
-        cmd_printf(out, max, "touch: not supported here (use /disk/fat0 or /user)\n");
-        return -1;
-    }
+    if (argc < 2) { cmd_printf(out, max, "Usage: touch <filename>\n"); return -1; }
+    char path[256];
+    resolve_path(argv[1], path, sizeof(path));
+    int r = vfs_create(path);
+    if (r < 0 && r != -ZX_EEXIST) { cmd_printf(out, max, "touch: '%s': %s\n", argv[1], err_text(r)); return -1; }
+    if (r == 0) cmd_printf(out, max, "touch: created '%s'\n", path);
     return 0;
 }
 
+/* Dosyayı ya da BOŞ dizini siler */
 int cmd_rm(int argc, char **argv, char *out, uint32_t max) {
-    if (argc < 2) {
-        cmd_printf(out, max, "Usage: rm <filename>\n");
-        return -1;
-    }
-    const char *name = argv[1];
-
-    if (is_fat32_cwd()) {
-        uint32_t dir_cluster = fat32_cwd_cluster();
-        int res = fat32_unlink(dir_cluster, name);
-        if (res < 0) cmd_printf(out, max, "rm: '%s': No such file or directory\n", name);
-        else         cmd_printf(out, max, "rm: removed '%s' from disk\n", name);
-    } else if (is_user_cwd()) {
-        uint32_t parent = userfs_root_inode();
-        if (kstrncmp(g_cwd, "/user/", 6) == 0) {
-            int pinode = userfs_find(0, g_cwd + 6);
-            if (pinode >= 0) parent = (uint32_t)pinode;
-        }
-        int inode = userfs_find(parent, name);
-        if (inode < 0) cmd_printf(out, max, "rm: '%s': No such file or directory\n", name);
-        else { userfs_rm((uint32_t)inode); cmd_printf(out, max, "rm: removed '%s'\n", name); }
-    } else {
-        cmd_printf(out, max, "rm: not supported here (use /disk/fat0 or /user)\n");
-        return -1;
-    }
+    if (argc < 2) { cmd_printf(out, max, "Usage: rm <file or empty directory>\n"); return -1; }
+    char path[256];
+    resolve_path(argv[1], path, sizeof(path));
+    int r = vfs_unlink(path);
+    if (r == -ZX_EISDIR) r = vfs_rmdir(path);
+    if (r < 0) { cmd_printf(out, max, "rm: '%s': %s\n", argv[1], err_text(r)); return -1; }
+    cmd_printf(out, max, "rm: removed '%s'\n", path);
     return 0;
 }
 
@@ -240,38 +159,30 @@ int cmd_edit(int argc, char **argv, char *out, uint32_t max) {
         return -1;
     }
     const char *name = argv[1];
-
-    if (!is_fat32_cwd() && !is_user_cwd()) {
-        cmd_printf(out, max, "edit: not supported here (use /disk/fat0 or /user)\n");
-        return -1;
-    }
-
     char full_path[256];
-    path_join(g_cwd, name, full_path, sizeof(full_path));
-
-    if (is_fat32_cwd()) {
-        uint32_t dir_cluster = fat32_cwd_cluster();
-        fat32_create(dir_cluster, name);
-    } else {
-        uint32_t parent = userfs_root_inode();
-        if (kstrncmp(g_cwd, "/user/", 6) == 0) {
-            int pinode = userfs_find(0, g_cwd + 6);
-            if (pinode >= 0) parent = (uint32_t)pinode;
-        }
-        int uinode = userfs_find(parent, name);
-        if (uinode < 0) userfs_create(parent, name);
-    }
+    resolve_path(name, full_path, sizeof(full_path));
 
     static char edit_buf[4096];
     uint32_t edit_pos = 0;
-    for (uint32_t i = 0; i < 4096; i++) edit_buf[i] = 0;
 
-    int vfs_fd = vfs_open(full_path, 0);
-    if (vfs_fd >= 0) {
-        edit_pos = vfs_read(vfs_fd, edit_buf, 4095);
-        vfs_close(vfs_fd);
-        edit_buf[edit_pos] = '\0';
+    vfs_node_t *node = vfs_lookup(full_path);
+    if (node && vfs_node_type(node) != VFS_FILE) {
+        cmd_printf(out, max, "edit: '%s': not a regular file\n", name);
+        return -1;
     }
+    if (node && node->length >= sizeof(edit_buf)) {      /* kaydedince gerisi silinirdi */
+        cmd_printf(out, max, "edit: '%s' is too large (max %u bytes)\n", name, (uint32_t)sizeof(edit_buf) - 1);
+        return -1;
+    }
+    if (node) {
+        int fd = vfs_open(full_path, 0);
+        int32_t n = 0;
+        while (fd >= 0 && edit_pos < sizeof(edit_buf) - 1 &&
+               (n = vfs_read(fd, edit_buf + edit_pos, sizeof(edit_buf) - 1 - edit_pos)) > 0) edit_pos += (uint32_t)n;
+        if (fd >= 0) vfs_close(fd);
+        if (fd < 0 || n < 0) { cmd_printf(out, max, "edit: cannot read '%s'\n", name); return -1; }
+    }
+    edit_buf[edit_pos] = '\0';
 
     serial_printf("--- edit: %s ---\n", name);
     serial_printf("Press 'q' to Quit (Discard). Press Ctrl+Q to Save & Exit.\n---\n");
@@ -307,14 +218,17 @@ int cmd_edit(int argc, char **argv, char *out, uint32_t max) {
         }
     }
 
-    int wfd = vfs_open(full_path, 1);
-    if (wfd >= 0) {
-        vfs_write(wfd, edit_buf, edit_pos);
-        vfs_close(wfd);
-        cmd_printf(out, max, "\n[EDIT] '%s' saved (%u bytes).\n", name, edit_pos);
-    } else {
-        cmd_printf(out, max, "\n[EDIT] Failed to open '%s' for saving.\n", name);
+    int r = vfs_create(full_path);
+    int wfd = (r == 0 || r == -ZX_EEXIST) ? vfs_open(full_path, 1) : -1;
+    bool ok = wfd >= 0 && vfs_truncate(wfd) == 0 &&
+              (edit_pos == 0 || vfs_write(wfd, edit_buf, edit_pos) == (int32_t)edit_pos);
+    if (wfd >= 0) vfs_close(wfd);
+    if (!ok) {
+        cmd_printf(out, max, "\n[EDIT] '%s' could not be saved: %s\n", name,
+                   (r < 0 && r != -ZX_EEXIST) ? err_text(r) : "write error");
+        return -1;
     }
+    cmd_printf(out, max, "\n[EDIT] '%s' saved (%u bytes).\n", name, edit_pos);
     return 0;
 }
 
@@ -326,20 +240,19 @@ int cmd_lspci(int argc, char **argv, char *out, uint32_t max) {
 
 int cmd_run(int argc, char **argv, char *out, uint32_t max) {
     if (argc < 2) {
-        cmd_printf(out, max, "Usage: run <path> (e.g. run /disk/fat0/BIN/HELLO.ELF)\n");
+        cmd_printf(out, max, "Usage: run <path> (e.g. run /disk/fat0/bin/hello.elf)\n");
         return -1;
     }
 
     char resolved[256];
     resolve_path(argv[1], resolved, sizeof(resolved));
 
-    int pid = elf32_load_and_exec(resolved, argc - 1, (const char**)&argv[1]);
-    if (pid > 0) {
-        cmd_printf(out, max, "[SHELL] Waiting for PID %d to exit...\n", pid);
-        int exit_code = task_waitpid(pid);
-        cmd_printf(out, max, "[SHELL] PID %d exited with code %d.\n", pid, exit_code);
-        return exit_code;
+    int exit_code = 0;
+    int err = shell_run_elf(resolved, argc - 1, &argv[1], &exit_code);
+    if (err < 0) {
+        cmd_printf(out, max, "run: failed to execute '%s' (errno %d)\n", resolved, -err);
+        return -1;
     }
-    cmd_printf(out, max, "run: failed to execute '%s'\n", resolved);
-    return -1;
+    cmd_printf(out, max, "[SHELL] '%s' exited with code %d.\n", resolved, exit_code);
+    return exit_code;
 }

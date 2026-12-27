@@ -90,8 +90,7 @@ BOOL FillRect(HDC hdc, const ZX_RECT *rect, DWORD color) {
 }
 
 BOOL DrawText(HDC hdc, LPCSTR text, int length, ZX_RECT *rect, DWORD format) {
-    /* Argumanlari paketlememiz gerekecek ileride (3 limitini asiyoruz text, length, rect, format).
-       Simdilik stub (kernel gormezden gelsin). */
+    (void)length; (void)rect; (void)format;   /* kernel cizim cagrilarini henuz desteklemiyor (-50) */
     int res = syscall3(SYS_GUI, 10 /* GUI_DRAW_TEXT */, (uint32_t)hdc, (uint32_t)text);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;

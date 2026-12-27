@@ -108,6 +108,8 @@ SECTIONS {
      * static and initialized to 0 — those actually go into .bss, not .data,
      * because zero-initialized data doesn't need storage in the binary.
      */
+    . = ALIGN(4096);
+    _kernel_ro_end = .;     /* buraya kadar salt okunur (vmm_protect_kernel) */
     .data : {
         *(.data)
         *(.data.*)

@@ -9,6 +9,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "boot_info.h"
 #include "serial.h"
 #include <stddef.h>
@@ -34,47 +35,33 @@ static const char *e820_type_to_string(uint32_t type) {
 void boot_info_init(boot_info_t *info) {
     g_total_usable_ram = 0;
 
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — BIOS E820 Physical Memory Map\n");
-    serial_printf("===========================================\n");
-
     if (!info || info->magic != BOOT_INFO_MAGIC) {
-        serial_printf("[E820] WARNING: Invalid boot_info magic (expected 0x%x, got 0x%x).\n",
-                      BOOT_INFO_MAGIC, info ? info->magic : 0);
-        serial_printf("[E820] Memory map detection failed or unsupported by BIOS!\n");
+        kerr("mem", "no BIOS E820 memory map (boot_info magic 0x%x)", info ? info->magic : 0);
         return;
     }
 
     g_boot_info = info;
     e820_entry_t *map = (e820_entry_t*)info->e820_addr;
 
-    serial_printf("[E820] Total Entries: %u (Map Address: %p)\n\n", info->e820_count, (void*)info->e820_addr);
 
     for (uint32_t i = 0; i < info->e820_count; i++) {
         uint32_t base_low  = (uint32_t)(map[i].base_addr & 0xFFFFFFFF);
         uint32_t base_high = (uint32_t)(map[i].base_addr >> 32);
-        uint32_t len_low   = (uint32_t)(map[i].length & 0xFFFFFFFF);
-        uint32_t size_kb   = len_low / 1024;
+        uint32_t size_kb   = (uint32_t)(map[i].length >> 10);
 
         if (map[i].type == E820_TYPE_USABLE) {
             g_total_usable_ram += map[i].length;
         }
 
-        if (base_high == 0) {
-            serial_printf("[E820] Entry #%u: Base=0x%x  Length=0x%x (%u KB)  Type=%u (%s)\n",
-                          i, base_low, len_low, size_kb, map[i].type, e820_type_to_string(map[i].type));
-        } else {
-            serial_printf("[E820] Entry #%u: Base=0x%x%x  Length=0x%x  Type=%u (%s)\n",
-                          i, base_high, base_low, len_low, map[i].type, e820_type_to_string(map[i].type));
-        }
+        kdbg("mem", "e820[%u] base=0x%x%x len=%u KB %s", i, base_high, base_low, size_kb,
+             e820_type_to_string(map[i].type));
     }
 
     uint32_t total_mb = (uint32_t)(g_total_usable_ram / (1024 * 1024));
     uint32_t total_kb = (uint32_t)(g_total_usable_ram / 1024);
 
-    serial_printf("-------------------------------------------\n");
-    serial_printf("[E820] Total Usable System RAM: %u MB (%u KB)\n", total_mb, total_kb);
-    serial_printf("===========================================\n\n");
+    kinfo("mem", "RAM: %u MB usable (%u E820 regions)", total_mb, info->e820_count);
+    (void)total_kb;
 }
 
 /* =============================================================================

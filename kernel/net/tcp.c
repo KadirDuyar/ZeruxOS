@@ -4,6 +4,8 @@
  * =============================================================================
  */
 
+#include "klog.h"
+#include "cpu.h"
 #include <stdbool.h>
 #include "net.h"
 #include "wait.h"
@@ -14,9 +16,29 @@
 #include "tcp.h"
 #include "serial.h"
 #include "poll.h"
+#include "zerux/abi.h"
 
 #define MAX_TCP_SOCKETS 64
 tcp_socket_t g_tcp_sockets[MAX_TCP_SOCKETS];
+
+/* Sıra numaraları 2^32'de sarar: karşılaştırma farkın işaretiyle yapılır (RFC 793 3.3) */
+static inline bool seq_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
+static inline bool seq_le(uint32_t a, uint32_t b) { return (int32_t)(a - b) <= 0; }
+
+void tcp_get_peer(int socket_id, uint32_t *ip, uint16_t *port) {
+    bool ok = socket_id >= 0 && socket_id < MAX_TCP_SOCKETS;
+    *ip   = ok ? g_tcp_sockets[socket_id].remote_ip : 0;
+    *port = ok ? g_tcp_sockets[socket_id].remote_port : 0;
+}
+
+bool tcp_is_connected(uint32_t ip, uint16_t port, uint16_t local_port) {
+    for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
+        const tcp_socket_t *s = &g_tcp_sockets[i];
+        if (s->active && s->state != TCP_STATE_LISTEN && s->state != TCP_STATE_CLOSED &&
+            s->local_port == local_port && s->remote_port == port && s->remote_ip == ip) return true;
+    }
+    return false;
+}
 
 /* Dynamic port allocation starts here */
 static uint16_t g_next_local_port = 49152; 
@@ -45,13 +67,16 @@ void tcp_init(void) {
         g_tcp_sockets[i].active = false;
         g_tcp_sockets[i].state  = TCP_STATE_CLOSED;
     }
-    serial_printf("[TCP] Transmission Control Protocol Initialized.\n");
+    kdbg("tcp", "Transmission Control Protocol Initialized.");
 }
 
 /* Helper to free transmission queue and deactivate socket */
 void tcp_destroy_socket(tcp_socket_t *sock) {
     sock->state = TCP_STATE_CLOSED;
-    sock->active = false;
+    /* Sahibi olan soketin slotu boşa çıkmaz: aksi halde RST'den sonra aynı
+     * numara yeni bir bağlantıya verilir ve eski fd onu okur/kapatırdı. */
+    sock->closed_by_peer = true;
+    if (!sock->owned) sock->active = false;
     
     tcp_segment_t *seg = sock->tx_queue_head;
     while (seg) {
@@ -156,12 +181,13 @@ void tcp_send_segment(tcp_socket_t *sock, uint32_t seq, uint8_t flags, const uin
 }
 
 /* Posix-like Socket API */
-int tcp_socket_open(void) {
+static int tcp_socket_open_nl(void) {
     for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
         if (!g_tcp_sockets[i].active) {
             tcp_socket_t *sock = &g_tcp_sockets[i];
             kmemset(sock, 0, sizeof(tcp_socket_t));
             sock->active = true;
+            sock->owned  = true;    /* tcp_close() ile bırakılır */
             sock->state = TCP_STATE_CLOSED;
             sock->local_port = tcp_get_ephemeral_port();
             sock->window = TCP_RX_BUF_SIZE;
@@ -192,7 +218,29 @@ int tcp_socket_open(void) {
     return -1;
 }
 
-int tcp_bind(int socket_id, uint16_t local_port) {
+/* Tablo doluysa en eski TIME_WAIT soketini boşalt: kısa sürede çok bağlantı
+ * açıp kapatan bir istemci 5 saniye boyunca yeni bağlantıları engellemesin. */
+static bool tcp_recycle_time_wait(void) {
+    tcp_socket_t *oldest = NULL;
+    uint32_t now = timer_get_uptime_ms();
+    for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
+        tcp_socket_t *s = &g_tcp_sockets[i];
+        if (!s->active || s->owned || s->state != TCP_STATE_TIME_WAIT) continue;
+        if (!oldest || now - s->last_activity_tick > now - oldest->last_activity_tick) oldest = s;
+    }
+    if (oldest) tcp_destroy_socket(oldest);
+    return oldest != NULL;
+}
+
+int tcp_socket_open(void) {
+    uint32_t fl = irq_save();
+    int r = tcp_socket_open_nl();
+    if (r < 0 && tcp_recycle_time_wait()) r = tcp_socket_open_nl();
+    irq_restore(fl);
+    return r;
+}
+
+static int tcp_bind_nl(int socket_id, uint16_t local_port) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
@@ -201,17 +249,23 @@ int tcp_bind(int socket_id, uint16_t local_port) {
     /* Close existing socket on this port if it's TIME_WAIT or TIME_WAIT zombie */
     for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
         if (i != socket_id && g_tcp_sockets[i].active && g_tcp_sockets[i].local_port == local_port) {
-            if (g_tcp_sockets[i].state == TCP_STATE_TIME_WAIT || g_tcp_sockets[i].state == TCP_STATE_CLOSED || g_tcp_sockets[i].state == TCP_STATE_CLOSE_WAIT) {
-                g_tcp_sockets[i].active = false; /* SO_REUSEADDR implicitly */
-            } else {
-                return -1; /* Port in use */
-            }
+            /* Yalnızca dinleyen bir soket portu meşgul eder. Eski bağlantılar
+             * 4'lü (IP+port çifti) ile ayırt edilir; kapanmalarını beklemek
+             * yeniden başlayan bir sunucuyu engellerdi (SO_REUSEADDR). */
+            if (g_tcp_sockets[i].state == TCP_STATE_LISTEN) return -ZX_EADDRINUSE;
         }
     }
     
     sock->local_port = local_port;
     sock->local_ip = g_local_ip;
     return 0;
+}
+
+int tcp_bind(int socket_id, uint16_t local_port) {
+    uint32_t fl = irq_save();
+    int r = tcp_bind_nl(socket_id, local_port);
+    irq_restore(fl);
+    return r;
 }
 
 int tcp_listen(int socket_id, int backlog) {
@@ -222,67 +276,124 @@ int tcp_listen(int socket_id, int backlog) {
     
     sock->state = TCP_STATE_LISTEN;
     sock->backlog = backlog;
-    serial_printf("[TCP] Socket %d LISTENING on port %d (backlog: %d)\n", socket_id, sock->local_port, backlog);
+    kdbg("tcp", "Socket %d LISTENING on port %d (backlog: %d)", socket_id, sock->local_port, backlog);
     return 0;
 }
 
-int tcp_accept(int socket_id) {
+static int tcp_accept_nl(int socket_id) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
     if (!sock->active || sock->state != TCP_STATE_LISTEN) return -1;
     
-    while (sock->accept_head == sock->accept_tail) {
-        /* No pending established connections, wait */
-        wait_event_interruptible(&sock->accept_wait_queue);
+    int child_id;
+    for (;;) {
+        while (sock->accept_head == sock->accept_tail) {
+            /* No pending established connections, wait */
+            wait_event_interruptible(&sock->accept_wait_queue);
+            if (!sock->active || sock->state != TCP_STATE_LISTEN) return -1; /* dinleyici kapandı */
+        }
+
+        /* head/tail serbestçe artan sayaçlardır; yalnızca dizin alınırken sarılır */
+        child_id = sock->accept_queue[sock->accept_head % 16];
+        sock->accept_head++;
+
+        /* Kuyrukta beklerken RST ile ölmüş (slotu belki yeniden kullanılmış) olabilir */
+        tcp_socket_t *c = &g_tcp_sockets[child_id];
+        if (c->active && c->parent_socket == socket_id && c->state != TCP_STATE_SYN_RECEIVED) break;
     }
-    
-    int child_id = sock->accept_queue[sock->accept_head];
-    sock->accept_head = (sock->accept_head + 1) % 16;
+    g_tcp_sockets[child_id].owned = true;
     
     /* Detach from parent */
     g_tcp_sockets[child_id].parent_socket = -1;
     
-    serial_printf("[TCP] Socket %d ACCEPTED child socket %d\n", socket_id, child_id);
+    kdbg("tcp", "Socket %d ACCEPTED child socket %d", socket_id, child_id);
     return child_id;
 }
 
-int tcp_connect(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
+int tcp_accept(int socket_id) {
+    uint32_t fl = irq_save();
+    int r = tcp_accept_nl(socket_id);
+    irq_restore(fl);
+    return r;
+}
+
+static int tcp_connect_nl(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
     if (!sock->active) return -1;
     if (sock->state != TCP_STATE_CLOSED) return -1;
-    
+
+    /* 127.x.x.x kendi adresimizdir: yanıtlar g_local_ip'den geleceği için
+     * bağlantı da o adresle kurulmalı, yoksa SYN|ACK eşleşmez. */
+    if ((remote_ip >> 24) == 127) remote_ip = g_local_ip;
+    sock->closed_by_peer = false;
+
     sock->remote_ip = remote_ip;
     sock->remote_port = remote_port;
     sock->local_ip = g_local_ip;
     
-    /* ISN (Initial Sequence Number) - In a real OS this should be random */
-    sock->snd_nxt = timer_get_ticks();
-    sock->snd_una = sock->snd_nxt;
-    
+    /* ISN tahmin edilememeli: bağlantıya dışarıdan veri sokulabilirdi */
+    uint32_t isn = net_random();
+    sock->snd_nxt = isn;
+    sock->snd_una = isn;
+
     sock->state = TCP_STATE_SYN_SENT;
-    
+
     /* Send SYN */
-    tcp_send_segment(sock, sock->snd_nxt, TCP_SYN, NULL, 0);
+    tcp_send_segment(sock, isn, TCP_SYN, NULL, 0);
     sock->snd_nxt++; /* SYN consumes a sequence number */
-    
-    return 0;
+
+    /* Bloklayan connect(): el sıkışma tamamlanana (ESTABLISHED), RST gelene
+     * veya zaman aşımına kadar bekle. SYN her ~1 saniyede yeniden gönderilir. */
+    const uint32_t timeout_ms = 5000;
+    const uint32_t retx_ms    = 1000;
+    uint32_t waited = 0;
+    while (sock->active && sock->state == TCP_STATE_SYN_SENT && waited < timeout_ms) {
+        task_sleep_ms(10);
+        waited += 10;
+        if (waited % retx_ms == 0 && sock->active && sock->state == TCP_STATE_SYN_SENT) {
+            tcp_send_segment(sock, isn, TCP_SYN, NULL, 0);
+        }
+    }
+
+    /* CLOSE_WAIT: bağlantı kuruldu, karşı taraf biz bakana kadar kendi yönünü kapattı */
+    if (sock->active && (sock->state == TCP_STATE_ESTABLISHED || sock->state == TCP_STATE_CLOSE_WAIT)) return 0;
+
+    /* RST ile reddedildi ya da zaman aşımı */
+    if (sock->active && sock->state == TCP_STATE_SYN_SENT) {
+        sock->state = TCP_STATE_CLOSED;
+        kdbg("tcp", "connect() timed out on socket %d", socket_id);
+        return -ZX_ETIMEDOUT;
+    }
+    kdbg("tcp", "connect() refused on socket %d", socket_id);
+    return -ZX_ECONNREFUSED;
 }
 
-int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags) {
+int tcp_connect(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
+    uint32_t fl = irq_save();
+    int r = tcp_connect_nl(socket_id, remote_ip, remote_port);
+    irq_restore(fl);
+    return r;
+}
+
+static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
     uint32_t offset = 0;
     while (offset < len) {
+        /* Karşı taraf yalnızca kendi yönünü kapatmış olabilir (CLOSE_WAIT): yazmaya devam */
+        if (!sock->active || (sock->state != TCP_STATE_ESTABLISHED && sock->state != TCP_STATE_CLOSE_WAIT)) {
+            return offset > 0 ? (int)offset : -1;
+        }
         uint32_t inflight = sock->snd_nxt - sock->snd_una;
         uint32_t eff_wnd = (sock->snd_wnd < sock->cwnd) ? sock->snd_wnd : sock->cwnd;
         
         /* Wait until there is space in our transmission buffer and Congestion window is open */
         while (inflight >= eff_wnd || sock->tx_inflight_bytes >= TCP_TX_BUF_SIZE) {
-            if (!sock->active || sock->state != TCP_STATE_ESTABLISHED) return -1;
+            if (!sock->active || (sock->state != TCP_STATE_ESTABLISHED && sock->state != TCP_STATE_CLOSE_WAIT)) return -1;
             
             if (flags & O_NONBLOCK) return offset > 0 ? (int)offset : -1; /* EAGAIN conceptually */
             
@@ -317,10 +428,16 @@ int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags) {
         
         /* Allocate Segment */
         tcp_segment_t *seg = kzalloc(sizeof(tcp_segment_t));
+        uint8_t *seg_data = seg ? kmalloc(chunk) : NULL;
+        if (!seg_data) {                     /* bellek yok: gönderilebileni bildir */
+            if (seg) kfree(seg);
+            offset += chunk_offset;
+            return offset > 0 ? (int)offset : -1;
+        }
         seg->seq = sock->snd_nxt;
         seg->len = chunk;
         seg->flags = segment_flags;
-        seg->payload = kmalloc(chunk);
+        seg->payload = seg_data;
         kmemcpy(seg->payload, data + offset + chunk_offset, chunk);
         seg->send_time = timer_get_uptime_ms();
         seg->retry_count = 0;
@@ -349,8 +466,15 @@ int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags) {
     return offset;
 }
 
+int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags) {
+    uint32_t fl = irq_save();
+    int r = tcp_send_nl(socket_id, data, len, flags);
+    irq_restore(fl);
+    return r;
+}
+
 /* Receive Data from Socket (Blocking or Non-Blocking) */
-int tcp_recv(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags) {
+static int tcp_recv_nl(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
@@ -381,18 +505,46 @@ int tcp_recv(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags) {
         }
     }
     sock->rx_len -= read_len;
+    uint32_t old_window = sock->window;
     sock->window = TCP_RX_BUF_SIZE - sock->rx_len; /* Update window size dynamically */
+
+    /* Pencere kapanmak üzereyken yer açıldıysa karşı tarafa bildir; aksi halde
+     * gönderen, keep-alive gelene kadar (10 sn) beklerdi. */
+    if (old_window < 2048 && sock->window >= 2048 && sock->state == TCP_STATE_ESTABLISHED) {
+        tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
+    }
     
     return read_len;
 }
 
-void tcp_close(int socket_id) {
+int tcp_recv(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags) {
+    uint32_t fl = irq_save();
+    int r = tcp_recv_nl(socket_id, buffer, max_len, flags);
+    irq_restore(fl);
+    return r;
+}
+
+static void tcp_close_nl(int socket_id) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
     if (!sock->active) return;
-    
-    if (sock->state == TCP_STATE_ESTABLISHED || sock->state == TCP_STATE_SYN_SENT) {
+
+    sock->owned = false;                           /* slot artık geri verilebilir */
+    sock->last_activity_tick = timer_get_uptime_ms();
+    sock->last_send_tick     = sock->last_activity_tick;
+
+    if (sock->state == TCP_STATE_LISTEN) {
+        /* Henüz accept() edilmemiş çocukları da bırak */
+        for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
+            if (g_tcp_sockets[i].active && g_tcp_sockets[i].parent_socket == socket_id) {
+                g_tcp_sockets[i].parent_socket = -1;
+                tcp_destroy_socket(&g_tcp_sockets[i]);
+            }
+        }
+    }
+
+    if (sock->state == TCP_STATE_ESTABLISHED) {
         tcp_send_segment(sock, sock->snd_nxt, TCP_FIN | TCP_ACK, NULL, 0);
         sock->snd_nxt++; /* FIN consumes a sequence number */
         sock->state = TCP_STATE_FIN_WAIT_1;
@@ -405,10 +557,10 @@ void tcp_close(int socket_id) {
     }
 }
 
-bool tcp_is_connected(int socket_id) {
-    if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return false;
-    tcp_socket_t *sock = &g_tcp_sockets[socket_id];
-    return sock->active && (sock->state == TCP_STATE_ESTABLISHED);
+void tcp_close(int socket_id) {
+    uint32_t fl = irq_save();
+    tcp_close_nl(socket_id);
+    irq_restore(fl);
 }
 
 /* Safe TCP Options Parser */
@@ -443,18 +595,49 @@ static void tcp_parse_options(tcp_socket_t *sock, const uint8_t *options, uint32
             /* Window Scale */
             uint8_t scale = options[i + 2];
             if (scale > 14) scale = 14; /* RFC 1323 limit */
-            sock->snd_wscale = scale;
-            sock->rcv_wscale = 0; /* Hardcode our scale to 0 for now */
+            /* RFC 7323: ölçekleme ancak İKİ taraf da seçeneği gönderirse geçerlidir.
+             * Biz SYN'de göndermiyoruz; karşı tarafın penceresi de ölçeksizdir. */
+            (void)scale;
+            sock->snd_wscale = 0;
+            sock->rcv_wscale = 0;
         }
         
         i += opt_len;
     }
 }
 
+/* Soketi biz kapattıktan sonra gelen veri okunmayacak ama onaylanmalı; aksi
+ * halde karşı taraf yeniden iletmeyi sürdürür ve FIN'i sıraya hiç girmez. */
+static void tcp_discard_payload(tcp_socket_t *sock, uint32_t seq, uint32_t payload_len, uint16_t flags) {
+    if (payload_len == 0) return;
+    if (seq == sock->rcv_nxt) sock->rcv_nxt += payload_len;
+    if (!(flags & TCP_FIN)) tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
+}
+
+/* Hiçbir sokete ait olmayan segmente RST ile yanıt ver (RFC 793 3.4): karşı
+ * taraf zaman aşımını beklemeden "bağlantı reddedildi" alır. */
+static void tcp_reply_rst(uint32_t remote_ip, uint16_t remote_port, uint16_t local_port,
+                          uint32_t seq, uint32_t ack, uint16_t flags, uint32_t payload_len) {
+    static tcp_socket_t tmp;      /* 8 KB tampon içerir: stack'e konmaz. Çağıran kesmelere kapalı;
+                                   * tcp_send_segment alanları uyumadan önce okur. */
+    tmp.remote_ip   = remote_ip;
+    tmp.remote_port = remote_port;
+    tmp.local_port  = local_port;
+    tmp.window      = 0;
+    if (flags & TCP_ACK) {
+        tmp.rcv_nxt = 0;
+        tcp_send_segment(&tmp, ack, TCP_RST, NULL, 0);
+    } else {
+        tmp.rcv_nxt = seq + payload_len + ((flags & TCP_SYN) ? 1 : 0) + ((flags & TCP_FIN) ? 1 : 0);
+        tcp_send_segment(&tmp, 0, TCP_RST | TCP_ACK, NULL, 0);
+    }
+}
+
 /* Receive and Process incoming TCP Segments */
-void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t dest_ip) {
-    (void)dest_ip;
+static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t dest_ip) {
     if (len < sizeof(tcp_hdr_t)) return;
+    /* Bozuk segment işlenmez (doğru toplam, sağlama alanı dahil 0 verir) */
+    if (tcp_checksum(src_ip, dest_ip, packet, len) != 0) return;
     
     tcp_hdr_t *hdr = (tcp_hdr_t*)packet;
     uint16_t src_port = ntohs(hdr->src_port);
@@ -466,11 +649,11 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
     uint16_t flags = ntohs(hdr->data_offset_flags) & 0x01FF;
     uint8_t hdr_len = offset_words * 4;
     
-    if (len < hdr_len) return;
+    if (hdr_len < sizeof(tcp_hdr_t) || len < hdr_len) return;
     uint32_t payload_len = len - hdr_len;
     const uint8_t *payload = packet + hdr_len;
     
-    uint16_t wnd_unscaled = ntohs(hdr->window_size);
+    uint32_t wnd_unscaled = ntohs(hdr->window_size);
     tcp_socket_t *sock = NULL;
     for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
         if (g_tcp_sockets[i].active && 
@@ -494,19 +677,24 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
         }
     }
     
-    if (!sock) return; /* Drop packet if no match */
+    if (!sock) {
+        if (!(flags & TCP_RST) && dest_ip == g_local_ip) {
+            tcp_reply_rst(src_ip, src_port, dest_port, seq, ack, flags, payload_len);
+        }
+        return;
+    }
     
     /* Process incoming ACKs and Window */
     sock->snd_wnd = ntohs(hdr->window_size);
     
     if (flags & TCP_ACK) {
-        if (ack > sock->snd_una && ack <= sock->snd_nxt) {
+        if (seq_lt(sock->snd_una, ack) && seq_le(ack, sock->snd_nxt)) {
             sock->snd_una = ack;
             sock->snd_wnd = wnd_unscaled << sock->snd_wscale; /* Apply Window Scaling */
             
             /* Remove ACKed segments from tx_queue and sample RTT (Karn's Algorithm) */
             tcp_segment_t *seg = sock->tx_queue_head;
-            while (seg && (seg->seq + seg->len <= ack)) {
+            while (seg && seq_le(seg->seq + seg->len, ack)) {
                 /* Karn's Algorithm: Ignore retransmitted segments for RTT */
                 if (seg->retry_count == 0) {
                     uint32_t rtt = timer_get_uptime_ms() - seg->send_time;
@@ -568,6 +756,17 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
     
     /* Process incoming RST */
     if (flags & TCP_RST) {
+        /* Eşleşmeyen paketler dinleyen sokete düşer: kapanmış bir bağlantıdan
+         * gelen gecikmiş RST sunucunun dinleyicisini KAPATMAMALI. */
+        if (sock->state == TCP_STATE_LISTEN) return;
+        /* Yalnızca portları bilen biri bağlantıyı koparamasın (RFC 793 3.4):
+         * SYN_SENT'te SYN'imizi onaylamalı, diğer durumlarda pencerede olmalı. */
+        if (sock->state == TCP_STATE_SYN_SENT) {
+            if (!(flags & TCP_ACK) || ack != sock->snd_nxt) return;
+        } else if (seq != sock->rcv_nxt &&
+                   !(seq_lt(sock->rcv_nxt, seq) && seq_lt(seq, sock->rcv_nxt + sock->window))) {
+            return;
+        }
         tcp_destroy_socket(sock);
         return;
     }
@@ -585,24 +784,26 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
                         pending++;
                     }
                 }
-                if (sock->syn_tail - sock->syn_head >= sock->backlog && sock->backlog > 0) {
-                    serial_printf("[TCP] Listen backlog full, dropping SYN on port %d\n", sock->local_port);
+                if (sock->backlog > 0 && (pending >= sock->backlog || pending >= 16)) {
+                    kdbg("tcp", "Listen backlog full, dropping SYN on port %d", sock->local_port);
                     return; /* Drop SYN if backlog full */
                 }
                 
                 /* Clone socket */
                 int child_id = tcp_socket_open();
                 if (child_id >= 0) {
-                    serial_printf("[TCP] SYN received on Listen socket %d, created child %d in SYN_RCVD\n", sock - g_tcp_sockets, child_id);
+                    kdbg("tcp", "SYN received on Listen socket %d, created child %d in SYN_RCVD", sock - g_tcp_sockets, child_id);
                     tcp_socket_t *child = &g_tcp_sockets[child_id];
                     child->local_port = sock->local_port;
                     child->local_ip = sock->local_ip;
                     child->remote_port = src_port;
                     child->remote_ip = src_ip;
                     child->parent_socket = sock - g_tcp_sockets;
+                    child->owned = false;          /* accept() edilene kadar sahipsiz */
+                    child->last_activity_tick = timer_get_uptime_ms();
                     
                     child->rcv_nxt = seq + 1;
-                    child->snd_nxt = timer_get_ticks();
+                    child->snd_nxt = net_random();
                     child->snd_una = child->snd_nxt;
                     child->state = TCP_STATE_SYN_RECEIVED;
                     
@@ -611,9 +812,6 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
                         tcp_parse_options(child, packet + sizeof(tcp_hdr_t), hdr_len - sizeof(tcp_hdr_t));
                     }
                     
-                    sock->syn_queue[sock->syn_tail % 16] = child_id;
-                    sock->syn_tail++;
-                    
                     tcp_send_segment(child, child->snd_nxt, TCP_SYN | TCP_ACK, NULL, 0);
                     child->snd_nxt++;
                 }
@@ -621,24 +819,23 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
             break;
             
         case TCP_STATE_SYN_RECEIVED:
-            if (flags & TCP_ACK) {
+            if ((flags & (TCP_SYN | TCP_ACK)) == TCP_SYN) {
+                /* Karşı taraf SYN'i yineledi: SYN|ACK kaybolmuş */
+                tcp_send_segment(sock, sock->snd_nxt - 1, TCP_SYN | TCP_ACK, NULL, 0);
+            } else if ((flags & TCP_ACK) && ack != sock->snd_nxt) {
+                /* ISN'imizi bilmeyen biri (sahte kaynak adresi) bağlantı kuramaz */
+                tcp_reply_rst(src_ip, src_port, dest_port, seq, ack, flags, payload_len);
+            } else if (flags & TCP_ACK) {
                 sock->state = TCP_STATE_ESTABLISHED;
                 sock->connected = true;
                 
                 if (sock->parent_socket >= 0) {
                     tcp_socket_t *parent = &g_tcp_sockets[sock->parent_socket];
-                    /* Remove from SYN queue (best effort) */
-                    for (int i = parent->syn_head; i < parent->syn_tail; i++) {
-                        if (parent->syn_queue[i % 16] == (sock - g_tcp_sockets)) {
-                            /* We don't bother shifting, just mark -1 if we wanted to */
-                            break;
-                        }
-                    }
                     /* Add to Accept Queue */
                     if (parent->accept_tail - parent->accept_head < 16) {
                         parent->accept_queue[parent->accept_tail % 16] = sock - g_tcp_sockets;
                         parent->accept_tail++;
-                        serial_printf("[TCP] Child %d ESTABLISHED, pushing to accept_queue of parent %d\n", sock - g_tcp_sockets, sock->parent_socket);
+                        kdbg("tcp", "Child %d ESTABLISHED, pushing to accept_queue of parent %d", sock - g_tcp_sockets, sock->parent_socket);
                         wake_up(&parent->accept_wait_queue);
                     }
                 }
@@ -646,7 +843,9 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
             break;
             
         case TCP_STATE_SYN_SENT:
-            if ((flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK)) {
+            if ((flags & TCP_ACK) && ack != sock->snd_nxt) {
+                tcp_reply_rst(src_ip, src_port, dest_port, seq, ack, flags, payload_len);
+            } else if ((flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK)) {
                 sock->state = TCP_STATE_ESTABLISHED;
                 sock->connected = true;
                 sock->rcv_nxt = seq + 1; /* SYN consumes 1 */
@@ -657,8 +856,6 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
                 }
                 
                 tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
-            } else if (flags & TCP_RST) {
-                tcp_destroy_socket(sock);
             }
             break;
             
@@ -673,7 +870,7 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
                         sock->rcv_nxt += payload_len;
                         
                         /* Check Out-Of-Order Queue for contiguous segments */
-                        while (sock->rx_ooo_queue_head && sock->rx_ooo_queue_head->seq <= sock->rcv_nxt) {
+                        while (sock->rx_ooo_queue_head && seq_le(sock->rx_ooo_queue_head->seq, sock->rcv_nxt)) {
                             tcp_segment_t *ooo = sock->rx_ooo_queue_head;
                             sock->rx_ooo_queue_head = ooo->next;
                             
@@ -697,22 +894,24 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
                     /* Send ACK for new rcv_nxt */
                     tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
                     
-                } else if (seq > sock->rcv_nxt && seq < sock->rcv_nxt + sock->window) {
+                } else if (seq_lt(sock->rcv_nxt, seq) && seq_lt(seq, sock->rcv_nxt + sock->window)) {
                     /* Out-of-Order Segment - Queue it */
                     tcp_segment_t *seg = kzalloc(sizeof(tcp_segment_t));
+                    uint8_t *seg_data = seg ? kmalloc(payload_len) : NULL;
+                    if (!seg_data) { if (seg) kfree(seg); break; }   /* yeniden iletilir */
                     seg->seq = seq;
                     seg->len = payload_len;
-                    seg->payload = kmalloc(payload_len);
+                    seg->payload = seg_data;
                     kmemcpy(seg->payload, payload, payload_len);
                     seg->next = NULL;
                     
                     /* Insert Sorted into rx_ooo_queue */
-                    if (!sock->rx_ooo_queue_head || sock->rx_ooo_queue_head->seq > seq) {
+                    if (!sock->rx_ooo_queue_head || seq_lt(seq, sock->rx_ooo_queue_head->seq)) {
                         seg->next = sock->rx_ooo_queue_head;
                         sock->rx_ooo_queue_head = seg;
                     } else {
                         tcp_segment_t *curr = sock->rx_ooo_queue_head;
-                        while (curr->next && curr->next->seq < seq) {
+                        while (curr->next && seq_le(curr->next->seq, seq)) {
                             curr = curr->next;
                         }
                         if (curr->seq != seq) { /* Avoid exact duplicates */
@@ -733,7 +932,9 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
                 }
             }
             
-            if (flags & TCP_FIN) {
+            /* FIN ancak önündeki tüm veri alındıysa geçerli; yoksa akış yarıda
+             * kesilirdi. Karşı taraf FIN'i yineler (bkz. tcp_timer.c). */
+            if ((flags & TCP_FIN) && seq + payload_len == sock->rcv_nxt) {
                 sock->closed_by_peer = true;
                 sock->rcv_nxt++; /* FIN consumes 1 */
                 
@@ -745,21 +946,23 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
             break;
             
         case TCP_STATE_FIN_WAIT_1:
-            if (flags & TCP_FIN) {
+            tcp_discard_payload(sock, seq, payload_len, flags);
+            if ((flags & TCP_FIN) && seq + payload_len == sock->rcv_nxt) {
                 sock->rcv_nxt++;
                 tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
-                if (flags & TCP_ACK) {
+                if ((flags & TCP_ACK) && ack == sock->snd_nxt) {
                     sock->state = TCP_STATE_TIME_WAIT;
                 } else {
                     sock->state = TCP_STATE_CLOSING;
                 }
-            } else if (flags & TCP_ACK) {
-                sock->state = TCP_STATE_FIN_WAIT_2;
+            } else if ((flags & TCP_ACK) && ack == sock->snd_nxt) {
+                sock->state = TCP_STATE_FIN_WAIT_2;   /* FIN'imiz onaylandı */
             }
             break;
             
         case TCP_STATE_FIN_WAIT_2:
-            if (flags & TCP_FIN) {
+            tcp_discard_payload(sock, seq, payload_len, flags);
+            if ((flags & TCP_FIN) && seq + payload_len == sock->rcv_nxt) {
                 sock->rcv_nxt++;
                 tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
                 sock->state = TCP_STATE_TIME_WAIT; /* In a real stack, a timer runs here */
@@ -769,14 +972,20 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
             }
             break;
             
+        case TCP_STATE_CLOSE_WAIT:
+        case TCP_STATE_TIME_WAIT:
+            /* Yinelenen FIN: ACK'imiz kaybolmuş */
+            if (flags & TCP_FIN) tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
+            break;
+
         case TCP_STATE_LAST_ACK:
-            if (flags & TCP_ACK) {
+            if ((flags & TCP_ACK) && ack == sock->snd_nxt) {
                 tcp_destroy_socket(sock);
             }
             break;
             
         case TCP_STATE_CLOSING:
-            if (flags & TCP_ACK) {
+            if ((flags & TCP_ACK) && ack == sock->snd_nxt) {
                 sock->state = TCP_STATE_TIME_WAIT;
                 
                 /* For simplicity, we just clean up */
@@ -789,6 +998,12 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
     }
 }
 
+void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t dest_ip) {
+    uint32_t fl = irq_save();
+    tcp_receive_nl(packet, len, src_ip, dest_ip);
+    irq_restore(fl);
+}
+
 /* Poll socket for events */
 int tcp_poll(int socket_id, short events) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return POLLERR;
@@ -797,6 +1012,17 @@ int tcp_poll(int socket_id, short events) {
     if (!sock->active) return POLLERR;
     
     int revents = 0;
+    
+    if (sock->state == TCP_STATE_LISTEN) {      /* POLLIN = accept() beklemeden döner */
+        uint32_t fl = irq_save();
+        for (int h = sock->accept_head; h != sock->accept_tail && !revents; h++) {
+            const tcp_socket_t *c = &g_tcp_sockets[sock->accept_queue[h % 16]];
+            /* Kuyrukta beklerken ölmüş bağlantıları accept() atlar (bkz. tcp_accept_nl) */
+            if (c->active && c->parent_socket == socket_id && c->state != TCP_STATE_SYN_RECEIVED) revents = POLLIN;
+        }
+        irq_restore(fl);
+        return revents & events;
+    }
     
     if (events & POLLIN) {
         if (sock->rx_len > 0) revents |= POLLIN;

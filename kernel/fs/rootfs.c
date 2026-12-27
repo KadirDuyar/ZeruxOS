@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "rootfs.h"
 #include "vfs.h"
 #include "serial.h"
@@ -55,7 +56,6 @@ static vfs_node_t* rootfs_finddir(vfs_node_t *node, const char *name) {
 }
 
 static struct dirent* rootfs_readdir(vfs_node_t *node, uint32_t index) {
-    (void)node;
     /* 1. Statik Dizinler (0..5) */
     if (index < ROOTFS_MAX_ENTRIES) {
         return &g_root_dirents[index];
@@ -79,7 +79,7 @@ static struct dirent* rootfs_readdir(vfs_node_t *node, uint32_t index) {
                     break;
                 }
             }
-            if (!has_slash) {
+            if (!has_slash && !rootfs_finddir(node, mpath + 1)) {   /* /user hem sabit hem mount */
                 if (current_dynamic_idx == index) {
                     kstrncpy(g_dynamic_dirent.name, mpath + 1, VFS_MAX_NAME_LEN);
                     g_dynamic_dirent.ino = 1000 + vfs_idx; /* Sahte inode */
@@ -160,9 +160,5 @@ void rootfs_init(void) {
     /* VFS'e "/" olarak mount et */
     vfs_register_mount("/", &g_rootfs_root);
 
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Root File System (/)\n");
-    serial_printf("===========================================\n");
-    serial_printf("[ROOTFS] Mounted static directories: /run, /cfg, /app, /user, /core, /disk\n");
-    serial_printf("===========================================\n\n");
+    kdbg("vfs", "Mounted static directories: /run, /cfg, /app, /user, /core, /disk");
 }

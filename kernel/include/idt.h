@@ -91,6 +91,7 @@ typedef struct {
 
 /* 256 kapılı IDT tablosunu sıfırlar ve `lidt` ile CPU'ya yükler */
 void idt_init(void);
+void idt_load_cpu(void);          /* hazır IDT'yi bu çekirdeğe yükler */
 
 /* Belirtilen vektör numarasına handler adresini ve bayraklarını atar */
 void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags);

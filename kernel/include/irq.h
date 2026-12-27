@@ -40,6 +40,7 @@
  * =============================================================================
  */
 typedef void (*irq_handler_t)(registers_t *regs);
+#define IRQ_SHARE_MAX 4      /* aynı hattı paylaşabilen sürücü sayısı */
 
 /* =============================================================================
  * IRQ Public API Bildirimleri
@@ -52,10 +53,15 @@ void irq_init(void);
 /* Belirtilen IRQ (0..15) için C sürücü callback fonksiyonunu kaydeder */
 void irq_install_handler(uint8_t irq, irq_handler_t handler);
 
-/* Belirtilen IRQ callback kaydını kaldırır */
-void irq_uninstall_handler(uint8_t irq);
-
 /* Assembly stub'lar tarafından çağrılan ana C IRQ dispatcher */
 void irq_handler(registers_t *regs);
+
+/* Bir sürücü kesme işleyicisi çalışıyor mu? */
+int  irq_in_handler(void);
+/* İşleyici içinde hata oldu: o işleyiciyi devreden çıkar ve kesmeyi bitir.
+ * Kurtarılamıyorsa geri döner (çağıran panic yapar). */
+void irq_recover_from_fault(void);
+/* Yığın taşması kesme kabul edilirken olduysa EOI gönderilmemiştir */
+void irq_abandon(void);
 
 #endif /* IRQ_H */

@@ -47,7 +47,4 @@ gfx_surface_t *fb_get_screen_surface(void);
  * separate for now. */
 void fb_present(void);
 
-/* Convenience: marks the whole screen dirty, then presents it. */
-void fb_present_full(void);
-
 #endif /* FRAMEBUFFER_H */

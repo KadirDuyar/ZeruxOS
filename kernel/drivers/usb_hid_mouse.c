@@ -19,10 +19,10 @@
  * gerekmez, iki sürücü de aynı arayüzü besler.
  * ============================================================================= */
 
+#include "klog.h"
 #include "usb.h"
 #include "mouse.h"
 #include "vbe.h"
-#include "gui.h"
 #include "serial.h"
 
 bool g_usb_mouse_active = false;
@@ -37,10 +37,14 @@ static void usb_hid_mouse_report(usb_device_t *dev, const uint8_t *data, uint32_
     mouse_left_btn   = (data[0] & 0x01) != 0;
     mouse_right_btn  = (data[0] & 0x02) != 0;
     mouse_middle_btn = (data[0] & 0x04) != 0;
+    if (len >= 4) {
+        int8_t wz = (int8_t)data[3];
+        if (wz != 0) mouse_wheel_delta += wz;
+    }
 
     /* QEMU veya gercek donanimdan ne geldigini gorelim */
     if (dx != 0 || dy != 0 || data[0] != 0) {
-        serial_printf("[MOUSE] dx=%d dy=%d btn=0x%x\n", dx, dy, data[0]);
+        kdbg("input", "dx=%d dy=%d btn=0x%x", dx, dy, data[0]);
     }
 
     mouse_x += dx;
@@ -60,10 +64,10 @@ void usb_hid_mouse_attach(usb_device_t *dev,
                            const usb_endpoint_descriptor_t *ep) {
     (void)iface;
     g_usb_mouse_active = true;
-    serial_printf("[USB-HID] USB Boot-Protocol mouse attached and polling.\n");
+    kdbg("usb", "HID boot mouse attached");
 
     if (!dev->hcd_ops || !dev->hcd_ops->setup_interrupt_in) {
-        serial_printf("[USB-HID] HCD does not support interrupt transfers.\n");
+        kwarn("usb", "HID mouse: controller lacks interrupt transfers");
         return;
     }
 
@@ -71,14 +75,14 @@ void usb_hid_mouse_attach(usb_device_t *dev,
                                                ep->wMaxPacketSize, ep->bInterval,
                                                usb_hid_mouse_report);
     if (rc != 0) {
-        serial_printf("[USB-HID] Failed to arm interrupt endpoint.\n");
+        kwarn("usb", "HID mouse: cannot arm interrupt endpoint");
         return;
     }
 
-    if (g_vbe_enabled && g_desktop_ready) {
+    if (g_vbe_enabled) {
         mouse_x = g_vbe_width / 2;
         mouse_y = g_vbe_height / 2;
     }
 
-    serial_printf("[USB-HID] USB Boot-Protocol mouse attached and polling.\n");
+    kinfo("usb", "HID boot mouse ready");
 }

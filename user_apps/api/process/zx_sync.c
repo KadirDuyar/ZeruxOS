@@ -25,6 +25,8 @@ HANDLE CreateSemaphore(int initial_count, int max_count, LPCSTR name) {
 }
 
 BOOL ReleaseSemaphore(HANDLE semaphore, int release_count, int* previous_count) {
+    /* Kernel önceki değeri henüz bildirmiyor; istenirse doldurmadan başarı dönme */
+    if (previous_count) { SetLastError(ZX_ERROR_NOT_SUPPORTED); return FALSE; }
     int res = syscall4(SYS_SYNC, 3 /* RELEASE_SEMAPHORE */, (uint32_t)semaphore, release_count, (uint32_t)previous_count);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;

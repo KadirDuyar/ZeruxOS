@@ -9,7 +9,7 @@ int main(int argc, char **argv) {
     
     int fd = open(argv[1], 0);
     if (fd < 0) {
-        printf("cat: %s: No such file or directory\n", argv[1]);
+        printf("cat: %s: %s\n", argv[1], strerror(errno));
         return -1;
     }
     

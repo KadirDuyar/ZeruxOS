@@ -15,7 +15,5 @@
 
 /* Public API Bildirimleri */
 void enter_usermode(void (*entry_point)(void), uint32_t user_stack_top);
-void test_usermode_switch(void);
-void run_usermode_app_demo(void);
 
 #endif /* USERMODE_H */

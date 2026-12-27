@@ -19,7 +19,8 @@ typedef enum {
     ZX_OBJ_SHARED_MEM,   /* Paylasimli bellek pointer'i */
     ZX_OBJ_PIPE,         /* IPC Pipe */
     ZX_OBJ_SOCKET,       /* Ag soketi */
-    ZX_OBJ_WINDOW        /* window_t * */
+    ZX_OBJ_WINDOW,       /* window_t * */
+    ZX_OBJ_SEMAPHORE     /* zx_kernel_semaphore_t * */
 } zx_obj_type_t;
 
 typedef struct {
@@ -30,6 +31,11 @@ typedef struct {
 } zx_kernel_object_t;
 
 #define MAX_HANDLES_PER_PROCESS 256
+
+/* Handle değerleri = ZX_HANDLE_BASE + dizin. POSIX fd'leri (0..ZX_OPEN_MAX-1)
+ * ile asla çakışmaz; böylece CloseHandle(fd) / close(handle) karışıklığı
+ * kernel'de güvenle ayırt edilir. */
+#define ZX_HANDLE_BASE 0x1000u
 
 typedef struct {
     /* Handle ID'si dizin indeksidir. 

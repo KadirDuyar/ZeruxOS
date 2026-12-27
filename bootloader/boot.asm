@@ -42,6 +42,8 @@ load_stage2:
     mov es, ax                  ; ES = 0x0800 → read buffer base at physical 0x8000
     xor bx, bx                  ; ES:BX = 0x0800:0000 = physical 0x8000
 
+    mov di, 3                   ; Try up to 3 times (real drives may fail the first read)
+.try:
     mov ah, 0x02                ; BIOS Read Sectors
     mov al, STAGE2_SECTORS      ; Number of sectors
     mov ch, 0x00                ; Cylinder 0
@@ -49,8 +51,14 @@ load_stage2:
     mov dh, 0x00                ; Head 0
     mov dl, [boot_drive]        ; Drive number
     int 0x13
-    jc disk_error               ; If carry flag is set, read failed
+    jnc .loaded                 ; Carry clear = success
+    dec di
+    jz disk_error
+    xor ah, ah                  ; Reset the drive, then retry
+    int 0x13
+    jmp .try
 
+.loaded:
     ; Jump to Stage 2
     jmp 0x0000:0x8000
 
@@ -74,8 +82,8 @@ db 0x00                 ; Boot indicator (0x00 = non-bootable, 0x80 = bootable)
 db 0xFF, 0xFF, 0xFF     ; Starting CHS (dummy values for LBA only)
 db 0x0C                 ; OS Type (0x0C = FAT32 LBA)
 db 0xFF, 0xFF, 0xFF     ; Ending CHS (dummy values for LBA only)
-dd 256                  ; Starting LBA (Sector 256)
-dd 300                  ; Sector count (Size of FAT32 volume)
+dd 2048                 ; Starting LBA (1 MB; same as FAT_LBA in Makefile)
+dd 65536                ; Sector count (32 MB FAT32 volume)
 
 ; ── Partition 2 (Empty) ──────────────────────────────────────────────────────
 times 16 db 0

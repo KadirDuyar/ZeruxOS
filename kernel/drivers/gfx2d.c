@@ -50,24 +50,21 @@ static inline void track_dirty_pixel(gfx_surface_t *dst, int32_t x, int32_t y) {
 
 static void mark_if_screen(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h) {
     gfx_surface_t *screen = fb_get_screen_surface();
-    if (screen && dst == screen) {
-        dirty_mark(x, y, w, h);
-    }
-    // Also if it's the screen, clear the internal dirty flag since it was flushed
-    if (screen && dst == screen) {
-        dst->is_dirty = false;
-    }
+    if (!screen || dst != screen) return;
+    /* Yalnızca kırpma alanında kalan kısım çizildi; fazlası VRAM'e boşuna kopyalanırdı */
+    int32_t x1 = x + w, y1 = y + h;
+    if (x < dst->clip_x) x = dst->clip_x;
+    if (y < dst->clip_y) y = dst->clip_y;
+    if (x1 > dst->clip_x + dst->clip_w) x1 = dst->clip_x + dst->clip_w;
+    if (y1 > dst->clip_y + dst->clip_h) y1 = dst->clip_y + dst->clip_h;
+    dirty_mark(x, y, x1 - x, y1 - y);
+    dst->is_dirty = false;
 }
 
 /* =============================================================================
  * Basic primitives
  * =============================================================================
  */
-void gfx_put_pixel(gfx_surface_t *dst, int32_t x, int32_t y, uint32_t color) {
-
-    mark_if_screen(dst, x, y, 1, 1);
-}
-
 void gfx_draw_line(gfx_surface_t *dst, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t color) {
     if (!dst || !dst->pixels) return;
 
@@ -135,35 +132,6 @@ void gfx_draw_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t 
  * Circles (integer-only midpoint / scanline algorithms — no FPU needed)
  * =============================================================================
  */
-void gfx_draw_circle(gfx_surface_t *dst, int32_t cx, int32_t cy, int32_t r, uint32_t color) {
-    if (!dst || !dst->pixels || r <= 0) return;
-
-    int32_t x = r, y = 0, err = 0;
-    while (x >= y) {
-        set_px(dst, cx + x, cy + y, color); set_px(dst, cx + y, cy + x, color);
-        set_px(dst, cx - y, cy + x, color); set_px(dst, cx - x, cy + y, color);
-        set_px(dst, cx - x, cy - y, color); set_px(dst, cx - y, cy - x, color);
-        set_px(dst, cx + y, cy - x, color); set_px(dst, cx + x, cy - y, color);
-        y++;
-        if (err <= 0) { err += 2 * y + 1; }
-        if (err > 0)  { x--; err -= 2 * x + 1; }
-    }
-    mark_if_screen(dst, cx - r, cy - r, 2 * r + 1, 2 * r + 1);
-}
-
-void gfx_fill_circle(gfx_surface_t *dst, int32_t cx, int32_t cy, int32_t r, uint32_t color) {
-    if (!dst || !dst->pixels || r <= 0) return;
-
-    int32_t x = r;
-    for (int32_t y = 0; y <= r; y++) {
-        while (x > 0 && (x * x + y * y) > r * r) x--;
-        for (int32_t px = -x; px <= x; px++) {
-            set_px(dst, cx + px, cy + y, color);
-            set_px(dst, cx + px, cy - y, color);
-        }
-    }
-    mark_if_screen(dst, cx - r, cy - r, 2 * r + 1, 2 * r + 1);
-}
 
 /* One quadrant of a filled circle, offset from (cx,cy) in direction (sx,sy) (+-1).
  * Used to build rounded-rectangle corners without bulging outside the rect. */
@@ -274,6 +242,39 @@ void gfx_draw_text(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, ui
     }
 }
 
+/* Zemini silmeden yazar: duvar kağıdı ve geçişli başlık çubuğu üstü için */
+/* Kernel yazı tipinde Türkçe harf yok (libzui'de var); yerine en yakın ASCII harf çizilir */
+void gfx_fold_text(const char *s, char *out, uint32_t cap) {
+    static const struct { uint8_t a, b; char c; } T[] = {
+        { 0xC3, 0xA7, 'c' }, { 0xC3, 0x87, 'C' }, { 0xC4, 0x9F, 'g' }, { 0xC4, 0x9E, 'G' },
+        { 0xC4, 0xB1, 'i' }, { 0xC4, 0xB0, 'I' }, { 0xC3, 0xB6, 'o' }, { 0xC3, 0x96, 'O' },
+        { 0xC5, 0x9F, 's' }, { 0xC5, 0x9E, 'S' }, { 0xC3, 0xBC, 'u' }, { 0xC3, 0x9C, 'U' },
+    };
+    uint32_t o = 0;
+    while (*s && o + 1 < cap) {
+        uint8_t c = (uint8_t)*s++;
+        if (c < 0x80) { out[o++] = (char)c; continue; }
+        char r = '?';
+        for (uint32_t i = 0; i < sizeof(T) / sizeof(T[0]); i++)
+            if (T[i].a == c && T[i].b == (uint8_t)*s) r = T[i].c;
+        while (((uint8_t)*s & 0xC0) == 0x80) s++;      /* devam baytları */
+        out[o++] = r;
+    }
+    out[o] = '\0';
+}
+
+void gfx_draw_text_over(gfx_surface_t *dst, int32_t x, int32_t y, const char *str, uint32_t fg) {
+    if (!dst || !dst->pixels || !str) return;
+    int32_t cx = x;
+    for (; *str; str++, cx += 8) {
+        const uint8_t *glyph = font8x16[(uint8_t)*str];
+        for (int32_t row = 0; row < 16; row++)
+            for (int32_t col = 0; col < 8; col++)
+                if (glyph[row] & (0x80 >> col)) set_px(dst, cx + col, y + row, fg);
+    }
+    mark_if_screen(dst, x, y, cx - x, 16);
+}
+
 /* =============================================================================
  * Blitting
  * =============================================================================
@@ -305,56 +306,6 @@ void gfx_blit(gfx_surface_t *dst, int32_t dx, int32_t dy,
         for (int32_t col = 0; col < w; col++) {
             if (drow[col] != srow[col]) {
                 drow[col] = srow[col];
-                track_dirty_pixel(dst, dx + col, dy + row);
-            }
-        }
-    }
-    mark_if_screen(dst, dx, dy, w, h);
-}
-
-void gfx_blit_alpha(gfx_surface_t *dst, int32_t dx, int32_t dy,
-                     const gfx_surface_t *src, int32_t sx, int32_t sy, int32_t w, int32_t h,
-                     uint8_t alpha) {
-    if (!dst || !src || !dst->pixels || !src->pixels) return;
-    if ((uint32_t)src->pixels < 0x100000 || (uint32_t)dst->pixels < 0x100000) return;
-    if (alpha == 255) { gfx_blit(dst, dx, dy, src, sx, sy, w, h); return; }
-    if (alpha == 0) return;
-
-    if (sx < 0) { w += sx; dx -= sx; sx = 0; }
-    if (sy < 0) { h += sy; dy -= sy; sy = 0; }
-    if (sx + w > (int32_t)src->width)  w = (int32_t)src->width  - sx;
-    if (sy + h > (int32_t)src->height) h = (int32_t)src->height - sy;
-
-    {
-        int32_t cx0 = dst->clip_x, cy0 = dst->clip_y;
-        int32_t cx1 = dst->clip_x + dst->clip_w, cy1 = dst->clip_y + dst->clip_h;
-        if (dx < cx0) { w -= (cx0 - dx); sx += (cx0 - dx); dx = cx0; }
-        if (dy < cy0) { h -= (cy0 - dy); sy += (cy0 - dy); dy = cy0; }
-        if (dx + w > cx1) w = cx1 - dx;
-        if (dy + h > cy1) h = cy1 - dy;
-    }
-
-    if (w <= 0 || h <= 0) return;
-
-    uint32_t inv_alpha = 255u - alpha;
-
-    for (int32_t row = 0; row < h; row++) {
-        const uint32_t *srow = src->pixels + (uint32_t)(sy + row) * src->pitch + (uint32_t)sx;
-        uint32_t       *drow = dst->pixels + (uint32_t)(dy + row) * dst->pitch + (uint32_t)dx;
-        for (int32_t col = 0; col < w; col++) {
-            uint32_t s = srow[col];
-            uint32_t d = drow[col];
-
-            uint32_t sr = (s >> 16) & 0xFF, sg = (s >> 8) & 0xFF, sb = s & 0xFF;
-            uint32_t dr = (d >> 16) & 0xFF, dg = (d >> 8) & 0xFF, db = d & 0xFF;
-
-            uint32_t rr = (sr * alpha + dr * inv_alpha) / 255u;
-            uint32_t rg = (sg * alpha + dg * inv_alpha) / 255u;
-            uint32_t rb = (sb * alpha + db * inv_alpha) / 255u;
-
-            uint32_t new_color = (rr << 16) | (rg << 8) | rb;
-            if (drow[col] != new_color) {
-                drow[col] = new_color;
                 track_dirty_pixel(dst, dx + col, dy + row);
             }
         }
@@ -455,33 +406,3 @@ void gfx_stretch_blit(gfx_surface_t *dst, int32_t dx, int32_t dy, int32_t dw, in
     mark_if_screen(dst, dx, dy, dw, dh);
 }
 
-/* =============================================================================
- * Hatch pattern brushes (classic GDI HS_* styles, 8x8 tile anchored to the
- * top-left corner of the fill rect — same convention GDI brushes use)
- * =============================================================================
- */
-static bool hatch_test(gfx_hatch_t style, int32_t lx, int32_t ly) {
-    switch (style) {
-        case GFX_HATCH_HORIZONTAL: return ly == 3;
-        case GFX_HATCH_VERTICAL:   return lx == 3;
-        case GFX_HATCH_FDIAGONAL:  return ((lx + ly) & 7) == 0;
-        case GFX_HATCH_BDIAGONAL:  return ((lx - ly) & 7) == 0;
-        case GFX_HATCH_CROSS:      return (lx == 3) || (ly == 3);
-        case GFX_HATCH_DIAGCROSS:  return (((lx + ly) & 7) == 0) || (((lx - ly) & 7) == 0);
-        default:                   return false;
-    }
-}
-
-void gfx_fill_hatched(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h,
-                       uint32_t fg, uint32_t bg, gfx_hatch_t style) {
-    if (!dst || !dst->pixels || w <= 0 || h <= 0) return;
-
-    for (int32_t row = 0; row < h; row++) {
-        int32_t ly = row & 7;
-        for (int32_t col = 0; col < w; col++) {
-            int32_t lx = col & 7;
-            set_px(dst, x + col, y + row, hatch_test(style, lx, ly) ? fg : bg);
-        }
-    }
-    mark_if_screen(dst, x, y, w, h);
-}

@@ -8,6 +8,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "timer.h"
 #include "irq.h"
 #include "ports.h"
@@ -27,13 +28,6 @@ static uint32_t          g_ms_per_tick   = 10;
 void timer_increment_tick(void) {
     g_timer_ticks++;
 }
-
-static void timer_callback(registers_t *regs) {
-    (void)regs;
-    timer_increment_tick();
-    uhci_poll(); /* USB HID mouse polling — no-op if UHCI not present */
-}
-
 
 /* =============================================================================
  * timer_init() — PIT Donanımını Programla & IRQ0 Handler Kaydet
@@ -60,11 +54,8 @@ void timer_init(uint32_t frequency_hz) {
     outb_p(PIT_CHANNEL0_DATA, (uint8_t)(divisor & 0xFF));
     outb_p(PIT_CHANNEL0_DATA, (uint8_t)((divisor >> 8) & 0xFF));
 
-    /* IRQ0 (Timer) kesmesini IRQ dispatcher'a kaydet */
-    irq_install_handler(IRQ0_TIMER, timer_callback);
-
-    serial_printf("[TIMER] PIT Channel 0 initialized at %u Hz (tick interval: %u ms)\n",
-                  frequency_hz, g_ms_per_tick);
+    /* IRQ0 işleyicisini scheduler_init() kurar (tick + uyandırma + zaman dilimi) */
+    kdbg("timer", "PIT %u Hz (%u ms tick)", frequency_hz, g_ms_per_tick);
 }
 
 /* =============================================================================
@@ -93,7 +84,7 @@ void timer_sleep_ms(uint32_t ms) {
     if (ticks_to_wait == 0) ticks_to_wait = 1;
 
     uint32_t target_ticks = g_timer_ticks + ticks_to_wait;
-    while (g_timer_ticks < target_ticks) {
-        cpu_halt();
+    while ((int32_t)(g_timer_ticks - target_ticks) < 0) {
+        cpu_hlt();   /* tek HLT: bir sonraki kesmeyi bekle (cpu_halt sonsuz döngüdür!) */
     }
 }

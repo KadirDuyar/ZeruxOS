@@ -20,6 +20,9 @@
 #define GDT_USER_DATA_SEL   0x20  /* Index 4: Ring 3 Data (RPL=3 -> 0x23) */
 #define GDT_TSS_SEL         0x28  /* Index 5: Task State Segment (TR) */
 
+#define GDT_DF_TSS_SEL      0x30  /* Index 6: çift hata (#DF) görevi */
+#define GDT_AP_TSS_FIRST    7
+
 /* 8-Byte GDT Descriptor Yapısı */
 typedef struct {
     uint16_t limit_low;     /* Segment Sınırı [0:15] */
@@ -38,7 +41,7 @@ typedef struct {
 
 /* Public API Bildirimleri */
 void gdt_init(void);
+void gdt_load_cpu(void);          /* hazır GDT'yi bu çekirdeğe yükler (TSS'siz) */
 void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran);
-void dump_gdt(void);
 
 #endif /* GDT_H */

@@ -1,0 +1,1114 @@
+/* =============================================================================
+ * systest — kullanıcı alanı sistem testi ("organlar çalışıyor mu?")
+ * =============================================================================
+ * Kullanım:  systest        (test modunda kernel kendiliğinden çalıştırır)
+ * Çıkış kodu = başarısız test sayısı.
+ *
+ * Temel ABI (open/stat/pipe/exec/ortam...) abitest'te sınanır; burada onların
+ * üstündeki katmanlar denenir: bellek ayırıcı, çok sayıda işlem, hatalı
+ * işaretçiler, soketler, UDP, DNS, HTTP istemcisi (wget), httpd, ftpd + ftp istemcisi, telnetd ve bellek sızıntısı.
+ * Kendini alt işlem olarak da çalıştırır (child-* kipleri).
+ * =============================================================================
+ */
+#include "stdio.h"
+#include "string.h"
+#include "stdlib.h"
+#include "syscall.h"
+#include "ftp_common.h"
+#include "login.h"
+#include "net.h"
+#include "http.h"
+#include <poll.h>
+#include <sys/stat.h>
+
+static int g_pass = 0, g_fail = 0;
+
+static int check(int ok, const char *what) {
+    if (ok) { g_pass++; printf("[PASS] %s\n", what); }
+    else    { g_fail++; printf("[FAIL] %s (errno=%d: %s)\n", what, errno, strerror(errno)); }
+    errno = 0;
+    return ok;
+}
+
+static unsigned char pattern(int i) { return (unsigned char)(i * 31 + (i >> 8) * 7 + 5); }
+
+/* ── Yardımcılar ────────────────────────────────────────────────────────── */
+
+static int read_all(int fd, char *buf, int cap) {
+    int n = 0, r;
+    while (n < cap - 1 && (r = read(fd, buf + n, cap - 1 - n)) > 0) n += r;
+    buf[n] = '\0';
+    return n;
+}
+
+static int write_all(int fd, const void *buf, int len) {
+    int n = 0, w;
+    while (n < len && (w = write(fd, (const char *)buf + n, len - n)) > 0) n += w;
+    return n;
+}
+
+/* 127.0.0.1:port'a bağlan. fd | -1 */
+#define LOOPBACK htonl(0x7F000001u)
+static int dial(int port) { return net_dial(LOOPBACK, port); }
+
+/* Servis yeni başlatılmış olabilir: birkaç saniye dene */
+static int dial_wait(int port) {
+    for (int i = 0; i < 30; i++) {
+        int s = dial(port);
+        if (s >= 0) return s;
+        sleep(200);
+    }
+    return -1;
+}
+
+/* /live/meminfo içinde 'key' satırındaki ilk sayı */
+static int meminfo(const char *key) {
+    static char buf[1024];
+    int fd = open("/live/meminfo", O_RDONLY);
+    if (fd < 0) return -1;
+    read_all(fd, buf, sizeof(buf));
+    close(fd);
+    char *p = strstr(buf, key);
+    if (!p) return -1;
+    while (*p && (*p < '0' || *p > '9')) p++;
+    return atoi(p);
+}
+
+/* ── Alt işlem kipleri ──────────────────────────────────────────────────── */
+
+/* Ayrı fonksiyon: 64 KB'lık çerçeve child_main'in içinde olsaydı derleyici onu
+ * girişte ayırır ve 32 KB'lık yığını TÜM child-* kipleri taşırırdı. */
+static __attribute__((noinline)) int smash_stack(void) {
+    volatile char big[64 * 1024];
+    big[0] = 1;
+    return big[0];
+}
+
+/* Sahte DNS sunucusu (5354): sorulan ada göre doğru, hatalı veya sahte yanıt verir.
+ * 15 sn boş kalırsa çıkar; böylece ana test yarıda kalsa da geride süreç kalmaz. */
+#define FAKE_DNS_PORT 5354
+static int fake_dns(void) {
+    struct sockaddr_in a, from;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    net_addr(&a, 0, FAKE_DNS_PORT);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof(a)) < 0) return 1;
+    for (;;) {
+        unsigned char m[512];
+        struct pollfd pf = { s, POLLIN, 0 };
+        if (poll(&pf, 1, 15000) <= 0) return 2;
+        int n = recvfrom(s, m, 256, 0, &from, 0);
+        if (n < 17) continue;
+        const char *name = (const char *)m + 13;           /* ilk etiketin metni */
+        m[2] = 0x81; m[3] = 0x80;
+        m[7] = 1;                                          /* bir yanıt */
+        /* c0 0c: sorudaki ada işaretçi; A, IN, TTL 60, 4 bayt, 1.2.3.4 */
+        static const unsigned char rr[16] = { 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4 };
+        memcpy(m + n, rr, 16);
+        if (!strncmp(name, "sus", 3)) continue;
+        if (!strncmp(name, "yok", 3)) { m[3] = 0x83; m[7] = 0; sendto(s, m, n, 0, &from, sizeof(from)); continue; }
+        if (!strncmp(name, "kesik", 5)) { sendto(s, m, n + 9, 0, &from, sizeof(from)); continue; }
+        if (!strncmp(name, "sahte", 5)) {                  /* yanlış işlem numarası ve 6.6.6.6 */
+            unsigned char bad[512];
+            memcpy(bad, m, n + 16);
+            bad[0] ^= 0xFF;
+            memset(bad + n + 12, 6, 4);
+            sendto(s, bad, n + 16, 0, &from, sizeof(from));
+        }
+        sendto(s, m, n + 16, 0, &from, sizeof(from));
+        if (!strncmp(name, "son", 3)) return 0;
+    }
+}
+
+/* Sahte HTTP sunucusu (8098). /son isteğinde çıkar. */
+#define FAKE_HTTP_PORT 8098
+static int fake_http(void) {
+    static http_reader_t rd;
+    struct sockaddr_in a;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    net_addr(&a, 0, FAKE_HTTP_PORT);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(s, 4) < 0) return 1;
+    for (;;) {
+        char method[8], path[64], h[160];
+        struct pollfd pf = { s, POLLIN, 0 };
+        if (poll(&pf, 1, 15000) <= 0) return 2;
+        int c = accept(s, 0, 0);
+        if (c < 0) continue;
+        http_reader_init(&rd, c, 3000);
+        if (http_read_request(&rd, method, sizeof(method), path, sizeof(path)) < 0) { close(c); continue; }
+        const char *reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\n\r\nyok";
+        if (!strcmp(path, "/parca")) {                     /* 3000 bayt desen, değişen boyda parçalar */
+            unsigned char b[700];
+            reply = 0;
+            const char *hd = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+            net_write_all(c, hd, strlen(hd));
+            for (int pos = 0, k = 1; pos < 3000; k = k * 3 % 699 + 1) {
+                int len = k < 3000 - pos ? k : 3000 - pos;
+                for (int i = 0; i < len; i++) b[i] = pattern(pos + i);
+                snprintf(h, sizeof(h), "%x\r\n", len);
+                net_write_all(c, h, strlen(h));
+                net_write_all(c, b, len);
+                net_write_all(c, "\r\n", 2);
+                pos += len;
+            }
+            net_write_all(c, "0\r\n\r\n", 5);
+        }
+        else if (!strcmp(path, "/yon"))   reply = "HTTP/1.1 302 Found\r\nLocation: /parca\r\nContent-Length: 0\r\n\r\n";
+        else if (!strcmp(path, "/dongu")) reply = "HTTP/1.1 301 Moved\r\nLocation: /dongu\r\nContent-Length: 0\r\n\r\n";
+        else if (!strcmp(path, "/https")) reply = "HTTP/1.1 301 Moved\r\nLocation: https://zerux.test/\r\n\r\n";
+        else if (!strcmp(path, "/kesik")) reply = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789";
+        else if (!strcmp(path, "/kotu"))  reply = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nabc";
+        else if (!strcmp(path, "/sacma")) reply = "bu bir http yaniti degil\r\n\r\n";
+        else if (!strcmp(path, "/uzunsuz")) reply = "HTTP/1.0 200 OK\r\n\r\nkapaninca biter";
+        else if (!strcmp(path, "/son"))   reply = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nson";
+        if (reply) net_write_all(c, reply, strlen(reply));
+        close(c);
+        if (!strcmp(path, "/son")) { close(s); return 0; }
+    }
+}
+
+static int run_self(const char *mode);
+static int child_main(const char *mode) {
+    if (!strcmp(mode, "child-dns")) return fake_dns();
+    if (!strcmp(mode, "child-http")) return fake_http();
+    if (!strcmp(mode, "child-exit")) return malloc(16) ? 7 : 8;   /* heap ilk andan itibaren hazır olmalı */
+    if (!strcmp(mode, "child-crash")) {
+        volatile int *p = (volatile int *)0x40000000;      /* kernel heap'i */
+        return *p;
+    }
+    if (!strcmp(mode, "child-stack")) return smash_stack();
+    if (!strcmp(mode, "child-dial")) {                     /* 8099'a bağlanıp kapatır */
+        int s = dial(8099);
+        if (s < 0) return 1;
+        close(s);
+        return 0;
+    }
+    if (!strcmp(mode, "child-write")) {                    /* 12000 bayt desen yazar */
+        unsigned char b[500];
+        for (int pos = 0; pos < 12000; pos += (int)sizeof(b)) {
+            for (int i = 0; i < (int)sizeof(b); i++) b[i] = pattern(pos + i);
+            if (write_all(STDOUT, b, sizeof(b)) != (int)sizeof(b)) return 1;
+        }
+        return 0;
+    }
+    if (!strcmp(mode, "child-loop")) {                     /* Ctrl+C sınaması: kendiliğinden bitmez */
+        printf("dongu-basladi\n");
+        for (;;) sleep(100);
+    }
+    if (!strcmp(mode, "child-stdin")) {                    /* girdiyi büyük harfle geri basar */
+        char b[64];
+        int n = read(STDIN, b, sizeof(b) - 1);
+        for (int i = 0; i < n; i++) b[i] = (char)toupper(b[i]);
+        b[n > 0 ? n : 0] = '\0';
+        printf("<%s>\n", b);
+        return n > 0 ? 0 : 1;
+    }
+    if (!strcmp(mode, "child-caps")) return sec_caps();     /* sectest de kullanır */
+    if (!strcmp(mode, "child-drop")) {
+        if (sec_drop(ZX_CAP_CONTROL | ZX_CAP_NETWORK) != (ZX_CAP_ALL & ~(ZX_CAP_CONTROL | ZX_CAP_NETWORK))) return 1;
+        if (open("/live/ctl", O_WRONLY) >= 0 || errno != EPERM) return 2;
+        return run_self("child-caps") == sec_caps() ? 0 : 3;   /* bırakılan yetki çocukta da yok */
+    }
+    return 98;
+}
+
+static int run_self(const char *mode) {
+    const char *av[] = { "systest", mode, 0 };
+    int st = 0, pid = spawnvp("systest", av);
+    if (pid < 0 || wait_pid(pid, &st) != pid) return -1000;
+    return st;
+}
+
+/* ── Testler ────────────────────────────────────────────────────────────── */
+
+static void test_malloc(void) {
+    static unsigned char *p[64];
+    static int len[64];
+    unsigned int seed = 12345;
+    int ok = 1;
+    for (int round = 0; round < 2000; round++) {
+        seed = seed * 1103515245u + 12345u;
+        int k = (int)((seed >> 16) % 64);
+        if (p[k]) {
+            for (int i = 0; i < len[k]; i++) if (p[k][i] != (unsigned char)k) ok = 0;
+            free(p[k]);
+            p[k] = 0;
+        } else {
+            len[k] = (int)((seed >> 8) % 3000) + 1;
+            p[k] = malloc(len[k]);
+            if (p[k]) memset(p[k], k, len[k]); else ok = 0;
+        }
+    }
+    for (int k = 0; k < 64; k++) { free(p[k]); p[k] = 0; }
+    check(ok, "malloc: 2000 rastgele ayir/birak, veri bozulmuyor");
+
+    char *a = malloc(10);
+    if (a) strcpy(a, "zerux");
+    a = realloc(a, 5000);
+    check(a && !strcmp(a, "zerux"), "malloc: realloc icerigi korur");
+    free(a);
+    char *z = calloc(100, 7);
+    ok = (z != 0);
+    for (int i = 0; z && i < 700; i++) if (z[i]) ok = 0;
+    check(ok, "malloc: calloc sifirlar");
+    free(z);
+}
+
+static void test_bad_pointers(void) {
+    char *heap = (char *)0x40000000, *low = (char *)0x00100000;
+    check(write(STDOUT, heap, 16) < 0 && errno == EFAULT, "syscall: kernel heap adresi -> EFAULT");
+    check(write(STDOUT, low, 16) < 0 && errno == EFAULT, "syscall: kernel kodu adresi -> EFAULT");
+    check(open((const char *)0xFFFFFFF0u, O_RDONLY) < 0, "syscall: gecersiz yol isaretcisi");
+    int fd = open("/wire/zero", O_RDONLY);
+    check(fd >= 0 && read(fd, heap, 64) < 0, "syscall: read() kernel heap'ine yazamaz");
+    if (fd >= 0) close(fd);
+    check(syscall0(63) < 0 && syscall0(9999) < 0 && syscall0(-1) < 0, "syscall: tanimsiz numaralar reddedilir");
+}
+
+/* Syscall sınırları: her satır, kernel'in kendi belleğine yazdırılabildiği ya da
+ * başarı uydurduğu gerçek bir hatanın regresyon testidir. */
+#define KERNEL_ADDR 0x00101000
+enum { X_VALLOC = 21, X_VFREE, X_VPROTECT, X_THREAD = 25, X_SYNC, X_IPC, X_DEVICE, X_GUI, X_TIME, X_INFO };
+
+/* Boş RAM'in çoğunu tek programda kullanır. Her sayfaya kendi numarası yazılır:
+ * iki sanal sayfa aynı çerçeveye bağlansaydı numaralar birbirini ezerdi. */
+static void test_big_memory(void) {
+    int before = meminfo("Free Pages");
+    int n = before / 4 * 3;
+    if (n > 300 * 256) n = 300 * 256;                       /* en fazla 300 MB */
+    int a = syscall3(X_VALLOC, 0, n * 4096, 0);
+    printf("  buyuk bellek: %d MB bos, %d MB isteniyor\n", before / 256, n / 256);
+    if (!check(n > 0 && a > 0, "bellek: bos RAM'in dortte ucu tek programa verildi")) return;
+
+    int ok = 1;
+    for (int i = 0; i < n; i++) *(volatile int *)(a + i * 4096) = i + 1;
+    for (int i = 0; i < n; i++) if (*(volatile int *)(a + i * 4096) != i + 1) ok = 0;
+    check(ok, "bellek: butun sayfalar ayri ve yazilabilir");
+
+    ok = syscall3(X_VFREE, a, n * 4096, 0) == 0;
+    int lost = before - meminfo("Free Pages");              /* sayfa tabloları program bitince döner */
+    if (!check(ok && lost <= n / 1024 + 8, "bellek: tamami geri verildi")) printf("       %d sayfa eksik\n", lost);
+}
+
+static void test_syscall_limits(void) {
+    check(syscall3(X_INFO, 0, KERNEL_ADDR, 0) < 0, "sinir: GetSystemInfo kernel adresine yazamaz");
+    check(syscall3(X_TIME, 1, KERNEL_ADDR, 0) < 0, "sinir: GetSystemTime kernel adresine yazamaz");
+    check(syscall3(X_GUI, 0, KERNEL_ADDR, 0) < 0 && syscall3(X_GUI, 0, 0x40000000, 0) < 0,
+          "sinir: pencere yapisi kernel adresinden okunmaz");
+    struct { char ver[32]; unsigned int total, free, up; } info;
+    memset(&info, 0, sizeof(info));
+    check(syscall3(X_INFO, 0, (int)&info, 0) == 0 && !strncmp(info.ver, "ZeruX ", 6) &&
+          info.total > info.free && info.free > 0, "bilgi: surum ve bellek gercek degerler");
+    unsigned short t[7] = { 0 };
+    check(syscall3(X_TIME, 1, (int)t, 0) == 0 && t[0] >= 2024 && t[1] >= 1 && t[1] <= 12 &&
+          t[2] >= 1 && t[2] <= 31 && t[3] < 24 && t[4] < 60, "saat: RTC tarihi");
+
+    /* VirtualAlloc / VirtualFree */
+    int code = (int)(uintptr_t)&test_syscall_limits & ~0xFFF;
+    check(syscall3(X_VALLOC, KERNEL_ADDR, 4096, 0) < 0, "bellek: kernel adresinde ayirma reddedilir");
+    check(syscall3(X_VALLOC, code, 4096, 0) < 0, "bellek: program kodunun ustune ayirma reddedilir");
+    check(syscall3(X_VALLOC, 0, (int)0xFFFFF001u, 0) < 0 && syscall3(X_VALLOC, 0, 0x7FFFFFFF, 0) < 0 &&
+          syscall3(X_VALLOC, 0x7FDEF000, 0x7FFFF000, 0) < 0, "bellek: dev boyut reddedilir (tasma yok)");
+    check(syscall3(X_VFREE, KERNEL_ADDR, 4096, 0) < 0 && syscall3(X_VFREE, code, 4096, 0) < 0 &&
+          syscall3(X_VFREE, 0x7FEFF000, 4096, 0) < 0, "bellek: kernel/kod/yigin sayfasi birakilamaz");
+    int pages = meminfo("Free Pages");
+    int a = syscall3(X_VALLOC, 0, 64 * 4096, 0), ok = a > 0;
+    for (int i = 0; ok && i < 64 * 4096; i += 512) {
+        if (((char *)a)[i]) ok = 0;
+        ((char *)a)[i] = 1;
+    }
+    check(ok, "bellek: VirtualAlloc 256 KB, sifirli ve yazilabilir");
+    check(a > 0 && syscall3(X_VALLOC, a, 4096, 0) < 0, "bellek: dolu adrese ikinci ayirma reddedilir");
+    check(a > 0 && syscall3(X_VFREE, a, 65 * 4096, 0) < 0 && ((char *)a)[0] == 1, "bellek: fazla uzun birakma hicbir seye dokunmaz");
+    int freed = syscall3(X_VFREE, a, 64 * 4096, 0);
+    int back = pages - meminfo("Free Pages");              /* yalnızca sayfa tablosu kalabilir */
+    if (!check(freed == 0 && back <= 1, "bellek: VirtualFree sayfalari geri verdi")) printf("       %d sayfa eksik\n", back);
+    check(syscall3(X_VFREE, a, 4096, 0) < 0, "bellek: ikinci kez birakma reddedilir");
+
+    /* Eşzamanlama nesneleri */
+    enum { MUTEX_NEW, MUTEX_REL, SEM_NEW, SEM_REL, WAIT };
+    int h = syscall3(X_SYNC, SEM_NEW, 2, 0), m = syscall3(X_SYNC, MUTEX_NEW, 0, 0);
+    int lim = syscall3(X_SYNC, SEM_NEW, 1, 1), e = syscall3(X_IPC, 7, 0, 1);
+    check(h > 0 && m > 0 && lim > 0 && e > 0, "sync: semafor, mutex, olay olusturuldu");
+    check(syscall3(X_SYNC, WAIT, h, 0) == 0 && syscall3(X_SYNC, WAIT, h, 0) == 0 &&
+          syscall3(X_SYNC, WAIT, h, 0) == -1460, "sync: semafor 2 kez alinir, ucuncude zaman asimi");
+    check(syscall3(X_SYNC, WAIT, h, 50) == -1460, "sync: 50 ms bekleyip zaman asimi");
+    check(syscall3(X_SYNC, SEM_REL, h, 1) == 0 && syscall3(X_SYNC, WAIT, h, 0) == 0, "sync: birakilan semafor alinir");
+    check(syscall3(X_SYNC, SEM_REL, lim, 1) == -87 && syscall3(X_SYNC, SEM_REL, h, -5) == -87 &&
+          syscall3(X_SYNC, SEM_NEW, -1, 0) == -87, "sync: ust sinir ve negatif adet reddedilir");
+    check(syscall3(X_SYNC, SEM_REL, m, 1) == -6 && syscall3(X_SYNC, MUTEX_REL, h, 0) == -6 &&
+          syscall3(X_IPC, 8, m, 0) == -6, "sync: baska turden handle reddedilir");
+    check(syscall3(X_SYNC, WAIT, m, 0) == 0 && syscall3(X_SYNC, MUTEX_REL, m, 0) == 0 &&
+          syscall3(X_SYNC, MUTEX_REL, m, 0) < 0, "sync: mutex al/birak");
+    check(syscall3(X_SYNC, WAIT, e, 0) == 0 && syscall3(X_SYNC, WAIT, e, 0) == -1460, "sync: olay tek kez uyandirir");
+    int hs[] = { h, m, lim, e };
+    for (int i = 0; i < 4; i++) syscall1(20, hs[i]);
+    check(syscall3(X_SYNC, WAIT, h, 0) == -6, "sync: kapatilan handle gecersiz");
+    check(syscall3(X_THREAD, 0, code, 0) == -50 && syscall3(X_VPROTECT, a, 4096, 1) == -50 &&
+          syscall3(X_IPC, 0, 0, 4096) == -50, "sinir: yazilmamis islevler basari uydurmaz");
+
+    /* DF=1 ile girilen syscall: kernel'in dize komutları geriye doğru gitmemeli */
+    static char norm[64], df[64];
+    int f1 = open("/live/version", O_RDONLY), f2 = open("/live/version", O_RDONLY), n1, n2;
+    n1 = read(f1, norm, sizeof(norm));
+    __asm__ volatile ("std; int $0x80; cld" : "=a"(n2)
+                      : "a"(9), "b"(f2), "c"(df), "d"(sizeof(df)) : "memory", "cc");
+    check(n1 > 0 && n1 == n2 && !memcmp(norm, df, sizeof(df)), "sinir: DF biti acikken syscall");
+    close(f1);
+    close(f2);
+}
+
+static int put_file(const char *path, const char *text) {
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC);
+    if (fd < 0) return -1;
+    int n = write_all(fd, text, strlen(text));
+    close(fd);
+    return n == (int)strlen(text) ? 0 : -1;
+}
+
+static void test_files(void) {
+    char b[64];
+    int fd, ok = 1;
+
+    /* RAM dosya sistemi (/user): dosya başına 4096 bayt */
+    fd = open("/user/sys.a", O_CREAT | O_RDWR | O_TRUNC);
+    check(fd >= 0 && read(fd, b, 4) == 0, "userfs: yeni dosya bos okunur");
+    write(fd, "x", 1);
+    check(lseek(fd, 8000, SEEK_SET) == 8000 && write(fd, "AAAA", 4) < 0, "userfs: sinir disi ofsete yazma reddedilir");
+    check(lseek(fd, 4094, SEEK_SET) == 4094 && write(fd, "AAAA", 4) == 2, "userfs: sinirda yalnizca sigan kisim yazilir");
+    close(fd);
+    unlink("/user/sys.a");
+    for (int i = 0; i < 200 && ok; i++) ok = put_file("/user/sys.n", "veri") == 0;
+    check(ok, "userfs: ayni dosyayi 200 kez O_TRUNC ile yaz");
+    for (int i = 0; i < 150 && ok; i++) ok = put_file("/user/sys.n", "v") == 0 && unlink("/user/sys.n") == 0;
+    check(ok, "userfs: 150 kez olustur/sil (dugumler geri kazanilir)");
+
+    /* Açma kipi */
+    put_file("/disk/fat0/sysmode.txt", "0123456789");
+    fd = open("/disk/fat0/sysmode.txt", O_RDONLY);
+    check(write(fd, "x", 1) < 0 && errno == EBADF, "acma kipi: O_RDONLY dosyaya yazilamaz");
+    int wr = open("/disk/fat0/sysmode.txt", O_WRONLY);
+    check(read(wr, b, 1) < 0 && errno == EBADF, "acma kipi: O_WRONLY dosya okunamaz");
+    close(wr);
+
+    /* O_TRUNC dosyayı yerinde boşaltır: açık duran fd aynı dosyayı görür */
+    put_file("/disk/fat0/sysmode.txt", "yeni");
+    int n = read(fd, b, sizeof(b));
+    check(n == 4 && !memcmp(b, "yeni", 4), "O_TRUNC: acik fd ayni dosyayi gormeye devam eder");
+    close(fd);
+
+    /* Silinmiş ama açık dosyaya yazmak, aynı adlı yeni dosyayı bozmamalı */
+    fd = open("/disk/fat0/sysmode.txt", O_WRONLY);
+    unlink("/disk/fat0/sysmode.txt");
+    put_file("/disk/fat0/sysmode.txt", "ikinci");
+    write(fd, "BOZUK-VERI", 10);
+    close(fd);
+    fd = open("/disk/fat0/sysmode.txt", O_RDONLY);
+    n = read(fd, b, sizeof(b));
+    close(fd);
+    check(n == 6 && !memcmp(b, "ikinci", 6), "silinen dosyanin eski fd'si yeni dosyayi bozmaz");
+    unlink("/disk/fat0/sysmode.txt");
+
+    /* Vnode önbelleği 256 girdili: diskte daha çok dosya olabilmeli */
+    char name[40];
+    ok = mkdir("/disk/fat0/sysmany") == 0;
+    for (int i = 0; i < 300 && ok; i++) {
+        snprintf(name, sizeof(name), "/disk/fat0/sysmany/f%d.txt", i);
+        ok = put_file(name, "a") == 0;
+    }
+    check(ok, "fat32: ayni anda 300 dosya");
+    snprintf(name, sizeof(name), "/disk/fat0/sysmany/f0.txt");
+    fd = open(name, O_RDONLY);
+    check(fd >= 0 && read(fd, b, 4) == 1 && b[0] == 'a', "fat32: onbellekten atilan dosya yeniden aciliyor");
+    if (fd >= 0) close(fd);
+    for (int i = 0; i < 300; i++) {
+        snprintf(name, sizeof(name), "/disk/fat0/sysmany/f%d.txt", i);
+        unlink(name);
+    }
+    check(rmdir("/disk/fat0/sysmany") == 0, "fat32: 300 dosya silindi");
+}
+
+static int copy_file(const char *from, const char *to) {
+    static char buf[4096];
+    int in = open(from, O_RDONLY), out = open(to, O_CREAT | O_WRONLY | O_TRUNC), r = -1;
+    while (in >= 0 && out >= 0 && (r = read(in, buf, sizeof(buf))) > 0)
+        if (write_all(out, buf, r) != r) { r = -1; break; }
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
+    return r;
+}
+
+/* Yetki programa bağlıdır. Reddedilme testleri sectest'tedir. */
+static void test_permissions(void) {
+    static char log[20000];
+    const char *sv[] = { "sectest", 0 }, *cv[] = { "/disk/fat0/systest.elf", "child-caps", 0 };
+    int st = -1, pid;
+    check(sec_caps() == ZX_CAP_ALL && run_self("child-caps") == ZX_CAP_ALL, "yetki: systest ve cocugu tam yetkili");
+    check(run_self("child-drop") == 0, "yetki: birakilan yetki geri gelmez, cocuga da gecmez");
+    check(syscall2(ZX_SYS_SEC, 2, ZX_CAP_ALL) == -EINVAL, "yetki: yetki ekleyen bir cagri yok");
+
+    int copied = copy_file("/disk/fat0/bin/systest.elf", cv[0]) == 0;
+    pid = spawn(cv[0], cv);
+    check(copied && pid > 0 && wait_pid(pid, &st) == pid && st == 0, "yetki: bin disina kopyalanan program yetkisini kaybeder");
+    unlink(cv[0]);
+
+    pid = spawnvp("sectest", sv);
+    check(pid > 0 && wait_pid(pid, &st) == pid && st == 0, "yetki: sectest basarili");
+    int fd = open("/live/dmesg", O_RDONLY);
+    read_all(fd, log, sizeof(log));
+    if (fd >= 0) close(fd);
+    check(strstr(log, "audit") && strstr(log, "refused pid") && strstr(log, "bin/sectest.elf"), "yetki: retler loga yazildi");
+}
+
+/* accept() karşı tarafı bildirmeli: httpd yönetici iznini buna göre verir */
+static void test_accept_address(void) {
+    int s = socket(AF_INET, SOCK_STREAM, 0), st = -1;
+    struct sockaddr_in a, peer;
+    memset(&a, 0, sizeof(a));
+    memset(&peer, 0, sizeof(peer));
+    a.sin_family = AF_INET;
+    a.sin_port = ftp_htons(8099);
+    if (!check(s >= 0 && bind(s, (struct sockaddr *)&a, sizeof(a)) == 0 && listen(s, 2) == 0, "accept: 8099 dinleniyor")) return;
+    const char *av[] = { "systest", "child-dial", 0 };
+    int pid = spawnvp("systest", av);
+    unsigned int len = sizeof(peer);
+    int c = pid > 0 ? accept(s, (struct sockaddr *)&peer, &len) : -1;
+    check(c >= 0 && peer.sin_addr == ftp_htonl(0x7F000001u) && peer.sin_port != 0, "accept: karsi adres 127.0.0.1 ve portu dolu");
+    if (c >= 0) close(c);
+    close(s);
+    if (pid > 0) wait_pid(pid, &st);
+    check(st == 0, "accept: istemci baglandi");
+}
+
+static void test_processes(void) {
+    check(run_self("child-crash") == -1, "islem: kernel bellegini okuyan alt islem oldu, sistem ayakta");
+    check(run_self("child-stack") == -1, "islem: yigini tasan alt islem oldu");
+
+    /* Isınma: ilk çalıştırmada kalıcı önbellekler (vnode vb.) dolabilir */
+    run_self("child-exit");
+    sleep(200);
+    int pages = meminfo("Free Pages"), heap = meminfo("KHEAP Used"), ok = 1;
+    for (int i = 0; i < 25; i++) if (run_self("child-exit") != 7) ok = 0;
+    check(ok, "islem: 25 kez calistir + bekle, malloc her seferinde calisti");
+    int p2 = 0, h2 = 0;
+    for (int i = 0; i < 25; i++) {
+        p2 = meminfo("Free Pages");
+        h2 = meminfo("KHEAP Used");
+        if (p2 >= pages && h2 <= heap) break;
+        sleep(200);
+    }
+    if (!check(pages > 0 && p2 >= pages && h2 <= heap, "islem: biten islemler bellegi geri verdi"))
+        printf("       sayfa %d -> %d, heap %d -> %d\n", pages, p2, heap, h2);
+
+    /* Aynı anda 6 çocuk, herhangi sırada toplanır */
+    int got = 0, st;
+    for (int i = 0; i < 6; i++) {
+        const char *av[] = { "systest", "child-exit", 0 };
+        if (spawnvp("systest", av) < 0) ok = 0;
+    }
+    while (wait(&st) > 0) if (st == 7) got++;
+    check(ok && got == 6, "islem: 6 es zamanli cocuk wait() ile toplandi");
+    check(wait(&st) < 0 && errno == ECHILD, "islem: cocuk kalmayinca ECHILD");
+}
+
+static void test_pipe_child(void) {
+    int p[2], st = -1, pos = 0, ok = 1, r;
+    if (!check(pipe(p) == 0, "pipe: olustur")) return;
+    int saved = dup(STDOUT);
+    dup2(p[1], STDOUT);
+    const char *av[] = { "systest", "child-write", 0 };
+    int pid = spawnvp("systest", av);
+    dup2(saved, STDOUT);
+    close(saved);
+    close(p[1]);
+    unsigned char b[700];
+    while ((r = read(p[0], b, sizeof(b))) > 0) {
+        for (int i = 0; i < r; i++) if (b[i] != pattern(pos + i)) ok = 0;
+        pos += r;
+    }
+    close(p[0]);
+    if (pid > 0) wait_pid(pid, &st);
+    check(ok && pos == 12000 && st == 0, "pipe: alt islemden 12000 bayt eksiksiz geldi");
+}
+
+static char g_resp[128 * 1024];
+static int run_piped(const char **av, const char *input);
+
+/* ── UDP, DNS, HTTP istemcisi ───────────────────────────────────────────── */
+
+static int udp_open(int port) {
+    struct sockaddr_in a;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    net_addr(&a, 0, port);
+    if (s >= 0 && bind(s, (struct sockaddr *)&a, sizeof(a)) < 0) { int e = errno; close(s); errno = e; return -1; }
+    return s;
+}
+
+/* s'de ms içinde paket var mı? */
+static int udp_ready(int s, int ms) {
+    struct pollfd pf = { s, POLLIN, 0 };
+    return poll(&pf, 1, ms) == 1 && (pf.revents & POLLIN);
+}
+
+static void test_udp(void) {
+    static unsigned char big[ZX_UDP_MAX + 1], back[ZX_UDP_MAX + 1];
+    struct sockaddr_in to, from;
+    char b[32];
+    int a = udp_open(5601), c = socket(AF_INET, SOCK_DGRAM, 0);
+    if (!check(a >= 0 && c >= 0, "udp: soket acma ve porta baglama")) return;
+    check(udp_open(5601) < 0 && errno == EADDRINUSE, "udp: dolu port -> EADDRINUSE");
+    check(udp_open(68) < 0 && errno == EADDRINUSE, "udp: kernel'in DHCP portu alinamaz");
+    check(recvfrom(a, b, sizeof(b), MSG_DONTWAIT, 0, 0) < 0 && errno == EAGAIN, "udp: bos kuyruk -> EAGAIN");
+    check(write(c, "x", 1) < 0 && errno == ENOTCONN, "udp: adressiz write -> ENOTCONN");
+
+    net_addr(&to, LOOPBACK, 5601);
+    int sent = sendto(c, "bir", 3, 0, &to, sizeof(to)) == 3 && sendto(c, "ikinci", 6, 0, &to, sizeof(to)) == 6;
+    int n1 = udp_ready(a, 2000) ? recvfrom(a, b, sizeof(b), 0, &from, 0) : -1;
+    check(sent && n1 == 3 && !memcmp(b, "bir", 3), "udp: ilk paket kendi sinirinda geldi");
+    check(from.sin_addr == LOOPBACK && ntohs(from.sin_port) >= 49152, "udp: gonderen adresi ve portu dogru");
+    int n2 = udp_ready(a, 2000) ? recvfrom(a, b, 2, 0, 0, 0) : -1;
+    check(n2 == 2 && !memcmp(b, "ik", 2) && !udp_ready(a, 100), "udp: sigmayan paketin kalani atilir");
+
+    check(connect(c, (struct sockaddr *)&to, sizeof(to)) == 0, "udp: connect");
+    for (int i = 0; i < ZX_UDP_MAX; i++) big[i] = pattern(i);
+    int n3 = write(c, big, ZX_UDP_MAX) == ZX_UDP_MAX && udp_ready(a, 2000) ? read(a, back, sizeof(back)) : -1;
+    check(n3 == ZX_UDP_MAX && !memcmp(big, back, ZX_UDP_MAX), "udp: en buyuk paket (1472 bayt)");
+    check(write(c, big, ZX_UDP_MAX + 1) < 0 && errno == EMSGSIZE, "udp: daha buyugu -> EMSGSIZE");
+
+    /* connect() yapılmış soket başkasından gelen paketi almamalı */
+    int x = udp_open(0);
+    sendto(x, "sahte", 5, 0, &from, sizeof(from));         /* from = c'nin adresi */
+    check(x >= 0 && !udp_ready(c, 200), "udp: bagli sokete yabanci paket girmez");
+    sendto(a, "gercek", 6, 0, &from, sizeof(from));
+    check(udp_ready(c, 2000) && read(c, b, sizeof(b)) == 6, "udp: beklenen adresten yanit gelir");
+
+    for (int i = 0; i < 100; i++) { write(c, "dolu", 4); if (i % 8 == 7) sleep(20); }
+    int got = 0;
+    while (got < 200 && recvfrom(a, b, sizeof(b), MSG_DONTWAIT, 0, 0) == 4) got++;
+    check(got > 0 && got <= 16, "udp: okunmayan paketler sinirli birikir");
+
+    struct zx_msg bad = { 0x40000000u, 16, 0, LOOPBACK, htons(5601), 0 };
+    check(syscall2(SYS_SENDTO, c, (int)&bad) == -EFAULT && syscall2(SYS_RECVFROM, a, (int)&bad) == -EFAULT &&
+          syscall2(SYS_SENDTO, c, 0x40000000) == -EFAULT, "udp: kernel adresi -> EFAULT");
+    int t = socket(AF_INET, SOCK_STREAM, 0);
+    check(sendto(t, "x", 1, 0, &to, sizeof(to)) < 0 && errno == EOPNOTSUPP, "udp: TCP soketinde sendto -> EOPNOTSUPP");
+    close(t);
+    close(x);
+    close(c);
+    close(a);
+    int ok = 0;
+    for (int i = 0; i < 100; i++) { int s = udp_open(5601); if (s >= 0) { ok++; close(s); } }
+    check(ok == 100, "udp: 100 kez ac-kapat (soket sizmaz)");
+}
+
+static void test_dns(void) {
+    static const struct { const char *text; int ok; } ips[] = {
+        { "10.0.2.15", 1 }, { "255.255.255.255", 1 }, { "256.1.1.1", 0 }, { "1.2.3", 0 }, { "1.2.3.4.5", 0 },
+        { "", 0 }, { "1..2.3", 0 }, { "1.2.3.4x", 0 }, { "0001.2.3.4", 0 },
+    };
+    uint32_t ip = 0;
+    char text[NET_IP_TEXT];
+    int good = 1;
+    for (unsigned i = 0; i < sizeof(ips) / sizeof(ips[0]); i++) {
+        int r = net_parse_ip(ips[i].text, &ip) == 0;
+        if (r != ips[i].ok || (r && strcmp(net_format_ip(ip, text), ips[i].text))) good = 0;
+    }
+    check(good, "dns: IP metni cozme ve yazma");
+    check(dns_server(&ip) == 0, "dns: sistemin sunucusu okunuyor");
+    check(net_resolve("localhost", &ip) == 0 && ip == LOOPBACK, "dns: localhost");
+
+    const char *av[] = { "systest", "child-dns", 0 };
+    int st = -1, pid = spawnvp("systest", av);
+    uint32_t want = htonl(0x01020304u);
+#define ASK(name) (ip = 0, dns_query(name, LOOPBACK, FAKE_DNS_PORT, 1000, &ip))
+    check(pid > 0 && ASK("iyi.test") == 0 && ip == want, "dns: ad cozuldu");
+    check(ASK("sahte.test") == 0 && ip == want, "dns: yanlis numarali sahte yanit atlanir");
+    check(ASK("yok.test") < 0 && errno == ENOENT, "dns: olmayan ad -> ENOENT");
+    check(dns_query("kesik.test", LOOPBACK, FAKE_DNS_PORT, 200, &ip) < 0 && errno == ETIMEDOUT, "dns: kesik yanit kabul edilmez");
+    check(dns_query("sus.test", LOOPBACK, FAKE_DNS_PORT, 200, &ip) < 0 && errno == ETIMEDOUT, "dns: susan sunucu -> ETIMEDOUT");
+    char lng[80];
+    memset(lng, 'a', 70);
+    strcpy(lng + 70, ".test");
+    check(ASK(lng) < 0 && errno == EINVAL && ASK("a..b") < 0 && ASK("") < 0 && ASK("bos luk.test") < 0, "dns: gecersiz adlar -> EINVAL");
+    check(ASK("son.test.") == 0 && ip == want, "dns: sonu noktali ad");
+    check(wait_pid(pid, &st) == pid && st == 0, "dns: sahte sunucu kapandi");
+#undef ASK
+}
+
+static int g_sink_len, g_sink_bad;
+static int sink_check(void *arg, const char *data, int len) {
+    (void)arg;
+    for (int i = 0; i < len; i++) if ((unsigned char)data[i] != pattern(g_sink_len + i)) g_sink_bad = 1;
+    g_sink_len += len;
+    return 0;
+}
+static int sink_stop(void *arg, const char *data, int len) { (void)arg; (void)data; (void)len; errno = ENOSPC; return -1; }
+
+static int same_as(const char *path, const char *other) {
+    char a[256], b[256];
+    int fa = open(path, O_RDONLY), fb = open(other, O_RDONLY), same = fa >= 0 && fb >= 0, n;
+    while (same) {
+        n = read(fa, a, sizeof(a));
+        if (read(fb, b, sizeof(b)) != n || (n > 0 && memcmp(a, b, (size_t)n))) same = 0;
+        if (n <= 0) break;
+    }
+    if (fa >= 0) close(fa);
+    if (fb >= 0) close(fb);
+    return same;
+}
+
+static void test_http_client(void) {
+    char host[HTTP_HOST_MAX], path[HTTP_PATH_MAX];
+    static http_info_t info;
+    int port = 0, st = -1;
+    check(http_url_parse("http://zerux.test:8080/a/b.htm?x=1#y", host, &port, path) == 0 &&
+          !strcmp(host, "zerux.test") && port == 8080 && !strcmp(path, "/a/b.htm?x=1"), "http: URL ayristirma");
+    check(http_url_parse("zerux.test", host, &port, path) == 0 && port == 80 && !strcmp(path, "/"), "http: yalin sunucu adi");
+    check(http_url_parse("https://zerux.test/", host, &port, path) < 0 && errno == EPROTONOSUPPORT, "http: https -> desteklenmiyor");
+    check(http_url_parse("http://a:99999/", host, &port, path) < 0 && http_url_parse("http:///x", host, &port, path) < 0 &&
+          http_url_parse("http://a/x\r\nCookie: 1", host, &port, path) < 0 && http_url_parse("", host, &port, path) < 0,
+          "http: gecersiz URL'ler reddedilir");
+
+    const char *av[] = { "systest", "child-http", 0 };
+    int pid = spawnvp("systest", av), s = dial_wait(FAKE_HTTP_PORT);
+    if (s >= 0) close(s);
+    if (!check(pid > 0 && s >= 0, "http: sahte sunucu acildi")) return;
+#define GET(p) (g_sink_len = g_sink_bad = 0, http_get("http://127.0.0.1:8098" p, sink_check, 0, &info))
+    check(GET("/parca") == 0 && info.status == 200 && g_sink_len == 3000 && !g_sink_bad, "http: parcali (chunked) govde");
+    check(GET("/yon") == 0 && info.redirects == 1 && g_sink_len == 3000 && !g_sink_bad && strstr(info.url, "/parca"), "http: yonlendirme izlenir");
+    check(GET("/dongu") < 0 && errno == EPROTO, "http: sonsuz yonlendirme kesilir");
+    check(GET("/https") < 0 && errno == EPROTONOSUPPORT, "http: https yonlendirmesi bildirilir");
+    check(GET("/kesik") < 0 && errno == EPROTO, "http: yarim kalan govde hatadir");
+    check(GET("/kotu") < 0 && errno == EPROTO, "http: bozuk parca boyu hatadir");
+    check(GET("/sacma") < 0 && errno == EPROTO, "http: HTTP olmayan yanit hatadir");
+    check(GET("/uzunsuz") == 0 && g_sink_len == 15, "http: uzunluk bildirilmeyen govde");
+    check(GET("/olmayan") == 0 && info.status == 404 && g_sink_len == 0, "http: 404 govdesi dosyaya yazilmaz");
+    check(http_get("http://127.0.0.1:8098/parca", sink_stop, 0, &info) < 0 && errno == ENOSPC, "http: yazma hatasi indirmeyi durdurur");
+
+    /* wget: yarım kalan indirme dosya bırakmamalı */
+    const char *cut[] = { "wget", "http://127.0.0.1:8098/kesik", "/user/kesik.tmp", 0 };
+    struct stat fs;
+    st = run_piped(cut, "");
+    check(st == 1 && stat("/user/kesik.tmp", &fs) < 0, "wget: yarim kalan dosya silinir");
+    const char *scr[] = { "wget", "127.0.0.1:8098/uzunsuz", "-", 0 };
+    st = run_piped(scr, "");
+    check(st == 0 && !strcmp(g_resp, "kapaninca biter"), "wget: '-' ile ekrana yazar");
+    check(GET("/son") == 0 && wait_pid(pid, &st) == pid && st == 0, "http: sahte sunucu kapandi");
+    check(GET("/son") < 0 && errno == ECONNREFUSED, "http: kapali port -> ECONNREFUSED");
+#undef GET
+
+    /* wget + httpd: gerçek dosya, FAT'e sığmayan ad kısaltılır */
+    const char *sv[] = { "httpd", "8082", "--max", "3", 0 };
+    pid = spawnvp("httpd", sv);
+    s = dial_wait(8082);
+    if (s >= 0) close(s);
+    const char *w1[] = { "wget", "http://127.0.0.1:8082/index.html", "/disk/fat0/wgettest.tmp", 0 };
+    st = run_piped(w1, "");
+    check(st == 0 && same_as("/disk/fat0/wgettest.tmp", "/disk/fat0/index.html"), "wget: httpd'den inen dosya birebir ayni");
+    unlink("/disk/fat0/wgettest.tmp");
+    const char *w2[] = { "wget", "http://127.0.0.1:8082/yok.htm", "/disk/fat0/wgettest.tmp", 0 };
+    st = run_piped(w2, "");
+    check(st == 1 && stat("/disk/fat0/wgettest.tmp", &fs) < 0, "wget: 404 dosya olusturmaz, cikis kodu 1");
+    check(wait_pid(pid, &st) == pid && st == 0, "wget: httpd kapandi");
+}
+
+/* ── httpd ──────────────────────────────────────────────────────────────── */
+
+
+/* İsteği yollar, bağlantı kapanana kadar okur. Dönüş: toplam bayt | -1 */
+static int http_port(int port, const char *req) {
+    int s = dial_wait(port);
+    if (s < 0) return -1;
+    write_all(s, req, strlen(req));
+    int n = read_all(s, g_resp, sizeof(g_resp));
+    close(s);
+    return n;
+}
+
+static int http_status(void) { return strncmp(g_resp, "HTTP/1.1 ", 9) ? -1 : atoi(g_resp + 9); }
+
+/* httpd yalnızca web dosyası sunar: yönetim ve web masaüstü yolları kapalı olmalı */
+static void test_httpd(void) {
+    static const struct { const char *req; int status; const char *what; } t[] = {
+        { "GET /notes.txt HTTP/1.1\r\n\r\n", 403, "httpd: web dosyasi olmayan dosya -> 403" },
+        { "GET /yok.htm HTTP/1.1\r\n\r\n", 404, "httpd: olmayan sayfa -> 404" },
+        { "GET /desktop.js HTTP/1.1\r\n\r\n", 404, "httpd: web masaustu imajda yok -> 404" },
+        { "GET /../cfg/login.cfg HTTP/1.1\r\n\r\n", 403, "httpd: .. ile ust dizine cikis -> 403" },
+        { "GET /cfg/login.cfg HTTP/1.1\r\n\r\n", 403, "httpd: parola dosyasi -> 403" },
+        { "GET /api/dmesg HTTP/1.1\r\n\r\n", 403, "httpd: yonetim arayuzu yok (/api)" },
+        { "GET /ws/terminal HTTP/1.1\r\nUpgrade: websocket\r\n\r\n", 403, "httpd: web terminali yok (/ws)" },
+        { "POST /api/shell HTTP/1.1\r\nContent-Length: 2\r\n\r\nps", 501, "httpd: GET disindaki yontem -> 501" },
+        { "sacma sapan bir istek\r\n\r\n", 501, "httpd: bozuk istek -> 501" },
+    };
+    enum { N = sizeof(t) / sizeof(t[0]), REPEAT = 20 };
+    int s = dial(80), st = -1;
+    check(s < 0, "httpd: varsayilan olarak kapali (port 80)");
+    if (s >= 0) close(s);
+
+    char max[8];
+    snprintf(max, sizeof(max), "%d", 1 + N + REPEAT);
+    const char *av[] = { "httpd", "8081", "--max", max, 0 };
+    int pid = spawnvp("httpd", av);
+    if (!check(pid > 0, "httpd: 8081 portunda baslatildi")) return;
+
+    struct stat fs;
+    int have = stat("/disk/fat0/index.html", &fs);
+    int n = http_port(8081, "GET / HTTP/1.1\r\nHost: zerux\r\n\r\n");
+    char *body = strstr(g_resp, "\r\n\r\n");
+    int blen = body ? n - (int)(body + 4 - g_resp) : -1;
+    if (!check(http_status() == 200 && have == 0 && blen == (int)fs.st_size, "httpd: GET / dosyanin tamamini yolladi"))
+        printf("       durum %d, govde %d, dosya %d bayt\n", http_status(), blen, have == 0 ? (int)fs.st_size : -1);
+    for (int i = 0; i < N; i++) {
+        g_resp[0] = '\0';
+        http_port(8081, t[i].req);
+        check(http_status() == t[i].status, t[i].what);
+    }
+    int ok = 0;
+    for (int i = 0; i < REPEAT; i++) if (http_port(8081, "GET / HTTP/1.1\r\n\r\n") > 0 && http_status() == 200) ok++;
+    if (!check(ok == REPEAT, "httpd: bozuk isteklerden sonra 20 ardisik istek")) printf("       %d/%d\n", ok, REPEAT);
+    check(wait_pid(pid, &st) == pid && st == 0, "httpd: --max sonrasi duzgun kapandi");
+}
+
+/* ── ftpd ───────────────────────────────────────────────────────────────── */
+
+#define FTP_LEN 10000
+
+/* Komut yolla (NULL ise yalnızca oku), yanıt kodunu döndür */
+static int ftp_cmd(int c, const char *cmd) {
+    char line[128];
+    if (cmd) ftp_send_line(c, cmd);
+    return ftp_recv_line(c, line, sizeof(line)) > 0 ? atoi(line) : -1;
+}
+
+/* Ham protokolle veri aktarımı. passive: önce EPSV yollar ve hemen bağlanır
+ * (curl/ftplib gibi), değilse "150" yanıtından sonra bağlanır (ftp.elf gibi). */
+static int ftp_store(int c, const char *name, const void *data, int len, int passive) {
+    char cmd[80];
+    snprintf(cmd, sizeof(cmd), "STOR %s", name);
+    int d = -1;
+    if (passive) { if (ftp_cmd(c, "EPSV") != 229) return -1; d = dial(FTP_DATA_PORT); }
+    int code = ftp_cmd(c, cmd);
+    if (code != 150) { if (d >= 0) close(d); return code; }
+    if (!passive) d = dial(FTP_DATA_PORT);
+    if (d < 0) return -1;
+    int sent = write_all(d, data, len);
+    close(d);
+    code = ftp_cmd(c, 0);
+    return sent == len ? code : -1;
+}
+
+static int ftp_fetch(int c, const char *cmd, void *buf, int cap, int passive, int *got) {
+    int d = -1, r;
+    *got = 0;
+    if (passive) { if (ftp_cmd(c, "EPSV") != 229) return -1; d = dial(FTP_DATA_PORT); }
+    int code = ftp_cmd(c, cmd);
+    if (code != 150) { if (d >= 0) close(d); return code; }
+    if (!passive) d = dial(FTP_DATA_PORT);
+    if (d < 0) return -1;
+    while (*got < cap && (r = read(d, (char *)buf + *got, cap - *got)) > 0) *got += r;
+    close(d);
+    return ftp_cmd(c, 0);
+}
+
+static char g_user[LOGIN_USER_MAX], g_password[LOGIN_PASS_MAX];
+
+static int ftp_login(int c) {
+    char cmd[LOGIN_PASS_MAX + 8];
+    if (ftp_cmd(c, 0) != 220) return -1;
+    snprintf(cmd, sizeof(cmd), "USER %s", g_user);
+    ftp_cmd(c, cmd);
+    snprintf(cmd, sizeof(cmd), "PASS %s", g_password);
+    return ftp_cmd(c, cmd);
+}
+
+static void test_ftpd(void) {
+    static unsigned char out[FTP_LEN], in[FTP_LEN + 100];
+    struct stat st;
+    int got;
+    for (int i = 0; i < FTP_LEN; i++) out[i] = pattern(i);
+    unlink("/disk/fat0/sysftp.bin");
+
+    int c = dial(FTP_CTRL_PORT);                           /* services.cfg'de açılmış olabilir */
+    if (c < 0) {
+        const char *av[] = { "ftpd", 0 };
+        if (!check(spawnvp("ftpd", av) > 0, "ftpd: baslatildi")) return;
+        c = dial_wait(FTP_CTRL_PORT);
+    }
+    if (!check(c >= 0 && ftp_cmd(c, 0) == 220, "ftpd: karsilama mesaji")) { if (c >= 0) close(c); return; }
+
+    check(ftp_cmd(c, "LIST") == 530 && ftp_cmd(c, "RETR notes.txt") == 530 && ftp_cmd(c, "STOR x.txt") == 530,
+          "ftpd: giris yapmadan LIST/RETR/STOR reddedilir");
+    char line[LOGIN_USER_MAX + 8];
+    snprintf(line, sizeof(line), "USER %s", g_user);
+    ftp_cmd(c, line);
+    check(ftp_cmd(c, "PASS yanlis") == 530 && ftp_cmd(c, "LIST") == 530, "ftpd: yanlis sifre reddedilir");
+    ftp_cmd(c, line);
+    char pass[LOGIN_PASS_MAX + 8];
+    snprintf(pass, sizeof(pass), "PASS %s", g_password);
+    if (!check(ftp_cmd(c, pass) == 230, "ftpd: login.cfg parolasiyla giris")) { close(c); return; }
+
+    check(ftp_store(c, "sysftp.bin", out, FTP_LEN, 0) == 226, "ftpd: STOR 10000 bayt");
+    check(ftp_fetch(c, "RETR sysftp.bin", in, sizeof(in), 0, &got) == 226 && got == FTP_LEN && !memcmp(in, out, FTP_LEN),
+          "ftpd: RETR ayni veriyi geri verdi");
+    check(ftp_store(c, "sysftp.bin", "kisa", 4, 1) == 226 && stat("/disk/fat0/sysftp.bin", &st) == 0 && st.st_size == 4,
+          "ftpd: kisa dosya uzunun uzerine yazilinca eski icerik kalmaz");
+    check(ftp_fetch(c, "RETR sysftp.bin", in, sizeof(in), 1, &got) == 226 && got == 4 && !memcmp(in, "kisa", 4),
+          "ftpd: EPSV ile RETR (standart istemci yolu)");
+    check(ftp_cmd(c, "SIZE sysftp.bin") == 213, "ftpd: SIZE");
+
+    int code = ftp_fetch(c, "NLST", in, sizeof(in) - 1, 1, &got);
+    in[got] = '\0';
+    check(code == 226 && strstr((char *)in, "sysftp.bin\r\n"), "ftpd: NLST yeni dosyayi listeler");
+
+    /* Hata sonrası kuyrukta kalan veri bağlantısı sonraki aktarımı bozmamalı */
+    check(ftp_fetch(c, "RETR yok.bin", in, sizeof(in), 1, &got) == 550, "ftpd: olmayan dosya -> 550");
+    check(ftp_fetch(c, "RETR sysftp.bin", in, sizeof(in), 0, &got) == 226 && got == 4, "ftpd: 550'den sonra aktarim calisiyor");
+    check(ftp_cmd(c, "RETR cfg/login.cfg") == 553 && ftp_cmd(c, "RETR ../X") == 553 && ftp_cmd(c, "STOR bin/x.elf") == 553,
+          "ftpd: alt dizine erisim -> 553");
+    check(ftp_cmd(c, "RETR cfg") == 550, "ftpd: dizin indirilemez -> 550");
+    check(ftp_cmd(c, "SACMA") == 502 && ftp_cmd(c, "RETR") == 501, "ftpd: bilinmeyen / eksik komut");
+    close(c);                                              /* QUIT yollamadan kop */
+
+    c = dial_wait(FTP_CTRL_PORT);
+    check(c >= 0 && ftp_login(c) == 230 && ftp_cmd(c, "QUIT") == 221, "ftpd: kopan istemciden sonra yeni oturum + QUIT");
+    if (c >= 0) close(c);
+    unlink("/disk/fat0/sysftp.bin");
+}
+
+/* ── ftp istemcisi (ftp.elf): komutlar borudan verilir ──────────────────── */
+
+/* Programı input'u okuyacak, çıktısı g_resp'e gidecek şekilde çalıştırır. Çıkış kodu | -1000 */
+static int run_piped(const char **av, const char *input) {
+    int in[2], out[2], st = -1000;
+    if (pipe(in) < 0) return st;
+    if (pipe(out) < 0) { close(in[0]); close(in[1]); return st; }
+    write_all(in[1], input, strlen(input));                /* < 4 KB: boruya sığar */
+    int save_in = dup(STDIN), save_out = dup(STDOUT);
+    int keep_in = in[1], keep_out = out[0];
+    dup2(in[0], STDIN);
+    dup2(out[1], STDOUT);
+    close(in[0]);
+    close(out[1]);
+    close(keep_in);                                        /* girdi bitince EOF */
+    int pid = spawnvp(av[0], av);
+    dup2(save_in, STDIN);
+    dup2(save_out, STDOUT);
+    close(save_in);
+    close(save_out);
+    read_all(keep_out, g_resp, sizeof(g_resp));
+    close(keep_out);
+    if (pid < 0 || wait_pid(pid, &st) != pid) return -1000;
+    return st;
+}
+
+static int same_file(const char *path, const unsigned char *want, int len) {
+    static char b[FTP_LEN + 100];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    int n = read_all(fd, b, sizeof(b));
+    close(fd);
+    return n == len && !memcmp(b, want, len);
+}
+
+static void test_ftp_client(void) {
+    static unsigned char data[FTP_LEN];
+    char script[400];
+    struct stat st;
+    const char *av[] = { "ftp", "127.0.0.1", 0 };
+    for (int i = 0; i < FTP_LEN; i++) data[i] = (unsigned char)(pattern(i) ^ 0x5A);
+    static const char *const files[] = { "/disk/fat0/ftpa.bin", "/disk/fat0/ftpb.bin", "/disk/fat0/ftpc.bin" };
+    for (int i = 0; i < 3; i++) unlink(files[i]);
+    int fd = open(files[0], O_CREAT | O_WRONLY | O_TRUNC);
+    int ok = fd >= 0 && write_all(fd, data, FTP_LEN) == FTP_LEN;
+    if (fd >= 0) close(fd);
+    if (!check(ok, "ftp: deneme dosyasi yazildi")) return;
+
+    snprintf(script, sizeof(script), "user %s\npass %s\npwd\nput ftpa.bin ftpb.bin\nget ftpb.bin ftpc.bin\nls\nquit\n",
+             g_user, g_password);
+    int code = run_piped(av, script);
+    if (!check(code == 0 && strstr(g_resp, "230 ") && strstr(g_resp, "221 "), "ftp: giris, put, get, ls, quit"))
+        printf("       cikis kodu %d, son cikti: %s\n", code, g_resp);
+    check(same_file(files[1], data, FTP_LEN), "ftp: put 10000 bayt eksiksiz gitti");
+    check(same_file(files[2], data, FTP_LEN), "ftp: get 10000 bayt eksiksiz geldi");
+    check(strstr(g_resp, "ftpb.bin") != 0, "ftp: ls yeni dosyayi gosterdi");
+
+    snprintf(script, sizeof(script), "user %s\npass %s\nget yok.bin\n", g_user, g_password);
+    code = run_piped(av, script);                          /* quit yok: girdi bitince de çıkmalı */
+    check(code == 1 && strstr(g_resp, "550 ") && stat("/disk/fat0/yok.bin", &st) < 0,
+          "ftp: olmayan dosyada hata, bos yerel dosya birakmaz, EOF'ta cikar");
+    code = run_piped(av, "user zerux\npass yanlis\nls\nquit\n");
+    check(code == 1 && strstr(g_resp, "530 "), "ftp: yanlis sifrede hata kodu");
+    for (int i = 0; i < 3; i++) unlink(files[i]);
+}
+
+/* ── telnetd ────────────────────────────────────────────────────────────── */
+
+/* Eşleşmeden sonra gelen baytlar bir sonraki tn_expect çağrısına kalır */
+static char g_tail[4096];
+
+static int tn_open(void) {
+    g_tail[0] = '\0';
+    return dial_wait(23);
+}
+
+/* needle görünene kadar okur; okunanlar (needle dahil) g_resp'te kalır.
+ * 1 | 0 (zaman aşımı / bağlantı kapandı) */
+static int tn_expect(int s, const char *needle, int timeout_ms) {
+    strcpy(g_resp, g_tail);
+    g_tail[0] = '\0';
+    int n = strlen(g_resp);
+    for (;;) {
+        char *hit = strstr(g_resp, needle);
+        if (hit) {
+            hit += strlen(needle);
+            strncpy(g_tail, hit, sizeof(g_tail));
+            *hit = '\0';
+            return 1;
+        }
+        struct pollfd pf = { s, POLLIN, 0 };
+        if (n >= (int)sizeof(g_resp) - 1 || poll(&pf, 1, timeout_ms) <= 0) return 0;
+        int r = read(s, g_resp + n, sizeof(g_resp) - 1 - n);
+        if (r <= 0) return 0;
+        for (int i = n; i < n + r; i++) if (!g_resp[i]) g_resp[i] = '?';     /* NUL strstr'yi durdurmasın */
+        n += r;
+        g_resp[n] = '\0';
+    }
+}
+
+static void tn_send(int s, const char *text) { write_all(s, text, strlen(text)); }
+
+static int tn_login(int s, const char *password) {
+    char line[LOGIN_PASS_MAX + 4];
+    if (!tn_expect(s, "kullanici: ", 5000)) return 0;
+    snprintf(line, sizeof(line), "%s\r\n", g_user);
+    tn_send(s, line);
+    if (!tn_expect(s, "parola: ", 5000)) return 0;
+    snprintf(line, sizeof(line), "%s\r\n", password);
+    tn_send(s, line);
+    return tn_expect(s, "zerux:/# ", 5000);
+}
+
+static void test_telnet(void) {
+    int s = tn_open();
+    if (!check(s >= 0, "telnetd: init servisi baslatmis, port 23 acik")) return;
+    check(tn_expect(s, "kullanici: ", 5000) && strstr(g_resp, "\xFF\xFB\x01") && strstr(g_resp, "\xFF\xFB\x03"),
+          "telnetd: secenek pazarligi (WILL ECHO, WILL SGA)");
+    write_all(s, "\xFF\xFD\x63", 3);                       /* DO 99: bilinmeyen seçenek */
+    check(tn_expect(s, "\xFF\xFC\x63", 5000), "telnetd: bilinmeyen secenek reddedilir (WONT)");
+
+    int ok = 1;
+    for (int i = 0; i < 3; i++) {
+        tn_send(s, "zerux\r\n");
+        if (!tn_expect(s, "parola: ", 5000)) ok = 0;
+        tn_send(s, "yanlis\r\n");
+        if (!tn_expect(s, "Hatali giris", 5000)) ok = 0;
+    }
+    check(ok, "telnetd: yanlis parola reddedilir");
+    check(!tn_expect(s, "kullanici: ", 5000), "telnetd: 3 hatali denemede baglanti kapanir");
+    close(s);
+
+    s = tn_open();
+    if (!check(s >= 0 && tn_login(s, g_password), "telnetd: login.cfg parolasiyla giris")) { if (s >= 0) close(s); return; }
+    check(!strstr(g_resp, g_password), "telnetd: parola ekrana yansimaz");
+
+    tn_send(s, "version\r\n");
+    check(tn_expect(s, "\nzerux:/# ", 5000) && strstr(g_resp, "ZeruX"), "telnetd: kernel komutu (version)");
+    tn_send(s, "ecx\x7Fho  merhaba dunya\r");             /* geri silme + yalnızca CR */
+    write_all(s, "", 1);                                   /* CR NUL */
+    check(tn_expect(s, "\r\nmerhaba dunya\r\n", 5000) && tn_expect(s, "zerux:/# ", 5000),
+          "telnetd: satir duzenleme + program calistirma (echo)");
+    tn_send(s, "cd /disk/fat0/bin\r\n");
+    ok = tn_expect(s, "zerux:/disk/fat0/bin# ", 5000);
+    tn_send(s, "ls\r\n");
+    check(ok && tn_expect(s, "bin# ", 10000) && strstr(g_resp, "telnetd.elf"), "telnetd: cd + ls gecerli dizinde calisir");
+    tn_send(s, "cd /\r\n");
+    tn_expect(s, "zerux:/# ", 5000);
+
+    tn_send(s, "systest child-stdin\r\n");
+    sleep(300);
+    tn_send(s, "girdi\r\n");
+    check(tn_expect(s, "<GIRDI", 5000) && tn_expect(s, "zerux:/# ", 5000), "telnetd: programa girdi gonderme");
+
+    tn_send(s, "systest child-loop\r\n");
+    ok = tn_expect(s, "dongu-basladi", 5000);
+    tn_send(s, "\x03");
+    ok = ok && tn_expect(s, "zerux:/# ", 5000);
+    tn_send(s, "systest child-loop\r\n");
+    ok = ok && tn_expect(s, "dongu-basladi", 5000);
+    write_all(s, "\xFF\xF4", 2);                           /* IAC IP: istemcinin "interrupt" komutu */
+    check(ok && tn_expect(s, "zerux:/# ", 5000), "telnetd: Ctrl+C ve IAC IP calisan programi durdurur");
+
+    tn_send(s, "boyle-komut-yok\r\n");
+    check(tn_expect(s, "command not found", 5000) && tn_expect(s, "zerux:/# ", 5000), "telnetd: bilinmeyen komut mesaji");
+    tn_send(s, "kill 1\r\n");
+    check(tn_expect(s, "no such user process", 5000) && tn_expect(s, "zerux:/# ", 5000), "telnetd: kernel gorevi oldurulemez");
+
+    int s2 = tn_open();
+    ok = s2 >= 0 && tn_login(s2, g_password);
+    if (s2 >= 0) {
+        tn_send(s2, "systest child-loop\r\n");
+        ok = ok && tn_expect(s2, "dongu-basladi", 5000);
+        close(s2);                                         /* program çalışırken kop */
+        g_tail[0] = '\0';
+    }
+    tn_send(s, "echo hala-burada\r\n");
+    check(ok && tn_expect(s, "\r\nhala-burada\r\n", 5000), "telnetd: ikinci oturum koptu, birincisi etkilenmedi");
+    tn_expect(s, "zerux:/# ", 5000);
+    tn_send(s, "exit\r\n");
+    check(tn_expect(s, "Gorusmek uzere", 5000) && !tn_expect(s, "zerux:", 3000), "telnetd: exit baglantiyi kapatir");
+    close(s);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strncmp(argv[1], "child-", 6)) return child_main(argv[1]);
+
+    printf("\n=== ZeruX sistem testi ===\n");
+    test_malloc();
+    test_bad_pointers();
+    test_syscall_limits();
+    test_big_memory();
+    test_files();
+    test_processes();
+    test_pipe_child();
+    test_permissions();
+
+    {
+        const char *gav[] = { "guitest", 0 };
+        int gst = -1, gpid = spawnvp("guitest", gav);
+        check(gpid > 0 && wait_pid(gpid, &gst) == gpid && gst == 0, "gui: guitest basarili");
+        const char *zav[] = { "zuidemo", "test", 0 };
+        int zst = -1, zpid = spawnvp("zuidemo", zav);
+        check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
+
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "resim", "agpanel", "aurora", "init" };
+        for (int i = 0; i < (int)(sizeof(apps) / sizeof(apps[0])); i++) {
+            const char *av[] = { apps[i], "test", 0 };
+            char what[48];
+            int st = -1, pid = spawnvp(apps[i], av);
+            snprintf(what, sizeof(what), "uygulama: '%s test' basarili", apps[i]);
+            check(pid > 0 && wait_pid(pid, &st) == pid && st == 0, what);
+        }
+    }
+
+    int fd = open("/live/tasks", O_RDONLY);
+    read_all(fd, g_resp, sizeof(g_resp));
+    if (fd >= 0) close(fd);
+    check(strstr(g_resp, "init.elf") && strstr(g_resp, "telnetd.elf"), "init: init ve telnetd islemleri calisiyor");
+
+    test_accept_address();
+    test_udp();
+    test_dns();
+    test_http_client();
+    test_httpd();
+
+    /* login.cfg'yi telnetd ilk açılışta üretir: port açıldıysa dosya hazırdır */
+    int s = dial_wait(23);
+    if (s >= 0) close(s);
+    if (check(login_load(g_user, g_password) == 0 && strlen(g_password) >= 8, "giris: login.cfg uretilmis, parola en az 8 karakter")) {
+        test_ftpd();
+        test_ftp_client();
+        test_telnet();
+    }
+
+    printf("=== SONUC: %d/%d sistem testi basarili ===\n", g_pass, g_pass + g_fail);
+    return g_fail;
+}

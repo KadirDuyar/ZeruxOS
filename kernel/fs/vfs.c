@@ -10,12 +10,16 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "vfs.h"
 #include "kheap.h"
 #include "serial.h"
 #include "poll.h"
 #include "task.h"
 #include "timer.h"
+#include "zerux/abi.h"
+#include "cpu.h"
+#include <stdbool.h>
 
 #define MAX_MOUNTS 8
 
@@ -33,6 +37,7 @@ typedef struct {
     uint32_t    offset;
     uint32_t    flags;
     int         used;
+    uint32_t    refs;    /* dup / miras referans sayısı; 0 olunca node kapanır */
 } fd_entry_t;
 
 static fd_entry_t g_fd_table[VFS_MAX_FDS];
@@ -76,13 +81,10 @@ void vfs_init(void) {
         g_fd_table[i].offset = 0;
         g_fd_table[i].flags  = 0;
         g_fd_table[i].used   = 0;
+        g_fd_table[i].refs   = 0;
     }
 
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Virtual File System (VFS Core)\n");
-    serial_printf("===========================================\n");
-    serial_printf("[VFS] Initialized VFS Layer & %d Process FD Slots.\n", VFS_MAX_FDS);
-    serial_printf("===========================================\n\n");
+    kdbg("vfs", "Initialized VFS Layer & %d Process FD Slots.", VFS_MAX_FDS);
 }
 
 /* =============================================================================
@@ -96,7 +98,7 @@ int vfs_register_mount(const char *path, vfs_node_t *root_node) {
     g_mounts[g_mount_count].root_node = root_node;
     g_mount_count++;
 
-    serial_printf("[VFS MOUNT] Registered mount point '%s' -> Root Node '%s' (%p)\n",
+    kdbg("vfs", "Registered mount point '%s' -> Root Node '%s' (%p)",
                   path, root_node->name, root_node);
     return 0;
 }
@@ -120,7 +122,9 @@ vfs_node_t* vfs_lookup(const char *path) {
 
     for (uint32_t i = 0; i < g_mount_count; i++) {
         size_t mlen = kstrlen(g_mounts[i].path);
-        if (kstrncmp(path, g_mounts[i].path, mlen) == 0) {
+        /* Bileşen sınırında eşleş: "/livex", "/live" mount'una düşmemeli */
+        if (kstrncmp(path, g_mounts[i].path, mlen) == 0 &&
+            (mlen == 1 || path[mlen] == '\0' || path[mlen] == '/')) {
             if (mlen > best_len) {
                 best_len = mlen;
                 best_match = i;
@@ -156,125 +160,11 @@ vfs_node_t* vfs_lookup(const char *path) {
     return curr;
 }
 
-int32_t sys_fcntl(int32_t fd, int cmd, int arg) {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -1;
-    
-    switch (cmd) {
-        case 3: /* F_GETFL */
-            return g_fd_table[fd].flags;
-        case 4: /* F_SETFL */
-            g_fd_table[fd].flags = arg;
-            if (g_fd_table[fd].node) {
-                g_fd_table[fd].node->flags = arg; /* Pass to node */
-            }
-            return 0;
-        default:
-            return -1;
-    }
-}
-
-/* 
- * poll() implementation
- * Returns number of fds with events, or 0 on timeout.
- */
-int sys_poll(struct pollfd *fds, uint32_t nfds, int timeout_ms) {
-    if (!fds || nfds == 0) return 0;
-    
-    uint32_t start_ms = timer_get_uptime_ms();
-    int count = 0;
-    
-    while (1) {
-        count = 0;
-        for (uint32_t i = 0; i < nfds; i++) {
-            int fd = fds[i].fd;
-            fds[i].revents = 0;
-            
-            if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) {
-                fds[i].revents = POLLNVAL;
-                count++;
-                continue;
-            }
-            
-            vfs_node_t *node = g_fd_table[fd].node;
-            if (node && node->ops && node->ops->poll) {
-                short revents = node->ops->poll(node, fds[i].events);
-                if (revents) {
-                    fds[i].revents = revents;
-                    count++;
-                }
-            }
-        }
-        
-        if (count > 0 || timeout_ms == 0) break;
-        
-        if (timeout_ms > 0 && (timer_get_uptime_ms() - start_ms >= (uint32_t)timeout_ms)) {
-            break; /* Timeout */
-        }
-        
-        /* Yield / sleep slightly instead of busy waiting */
-        task_sleep_ms(5); /* Yield CPU */
-    }
-    
-    return count;
-}
-
-/* 
- * select() wrapper over poll()
- */
-int sys_select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, struct timeval *timeout) {
-    if (nfds < 0 || nfds > VFS_MAX_FDS) return -1;
-    
-    struct pollfd *pfds = kzalloc(nfds * sizeof(struct pollfd));
-    if (!pfds) return -1;
-    
-    uint32_t pfd_count = 0;
-    for (int fd = 0; fd < nfds; fd++) {
-        short events = 0;
-        if (readfds && FD_ISSET(fd, readfds)) events |= POLLIN;
-        if (writefds && FD_ISSET(fd, writefds)) events |= POLLOUT;
-        if (exceptfds && FD_ISSET(fd, exceptfds)) events |= POLLERR;
-        
-        if (events) {
-            pfds[pfd_count].fd = fd;
-            pfds[pfd_count].events = events;
-            pfd_count++;
-        }
-    }
-    
-    int timeout_ms = -1; /* Infinite */
-    if (timeout) {
-        timeout_ms = (timeout->tv_sec * 1000) + (timeout->tv_usec / 1000);
-    }
-    
-    int ret = sys_poll(pfds, pfd_count, timeout_ms);
-    
-    if (readfds) FD_ZERO(readfds);
-    if (writefds) FD_ZERO(writefds);
-    if (exceptfds) FD_ZERO(exceptfds);
-    
-    if (ret > 0) {
-        for (uint32_t i = 0; i < pfd_count; i++) {
-            if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
-                if (readfds) FD_SET(pfds[i].fd, readfds);
-            }
-            if (pfds[i].revents & POLLOUT) {
-                if (writefds) FD_SET(pfds[i].fd, writefds);
-            }
-            if (pfds[i].revents & (POLLERR | POLLNVAL)) {
-                if (exceptfds) FD_SET(pfds[i].fd, exceptfds);
-            }
-        }
-    }
-    
-    kfree(pfds);
-    return ret;
-}
-
 /* =============================================================================
  * vfs_open(), vfs_read(), vfs_write(), vfs_close() API'leri
  * =============================================================================
  */
-int32_t vfs_alloc_fd(vfs_node_t *node, uint32_t flags) {
+static int32_t vfs_alloc_fd_nl(vfs_node_t *node, uint32_t flags) {
     if (!node) return -1;
 
     /* Boş FD Slotu bul */
@@ -292,22 +182,27 @@ int32_t vfs_alloc_fd(vfs_node_t *node, uint32_t flags) {
     g_fd_table[fd].offset = 0;
     g_fd_table[fd].flags  = flags;
     g_fd_table[fd].used   = 1;
+    g_fd_table[fd].refs   = 1;
 
     return fd;
+}
+
+int32_t vfs_alloc_fd(vfs_node_t *node, uint32_t flags) {
+    uint32_t fl = irq_save();
+    int32_t r = vfs_alloc_fd_nl(node, flags);
+    irq_restore(fl);
+    return r;
 }
 
 int32_t vfs_open(const char *path, uint32_t flags) {
     vfs_node_t *node = vfs_lookup(path);
     if (!node) return -1;
 
+    uint32_t fl = irq_save();
     int fd = vfs_alloc_fd(node, flags);
-    if (fd < 0) return -1;
-
-    if (node->ops && node->ops->open) {
-        node->ops->open(node);
-    }
-
-    return fd;
+    if (fd >= 0 && node->ops && node->ops->open) node->ops->open(node);
+    irq_restore(fl);
+    return fd < 0 ? -1 : fd;
 }
 
 vfs_node_t* vfs_get_node(int32_t fd) {
@@ -341,8 +236,15 @@ int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size) {
     return bytes_written;
 }
 
-int32_t vfs_close(int32_t fd) {
+static int32_t vfs_close_nl(int32_t fd) {
     if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -1;
+
+    /* Başka bir task fd'si (dup/miras) hâlâ bu açık dosyayı kullanıyorsa
+     * yalnızca referansı düşür. */
+    if (g_fd_table[fd].refs > 1) {
+        g_fd_table[fd].refs--;
+        return 0;
+    }
 
     vfs_node_t *node = g_fd_table[fd].node;
     if (node && node->ops && node->ops->close) {
@@ -352,7 +254,188 @@ int32_t vfs_close(int32_t fd) {
     g_fd_table[fd].node   = NULL;
     g_fd_table[fd].offset = 0;
     g_fd_table[fd].used   = 0;
+    g_fd_table[fd].refs   = 0;
     return 0;
+}
+
+int32_t vfs_close(int32_t fd) {
+    uint32_t fl = irq_save();
+    int32_t r = vfs_close_nl(fd);
+    irq_restore(fl);
+    return r;
+}
+
+/* =============================================================================
+ * Aşama 1 — POSIX yardımcıları
+ * =============================================================================
+ */
+static int32_t vfs_fd_ref_nl(int32_t fd) {
+    if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -ZX_EBADF;
+    g_fd_table[fd].refs++;
+    return fd;
+}
+
+int32_t vfs_fd_ref(int32_t fd) {
+    uint32_t fl = irq_save();
+    int32_t r = vfs_fd_ref_nl(fd);
+    irq_restore(fl);
+    return r;
+}
+
+uint32_t vfs_fd_flags(int32_t fd) {
+    if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return 0;
+    return g_fd_table[fd].flags;
+}
+
+uint32_t vfs_node_type(const vfs_node_t *node) {
+    if (!node) return 0;
+    /* flags alanının alt 3 biti tip değeridir (VFS_FILE=1 .. VFS_PIPE=5);
+     * bit maskesi DEĞİL — VFS_CHARDEVICE (3) & VFS_DIRECTORY (2) != 0 olur. */
+    return node->flags & 0x07u;
+}
+
+int32_t vfs_lseek(int32_t fd, int32_t offset, int whence) {
+    if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -ZX_EBADF;
+    vfs_node_t *node = g_fd_table[fd].node;
+    uint32_t type = vfs_node_type(node);
+    if (type != VFS_FILE && type != VFS_BLOCKDEVICE) return -ZX_ESPIPE;
+
+    int64_t base;
+    switch (whence) {
+        case ZX_SEEK_SET: base = 0; break;
+        case ZX_SEEK_CUR: base = (int64_t)g_fd_table[fd].offset; break;
+        case ZX_SEEK_END: base = (int64_t)node->length; break;
+        default: return -ZX_EINVAL;
+    }
+    int64_t pos = base + (int64_t)offset;
+    if (pos < 0 || pos > 0x7FFFFFFF) return -ZX_EINVAL;
+    g_fd_table[fd].offset = (uint32_t)pos;
+    return (int32_t)pos;
+}
+
+int vfs_truncate(int32_t fd) {
+    vfs_node_t *node = vfs_get_node(fd);
+    if (!node) return -ZX_EBADF;
+    if (vfs_node_type(node) != VFS_FILE || !node->ops || !node->ops->truncate) return 0;   /* /live, /wire: anlamsız */
+    return node->ops->truncate(node);
+}
+
+int32_t vfs_seek_end(int32_t fd) {
+    return vfs_lseek(fd, 0, ZX_SEEK_END);
+}
+
+int vfs_path_normalize(const char *cwd, const char *in, char *out, uint32_t out_sz) {
+    if (!in || !out || out_sz < 2) return -ZX_EINVAL;
+    if (in[0] == '\0') return -ZX_ENOENT;
+
+    /* Birleştirilmiş ham yol: mutlak ise in, değilse cwd + "/" + in */
+    char raw[ZX_PATH_MAX * 2];
+    uint32_t n = 0;
+    if (in[0] != '/') {
+        const char *c = (cwd && cwd[0] == '/') ? cwd : "/";
+        while (*c && n < sizeof(raw) - 1) raw[n++] = *c++;
+        if (n < sizeof(raw) - 1) raw[n++] = '/';
+    }
+    for (const char *p = in; *p; p++) {
+        if (n >= sizeof(raw) - 1) return -ZX_ENAMETOOLONG;
+        raw[n++] = *p;
+    }
+    raw[n] = '\0';
+
+    /* Bileşen bileşen işle: "", "." atlanır, ".." bir üst bileşeni siler */
+    uint32_t o = 0;
+    out[o++] = '/';
+    uint32_t i = 0;
+    while (raw[i]) {
+        while (raw[i] == '/') i++;
+        if (!raw[i]) break;
+        uint32_t start = i;
+        while (raw[i] && raw[i] != '/') i++;
+        uint32_t len = i - start;
+
+        if (len == 1 && raw[start] == '.') continue;
+        if (len == 2 && raw[start] == '.' && raw[start + 1] == '.') {
+            if (o > 1) {
+                o--;                                  /* sondaki '/' veya karakter */
+                while (o > 1 && out[o - 1] != '/') o--;
+                if (o > 1) o--;                       /* ayırıcı '/' */
+                if (o == 0) o = 1;
+            }
+            continue;
+        }
+        if (len >= ZX_NAME_MAX) return -ZX_ENAMETOOLONG;
+        if (o > 1) {
+            if (o >= out_sz - 1) return -ZX_ENAMETOOLONG;
+            out[o++] = '/';
+        }
+        if (o + len >= out_sz) return -ZX_ENAMETOOLONG;
+        for (uint32_t k = 0; k < len; k++) out[o++] = raw[start + k];
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+/* "/a/b/c" -> parent "/a/b", name "c". Kök için -EINVAL. */
+static int vfs_split_parent(const char *abs, char *parent, uint32_t psz, char *name, uint32_t nsz) {
+    uint32_t len = (uint32_t)kstrlen(abs);
+    if (len < 2 || abs[0] != '/') return -ZX_EINVAL;
+    uint32_t slash = len;
+    while (slash > 0 && abs[slash - 1] != '/') slash--;
+    /* slash = son bileşenin başlangıcı */
+    uint32_t nlen = len - slash;
+    if (nlen == 0 || nlen >= nsz) return -ZX_ENAMETOOLONG;
+    for (uint32_t i = 0; i < nlen; i++) name[i] = abs[slash + i];
+    name[nlen] = '\0';
+
+    uint32_t plen = (slash > 1) ? slash - 1 : 1;   /* "/x" -> "/" */
+    if (plen >= psz) return -ZX_ENAMETOOLONG;
+    for (uint32_t i = 0; i < plen; i++) parent[i] = abs[i];
+    parent[plen] = '\0';
+    return 0;
+}
+
+typedef int (*vfs_dirop_t)(struct vfs_node *dir, const char *name);
+
+static int vfs_dir_op(const char *abs_path, int which) {
+    char parent[ZX_PATH_MAX];
+    char name[ZX_NAME_MAX];
+    int r = vfs_split_parent(abs_path, parent, sizeof(parent), name, sizeof(name));
+    if (r < 0) return r;
+
+    vfs_node_t *dir = vfs_lookup(parent);
+    if (!dir) return -ZX_ENOENT;
+    if (vfs_node_type(dir) != VFS_DIRECTORY) return -ZX_ENOTDIR;
+    if (!dir->ops) return -ZX_EROFS;
+
+    vfs_dirop_t op = NULL;
+    switch (which) {
+        case 0: op = dir->ops->create; break;
+        case 1: op = dir->ops->mkdir;  break;
+        case 2: op = dir->ops->unlink; break;
+        case 3: op = dir->ops->rmdir;  break;
+        default: return -ZX_EINVAL;
+    }
+    if (!op) return -ZX_EROFS;
+    return op(dir, name);
+}
+
+int vfs_create(const char *abs_path) { return vfs_dir_op(abs_path, 0); }
+int vfs_mkdir(const char *abs_path)  { return vfs_dir_op(abs_path, 1); }
+int vfs_unlink(const char *abs_path) { return vfs_dir_op(abs_path, 2); }
+int vfs_rmdir(const char *abs_path)  { return vfs_dir_op(abs_path, 3); }
+
+int vfs_rename(const char *abs_old, const char *abs_new) {
+    char oparent[ZX_PATH_MAX], nparent[ZX_PATH_MAX], oname[ZX_NAME_MAX], nname[ZX_NAME_MAX];
+    int r = vfs_split_parent(abs_old, oparent, sizeof(oparent), oname, sizeof(oname));
+    if (r == 0) r = vfs_split_parent(abs_new, nparent, sizeof(nparent), nname, sizeof(nname));
+    if (r < 0) return r;
+
+    vfs_node_t *od = vfs_lookup(oparent), *nd = vfs_lookup(nparent);
+    if (!od || !nd) return -ZX_ENOENT;
+    if (vfs_node_type(od) != VFS_DIRECTORY || vfs_node_type(nd) != VFS_DIRECTORY) return -ZX_ENOTDIR;
+    if (!od->ops || !od->ops->rename) return -ZX_EROFS;
+    if (!nd->ops || nd->ops->rename != od->ops->rename) return -ZX_EXDEV;
+    return od->ops->rename(od, oname, nd, nname);
 }
 
 struct dirent* vfs_readdir(int32_t fd, uint32_t index) {
@@ -362,8 +445,4 @@ struct dirent* vfs_readdir(int32_t fd, uint32_t index) {
     if (!node || !node->ops || !node->ops->readdir) return NULL;
 
     return node->ops->readdir(node, index);
-}
-
-void vfs_run_test_suite(void) {
-    /* Test suite removed: / is now handled by rootfs_init() which mounts real directories */
 }

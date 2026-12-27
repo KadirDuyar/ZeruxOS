@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "firewall.h"
 #include "serial.h"
 #include "libc.h"
@@ -37,12 +38,12 @@ void fw_init(void) {
     uint8_t *p = (uint8_t *)&g_fw_stats;
     for (size_t i = 0; i < sizeof(fw_stats_t); i++) p[i] = 0;
     g_default_policy = FW_ACTION_ALLOW;
-    serial_printf("[FIREWALL] Layer 4 rule engine initialized (default: ALLOW).\n");
+    kdbg("fw", "Layer 4 rule engine initialized (default: ALLOW).");
 }
 
 /* ── Core packet check ─────────────────────────────────────────────── */
 bool fw_check_packet(uint32_t src_ip, const uint8_t *src_mac,
-                     uint8_t protocol, uint16_t dest_port, bool is_outgoing) {
+                     uint8_t protocol, uint16_t dest_port, bool is_outgoing, bool is_known) {
     if (is_outgoing) g_fw_stats.total_out++;
     else             g_fw_stats.total_in++;
 
@@ -58,7 +59,10 @@ bool fw_check_packet(uint32_t src_ip, const uint8_t *src_mac,
         if (r->src_mask != 0 && (src_ip & r->src_mask) != (r->src_ip & r->src_mask)) continue;
 
         /* MAC check */
-        if (r->mac_filter_active && src_mac) {
+        /* Kaynak MAC bilinmiyorsa (loopback/giden paket) MAC filtreli kural
+         * eşleşmez — eskiden kontrol sessizce atlanıp kural herkese uygulanıyordu. */
+        if (r->mac_filter_active && !src_mac) continue;
+        if (r->mac_filter_active) {
             int mac_match = 1;
             for (int m = 0; m < 6; m++) {
                 if (r->src_mac[m] != src_mac[m]) { mac_match = 0; break; }
@@ -82,7 +86,7 @@ bool fw_check_packet(uint32_t src_ip, const uint8_t *src_mac,
         if (r->action == FW_ACTION_DROP) {
             if (is_outgoing) g_fw_stats.dropped_out++;
             else             g_fw_stats.dropped_in++;
-            serial_printf("[FIREWALL] DROP [%s]: %d.%d.%d.%d proto=%u port=%u\n",
+            kdbg("fw", "DROP [%s]: %d.%d.%d.%d proto=%u port=%u",
                 r->name,
                 (src_ip >> 24) & 0xFF, (src_ip >> 16) & 0xFF,
                 (src_ip >> 8) & 0xFF,   src_ip & 0xFF,
@@ -90,7 +94,7 @@ bool fw_check_packet(uint32_t src_ip, const uint8_t *src_mac,
             return false;
         } else if (r->action == FW_ACTION_LOG) {
             g_fw_stats.logged_count++;
-            serial_printf("[FIREWALL] LOG [%s]: %d.%d.%d.%d proto=%u port=%u\n",
+            kdbg("fw", "LOG [%s]: %d.%d.%d.%d proto=%u port=%u",
                 r->name,
                 (src_ip >> 24) & 0xFF, (src_ip >> 16) & 0xFF,
                 (src_ip >> 8) & 0xFF,   src_ip & 0xFF,
@@ -103,8 +107,11 @@ bool fw_check_packet(uint32_t src_ip, const uint8_t *src_mac,
         return true;
     }
 
-    /* Default policy */
-    bool allowed = (g_default_policy != FW_ACTION_DROP);
+    /* Default policy: yalnızca gelen trafiğe uygulanır. Giden trafik, açık bir
+     * OUT/BOTH kuralına takılmadıkça serbesttir (iptables OUTPUT ACCEPT gibi);
+     * aksi halde varsayılan DROP, DHCP/DNS/ARP çözümlemesini kilitlerdi.
+     * Açık bir bağlantının ya da kendi isteğimizin yanıtı da (is_known) geçer. */
+    bool allowed = is_outgoing || is_known || g_default_policy != FW_ACTION_DROP;
     if (!allowed) {
         if (is_outgoing) g_fw_stats.dropped_out++;
         else             g_fw_stats.dropped_in++;
@@ -115,11 +122,6 @@ bool fw_check_packet(uint32_t src_ip, const uint8_t *src_mac,
     return allowed;
 }
 
-/* Backwards-compat wrapper */
-bool fw_check(uint32_t src_ip, uint8_t protocol, uint16_t dest_port) {
-    return fw_check_packet(src_ip, NULL, protocol, dest_port, false);
-}
-
 /* ── Rule management ───────────────────────────────────────────────── */
 int fw_add_rule_full(fw_action_t action, fw_direction_t dir,
                      uint32_t src_ip, uint32_t src_mask,
@@ -127,7 +129,48 @@ int fw_add_rule_full(fw_action_t action, fw_direction_t dir,
                      uint8_t protocol,
                      uint16_t port_min, uint16_t port_max,
                      const char *name) {
+    /* Kurallar ilk-eşleşen-kazanır mantığıyla dizin sırasına göre işlenir.
+     * Yeni kural, silinmiş eski bir slota (yani mevcut kuralların ÖNÜNE)
+     * değil, son aktif kuralın ARKASINA eklenir; böylece sıra = ekleme sırası. */
+    int last = -1;
     for (int i = 0; i < FW_MAX_RULES; i++) {
+        if (g_fw_rules[i].active) last = i;
+    }
+    if (last == FW_MAX_RULES - 1) {
+        /* Sonda yer yok: sırayı koruyarak boşlukları sıkıştır */
+        int w = 0;
+        for (int i = 0; i < FW_MAX_RULES; i++) {
+            if (g_fw_rules[i].active) {
+                if (w != i) {
+                    g_fw_rules[w] = g_fw_rules[i];
+                    g_fw_rules[i].active = false;
+                }
+                w++;
+            }
+        }
+        last = w - 1;
+    }
+
+    /* Gölgeleme uyarısı: önceki daha geniş bir kural bu kuralı hep önce yakalar */
+    for (int j = 0; j <= last; j++) {
+        fw_rule_t *e = &g_fw_rules[j];
+        if (!e->active || e->action == action || e->mac_filter_active) continue;
+        if (e->direction != FW_DIR_BOTH && e->direction != dir) continue;
+        if ((e->src_mask & ~src_mask) != 0) continue;                 /* e daha dar */
+        if ((src_ip & e->src_mask) != (e->src_ip & e->src_mask)) continue;
+        if (e->protocol != 0 && e->protocol != protocol) continue;
+        if (e->port_min != 0 || e->port_max != 0) {
+            uint16_t elo = e->port_min, ehi = e->port_max ? e->port_max : e->port_min;
+            uint16_t nhi = port_max ? port_max : port_min;
+            if (port_min == 0 && port_max == 0) continue;            /* yeni kural tüm portlar */
+            if (port_min < elo || nhi > ehi) continue;
+        }
+        kwarn("fw", "new rule '%s' is shadowed by earlier rule #%d '%s' and will never match",
+                      name ? name : "rule", j, e->name);
+        break;
+    }
+
+    for (int i = last + 1; i < FW_MAX_RULES; i++) {
         if (!g_fw_rules[i].active) {
             fw_rule_t *r = &g_fw_rules[i];
             r->active    = true;
@@ -147,82 +190,33 @@ int fw_add_rule_full(fw_action_t action, fw_direction_t dir,
                 for (int m = 0; m < 6; m++) r->src_mac[m] = 0;
             }
             fw_strcpy(r->name, name ? name : "rule", FW_RULE_NAME_LEN);
+            fw_config_changed();
             return i;
         }
     }
     return -1;
 }
 
-int fw_add_rule(fw_action_t action, uint32_t ip, uint32_t mask,
-                uint8_t protocol, uint16_t port) {
-    return fw_add_rule_full(action, FW_DIR_BOTH, ip, mask,
-                            NULL, protocol, port, port, "rule");
-}
-
 bool fw_del_rule(int id) {
     if (id < 0 || id >= FW_MAX_RULES || !g_fw_rules[id].active) return false;
     g_fw_rules[id].active = false;
+    fw_config_changed();
     return true;
 }
 
 void fw_flush(void) {
     for (int i = 0; i < FW_MAX_RULES; i++) g_fw_rules[i].active = false;
+    fw_config_changed();
 }
 
 void fw_set_default_policy(fw_action_t policy) {
     g_default_policy = policy;
-    serial_printf("[FIREWALL] Default policy set to %s\n",
+    fw_config_changed();
+    kdbg("fw", "Default policy set to %s",
         policy == FW_ACTION_DROP ? "DROP" : "ALLOW");
 }
 
 fw_action_t fw_get_default_policy(void) { return g_default_policy; }
-
-int fw_open_port(uint16_t port, uint8_t protocol) {
-    char name[FW_RULE_NAME_LEN];
-    /* build name: "allow-port-NNNNN" */
-    name[0]='a'; name[1]='l'; name[2]='l'; name[3]='o'; name[4]='w';
-    name[5]='-'; name[6]='p'; name[7]='o'; name[8]='r'; name[9]='t';
-    name[10]='-';
-    int idx = 11;
-    uint16_t v = port;
-    if (v == 0) { name[idx++] = '0'; }
-    else {
-        char tmp[8]; int tl = 0;
-        while (v) { tmp[tl++] = '0' + (v % 10); v /= 10; }
-        for (int i = tl - 1; i >= 0 && idx < FW_RULE_NAME_LEN - 1; i--) name[idx++] = tmp[i];
-    }
-    name[idx] = '\0';
-    return fw_add_rule_full(FW_ACTION_ALLOW, FW_DIR_IN, 0, 0, NULL,
-                            protocol, port, port, name);
-}
-
-int fw_close_port(uint16_t port, uint8_t protocol) {
-    char name[FW_RULE_NAME_LEN];
-    name[0]='b'; name[1]='l'; name[2]='o'; name[3]='c'; name[4]='k';
-    name[5]='-'; name[6]='p'; name[7]='o'; name[8]='r'; name[9]='t';
-    name[10]='-';
-    int idx = 11;
-    uint16_t v = port;
-    if (v == 0) { name[idx++] = '0'; }
-    else {
-        char tmp[8]; int tl = 0;
-        while (v) { tmp[tl++] = '0' + (v % 10); v /= 10; }
-        for (int i = tl - 1; i >= 0 && idx < FW_RULE_NAME_LEN - 1; i--) name[idx++] = tmp[i];
-    }
-    name[idx] = '\0';
-    return fw_add_rule_full(FW_ACTION_DROP, FW_DIR_IN, 0, 0, NULL,
-                            protocol, port, port, name);
-}
-
-int fw_block_ip(uint32_t ip) {
-    return fw_add_rule_full(FW_ACTION_DROP, FW_DIR_BOTH, ip, 0xFFFFFFFF,
-                            NULL, 0, 0, 0, "block-ip");
-}
-
-int fw_allow_ip(uint32_t ip) {
-    return fw_add_rule_full(FW_ACTION_ALLOW, FW_DIR_BOTH, ip, 0xFFFFFFFF,
-                            NULL, 0, 0, 0, "allow-ip");
-}
 
 /* ── fw_list ───────────────────────────────────────────────────────── */
 static const char *fw_proto_name(uint8_t p) {
@@ -338,7 +332,7 @@ uint32_t fw_list(char *out, uint32_t max_len) {
     }
 
     if (count == 0) {
-        const char *msg = "Kural yok (default: ALLOW ALL).\n";
+        const char *msg = "Kural yok.\n";
         if (fw_strlen(msg) < max_len) fw_append(out, max_len, msg);
     }
     return (uint32_t)fw_strlen(out);
@@ -348,10 +342,6 @@ const fw_rule_t *fw_get_rule(int id) {
     if (id < 0 || id >= FW_MAX_RULES) return NULL;
     if (!g_fw_rules[id].active) return NULL;
     return &g_fw_rules[id];
-}
-
-uint32_t fw_get_drop_count(void) {
-    return g_fw_stats.dropped_in + g_fw_stats.dropped_out;
 }
 
 const fw_stats_t *fw_get_stats(void) { return &g_fw_stats; }

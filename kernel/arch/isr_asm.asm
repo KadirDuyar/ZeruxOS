@@ -97,6 +97,7 @@ global isr_common_stub
 isr_common_stub:
     ; 1. Tüm Genel Amaçlı Register'ları Sakla (EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI)
     pusha
+    cld                         ; kullanici DF=1 birakmis olabilir; C kodu DF=0 varsayar
 
     ; 2. Mevcut Data Segment Selector'ı Sakla
     mov ax, ds
@@ -129,3 +130,17 @@ isr_common_stub:
 
     ; 8. Interrupt Dönüşü: EIP, CS, EFLAGS, (ve varsa Ring 3 ESP, SS) Geri Yüklenir
     iretd
+
+; =============================================================================
+; #DF görev kapısının girişi (tss.c). CPU buraya kendi yığınıyla gelir ve hata
+; kodunu iter. iretd, NT bayrağıyla kesilen bağlama (ana TSS) geri geçer;
+; sonraki #DF, iretd'nin ardından devam eder, bu yüzden döngüdür.
+; =============================================================================
+extern double_fault_handler
+global double_fault_entry
+double_fault_entry:
+    cld
+    call double_fault_handler
+    add esp, 4
+    iretd
+    jmp double_fault_entry

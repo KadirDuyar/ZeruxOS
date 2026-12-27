@@ -1,0 +1,179 @@
+/* =============================================================================
+ * ZeruX OS — Kernel GUI API Testleri (Adım 1)
+ * File: kernel/tests/selftest_gui.c
+ * =============================================================================
+ * Paylaşılan yüzey hizalaması, katman sırası, küçültme/geri getirme,
+ * dolu olay kuyruğu davranışı ve 40 kez pencere aç/kapat testi.
+ */
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <zerux/abi.h>
+#include "window.h"
+#include "surface.h"
+#include "cpu.h"
+#include "pmm.h"
+#include "vmm.h"
+#include "object.h"
+#include "desktop_ui.h"
+#include "framebuffer.h"
+
+void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
+    /* 1. Paylaşılan yüzey: sayfa hizalı, taşma korumalı */
+    gfx_surface_t *s = surface_create_shared(320, 200);
+    bool aligned = s && s->is_shared && s->pixels && (((uintptr_t)s->pixels & 0xFFFu) == 0);
+    bool size_ok = s && s->byte_size >= 320u * 200u * 4u && (s->byte_size & 0xFFFu) == 0;
+    chk(aligned && size_ok, "paylasilan yuzey 4KB hizali ve sayfa kati");
+    surface_destroy(s);
+    chk(surface_create_shared(0, 10) == NULL && surface_create_shared(5000, 10) == NULL,
+        "gecersiz yuzey boyutu reddedilir");
+
+    /* 2. 40 kez kullanıcı tipi pencere aç/kapat (gizli, çizim yarışsız) */
+    uint32_t free0 = pmm_get_free_blocks();
+    bool cycle_ok = true;
+    for (int i = 0; i < 40; i++) {
+        uint32_t fl = irq_save();
+        int32_t id = wm_create_window_ex("gstest", 20, 20, 160, 100,
+                                         ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_NORMAL, true, 9999, NULL);
+        if (id >= 0) {
+            window_t *w = wm_get_window(id);
+            if (!w || !w->content || !w->content->is_shared) cycle_ok = false;
+            wm_mark_content_damage(id, 0, 0, 50, 50);
+            wm_set_title(id, "yeni");
+            wm_destroy_window(id);
+        } else {
+            cycle_ok = false;
+        }
+        irq_restore(fl);
+        if (!cycle_ok) break;
+    }
+    /* Diğer görevler de çerçeve alıp verir; asıl sızıntı 40 x 16 sayfa olurdu */
+    chk(cycle_ok && pmm_get_free_blocks() + 64 > free0, "40 paylasilan pencere ac/kapat, bellek geri geldi");
+
+    /* 2b. Haritalı pencere boyut değiştirince eski yüzey program WIN_MAP çağırana kadar yaşar */
+    page_directory_t *pd = vmm_create_user_dir();
+    if (pd) {
+        uint32_t f2 = irq_save();
+        int32_t id = wm_create_window_ex("gsmap", 0, 0, 160, 100, ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_NORMAL, true, 9997, pd);
+        window_t *w = wm_get_window(id);
+        bool map_ok = false, resize_ok = false, dead_ok = false;
+        if (w) {
+            uint32_t phys = vmm_get_physical_address(vmm_get_kernel_page_directory(), (uint32_t)w->content->pixels);
+            uint32_t fl_u = VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_SHARED;
+            map_ok = true;
+            for (uint32_t o = 0; o < w->content->byte_size; o += VMM_PAGE_SIZE)
+                if (vmm_map_page(pd, USER_GUI_BASE + o, phys + o, fl_u) != 0) map_ok = false;
+            w->mapped_va = USER_GUI_BASE;
+            w->mapped_bytes = w->content->byte_size;
+            w->mapped_surf = w->content;
+
+            gfx_surface_t *seen = w->content;
+            seen->pixels[0] = 0x00ABCDEFu;
+            wm_resize_content(id, 200, 150);
+            wm_resize_content(id, 220, 160);
+            struct zx_event e;
+            int n = 0;
+            while (wm_pop_event(id, &e) == 1) if (e.type == ZX_EV_RESIZE) { n++; resize_ok = e.x == 220 && e.y == 160; }
+            resize_ok = resize_ok && n == 1 && w->mapped_surf == seen && w->content != seen &&
+                        w->content->pixels[0] == 0x00ABCDEFu &&
+                        vmm_get_physical_address(pd, USER_GUI_BASE) == phys;
+            /* Süreç ölürse eşleme kalkar, pencere kapanma kuyruğuna girer */
+            wm_release_owner_windows(9997);
+            dead_ok = w->close_requested && !w->owner_pdir && !w->mapped_surf &&
+                      vmm_get_physical_address(pd, USER_GUI_BASE) == 0;
+            wm_destroy_window(id);
+        }
+        irq_restore(f2);
+        chk(map_ok && resize_ok, "boyut degisince program eski yuzeyi gormeye devam eder, tek RESIZE gelir");
+        chk(dead_ok, "olen programin eslemesi kalkar, penceresi kapanir");
+        vmm_free_dir(pd);
+    } else {
+        chk(false, "sayfa dizini olusturuldu");
+    }
+
+    /* 3. Katman sırası: DESKTOP < NORMAL < TASKBAR */
+    uint32_t fl = irq_save();
+    int32_t id_task = wm_create_window_ex("bar", 0, 0, 100, 30,
+                                          ZX_WIN_FLAG_HIDDEN | ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS,
+                                          ZX_WIN_LAYER_TASKBAR, true, 9998, NULL);
+    int32_t id_norm = wm_create_window_ex("app", 10, 40, 120, 80,
+                                          ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_NORMAL, true, 9998, NULL);
+    int32_t id_desk = wm_create_window_ex("bg", 0, 0, 100, 100,
+                                          ZX_WIN_FLAG_HIDDEN | ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS,
+                                          ZX_WIN_LAYER_DESKTOP, true, 9998, NULL);
+    wm_raise_window(id_desk);
+    wm_raise_window(id_norm);
+
+    int pos_desk = -1, pos_norm = -1, pos_task = -1;
+    uint32_t zc = wm_get_zorder_count();
+    for (uint32_t i = 0; i < zc; i++) {
+        window_t *w = wm_get_window_by_zorder(i);
+        if (!w) continue;
+        if (w->id == id_desk) pos_desk = (int)i;
+        if (w->id == id_norm) pos_norm = (int)i;
+        if (w->id == id_task) pos_task = (int)i;
+    }
+    chk(pos_desk >= 0 && pos_norm > pos_desk && pos_task > pos_norm,
+        "katman sirasi: DESKTOP < NORMAL < TASKBAR");
+
+    /* 4. Küçültme ve geri yükleme */
+    wm_minimize_window(id_norm, true);
+    window_t *wn = wm_get_window(id_norm);
+    bool min_ok = wn && wn->state == ZX_WIN_STATE_MINIMIZED && !wn->visible;
+    wm_minimize_window(id_norm, false);
+    bool res_ok = wn && wn->state == ZX_WIN_STATE_NORMAL && wn->visible;
+    chk(min_ok && res_ok, "kucultme ve geri getirme durumu");
+
+    /* 5. Dolu olay kuyruğu: eski MOUSE_MOVE düşer, kritik CLOSE korunur */
+    struct zx_event ev;
+    for (int i = 0; i < WM_EVENT_QUEUE_SIZE + 20; i++) {
+        ev.type = ZX_EV_MOUSE_MOVE;
+        ev.win_id = id_norm;
+        ev.x = i; ev.y = i; ev.a = 0; ev.b = 0; ev.mods = 0;
+        wm_push_event(id_norm, &ev);
+    }
+    uint32_t dropped = wm_get_dropped_events(id_norm);
+    ev.type = ZX_EV_CLOSE;
+    ev.x = 0; ev.y = 0;
+    wm_push_event(id_norm, &ev);
+
+    bool saw_close = false;
+    while (wm_pop_event(id_norm, &ev) == 1) {
+        if (ev.type == ZX_EV_CLOSE) saw_close = true;
+    }
+    chk(dropped > 0 && saw_close, "dolu olay kuyrugu fare hareketini dusurur, CLOSE korunur");
+
+    wm_destroy_window(id_desk);
+    wm_destroy_window(id_norm);
+    wm_destroy_window(id_task);
+
+    /* 6. Görev çubuğu: her pencereye ayrı düğme; tıklama öne getirir, küçültür, geri getirir */
+    gfx_surface_t *screen = fb_get_screen_surface();
+    int32_t sw = screen ? (int32_t)screen->width : 1024;
+    int32_t t[5], n = 0, prev_end = 0;
+    bool fit = true, click = false;
+    for (; n < 5; n++) {
+        t[n] = wm_create_window_ex("gsbar", 0, 100, 120, 80, 0, ZX_WIN_LAYER_NORMAL, true, 9996, NULL);
+        if (t[n] < 0) break;
+    }
+    for (int32_t i = 0; i < n; i++) {
+        int32_t x, w;
+        if (!desktop_ui_window_button(t[i], &x, &w) || w < 16 || x < prev_end || x + w > sw) fit = false;
+        else prev_end = x + w;
+    }
+    chk(n == 5 && fit, "gorev cubugu: her pencereye ayri dugme, acilis sirasiyla");
+    if (n == 5 && fit) {
+        int32_t x, w;
+        desktop_ui_window_button(t[1], &x, &w);
+        window_t *b = wm_get_window(t[1]);
+        desktop_ui_handle_click(x + w / 2, 10);
+        bool front = b->focused && wm_get_window_by_zorder(wm_get_zorder_count() - 1) == b;
+        desktop_ui_handle_click(x + w / 2, 10);
+        bool small = b->state == ZX_WIN_STATE_MINIMIZED && !b->focused;
+        desktop_ui_handle_click(x + w / 2, 10);
+        click = front && small && b->focused && b->visible && b->state == ZX_WIN_STATE_NORMAL;
+    }
+    chk(click, "gorev cubugu: tik one getirir, ikinci tik kucultur, ucuncu geri getirir");
+    while (n > 0) wm_destroy_window(t[--n]);
+    irq_restore(fl);
+}

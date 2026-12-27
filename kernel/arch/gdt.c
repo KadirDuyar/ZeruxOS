@@ -13,12 +13,15 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "gdt.h"
 #include "tss.h"
+#include "smp.h"
 #include "serial.h"
 #include "cpu.h"
 
-#define GDT_NUM_ENTRIES 6
+/* 6: çift hata TSS'i, 7..: diğer çekirdeklerin TSS'leri */
+#define GDT_NUM_ENTRIES (GDT_AP_TSS_FIRST + SMP_MAX_CPUS)
 
 static gdt_entry_t gdt_entries[GDT_NUM_ENTRIES];
 static gdt_ptr_t   gdt_ptr;
@@ -42,36 +45,13 @@ void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_
     gdt_entries[num].access      = access;
 }
 
-/* =============================================================================
- * dump_gdt() — GDT Tablosunu Seri Port'a Detaylı Raporlar
- * =============================================================================
- */
-void dump_gdt(void) {
-    uint32_t tss_base = (uint32_t)gdt_entries[5].base_low |
-                        ((uint32_t)gdt_entries[5].base_middle << 16) |
-                        ((uint32_t)gdt_entries[5].base_high << 24);
-
-    serial_printf("-------------------------------------------\n");
-    serial_printf("[GDT DUMP] Base Address: %p  Limit: %u bytes\n", (void*)gdt_ptr.base, gdt_ptr.limit + 1);
-    serial_printf("[GDT] 0x00 (Null)        : All Zeros\n");
-    serial_printf("[GDT] 0x08 (Kernel Code) : Base=0x00000000 Limit=4GB Access=0x9A DPL=0\n");
-    serial_printf("[GDT] 0x10 (Kernel Data) : Base=0x00000000 Limit=4GB Access=0x92 DPL=0\n");
-    serial_printf("[GDT] 0x18 (User Code)   : Base=0x00000000 Limit=4GB Access=0xFA DPL=3 (Sel: 0x1B)\n");
-    serial_printf("[GDT] 0x20 (User Data)   : Base=0x00000000 Limit=4GB Access=0xF2 DPL=3 (Sel: 0x23)\n");
-    serial_printf("[GDT] 0x28 (TSS)         : Base=%p Limit=%u bytes Access=0x89\n",
-                  (void*)tss_base, gdt_entries[5].limit_low);
-    serial_printf("-------------------------------------------\n");
-}
+void gdt_load_cpu(void) { gdt_flush(&gdt_ptr); }
 
 /* =============================================================================
  * gdt_init() — Dinamik GDT ve TSS Kurulumunu Gerçekleştirir
  * =============================================================================
  */
 void gdt_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Dynamic GDT & TSS Initialization\n");
-    serial_printf("===========================================\n");
-
     gdt_ptr.limit = (sizeof(gdt_entry_t) * GDT_NUM_ENTRIES) - 1;
     gdt_ptr.base  = (uint32_t)&gdt_entries;
 
@@ -92,25 +72,16 @@ void gdt_init(void) {
 
     /* Assembly `lgdt` ile GDT'yi yükle ve CS/DS segmentlerini güncelle */
     gdt_flush(&gdt_ptr);
-    serial_printf("[GDT] 6 Descriptor Gates installed successfully.\n");
 
     /* TSS Yapısını Kur ve GDT Index 5 (0x28)'e bağla */
     uint32_t current_esp = cpu_read_esp();
     tss_init(GDT_KERNEL_DATA_SEL, current_esp);
 
-    dump_gdt();
-    dump_tss();
-
     /* 3.0.7 Testi: `str ax` ile Task Register Selector'ın 0x28 olduğunu doğrula */
     uint16_t tr_selector = tss_get_tr();
     if (tr_selector == GDT_TSS_SEL) {
-        serial_printf("\n=======================================================\n");
-        serial_printf(" [GDT/TSS TEST PASSED] Task Register Loaded Successfully!\n");
-        serial_printf("   - Hardware TR Selector : 0x%x (Matches GDT 0x28)\n", tr_selector);
-        serial_printf("   - Kernel Stack (ESP0)  : %p\n", (void*)current_esp);
-        serial_printf("   - Kernel Segment (SS0) : 0x10\n");
-        serial_printf("=======================================================\n\n");
+        kdbg("cpu", "GDT: 6 descriptors, TSS at 0x28 (esp0=%p)", (void*)current_esp);
     } else {
-        serial_printf("[GDT/TSS TEST FAILED] Expected TR 0x28, got 0x%x\n", tr_selector);
+        kerr("cpu", "TSS not loaded: TR=0x%x (expected 0x28)", tr_selector);
     }
 }

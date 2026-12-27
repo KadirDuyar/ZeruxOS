@@ -1,0 +1,222 @@
+# ZeruX Kernel ↔ Userland ABI (Aşama 1)
+
+Tek kaynak: [`include/zerux/abi.h`](../include/zerux/abi.h). Kernel bu dosyayı `-Iinclude` ile,
+kullanıcı programları `-I../include` ile kullanır. Numara, bayrak veya struct eklemek/değiştirmek
+için **yalnızca** bu dosya düzenlenir.
+
+## Kurallar
+
+1. **Userspace'i bozma.** Var olan bir syscall numarasının anlamı değişmez; yeni çağrılar sona eklenir.
+   Struct düzenleri değişmez — gerekirse yeni struct + yeni syscall.
+2. **Çağrı kuralı (Linux i386 ile aynı):** `int 0x80`, `EAX` = numara, `EBX/ECX/EDX` = argümanlar,
+   dönüş `EAX`.
+3. **Hatalar:** kernel `-errno` döndürür (değerler Linux ile aynı). libc bunu `errno`'ya yazar ve `-1` döndürür.
+4. **Tek dosya modeli:** dosya, dizin, pipe, soket ve konsol hep **fd** (0..15) ile kullanılır.
+   ZXAPI handle'ları (`0x1000+`) yalnızca pencere/mutex gibi dosya olmayan nesneler içindir;
+   `CloseHandle(fd)` verilirse kernel bunu `close(fd)` olarak işler.
+
+## İşlem modeli
+
+| Konu | Davranış |
+|---|---|
+| Başlangıç yığını | `[esp]=argc`, `[esp+4]=argv`, `[esp+8]=envp` (ikisi de NULL ile biter). crt0 `environ = envp` yapar ve `main(argc, argv, envp)` çağırır. |
+| Yükleme adresi | `0x50000000` (`user_apps/linker.ld`); program ve heap'i `0x7FDF0000`'a kadar büyüyebilir (~766 MB). |
+| User stack | 32 KB, `0x7FEF8000..0x7FF00000`; altı map'lenmemiş koruma alanı (taşma = page fault). |
+| `spawn` / `spawnve` | posix_spawn benzeri: yeni işlem, ebeveyn devam eder. **fd'ler (referans sayılarak), cwd ve verilen envp miras alınır.** `envp == NULL` → ebeveynin başlangıç ortamı. |
+| `execve` | Çağıran işlemin görüntüsünü değiştirir; pid, ebeveyn, fd'ler ve cwd korunur. Hata durumunda eski görüntü dokunulmadan kalır. |
+| Çıkış | `exit` anında tüm fd'ler kapanır (pipe yazarı bitince okuyucu EOF alır); zombi `waitpid` ile toplanır. |
+| Ortam değişkenleri | Tamamen libc'de (`environ`, `getenv`, `setenv`, `unsetenv`). Kernel yalnızca spawn/exec'te envp'yi taşır. Kernel'in kendi başlattığı işlemler sistem ortamını (`kenv`: PATH, HOME, TMPDIR, USER, TERM, OS) alır. |
+| Yollar | Göreli yollar işlemin cwd'sine göre çözülür; `.`, `..` ve `//` normalize edilir. |
+| PATH araması | Kernel'de **yok** (Linux'taki gibi). `spawnvp`/`execvp` libc'de `$PATH`'i tarar; `<ad>.elf` de denenir. |
+
+## Syscall tablosu
+
+| No | Ad | Argümanlar | Dönüş |
+|---:|---|---|---|
+| 1 | write | fd, buf, len | bayt |
+| 2 | getpid | – | pid |
+| 3 | yield | – | 0 |
+| 4 | sleep | ms | 0 |
+| 5 | exit | status | dönmez |
+| 6 | spawn | path, argv | pid (ortam miras) |
+| 7 | waitpid | pid | çıkış kodu / -1 |
+| 8 | open | path, flags | fd |
+| 9 | read | fd, buf, len | bayt, 0 = EOF |
+| 10 | close | fd | 0 |
+| 11 | readdir | fd, index, `struct zx_dirent*` | 1 / 0 (son) |
+| 12 | pipe | `int fds[2]` | 0 |
+| 13 | sbrk | increment | eski brk |
+| 14–18 | socket, bind, listen, accept, connect | | |
+| 19 | creat (eski) | path | 0 — yeni kod `open(O_CREAT)` kullanmalı |
+| 20 | close_handle | handle | ZXAPI |
+| 21–32 | ZXAPI (bellek, thread, sync, ipc, gui, zaman, bilgi) | | başarı ≥ 0, hata `-ZX_ERROR_*` (aşağıya bakın) |
+| 33 | spawnve | path, argv, envp | pid |
+| 34 | execve | path, argv, envp | başarıda dönmez |
+| 35 | stat | path, `struct zx_stat*` | 0 |
+| 36 | fstat | fd, `struct zx_stat*` | 0 |
+| 37 | lseek | fd, offset, whence | yeni ofset (pipe/konsol: ESPIPE) |
+| 38 | dup | fd | yeni fd |
+| 39 | dup2 | oldfd, newfd | newfd |
+| 40 | chdir | path | 0 |
+| 41 | getcwd | buf, size | uzunluk (ERANGE) |
+| 42 | mkdir | path | 0 |
+| 43 | unlink | path | 0 (dizin: EISDIR) |
+| 44 | rmdir | path | 0 (dolu: ENOTEMPTY) |
+| 45 | getppid | – | ppid |
+| 46 | poll | `struct zx_pollfd*`, nfds (≤16), timeout_ms | hazır fd sayısı (0 = zaman aşımı) |
+| 47 | wait | pid (-1 = herhangi), `int *status`, options (`ZX_WNOHANG`) | toplanan pid / 0 (WNOHANG) / -ECHILD |
+| 48 | sendto | fd, `const struct zx_msg*` | bayt (yalnızca UDP; adres 0 ise `connect` adresi) |
+| 49 | recvfrom | fd, `struct zx_msg*` (`ZX_MSG_DONTWAIT`) | bayt; gönderenin adresi yapıya yazılır |
+
+UDP soketi en çok 16 okunmamış paket tutar, fazlası düşer. Bir paket en çok 1472 bayttır
+(`EMSGSIZE`); tampona sığmayan kısmı atılır.
+
+## Kernel'in dosya olarak sunduğu arayüzler
+
+Servisler (telnetd gibi) kernel iç yapısına bağlanmaz; her şey dosya üzerinden gelir
+(Plan 9'daki "her şey dosyadır + ctl dosyası" fikri):
+
+| Yol | Erişim | İçerik |
+|---|---|---|
+| `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus` | oku | görevler, bellek, sürüm, işlemciler |
+| `/live/dmesg` | oku | kernel log halkası (DEBUG dahil) |
+| `/live/netstats` | oku | IP, maske, ağ geçidi, DNS, MAC, kablo/adres durumu, sayaçlar (JSON) |
+| `/live/pcap` | oku | son yakalanan paketler, libpcap biçimi |
+| `/live/ctl` | yaz, sonra oku | bir kernel konsol komutu çalıştırır (`firewall list`, `netstat`…); çıktıyı yalnızca komutu yazan işlem okur |
+
+## Program yetkileri
+
+Her kullanıcı işleminin yetki maskesini kernel belirler: **programın kendi izni & başlatanın yetkisi**.
+İzinler `kernel/security/security.c` içindeki tablodadır ve yalnızca `/disk/fat0/bin` içindeki dosyalar için
+geçerlidir. `execve` maskeyi yeniden hesaplar ama asla büyütmez; yetki ekleyen bir çağrı yoktur.
+
+| Yetki | Neyi açar | Kimde var |
+|---|---|---|
+| `ZX_CAP_CONTROL` | `/live/ctl`: her kernel komutu | init, terminal, telnetd |
+| `ZX_CAP_NETWORK` | `/live/ctl`: yalnızca `firewall` ve `dhcp` | + firewall, agpanel |
+| `ZX_CAP_PROCESS` | başkasının programını sonlandırma | + taskmgr |
+| `ZX_CAP_SECRETS` | `cfg/login.cfg` | + ftpd, cat (cat yalnızca terminal ya da telnetten) |
+| `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | init, terminal, telnetd |
+| `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | init, terminal, telnetd |
+| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı | init, terminal, telnetd |
+
+Listede olmayan programın (Aurora, httpd, wget, gezgin...) hiçbir yetkisi yoktur; izinsiz istek `-EPERM` alır ve
+loga `audit` etiketiyle yazılır (saniyede en çok 10 satır). `boot.cfg` içinde `security=log` reddetmeden yalnızca yazar.
+
+Denetim açarken yapılır: yetkili bir program, açtığı fd'yi miras bırakarak o dosyaya erişim verebilir.
+`/live/ctl` ayrıca her yazmada denetlenir. Masaüstü açıkken konsol girdisi (fd 0) klavyeyi okumaz, yalnızca UART'ı.
+
+## Servisler (init)
+
+Kernel açılışın sonunda `/disk/fat0/bin/init.elf`'i başlatır. init,
+`/disk/fat0/cfg/services.cfg` dosyasındaki servisleri başlatır ve izler
+(`always` = bitince yeniden başlat, çok sık çökerse 30 sn bekler; `once`; `never`).
+Dosya yoksa varsayılanı oluşturur.
+
+`open` bayrakları: `O_RDONLY/WRONLY/RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`.
+
+`O_TRUNC` dosyayı yerinde boşaltır (açık duran fd'ler aynı dosyayı görür). `O_RDONLY` fd'ye yazmak ve
+`O_WRONLY` fd'den okumak `EBADF` döndürür.
+
+`accept`, karşı tarafın adresini doldurur. Bu makineden gelen bağlantılar her zaman `127.0.0.1`
+görünür; ağdan gelen 127.x veya kendi adresimiz kaynaklı paketler kernel'de düşürülür.
+
+## ZXAPI hataları (21–32)
+
+Bu çağrılar `-errno` değil, `user_apps/api/core/zx_error.h` kodlarının negatifini döndürür: 5 erişim,
+6 geçersiz handle, 8 bellek yok, 50 desteklenmiyor, 87 geçersiz parametre, 1460 zaman aşımı.
+Henüz yazılmamış işlevler (VirtualProtect, CreateThread, DeviceIoControl, paylaşılan bellek, adlı pipe)
+**-50** döndürür. `VirtualAlloc/Free` yalnızca işlemin heap bölgesinde çalışır.
+
+## Dosya sistemi notları
+
+- `/disk/fat0` (FAT32): adlar en çok 127 bayt UTF-8, yazıldığı harflerle saklanır, aranırken ASCII harf büyüklüğüne bakılmaz.
+  `" * / : < > ? \ |`, denetim karakterleri, baştaki boşluk, sondaki nokta ya da boşluk: `EINVAL`. Uzun ad: `ENAMETOOLONG`.
+- `/user` (userfs, RAM): oluştur/sil destekli, kalıcı değil.
+- `/wire` (≈ `/dev`), `/live` (≈ `/proc`), `/`: salt okunur (`EROFS`).
+
+## Doğrulama
+
+```
+abitest
+```
+`/disk/fat0/bin/abitest.elf` ~50 testi çalıştırır (dosya G/Ç, dizinler, errno değerleri, pipe +
+dup2 ile çocuk stdout'u yakalama, ortam/cwd mirası, execve, waitpid çıkış kodu). Çıkış kodu =
+başarısız test sayısı.
+
+## Bilinen sınırlar (sonraki aşamalar)
+
+- `fork` yok; `spawn` + `execve` var (posix_spawn modeli).
+- Sinyaller, kullanıcı/izin modeli, `O_CLOEXEC` yok (spawn tüm fd'leri miras verir).
+- Konsol stdin'i basit bir satır disiplini (yankı + backspace); GUI modunda tuşları odaktaki pencere alır.
+  Gerçek tty katmanı Aşama 2'de kullanıcı shell'i ile gelecek.
+
+---
+
+## Pencere ve Olay ABI Taslağı (Adım 0 — 2026-12-27)
+
+Bu bölüm `docs/GOREV_MASAUSTU.md` görevinin Adım 0 inceleme çıktısı ve Adım 1 için
+planlanan pencere/olay arayüzüdür. Mevcut `SYS_GUI` (29) davranışını değiştirmez;
+yeni çağrılar 50–57 numaralı yuvaları kullanır.
+
+### İnceleme özeti: ne kullanılacak, ne değişecek
+
+| Bileşen | Dosya | Karar | Gerekçe |
+|---|---|---|---|
+| Pencere tablosu ve z-order | `kernel/gui/window.c`, `window.h` | **Kullanılacak + genişletilecek** | 16 pencere yuvası ve `irq_save` korumalı z-order korunur; katman (`desktop`/`normal`/`taskbar`), `minimized`, en küçük boyut, `owner_pid`/`owner_pdir`, pencere başına olay kuyruğu ve `shared` yüzey eklenir. |
+| Hasar takibi ve birleştirme | `kernel/gui/compositor.c`, `dirty_rect.c` | **Kullanılacak + güncellenecek** | `damage_add`, `g_prev[]`, `dirty_mark` ve `repaint()` mantığı korunur; katman sırası, `minimized` atlama ve kullanıcı yüzeyleri için pencere kilidi eklenir. |
+| Çizim ve framebuffer | `kernel/drivers/{surface,gfx2d,framebuffer,vbe}.c` | **Kullanılacak + küçük ek** | `gfx_surface_t`, `gfx_blit`, `vbe_flush_rect` ve imleç kaydet/geri yükle aynen kalır; paylaşılan yüzeyler için sayfa hizalı fiziksel çerçeve (`pmm_alloc_block`) desteği eklenir. |
+| Paylaşılan bellek koruması | `kernel/mm/vmm.c` | **Küçük ek (`0x200` biti)** | `vmm_free_dir()` ve `syscall.c`'deki `user_pages_unmap()` yazılıma ayrılmış `0x200` (`VMM_FLAG_SHARED`) bitli PTE'leri serbest bırakmadan atlar; çerçeveleri `wm_destroy_window()` tek bir kez serbest bırakır. |
+| Klavye girdisi | `kernel/drivers/keyboard.c` | **Genişletilecek** | `keyboard_getchar()` korunur; yanında tuş kodu, Ctrl/Shift/Caps ve `0xE0` genişletilmiş tuşları taşıyan ayrı bir olay halkası eklenir. |
+| Fare girdisi | `kernel/drivers/{mouse,usb_hid_mouse}.c` | **Genişletilecek** | Mevcut `mouse_x/y` ve düğme durumları korunur; `wm_update()` düğme geçişlerinden `DOWN/UP/MOVE` olayları üretir; 4 baytlık USB HID raporundan tekerlek (`wheel`) okunur. |
+| Eski `SYS_GUI` (29) | `kernel/arch/syscall.c`, `user_apps/api/gui/zx_gui.c` | **Korunacak** | Mevcut `abitest`/`systest` uyumluluğu bozulmaz; yeni arayüz 50–56 çağrılarıyla gelir. |
+| Masaüstü ve gömülü uygulamalar | `kernel/gui/{desktop_ui,*_app}.c` | **Taşınıp silinecek** | Adım 4–8'de kullanıcı alanı ELF'lerine taşınır ve kernel'deki kopyaları silinir. |
+
+### Sanal adres yerleşimi (paylaşılan pencere yüzeyi)
+
+- `0x50000000 .. 0x78000000`: kullanıcı ELF segmentleri ve heap (`sbrk` / `VirtualAlloc`)
+- `0x78000000 .. 0x7F000000`: paylaşılan pencere yüzeyleri (`USER_GUI_BASE .. USER_GUI_END`, 112 MB)
+- `0x7FE00000 .. 0x7FF00000`: kullanıcı yığını (guard boşluğu korunur)
+
+Pencere yüzeyi fiziksel çerçevelerden (`pmm_alloc_block`) ayrılır; kernel birebir harita
+üzerinden okur, sahip süreç `VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_SHARED`
+ile haritalar. Süreç ölürse veya çökerse `vmm_free_dir()` paylaşılan çerçevelere dokunmaz;
+`zx_handle_table_destroy()` → `gui_window_release()` pencereyi kapatma kuyruğuna alır ve
+`wm_destroy_window()` çerçeveleri güvenli biçimde tek kez serbest bırakır.
+
+### Planlanan syscall'lar (50–57)
+
+| No | Ad | Argümanlar | Dönüş |
+|---:|---|---|---|
+| 50 | `ZX_SYS_WIN_CREATE` | `const struct zx_win_create *req` | `win_id` (0..15) / `-errno` |
+| 51 | `ZX_SYS_WIN_DESTROY` | `win_id` | 0 / `-errno` |
+| 52 | `ZX_SYS_WIN_MAP` | `win_id`, `struct zx_win_surface *out` | 0 / `-errno` |
+| 53 | `ZX_SYS_WIN_DAMAGE` | `win_id`, `const struct zx_rect *rect` (`NULL` = tüm yüzey) | 0 / `-errno` |
+| 54 | `ZX_SYS_WIN_EVENT` | `win_id`, `struct zx_event *ev`, `timeout_ms` (0=bekleme, <0=süresiz) | 1 (olay) / 0 (zaman aşımı) / `-errno` |
+| 55 | `ZX_SYS_WIN_SET` | `win_id`, `cmd` (`TITLE`/`POS`/`SIZE`/`MIN_SIZE`/`STATE`/`FOCUS`/`VISIBLE`/`LAYER`/`RAISE`/`MINIMIZE`), `arg` | 0 / `-errno` |
+| 56 | `ZX_SYS_WIN_GET` | `win_id`, `cmd` (`INFO`/`SCREEN`/`LIST`/`MOUSE`/`FOCUSED`), `arg` | değer / `-errno` |
+| 57 | `ZX_SYS_RENAME` | `oldpath`, `newpath`; hedef varsa `-EEXIST`, başka disk `-EXDEV` | 0 / `-errno` |
+| 58 | `ZX_SYS_KILL` | `pid`; kendi çocuğu değilse `ZX_CAP_PROCESS` ister | 0 / `-ESRCH` / `-EPERM` |
+| 59 | `ZX_SYS_SEC` | `ZX_SEC_GET` ya da `ZX_SEC_DROP`, bırakılacak `ZX_CAP_*` | kalan yetkiler / `-errno` |
+
+Yeni güvenlik işlemleri yeni numara almaz, `ZX_SYS_SEC`'e alt komut olarak eklenir.
+
+### Olay türleri (`struct zx_event`)
+
+- `ZX_EV_NONE` (0), `ZX_EV_KEY_DOWN` (1), `ZX_EV_KEY_UP` (2) — karakter + tuş kodu + `Shift`/`Ctrl`/`Caps` bayrakları
+- `ZX_EV_MOUSE_MOVE` (3), `ZX_EV_MOUSE_DOWN` (4), `ZX_EV_MOUSE_UP` (5), `ZX_EV_MOUSE_WHEEL` (6) — pencere içi `(x, y)`, düğme (sol/sağ/orta), tekerlek `delta`
+- `ZX_EV_RESIZE` (7) — yeni içerik genişlik/yükseklik
+- `ZX_EV_FOCUS` (8) — `a != 0` odak kazandı, `0` kaybetti
+- `ZX_EV_CLOSE` (9) — kapatma isteği (uygulama kaydedip `WIN_DESTROY` çağırır). Program isteği 3 saniye
+  okumazsa X'e ikinci tık programı sonlandırır.
+
+Kuyruk dolarsa eski `ZX_EV_MOUSE_MOVE` olayları düşürülür; kernel asla beklemez.
+
+### Boyut değişimi kuralı
+
+`ZX_EV_RESIZE` geldiğinde programın elindeki eski yüzey haritalı kalır ve yazılabilir; ekranda artık yeni yüzey
+gösterilir. Program `WIN_MAP`'i yeniden çağırınca yeni yüzeyin adresini alır ve eskisi serbest kalır; eski adres
+bundan sonra kullanılmaz. Kuyrukta en çok bir `RESIZE` durur, her zaman son boyutu taşır.
+
+`zx_win_create.x` veya `.y` `ZX_WIN_POS_AUTO` ise konumu pencere yöneticisi seçer.
+`execve` çağıran programın açık pencereleri kapanır.

@@ -9,6 +9,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "pic.h"
 #include "ports.h"
 #include "serial.h"
@@ -25,7 +26,6 @@
  *   5. Maskeleme              -> Tüm IRQ'lar (0xFF) kapatılır
  */
 void pic_init(void) {
-    serial_printf("[PIC] Remapping 8259A PIC controllers...\n");
 
     /* ICW1: Initialization komutunu başlat */
     outb_p(PIC1_COMMAND, ICW1_INIT | ICW1_ICW4);
@@ -34,8 +34,6 @@ void pic_init(void) {
     /* ICW2: Master ve Slave IRQ vektör offset'lerini tanımla */
     outb_p(PIC1_DATA, PIC1_OFFSET);   /* Master: IRQ 0..7  → Vektör 32..39 */
     outb_p(PIC2_DATA, PIC2_OFFSET);   /* Slave : IRQ 8..15 → Vektör 40..47 */
-    serial_printf("[PIC] Master vector offset -> 0x%x (IDT 32..39)\n", PIC1_OFFSET);
-    serial_printf("[PIC] Slave  vector offset -> 0x%x (IDT 40..47)\n", PIC2_OFFSET);
 
     /* ICW3: Master-Slave bağlantı noktalarını tanımla */
     outb_p(PIC1_DATA, 0x04);          /* Master: IRQ2 hattında Slave var (bitmask 00000100b) */
@@ -49,7 +47,7 @@ void pic_init(void) {
     outb_p(PIC1_DATA, 0xFF);
     outb_p(PIC2_DATA, 0xFF);
 
-    serial_printf("[PIC] 8259A Remap completed successfully. Initial IRQ mask: 0xFFFF\n");
+    kdbg("cpu", "8259A PIC remapped to vectors 0x%x/0x%x", PIC1_OFFSET, PIC2_OFFSET);
 }
 
 /* =============================================================================

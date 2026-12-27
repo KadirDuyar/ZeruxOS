@@ -28,6 +28,7 @@ syscall_stub:
     push dword 0x80             ; Interrupt vector 128 (0x80)
 
     pusha                       ; Push EDI, ESI, EBP, ESP, EBX, EDX, ECX, EAX
+    cld                         ; kullanici DF=1 birakmis olabilir; C kodu DF=0 varsayar
 
     ; Yalnızca DS'i push et (registers_t struct'ında tek bir 'ds' alanı var)
     push ds

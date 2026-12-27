@@ -46,11 +46,8 @@ static inline void vbe_movsl(void *dst, const void *src, uint32_t count) {
 void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp);
 void vbe_put_pixel(uint32_t x, uint32_t y, uint32_t color);
 void vbe_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
-void vbe_draw_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
-void vbe_draw_line(int x0, int y0, int x1, int y1, uint32_t color);
 void vbe_draw_char(uint32_t x, uint32_t y, char c, uint32_t fg_color, uint32_t bg_color);
 void vbe_draw_string(uint32_t x, uint32_t y, const char *str, uint32_t fg_color, uint32_t bg_color);
-void vbe_clear(uint32_t color);
 
 extern uint16_t g_vbe_width;
 extern uint16_t g_vbe_height;
@@ -61,10 +58,11 @@ extern uint32_t g_vbe_shadow[1024 * 768];
 extern int g_vbe_enabled;
 
 /* Mouse Cursor UI */
-void vbe_draw_mouse_cursor(int32_t x, int32_t y);
 void vbe_restore_mouse_cursor(int32_t x, int32_t y);
 void vbe_hide_mouse(void);
 void vbe_show_mouse(void);
 void vbe_refresh_screen(void);
+/* Gölge tampondaki dikdörtgeni ekrana kopyalar (24 ve 32 bpp) */
+void vbe_flush_rect(int32_t x, int32_t y, int32_t w, int32_t h);
 
 #endif /* VBE_H */

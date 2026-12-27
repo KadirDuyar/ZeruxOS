@@ -16,7 +16,7 @@
 
 /* Command handler signature:
  * argc, argv: parsed arguments (argv[0] is command name)
- * out_buf, out_max: optional buffer for output (used by GUI terminal_app)
+ * out_buf, out_max: optional buffer for output (used by SYS_SHELL and telnet)
  * Returns 0 on success, non-zero on error.
  */
 typedef int (*cmd_handler_t)(int argc, char **argv, char *out_buf, uint32_t out_max);
@@ -33,7 +33,7 @@ void cmd_printf(char *out_buf, uint32_t out_max, const char *fmt, ...);
 /* Central Tokenizer: breaks cmdline into argc / argv */
 int shell_tokenize(const char *cmdline, int *argc, char **argv, char *buf, uint32_t buf_sz);
 
-/* Dispatcher: finds and runs command from registry or falls back to /disk/fat0/BIN/app.ELF */
+/* Dispatcher: finds and runs command from registry or falls back to /disk/fat0/bin/app.elf */
 int shell_dispatch(int argc, char **argv, char *out_buf, uint32_t out_max);
 
 /* Command Table Access */
@@ -42,15 +42,19 @@ const shell_command_t* shell_find_command(const char *name);
 
 /* CWD (Current Working Directory) Global State */
 extern char g_cwd[256];
-void path_join(const char *base, const char *child, char *out, size_t out_sz);
 void resolve_path(const char *input, char *out, size_t out_sz);
-int  is_fat32_cwd(void);
-int  is_user_cwd(void);
-uint32_t fat32_cwd_cluster(void);
+int  cmd_print_file(const char *path, char *out, uint32_t max);   /* 0 | -1 */
+
+/* Harici ELF'i shell'in cwd'si + sistem ortamıyla çalıştırır ve bekler.
+ * Dönüş: 0 (çıkış kodu *exit_code'a yazılır) veya başlatılamadıysa -errno. */
+int  shell_run_elf(const char *path, int argc, char **argv, int *exit_code);
 
 /* Execution helpers */
 void shell_execute_command(const char *cmdline);
 int  shell_execute_command_to_buffer(const char *cmdline, char *out_buf, uint32_t max_len);
+
+/* Makineyi kapatmayı dener; donanım desteklemiyorsa geri döner */
+void system_poweroff(void);
 
 /* Command Handlers: System */
 int cmd_help(int argc, char **argv, char *out, uint32_t max);
@@ -59,11 +63,15 @@ int cmd_echo(int argc, char **argv, char *out, uint32_t max);
 int cmd_version(int argc, char **argv, char *out, uint32_t max);
 int cmd_date(int argc, char **argv, char *out, uint32_t max);
 int cmd_dmesg(int argc, char **argv, char *out, uint32_t max);
+int cmd_keymap(int argc, char **argv, char *out, uint32_t max);
+int cmd_loglevel(int argc, char **argv, char *out, uint32_t max);
+int cmd_selftest(int argc, char **argv, char *out, uint32_t max);
 int cmd_reboot(int argc, char **argv, char *out, uint32_t max);
 int cmd_shutdown(int argc, char **argv, char *out, uint32_t max);
 
 /* Command Handlers: Task */
 int cmd_ps(int argc, char **argv, char *out, uint32_t max);
+int cmd_kill(int argc, char **argv, char *out, uint32_t max);
 int cmd_meminfo(int argc, char **argv, char *out, uint32_t max);
 int cmd_service(int argc, char **argv, char *out, uint32_t max);
 
@@ -84,12 +92,8 @@ int cmd_ifconfig(int argc, char **argv, char *out, uint32_t max);
 int cmd_dhcp(int argc, char **argv, char *out, uint32_t max);
 int cmd_ping(int argc, char **argv, char *out, uint32_t max);
 int cmd_netstat(int argc, char **argv, char *out, uint32_t max);
-int cmd_host(int argc, char **argv, char *out, uint32_t max);
-int cmd_wget(int argc, char **argv, char *out, uint32_t max);
-int cmd_httpserver(int argc, char **argv, char *out, uint32_t max);
 int cmd_tcp(int argc, char **argv, char *out, uint32_t max);
 int cmd_tcpdump(int argc, char **argv, char *out, uint32_t max);
 int cmd_firewall(int argc, char **argv, char *out, uint32_t max);
-int cmd_aurora(int argc, char **argv, char *out, uint32_t max);
 
 #endif /* SHELL_CMD_H */

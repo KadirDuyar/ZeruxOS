@@ -1,41 +1,61 @@
 CC = gcc
 LD = ld
 AS = nasm
+AR = ar
 
-CFLAGS = -m32 -ffreestanding -O2 -Wall -Wextra -Iinclude -fno-pie -fno-pic -fno-stack-protector -fno-builtin
+CFLAGS = -MMD -MP -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -O2 -Wall -Wextra -Iinclude -I../include -fno-pie -fno-pic -fno-stack-protector -fno-builtin
 LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
 ASFLAGS = -f elf32
 
-LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o
+LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/login.o libc/zwin.o libc/kctl.o
+
+# Ağ kütüphanesi (DNS, HTTP): arşiv olduğu için yalnızca kullanan programa eklenir
+NET_LIB = libc/libznet.a
+# Arayüz kütüphanesi (tema, widget, PNG/BMP, Türkçe yazı tipi)
+UI_LIB  = libzui/libzui.a
+UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o
 
 # ZXAPI Core Objects
 API_SRCS = $(wildcard api/core/*.c) $(wildcard api/memory/*.c) $(wildcard api/process/*.c) $(wildcard api/ipc/*.c) $(wildcard api/io/*.c) $(wildcard api/gui/*.c) $(wildcard api/network/transport/*.c) $(wildcard api/system/*.c)
 API_OBJS = $(API_SRCS:.c=.o)
 
-SRCS := $(wildcard bin/*.c)
-APPS := $(SRCS:.c=.elf)
+# Program iki biçimde olabilir; ikisi de bin/<ad>.elf üretir ve imaja kendiliğinden girer:
+#   bin/<ad>.c        tek dosyalık program
+#   apps/<ad>/*.c     çok dosyalı uygulama (dosyalar yalnızca o programa bağlanır)
+APP_DIRS := $(patsubst apps/%/,%,$(sort $(dir $(wildcard apps/*/*.c))))
+APPS := $(patsubst %.c,%.elf,$(wildcard bin/*.c)) $(APP_DIRS:%=bin/%.elf)
+
+.SECONDARY:
 
 all: $(APPS)
 	@echo "Built $(words $(APPS)) user-space app(s): $(APPS)"
 
-api/core/%.o: api/core/%.c
-	$(CC) $(CFLAGS) -c $< -o $@
-
-api/memory/%.o: api/memory/%.c
-	$(CC) $(CFLAGS) -c $< -o $@
-	$(CC) $(CFLAGS) -c $< -o $@
-
-libc/%.o: libc/%.c
+%.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 libc/%.o: libc/%.asm
 	$(AS) $(ASFLAGS) $< -o $@
 
-bin/%.o: bin/%.c
-	$(CC) $(CFLAGS) -c $< -o $@
+$(NET_LIB): libc/resolv.o libc/http.o
+	rm -f $@
+	$(AR) rcs $@ $^
 
-bin/%.elf: bin/%.o $(LIBC_OBJS) $(API_OBJS)
-	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< -o $@
+$(UI_LIB): $(UI_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(UI_LIB) linker.ld
+
+bin/%.elf: bin/%.o $(RUNTIME)
+	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(NET_LIB) -o $@
+
+define APP_RULE
+bin/$(1).elf: $(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)) $(RUNTIME)
+	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(NET_LIB) -o $$@
+endef
+$(foreach a,$(APP_DIRS),$(eval $(call APP_RULE,$(a))))
 
 clean:
-	rm -f libc/*.o bin/*.o bin/*.elf api/core/*.o api/memory/*.o api/process/*.o api/ipc/*.o api/io/*.o api/gui/*.o api/network/transport/*.o api/system/*.o
+	rm -f apps/*/*.o apps/*/*.d libc/*.a libc/*.d libzui/*.a libzui/*.d libzui/*.o bin/*.d api/*/*.d api/*/*/*.d libc/*.o bin/*.o bin/*.elf api/core/*.o api/memory/*.o api/process/*.o api/ipc/*.o api/io/*.o api/gui/*.o api/network/transport/*.o api/system/*.o
+
+-include $(wildcard libc/*.d libzui/*.d bin/*.d apps/*/*.d api/*/*.d api/*/*/*.d)

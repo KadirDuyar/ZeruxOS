@@ -21,8 +21,6 @@ typedef struct {
     uint32_t year;
 } rtc_time_t;
 
-void rtc_init(void);
 void rtc_read_time(rtc_time_t *time);
-void rtc_print_time(void);
 
 #endif /* RTC_H */

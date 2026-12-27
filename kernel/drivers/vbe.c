@@ -20,6 +20,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "vbe.h"
 #include "pci.h"
 #include "vmm.h"
@@ -36,28 +37,18 @@ uint32_t  g_vbe_pitch   = 0;
 uint32_t *g_vbe_buffer  = 0;
 int       g_vbe_enabled = 0;
 
-/* ── I/O port helpers ──────────────────────────────────────────────────────── */
-static inline void outw(uint16_t port, uint16_t value) {
-    __asm__ volatile ("outw %0, %1" : : "a"(value), "Nd"(port));
-}
-static inline uint16_t inw(uint16_t port) {
-    uint16_t value;
-    __asm__ volatile ("inw %1, %0" : "=a"(value) : "Nd"(port));
-    return value;
-}
+
+uint32_t g_vbe_shadow[1024 * 768]; /* 3MB Shadow Buffer in BSS */
 
 /* ── vbe_init() ────────────────────────────────────────────────────────────── */
 void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp) {
     (void)xres; (void)yres; (void)bpp; // Parameters ignored, using Real VESA info
 
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Real Hardware VBE Framebuffer init\n");
-    serial_printf("===========================================\n");
 
     const boot_info_t *info = boot_info_get();
     
     if (info->vbe_mode == 0) {
-        serial_printf("[VBE] ERROR: Bootloader failed to set VESA mode!\n");
+        kerr("video", "Bootloader failed to set VESA mode!");
         g_vbe_enabled = 0;
         return;
     }
@@ -67,12 +58,17 @@ void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp) {
     g_vbe_pitch  = info->vbe_pitch;
     g_vbe_bpp    = info->vbe_bpp;
     
+    if ((uint32_t)g_vbe_width * g_vbe_height > sizeof(g_vbe_shadow) / 4 || (g_vbe_bpp != 32 && g_vbe_bpp != 24)) {
+        kerr("video", "unsupported mode %dx%dx%d", g_vbe_width, g_vbe_height, g_vbe_bpp);
+        return;                      /* g_vbe_enabled 0 kalır: seri konsolla devam */
+    }
+
     uint32_t phys_base = info->vbe_phys_base;
     uint32_t size_bytes = g_vbe_pitch * g_vbe_height;
 
-    serial_printf("[VBE] VESA Mode Active: %dx%dx%d (Pitch: %d)\n", 
+    kinfo("video", "VESA %dx%dx%d (pitch %d)", 
                   g_vbe_width, g_vbe_height, g_vbe_bpp, g_vbe_pitch);
-    serial_printf("[VBE] LFB Physical Base: 0x%x (Size: %d bytes)\n", 
+    kdbg("video", "LFB Physical Base: 0x%x (Size: %d bytes)", 
                   phys_base, size_bytes);
 
     /* 3. Map framebuffer into virtual memory (Page by Page) */
@@ -82,18 +78,21 @@ void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp) {
     uint32_t num_pages = (size_bytes + 4095) / 4096;
     page_directory_t *kpdir = vmm_get_kernel_page_directory();
 
+    /* Write-combining: yazmalar birleştirilip toplu gönderilir. Gerçek kartta
+     * ekrana kopyalama çok hızlanır; PAT yoksa bayrak 0'dır, eskisi gibi çalışır. */
+    uint32_t wc = vmm_write_combining_flag();
+    kdbg("video", "write-combining: %s", wc ? "on" : "not available");
+
     for (uint32_t i = 0; i < num_pages; i++) {
         uint32_t page_addr = phys_base + (i * 4096);
         vmm_map_page(kpdir, page_addr, page_addr, 
-                     VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE);
+                     VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | wc);
     }
 
-    serial_printf("[VBE] Framebuffer identity mapped successfully.\n");
+    kdbg("video", "Framebuffer identity mapped successfully.");
     g_vbe_enabled = 1;
 }
 
-
-uint32_t g_vbe_shadow[1024 * 768]; /* 3MB Shadow Buffer in BSS */
 
 /* ── Primitives ────────────────────────────────────────────────────────────── */
 
@@ -104,50 +103,12 @@ void vbe_put_pixel(uint32_t x, uint32_t y, uint32_t color) {
     g_vbe_shadow[idx] = color;
 }
 
-void vbe_clear(uint32_t color) {
-    if (!g_vbe_enabled) return;
-    uint32_t total = (uint32_t)g_vbe_width * g_vbe_height;
-    vbe_stosl(g_vbe_shadow, color, total);
-}
-
 void vbe_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color) {
     if (!g_vbe_enabled) return;
     for (uint32_t row = y; row < y + height && row < g_vbe_height; row++) {
         uint32_t idx = row * g_vbe_width + x;
         uint32_t count = (x + width <= g_vbe_width) ? width : (g_vbe_width - x);
         vbe_stosl(&g_vbe_shadow[idx], color, count);
-    }
-}
-
-void vbe_draw_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color) {
-    if (!g_vbe_enabled) return;
-    /* Top and bottom edges */
-    for (uint32_t col = x; col < x + width && col < g_vbe_width; col++) {
-        vbe_put_pixel(col, y, color);
-        vbe_put_pixel(col, y + height - 1, color);
-    }
-    /* Left and right edges */
-    for (uint32_t row = y; row < y + height && row < g_vbe_height; row++) {
-        vbe_put_pixel(x, row, color);
-        vbe_put_pixel(x + width - 1, row, color);
-    }
-}
-
-void vbe_draw_line(int x0, int y0, int x1, int y1, uint32_t color) {
-    if (!g_vbe_enabled) return;
-    /* Bresenham's line algorithm */
-    int dx  =  (x1 > x0) ? (x1 - x0) : (x0 - x1);
-    int dy  = -((y1 > y0) ? (y1 - y0) : (y0 - y1));
-    int sx  = (x0 < x1) ? 1 : -1;
-    int sy  = (y0 < y1) ? 1 : -1;
-    int err = dx + dy;
-
-    while (1) {
-        vbe_put_pixel((uint32_t)x0, (uint32_t)y0, color);
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = 2 * err;
-        if (e2 >= dy) { err += dy; x0 += sx; }
-        if (e2 <= dx) { err += dx; y0 += sy; }
     }
 }
 
@@ -213,11 +174,6 @@ static const char *mouse_shape[CURSOR_H] = {
     "000000000000"
 };
 
-void vbe_draw_mouse_cursor(int32_t x, int32_t y) {
-    /* No longer used directly, integrated into vbe_refresh_screen */
-    (void)x; (void)y;
-}
-
 /* Saves the shadow-buffer pixels under the cursor into bg[], then draws
  * the cursor shape onto the shadow buffer in their place. Shared by both
  * the full-copy and dirty-rect paths below so the cursor logic itself
@@ -256,7 +212,7 @@ static void cursor_restore(int32_t mx, int32_t my, const uint32_t *bg) {
 /* Copies shadow[y][x0..x0+w) -> VRAM for a single scanline range, honoring
  * the REAL hardware pitch (g_vbe_pitch, bytes) which may differ from the
  * shadow buffer's tightly-packed pitch (g_vbe_width dwords). */
-static void flush_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
+void vbe_flush_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
     extern void vbe_movsl(void *dst, const void *src, uint32_t dwords);
 
     if (x < 0) { w += x; x = 0; }
@@ -305,7 +261,7 @@ void vbe_refresh_screen(void) {
     if (dirty_is_full_screen()) {
         /* Full screen refresh honoring hardware pitch */
         cursor_paint(mx, my, bg);
-        flush_rect(0, 0, (int32_t)g_vbe_width, (int32_t)g_vbe_height);
+        vbe_flush_rect(0, 0, (int32_t)g_vbe_width, (int32_t)g_vbe_height);
         cursor_restore(mx, my, bg);
         dirty_reset();
         return;
@@ -321,7 +277,7 @@ void vbe_refresh_screen(void) {
     cursor_paint(mx, my, bg);
     for (uint32_t i = 0; i < rect_count; i++) {
         dirty_rect_t r;
-        if (dirty_get(i, &r)) flush_rect(r.x, r.y, r.w, r.h);
+        if (dirty_get(i, &r)) vbe_flush_rect(r.x, r.y, r.w, r.h);
     }
     cursor_restore(mx, my, bg);
 

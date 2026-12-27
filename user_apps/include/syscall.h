@@ -1,50 +1,84 @@
 #ifndef _USER_SYSCALL_H
 #define _USER_SYSCALL_H
 
+/* =============================================================================
+ * ZeruX libc — syscall arayüzü
+ * Numaralar, hata kodları ve bayraklar TEK KAYNAKTAN gelir: include/zerux/abi.h
+ * (kernel ile birebir aynı dosya). Burada yalnızca POSIX adlarına eşlenir.
+ * =============================================================================
+ */
+
 #include <stdint.h>
+#include <zerux/abi.h>
 
-#define SYS_WRITE   1
-#define SYS_GETPID  2
-#define SYS_YIELD   3
-#define SYS_SLEEP   4
-#define SYS_EXIT    5
-#define SYS_SPAWN   6
-#define SYS_WAITPID 7
-#define SYS_OPEN    8
-#define SYS_READ    9
-#define SYS_CLOSE   10
-#define SYS_READDIR 11
-#define SYS_PIPE    12
-#define SYS_SBRK    13
+/* ── Syscall numaraları (eski adlar korunur) ───────────────────────────── */
+#define SYS_WRITE    ZX_SYS_WRITE
+#define SYS_GETPID   ZX_SYS_GETPID
+#define SYS_YIELD    ZX_SYS_YIELD
+#define SYS_SLEEP    ZX_SYS_SLEEP
+#define SYS_EXIT     ZX_SYS_EXIT
+#define SYS_SPAWN    ZX_SYS_SPAWN
+#define SYS_WAITPID  ZX_SYS_WAITPID
+#define SYS_OPEN     ZX_SYS_OPEN
+#define SYS_READ     ZX_SYS_READ
+#define SYS_CLOSE    ZX_SYS_CLOSE
+#define SYS_READDIR  ZX_SYS_READDIR
+#define SYS_PIPE     ZX_SYS_PIPE
+#define SYS_SBRK     ZX_SYS_SBRK
+#define SYS_SOCKET   ZX_SYS_SOCKET
+#define SYS_BIND     ZX_SYS_BIND
+#define SYS_LISTEN   ZX_SYS_LISTEN
+#define SYS_ACCEPT   ZX_SYS_ACCEPT
+#define SYS_CONNECT  ZX_SYS_CONNECT
+#define SYS_CREAT    ZX_SYS_CREAT_LEGACY
+#define SYS_SPAWNVE  ZX_SYS_SPAWNVE
+#define SYS_EXECVE   ZX_SYS_EXECVE
+#define SYS_STAT     ZX_SYS_STAT
+#define SYS_FSTAT    ZX_SYS_FSTAT
+#define SYS_LSEEK    ZX_SYS_LSEEK
+#define SYS_DUP      ZX_SYS_DUP
+#define SYS_DUP2     ZX_SYS_DUP2
+#define SYS_CHDIR    ZX_SYS_CHDIR
+#define SYS_GETCWD   ZX_SYS_GETCWD
+#define SYS_MKDIR    ZX_SYS_MKDIR
+#define SYS_UNLINK   ZX_SYS_UNLINK
+#define SYS_RMDIR    ZX_SYS_RMDIR
+#define SYS_GETPPID  ZX_SYS_GETPPID
+#define SYS_POLL     ZX_SYS_POLL
+#define SYS_WAIT     ZX_SYS_WAIT
+#define SYS_SENDTO   ZX_SYS_SENDTO
+#define SYS_RECVFROM ZX_SYS_RECVFROM
 
-/* Phase 2 Networking (userland <-> kernel/arch/syscall.c: sys_socket_handler..sys_connect_handler) */
-#define SYS_SOCKET  14
-#define SYS_BIND    15
-#define SYS_LISTEN  16
-#define SYS_ACCEPT  17
-#define SYS_CONNECT 18
-
-/* FTP daemon destegi: /disk/fat0 kok dizininde (flat, alt klasorsuz)
- * yeni bir dosya yaratir (kernel/arch/syscall.c: sys_creat_handler). */
-#define SYS_CREAT   19
-
-/* Dosya tanimlayicilari */
+/* ── Dosya tanımlayıcıları ─────────────────────────────────────────────── */
 #define STDIN  0
 #define STDOUT 1
 #define STDERR 2
+#define STDIN_FILENO  0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
 
-/* open() flag'leri (kernel/include/fcntl.h ile birebir ayni) */
-#define O_RDONLY    0x0000
-#define O_WRONLY    0x0001
-#define O_RDWR      0x0002
-#define O_CREAT     0x0100
-#define O_TRUNC     0x1000
-#define O_APPEND    0x2000
+/* ── open() bayrakları ─────────────────────────────────────────────────── */
+#define O_RDONLY    ZX_O_RDONLY
+#define O_WRONLY    ZX_O_WRONLY
+#define O_RDWR      ZX_O_RDWR
+#define O_ACCMODE   ZX_O_ACCMODE
+#define O_CREAT     ZX_O_CREAT
+#define O_EXCL      ZX_O_EXCL
+#define O_TRUNC     ZX_O_TRUNC
+#define O_APPEND    ZX_O_APPEND
+#define O_NONBLOCK  ZX_O_NONBLOCK
+
+#define SEEK_SET ZX_SEEK_SET
+#define SEEK_CUR ZX_SEEK_CUR
+#define SEEK_END ZX_SEEK_END
+
+#define PATH_MAX ZX_PATH_MAX
 
 /* ---- Minimal POSIX Socket API (kernel/include/socket.h ile birebir) ---- */
 #define AF_INET     2
 #define SOCK_STREAM 1
 #define SOCK_DGRAM  2
+#define MSG_DONTWAIT ZX_MSG_DONTWAIT
 
 struct sockaddr {
     unsigned short sa_family;
@@ -58,22 +92,62 @@ struct sockaddr_in {
     char           sin_zero[8];
 };
 
+/* ── Ham syscall girişleri ─────────────────────────────────────────────── */
 int syscall0(int eax);
 int syscall1(int eax, int ebx);
 int syscall2(int eax, int ebx, int ecx);
 int syscall3(int eax, int ebx, int ecx, int edx);
 
-/* Temel POSIX-benzeri fonksiyonlar */
-int write(int fd, const void *buf, int count);
-int getpid(void);
-void yield(void);
-void sleep(int ms);
-void exit(int status);
-int spawn(const char *path, const char **argv);
-int waitpid(int pid);
-int open(const char *path, int flags);
-int read(int fd, void *buf, int count);
-int close(int fd);
+/* ── errno (POSIX): hata durumunda sarmalayıcılar -1 döner ve errno'yu ayarlar */
+extern int errno;
+
+/* ── Ortam (crt0 tarafından envp ile doldurulur) ───────────────────────── */
+extern char **environ;
+
+/* ── Temel POSIX fonksiyonları ─────────────────────────────────────────── */
+int   write(int fd, const void *buf, int count);
+int   read(int fd, void *buf, int count);
+int   open(const char *path, int flags);
+int   close(int fd);
+int   creat(const char *path);                 /* = open(path, O_CREAT|O_WRONLY|O_TRUNC) */
+int   lseek(int fd, int offset, int whence);
+int   dup(int fd);
+int   dup2(int oldfd, int newfd);
+int   pipe(int fds[2]);
+int   unlink(const char *path);
+int   mkdir(const char *path);
+int   rmdir(const char *path);
+int   rename(const char *from, const char *to);   /* hedef varsa EEXIST, başka diskse EXDEV */
+int   chdir(const char *path);
+char *getcwd(char *buf, int size);
+
+int   getpid(void);
+int   getppid(void);
+void  yield(void);
+void  sleep(int ms);
+int   uptime_ms(void);                     /* açılıştan beri geçen süre (10 ms çözünürlük) */
+void  exit(int status) __attribute__((noreturn));
+int   waitpid(int pid);                    /* eski: çocuğun çıkış kodunu döndürür */
+int   wait(int *status);                   /* herhangi bir çocuk: pid döner, -1 = çocuk yok */
+int   wait_pid(int pid, int *status);      /* belirli çocuk: pid döner */
+int   wait_nohang(int pid, int *status);   /* beklemez: bitmiş çocuk yoksa 0 */
+int   kill_pid(int pid);                   /* kendi çocuğunu sonlandırır; başkası için ZX_CAP_PROCESS */
+
+/* Program yetkileri (ZX_CAP_*): kernel verir, program yalnızca bırakabilir */
+int   sec_caps(void);
+int   sec_drop(int caps);                  /* kalan yetkileri döndürür */
+
+/* İşlem oluşturma: spawn = posix_spawn benzeri (yeni işlem, ebeveyn devam eder);
+ * execve = çağıran işlemin görüntüsünü değiştirir (başarıda dönmez).
+ * "p" sürümleri, adında '/' yoksa programı $PATH içinde arar (glibc execvp gibi). */
+int   spawn(const char *path, const char **argv);                       /* environ ile */
+int   spawnve(const char *path, const char **argv, char *const *envp);
+int   spawnvp(const char *file, const char **argv);
+int   execve(const char *path, const char **argv, char *const *envp);
+int   execv(const char *path, const char **argv);
+int   execvp(const char *file, const char **argv);
+int   path_find(const char *file, char *out, int out_sz);   /* $PATH araması: 0 | -1 */
+
 struct dirent;
 struct dirent *readdir(int fd, int index);
 
@@ -83,8 +157,19 @@ int bind(int sockfd, const struct sockaddr *addr, unsigned int addrlen);
 int listen(int sockfd, int backlog);
 int accept(int sockfd, struct sockaddr *addr, unsigned int *addrlen);
 int connect(int sockfd, const struct sockaddr *addr, unsigned int addrlen);
+/* Yalnızca SOCK_DGRAM. sendto: to = NULL ise connect() adresine; recvfrom: from NULL olabilir */
+int sendto(int sockfd, const void *buf, int len, int flags, const struct sockaddr_in *to, unsigned int tolen);
+int recvfrom(int sockfd, void *buf, int len, int flags, struct sockaddr_in *from, unsigned int *fromlen);
 
-/* /disk/fat0 kokunde (flat) yeni dosya yaratir. Basariysa 0, hata olursa -1 doner. */
+/* ESKİ: dosyayı oluşturur (yoksa), 0 | -1 döner. Yeni kod creat()/open(O_CREAT) kullanmalı. */
 int creat_fat0(const char *path);
+
+/* Ortam değişkenleri (libc/env.c) */
+char *getenv(const char *name);
+int   setenv(const char *name, const char *value, int overwrite);
+int   unsetenv(const char *name);
+
+/* errno değerini okunabilir metne çevirir */
+const char *strerror(int errnum);
 
 #endif

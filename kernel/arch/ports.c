@@ -52,32 +52,3 @@ void outb_p(uint16_t port, uint8_t val) {
     outb(port, val);   /* asıl I/O yazma işlemi */
     io_wait();         /* ~1-4 μs gecikme: donanımın durumu sindirmesi için */
 }
-
-/* =============================================================================
- * inb_p — 1 byte oku + io_wait() gecikme
- * =============================================================================
- */
-uint8_t inb_p(uint16_t port) {
-    uint8_t val = inb(port);   /* asıl I/O okuma işlemi */
-    io_wait();                  /* gecikme */
-    return val;
-}
-
-/* =============================================================================
- * outw_p — 2 byte yaz + io_wait() gecikme
- * =============================================================================
- */
-void outw_p(uint16_t port, uint16_t val) {
-    outw(port, val);
-    io_wait();
-}
-
-/* =============================================================================
- * inw_p — 2 byte oku + io_wait() gecikme
- * =============================================================================
- */
-uint16_t inw_p(uint16_t port) {
-    uint16_t val = inw(port);
-    io_wait();
-    return val;
-}

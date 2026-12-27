@@ -1,21 +1,17 @@
 /* =============================================================================
- * ZeruX OS - Minimal FTP Istemcisi (ftp)
- * File: user_apps/bin/ftp.c
+ * ZeruX OS - FTP Istemcisi (ftp)
  * =============================================================================
- * Kullanim:
- *   run /disk/fat0/BIN/FTP.ELF <sunucu_ip>     (veya shell'den: ftp <ip>)
+ * Kullanim:  ftp <sunucu_ip>
  *
- * Baglandiktan sonra interaktif komut satiri acilir:
- *   user <ad>        - FTP USER komutu gonderir
- *   pass <sifre>      - FTP PASS komutu gonderir (varsayilan: zerux/zerux)
- *   pwd               - guncel dizini sorar
- *   ls                - /disk/fat0 icerigini listeler (veri kanali uzerinden)
- *   get <dosya>       - sunucudan dosya indirir, yerel /disk/fat0'a yazar
- *   put <dosya>       - yerel /disk/fat0'daki dosyayi sunucuya yukler
- *   quit / exit       - QUIT gonderir ve cikar
+ *   user <ad>  /  pass <sifre>   giris
+ *   ls, pwd, syst                sunucu bilgisi
+ *   get <uzak> [yerel]           indir (yerel /disk/fat0'a yazilir)
+ *   put <yerel> [uzak]           yukle
+ *   quit                         cik
  *
- * Not: indirilen/yuklenen dosyalar HER ZAMAN /disk/fat0 (flat) altina
- * yazilir/okunur - ayni isim istemci ve sunucuda kullanilir.
+ * Komutlar standart girdiden okunur; girdi biterse (EOF) QUIT yollanir, boylece
+ * betikle de kullanilabilir. Cikis kodu: basarisiz komut varsa 1.
+ * Veri kanali icin ftp_common.h basindaki nota bakin.
  * =============================================================================
  */
 #include "stdio.h"
@@ -24,298 +20,169 @@
 #include "ftp_common.h"
 
 #define LINE_BUF  256
-#define XFER_BUF  512
+#define XFER_BUF  2048
 
-/* Kontrol baglantisi kurulunca burada saklanir; veri kanali soketleri
- * her komutta bu adrese (ayni IP, sabit FTP_DATA_PORT) baglanir. */
-static uint32_t g_server_ip_net;
+static uint32_t g_server;       /* ag bayt sirasi */
+static int g_ctrl;
+static int g_failed = 0;
+static int g_lost = 0;          /* sunucu baglantiyi kapatti */
 
-/* -----------------------------------------------------------------------
- * Kucuk yardimcilar
- * ----------------------------------------------------------------------- */
-
-/* Komut kelimesini kucuk harfe cevirir, argumana isaret eden pointer doner */
-static char *split_local(char *line) {
-    char *p = line;
-    while (*p && *p != ' ') {
-        if (*p >= 'A' && *p <= 'Z') *p += 32;
-        p++;
-    }
-    if (*p == ' ') {
-        *p = '\0';
-        p++;
-        while (*p == ' ') p++;
-        return p;
-    }
-    return p;
+static int dial(int port) {
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = ftp_htons((uint16_t)port);
+    a.sin_addr = g_server;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    if (connect(s, (struct sockaddr *)&a, sizeof(a)) < 0) { close(s); return -1; }
+    return s;
 }
 
-/* Kontrol kanalindan yeni bir veri soketi acip sunucunun sabit veri
- * portuna baglar. Basarisizsa -1 doner. */
-static int open_data_socket(void) {
-    int d = socket(AF_INET, SOCK_STREAM, 0);
-    if (d < 0) return -1;
-
-    struct sockaddr_in daddr;
-    memset(&daddr, 0, sizeof(daddr));
-    daddr.sin_family = AF_INET;
-    daddr.sin_port   = ftp_htons(FTP_DATA_PORT);
-    daddr.sin_addr   = g_server_ip_net;
-
-    if (connect(d, (struct sockaddr *)&daddr, sizeof(daddr)) < 0) {
-        close(d);
-        return -1;
+/* Yaniti okuyup basar. Donus: ilk rakam (1-5) | 0 = baglanti koptu */
+static int reply(void) {
+    char line[LINE_BUF];
+    if (ftp_recv_line(g_ctrl, line, sizeof(line)) < 0) {
+        printf("ftp: sunucu baglantiyi kapatti\n");
+        g_lost = 1;
+        return 0;
     }
+    printf("%s\n", line);
+    return (line[0] >= '1' && line[0] <= '5') ? line[0] - '0' : 0;
+}
 
-    /* El sikismasinin (SYN/SYN-ACK/ACK) tamamlanmasi icin kisa bekleme -
-     * userland'de baglanti durumunu sorgulayan bir syscall yok. */
-    sleep(100);
+static int command(const char *cmd, const char *arg) {
+    char line[LINE_BUF + 8];
+    snprintf(line, sizeof(line), "%s%s%s", cmd, arg[0] ? " " : "", arg);
+    ftp_send_line(g_ctrl, line);
+    return reply();
+}
+
+static int write_full(int fd, const char *buf, int len) {
+    int off = 0, w;
+    while (off < len && (w = write(fd, buf + off, len - off)) > 0) off += w;
+    return off == len ? 0 : -1;
+}
+
+/* Komutu yollar, "150" gelirse veri kanalini acar. fd | -1 */
+static int open_data(const char *cmd, const char *arg) {
+    if (command(cmd, arg) != 1) return -1;
+    int d = dial(FTP_DATA_PORT);
+    if (d < 0) {
+        printf("ftp: veri kanali kurulamadi\n");
+        reply();                            /* sunucunun 425 yaniti */
+    }
     return d;
 }
 
-/* "CMD" veya "CMD arg" gonderir, tek satirlik cevabi okuyup ekrana basar */
-static void do_simple(int ctrl, const char *cmd, const char *arg) {
-    char line[LINE_BUF];
-    int i = 0;
-    while (cmd[i] && i < LINE_BUF - 2) { line[i] = cmd[i]; i++; }
-    if (arg[0]) {
-        line[i++] = ' ';
-        int j = 0;
-        while (arg[j] && i < LINE_BUF - 1) line[i++] = arg[j++];
-    }
-    line[i] = '\0';
+static char g_buf[XFER_BUF];
 
-    ftp_send_line(ctrl, line);
-
-    char resp[LINE_BUF];
-    int n = ftp_recv_line(ctrl, resp, sizeof(resp));
-    if (n >= 0) printf("%s\n", resp);
-    else printf("ftp: sunucu baglantiyi kapatti\n");
+static int cmd_ls(void) {
+    int d = open_data("LIST", ""), r;
+    if (d < 0) return -1;
+    while ((r = read(d, g_buf, sizeof(g_buf))) > 0) write(STDOUT, g_buf, r);
+    close(d);
+    return reply() == 2 ? 0 : -1;
 }
 
-/* -----------------------------------------------------------------------
- * ls / get / put
- * ----------------------------------------------------------------------- */
-
-static void cmd_ls(int ctrl) {
-    ftp_send_line(ctrl, "LIST");
-
-    char resp[LINE_BUF];
-    ftp_recv_line(ctrl, resp, sizeof(resp)); /* "150 ..." bekleniyor */
-    printf("%s\n", resp);
-    if (resp[0] != '1') return; /* 530/550 gibi bir hata */
-
-    int d = open_data_socket();
-    if (d < 0) {
-        printf("ftp: veri kanali kurulamadi\n");
-        return;
-    }
-
-    char buf[XFER_BUF];
-    int r;
-    while ((r = read(d, buf, sizeof(buf) - 1)) > 0) {
-        buf[r] = '\0';
-        printf("%s", buf);
+static int cmd_get(const char *remote, const char *local) {
+    char path[300];
+    ftp_build_path(path, sizeof(path), local);
+    int d = open_data("RETR", remote);      /* sunucuda yoksa yerel dosyaya dokunma */
+    if (d < 0) return -1;
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC), r, total = 0, ok = fd >= 0;
+    if (!ok) printf("ftp: %s olusturulamadi: %s\n", path, strerror(errno));
+    while (ok && (r = read(d, g_buf, sizeof(g_buf))) > 0) {
+        if (write_full(fd, g_buf, r) < 0) { printf("ftp: %s yazilamadi\n", path); ok = 0; }
+        else total += r;
     }
     close(d);
-
-    ftp_recv_line(ctrl, resp, sizeof(resp)); /* "226 ..." */
-    printf("%s\n", resp);
+    if (fd >= 0) close(fd);
+    if (reply() != 2) ok = 0;
+    if (ok) printf("%d bayt alindi\n", total);
+    return ok ? 0 : -1;
 }
 
-static void cmd_get(int ctrl, const char *fname) {
+static int cmd_put(const char *local, const char *remote) {
     char path[300];
-    ftp_build_path(path, sizeof(path), fname);
-
-    if (creat_fat0(path) != 0) {
-        printf("ftp: yerel dosya olusturulamadi: %s\n", path);
-        return;
-    }
-    int lf = open(path, O_WRONLY);
-    if (lf < 0) {
-        printf("ftp: yerel dosya acilamadi: %s\n", path);
-        return;
-    }
-
-    char cmdline[300];
-    int i = 0;
-    const char *pfx = "RETR ";
-    while (pfx[i]) { cmdline[i] = pfx[i]; i++; }
-    int j = 0;
-    while (fname[j] && i < 290) cmdline[i++] = fname[j++];
-    cmdline[i] = '\0';
-    ftp_send_line(ctrl, cmdline);
-
-    char resp[LINE_BUF];
-    ftp_recv_line(ctrl, resp, sizeof(resp));
-    printf("%s\n", resp);
-    if (resp[0] != '1') { close(lf); return; }
-
-    int d = open_data_socket();
-    if (d < 0) {
-        printf("ftp: veri kanali kurulamadi\n");
-        close(lf);
-        return;
-    }
-
-    char buf[XFER_BUF];
-    int r, total = 0;
-    while ((r = read(d, buf, sizeof(buf))) > 0) {
-        int off = 0;
-        while (off < r) {
-            int w = write(lf, buf + off, r - off);
-            if (w <= 0) break;
-            off += w;
-        }
+    ftp_build_path(path, sizeof(path), local);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { printf("ftp: %s: %s\n", path, strerror(errno)); return -1; }
+    int d = open_data("STOR", remote), r, total = 0, ok = 1;
+    if (d < 0) { close(fd); return -1; }
+    while ((r = read(fd, g_buf, sizeof(g_buf))) > 0) {
+        if (write_full(d, g_buf, r) < 0) { ok = 0; break; }
         total += r;
     }
+    close(fd);
     close(d);
-    close(lf);
-
-    ftp_recv_line(ctrl, resp, sizeof(resp));
-    printf("%s (%d bayt alindi)\n", resp, total);
+    if (reply() != 2 || r < 0) ok = 0;
+    if (ok) printf("%d bayt gonderildi\n", total);
+    return ok ? 0 : -1;
 }
 
-static void cmd_put(int ctrl, const char *fname) {
-    char path[300];
-    ftp_build_path(path, sizeof(path), fname);
-
-    int lf = open(path, O_RDONLY);
-    if (lf < 0) {
-        printf("ftp: yerel dosya bulunamadi: %s\n", path);
-        return;
-    }
-
-    char cmdline[300];
-    int i = 0;
-    const char *pfx = "STOR ";
-    while (pfx[i]) { cmdline[i] = pfx[i]; i++; }
-    int j = 0;
-    while (fname[j] && i < 290) cmdline[i++] = fname[j++];
-    cmdline[i] = '\0';
-    ftp_send_line(ctrl, cmdline);
-
-    char resp[LINE_BUF];
-    ftp_recv_line(ctrl, resp, sizeof(resp));
-    printf("%s\n", resp);
-    if (resp[0] != '1') { close(lf); return; }
-
-    int d = open_data_socket();
-    if (d < 0) {
-        printf("ftp: veri kanali kurulamadi\n");
-        close(lf);
-        return;
-    }
-
-    char buf[XFER_BUF];
-    int r, total = 0;
-    while ((r = read(lf, buf, sizeof(buf))) > 0) {
-        int off = 0;
-        while (off < r) {
-            int w = write(d, buf + off, r - off);
-            if (w <= 0) break;
-            off += w;
+/* Standart girdiden bir satir; boruda birden cok satir tek read()'de gelebilir. 0 | -1 (EOF) */
+static int read_cmd(char *out, int cap) {
+    static char buf[LINE_BUF];
+    static int len = 0, pos = 0;
+    int n = 0;
+    for (;;) {
+        if (pos >= len) {
+            pos = 0;
+            len = read(STDIN, buf, sizeof(buf));
+            if (len <= 0) { len = 0; out[n] = '\0'; return n > 0 ? 0 : -1; }
         }
-        total += r;
+        char c = buf[pos++];
+        if (c == '\n') { out[n] = '\0'; return 0; }
+        if (c != '\r' && n < cap - 1) out[n++] = c;
     }
-    close(lf);
-    close(d);
-
-    ftp_recv_line(ctrl, resp, sizeof(resp));
-    printf("%s (%d bayt gonderildi)\n", resp, total);
 }
 
-/* -----------------------------------------------------------------------
- * main()
- * ----------------------------------------------------------------------- */
+static char *next_word(char *p) {
+    while (*p && *p != ' ') p++;
+    if (*p) *p++ = '\0';
+    while (*p == ' ') p++;
+    return p;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 2) {
-        printf("Kullanim: ftp <sunucu_ip>\n");
-        printf("Ornek   : ftp 10.0.2.15\n");
-        return -1;
-    }
-
     uint32_t ip;
-    if (!ftp_parse_ip(argv[1], &ip)) {
-        printf("ftp: gecersiz IP adresi: %s\n", argv[1]);
-        return -1;
+    if (argc != 2 || !ftp_parse_ip(argv[1], &ip)) {
+        printf("Kullanim: ftp <sunucu_ip>\nOrnek   : ftp 10.0.2.15\n");
+        return 2;
     }
-    g_server_ip_net = ftp_htonl(ip);
-
-    int ctrl = socket(AF_INET, SOCK_STREAM, 0);
-    if (ctrl < 0) {
-        printf("ftp: socket() basarisiz\n");
-        return -1;
+    g_server = ftp_htonl(ip);
+    g_ctrl = dial(FTP_CTRL_PORT);
+    if (g_ctrl < 0) {
+        printf("ftp: %s:%d baglanilamadi: %s\n", argv[1], FTP_CTRL_PORT, strerror(errno));
+        return 1;
     }
+    if (reply() != 2) { close(g_ctrl); return 1; }
+    printf("Komutlar: user, pass, ls, pwd, get <uzak> [yerel], put <yerel> [uzak], quit\n");
 
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port   = ftp_htons(FTP_CTRL_PORT);
-    addr.sin_addr   = g_server_ip_net;
-
-    printf("ftp: %s baglaniliyor...\n", argv[1]);
-
-    if (connect(ctrl, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        printf("ftp: baglanti baslatilamadi\n");
-        return -1;
-    }
-
-    /* El sikismasi icin kisa bekleme (bkz open_data_socket yorumu) */
-    sleep(200);
-
-    char line[LINE_BUF];
-    int n = ftp_recv_line(ctrl, line, sizeof(line));
-    if (n < 0) {
-        printf("ftp: sunucuya baglanilamadi (port %d acik mi?)\n", FTP_CTRL_PORT);
-        close(ctrl);
-        return -1;
-    }
-    printf("%s\n", line);
-
-    printf("Komutlar: user <ad>, pass <sifre>, pwd, ls, get <dosya>, put <dosya>, quit\n");
-
-    char cmdbuf[LINE_BUF];
-    while (1) {
+    char cmd[LINE_BUF];
+    while (!g_lost) {
         printf("ftp> ");
-        int len = read(STDIN, cmdbuf, sizeof(cmdbuf) - 1);
-        if (len <= 0) continue;
-        cmdbuf[len] = '\0';
-        ftp_strip_newline(cmdbuf);
+        if (read_cmd(cmd, sizeof(cmd)) < 0) { command("QUIT", ""); break; }
+        char *a = next_word(cmd), *b;
+        for (char *p = cmd; *p; p++) *p = (char)tolower(*p);
+        int ok = 1;
 
-        char *arg = split_local(cmdbuf);
-
-        if (cmdbuf[0] == '\0') {
-            continue;
-        } else if (strcmp(cmdbuf, "user") == 0) {
-            do_simple(ctrl, "USER", arg);
-        } else if (strcmp(cmdbuf, "pass") == 0) {
-            do_simple(ctrl, "PASS", arg);
-        } else if (strcmp(cmdbuf, "pwd") == 0) {
-            do_simple(ctrl, "PWD", "");
-        } else if (strcmp(cmdbuf, "syst") == 0) {
-            do_simple(ctrl, "SYST", "");
-        } else if (strcmp(cmdbuf, "ls") == 0 || strcmp(cmdbuf, "dir") == 0) {
-            cmd_ls(ctrl);
-        } else if (strcmp(cmdbuf, "get") == 0) {
-            if (arg[0] == '\0') { printf("Kullanim: get <dosya>\n"); continue; }
-            cmd_get(ctrl, arg);
-        } else if (strcmp(cmdbuf, "put") == 0) {
-            if (arg[0] == '\0') { printf("Kullanim: put <dosya>\n"); continue; }
-            cmd_put(ctrl, arg);
-        } else if (strcmp(cmdbuf, "quit") == 0 || strcmp(cmdbuf, "exit") == 0) {
-            ftp_send_line(ctrl, "QUIT");
-            char resp[LINE_BUF];
-            ftp_recv_line(ctrl, resp, sizeof(resp));
-            printf("%s\n", resp);
-            break;
-        } else if (strcmp(cmdbuf, "help") == 0) {
-            printf("user <ad>, pass <sifre>, pwd, ls, get <dosya>, put <dosya>, quit\n");
-        } else {
-            printf("Bilinmeyen komut: %s (yardim icin 'help')\n", cmdbuf);
+        if (!cmd[0]) continue;
+        else if (!strcmp(cmd, "user")) ok = command("USER", a) == 3;
+        else if (!strcmp(cmd, "pass")) ok = command("PASS", a) == 2;
+        else if (!strcmp(cmd, "pwd"))  ok = command("PWD", "") == 2;
+        else if (!strcmp(cmd, "syst")) ok = command("SYST", "") == 2;
+        else if (!strcmp(cmd, "ls") || !strcmp(cmd, "dir")) ok = cmd_ls() == 0;
+        else if ((!strcmp(cmd, "get") || !strcmp(cmd, "put")) && a[0]) {
+            b = next_word(a);
+            if (!b[0]) b = a;
+            ok = (cmd[0] == 'g' ? cmd_get(a, b) : cmd_put(a, b)) == 0;
         }
+        else if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) { command("QUIT", ""); break; }
+        else printf("Komutlar: user, pass, ls, pwd, get <uzak> [yerel], put <yerel> [uzak], quit\n");
+        if (!ok) g_failed = 1;
     }
-
-    close(ctrl);
-    return 0;
+    close(g_ctrl);
+    return g_failed || g_lost;
 }

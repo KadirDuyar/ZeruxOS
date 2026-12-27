@@ -3,8 +3,8 @@
 #include "../core/zx_error.h"
 #include "../core/zx_handle.h"
 
-#define SYS_OPEN    6
-#define SYS_READ    7
+#define SYS_OPEN    8   /* ZX_SYS_OPEN */
+#define SYS_READ    9   /* ZX_SYS_READ */
 #define SYS_WRITE   1
 #define SYS_DEVICE_EXT 28 /* Extended Device IOCTL syscall */
 
@@ -18,10 +18,14 @@ HANDLE CreateFile(LPCSTR filename, DWORD access, DWORD creation_disposition) {
     /* TODO: access ve creation_disposition mapping. 
        Su anki SYS_OPEN syscall O_RDONLY (0) gibi linux uyumlu flag bekliyor.
        Basit bir mappleme yapiyoruz. */
-    int flags = 0; /* O_RDONLY */
-    if (access & ZX_GENERIC_WRITE) flags = 2; /* O_RDWR */
-    if (creation_disposition == ZX_CREATE_ALWAYS || creation_disposition == ZX_CREATE_NEW) {
-        flags |= 0x40; /* O_CREAT */
+    /* Değerler include/zerux/abi.h ile aynı (ZX_O_*). Dönen HANDLE bir POSIX
+     * fd'dir; CloseHandle() kernel'de fd'yi tanıyıp close() gibi kapatır. */
+    int flags = 0x0000; /* O_RDONLY */
+    if (access & ZX_GENERIC_WRITE) flags = 0x0002; /* O_RDWR */
+    if (creation_disposition == ZX_CREATE_ALWAYS) {
+        flags |= 0x0100 | 0x1000; /* O_CREAT | O_TRUNC */
+    } else if (creation_disposition == ZX_CREATE_NEW) {
+        flags |= 0x0100 | 0x0200; /* O_CREAT | O_EXCL */
     }
 
     int res = syscall2(SYS_OPEN, (uint32_t)filename, flags);
@@ -44,13 +48,16 @@ BOOL WriteFile(HANDLE file, const void* buffer, DWORD bytes_to_write, DWORD* byt
 }
 
 DWORD SetFilePointer(HANDLE file, LONG distance, DWORD move_method) {
-    /* Stub: LSEEK syscall'a baglanacak */
-    return 0;
+    /* move_method: 0=BEGIN, 1=CURRENT, 2=END (SEEK_SET/CUR/END ile aynı) */
+    int res = syscall3(37 /* ZX_SYS_LSEEK */, (uint32_t)file, (uint32_t)distance, move_method);
+    if (res < 0) { SetLastError((DWORD)(-res)); return (DWORD)0xFFFFFFFF; }
+    return (DWORD)res;
 }
 
 BOOL DeleteFile(LPCSTR filename) {
-    /* Stub: UNLINK syscall'a baglanacak */
-    return FALSE;
+    int res = syscall1(43 /* ZX_SYS_UNLINK */, (uint32_t)filename);
+    if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
+    return TRUE;
 }
 
 /* Cihaz */

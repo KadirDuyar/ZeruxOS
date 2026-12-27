@@ -75,6 +75,17 @@ uint32_t ntohl(uint32_t netlong);
 /* Core Network Functions */
 void net_init(void);
 void net_load_config(void);
+void net_poll(void);                 /* RX kuyruğunu işler (netd thread'i çağırır) */
+void net_start_daemon(void);         /* netd kernel thread'ini başlatır */
+const char *net_nic_name(void);
+bool net_link_up(void);              /* kart var ve kablo takılı */
+bool net_uses_dhcp(void);
+bool net_is_up(void);                /* kablo takılı ve adres belli (sabit ya da DHCP'den alınmış) */
+void net_get_mac(uint8_t out[6]);
+
+/* Protokol kimlikleri (TCP ISN, DNS/DHCP işlem no) için dışarıdan tahmin edilmesi
+ * zor sayı. Kriptografik DEĞİLDİR: parola/anahtar üretmekte kullanmayın. */
+uint32_t net_random(void);
 void net_receive_packet(const uint8_t *data, uint32_t len);
 
 /* Global Network Statistics */
@@ -103,6 +114,7 @@ void pcap_capture(const uint8_t *packet, uint32_t len);
 
 /* Global Network Configuration */
 extern uint32_t g_local_ip;
+uint32_t net_source_ip(uint32_t dst);     /* bu hedefe giden paketin kaynak adresi */
 extern uint32_t g_subnet_mask;
 extern uint32_t g_gateway_ip;
 extern uint32_t g_dns_ip;
@@ -113,7 +125,7 @@ void arp_receive(const arp_hdr_t *arp, uint32_t len);
 void arp_send_reply(const uint8_t *target_mac, uint32_t target_ip);
 void arp_request(const uint8_t *target_ip);
 bool arp_resolve(const uint8_t *ip, uint8_t *mac_out);
-void ipv4_receive(const ipv4_hdr_t *ipv4, uint32_t len);
+void ipv4_receive_from(const ipv4_hdr_t *ipv4, uint32_t len, const uint8_t *src_mac);
 void net_ipv4_send(const uint8_t *target_ip, uint8_t protocol, const uint8_t *payload, uint32_t payload_len);
 void icmp_receive(const ipv4_hdr_t *ipv4, const icmp_hdr_t *icmp, uint32_t len);
 
@@ -123,7 +135,8 @@ bool net_parse_ip(const char *ip_str, uint8_t *ip_out);
 /* Returns current local IP */
 void net_get_ip(uint8_t *ip_out);
 
-/* Helper for ICMP Ping demonstration */
-void net_ping(uint8_t ip1, uint8_t ip2, uint8_t ip3, uint8_t ip4);
+/* ICMP Echo: count paket yollar, saniyede bir; Ctrl+C erken bitirir.
+ * false = hedefe ARP ile ulaşılamadı. */
+bool net_ping(const uint8_t target_ip[4], uint32_t count, uint32_t *sent, uint32_t *received);
 
 #endif /* NET_H */

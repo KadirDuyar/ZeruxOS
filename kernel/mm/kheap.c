@@ -8,11 +8,17 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "kheap.h"
 #include "vmm.h"
 #include "pmm.h"
 #include "serial.h"
+#include "cpu.h"
 #include <stddef.h>
+
+/* Heap, RAM haritası ile kullanıcı alanının arasında kalmalı (düzen: vmm.h) */
+_Static_assert(HEAP_START_VIRT_ADDR >= VMM_RAM_LIMIT &&
+               HEAP_START_VIRT_ADDR + HEAP_INITIAL_SIZE_BYTES <= VMM_USER_BASE, "kernel heap yeri");
 
 static heap_header_t *g_heap_start    = NULL;
 static uint32_t       g_heap_total_size = 0;
@@ -25,9 +31,6 @@ static uint32_t       g_heap_used_size  = 0;
 void kheap_init(const boot_info_t *boot_info) {
     (void)boot_info;
 
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Kernel Heap Allocator (kmalloc)\n");
-    serial_printf("===========================================\n");
 
     /* 1. Heap için ilk 128 KB (32 sayfa) sanal bellek alanını PMM ve VMM ile map et */
     for (uint32_t addr = HEAP_START_VIRT_ADDR;
@@ -36,10 +39,11 @@ void kheap_init(const boot_info_t *boot_info) {
     {
         void *phys_page = pmm_alloc_block();
         if (!phys_page) {
-            serial_printf("[KHEAP] CRITICAL ERROR: Failed to allocate physical frame for Heap!\n");
+            kerr("mem", "heap: no physical frame available");
             return;
         }
-        vmm_map_page(vmm_get_kernel_page_directory(), addr, (uint32_t)phys_page, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER);
+        vmm_map_page(vmm_get_kernel_page_directory(), addr, (uint32_t)phys_page,
+                     VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE);   /* USER yok: Ring 3 kernel heap'ine erişemez */
     }
 
     /* 2. Kök Heap Header düğümünü oluştur */
@@ -53,20 +57,14 @@ void kheap_init(const boot_info_t *boot_info) {
     g_heap_total_size = HEAP_INITIAL_SIZE_BYTES;
     g_heap_used_size  = sizeof(heap_header_t);
 
-    serial_printf("[KHEAP] Initial Heap Region  : %p - %p (%u KB)\n",
-                  (void*)HEAP_START_VIRT_ADDR,
-                  (void*)(HEAP_START_VIRT_ADDR + HEAP_INITIAL_SIZE_BYTES),
-                  HEAP_INITIAL_SIZE_BYTES / 1024);
-    serial_printf("[KHEAP] Header Structure Size: %u bytes\n", sizeof(heap_header_t));
-    serial_printf("[KHEAP] Initial Free Capacity: %u KB\n", g_heap_start->size / 1024);
-    serial_printf("===========================================\n\n");
+    kinfo("mem", "kernel heap: %u MB at %p", HEAP_INITIAL_SIZE_BYTES / (1024 * 1024), (void*)HEAP_START_VIRT_ADDR);
 }
 
 /* =============================================================================
  * kmalloc() — Dinamik Bellek Tahsis Et
  * =============================================================================
  */
-void* kmalloc(size_t size) {
+static void* kmalloc_nl(size_t size) {
     if (size == 0) return NULL;
 
     /* Bayt hizalama: 8 bayt katlarına yuvarla */
@@ -75,7 +73,7 @@ void* kmalloc(size_t size) {
     heap_header_t *curr = g_heap_start;
     while (curr != NULL) {
         if (curr->magic != HEAP_MAGIC) {
-            serial_printf("[KHEAP] CRITICAL ERROR: Corrupted heap header at %p!\n", curr);
+            kerr("mem", "heap corrupted: bad header at %p", curr);
             return NULL;
         }
 
@@ -106,8 +104,15 @@ void* kmalloc(size_t size) {
         curr = curr->next;
     }
 
-    serial_printf("[KHEAP] WARNING: Out of Heap memory for size %u bytes!\n", size);
+    kwarn("mem", "kmalloc(%u) failed: heap exhausted (%u KB used)", size, g_heap_used_size / 1024);
     return NULL;
+}
+
+void* kmalloc(size_t size) {
+    uint32_t fl = irq_save();
+    void* r = kmalloc_nl(size);
+    irq_restore(fl);
+    return r;
 }
 
 /* =============================================================================
@@ -129,12 +134,17 @@ void* kzalloc(size_t size) {
  * kfree() — Tahsis Edilen Belleği Serbest Bırak ve Komşularla Birleştir (Coalescing)
  * =============================================================================
  */
-void kfree(void *ptr) {
+static void kfree_nl(void *ptr) {
     if (!ptr) return;
 
     heap_header_t *header = (heap_header_t*)((uint8_t*)ptr - sizeof(heap_header_t));
     if (header->magic != HEAP_MAGIC) {
-        serial_printf("[KHEAP] ERROR: Invalid magic 0x%x on kfree(%p)!\n", header->magic, ptr);
+        kerr("mem", "kfree(%p): bad magic 0x%x (double free or overflow)", ptr, header->magic);
+        return;
+    }
+
+    if (header->is_free) {
+        kerr("mem", "kfree(%p): double free ignored", ptr);
         return;
     }
 
@@ -168,59 +178,11 @@ void kfree(void *ptr) {
     }
 }
 
+void kfree(void *ptr) {
+    uint32_t fl = irq_save();
+    kfree_nl(ptr);
+    irq_restore(fl);
+}
+
 uint32_t kheap_get_total_size(void) { return g_heap_total_size; }
 uint32_t kheap_get_used_size(void)  { return g_heap_used_size; }
-uint32_t kheap_get_free_size(void)  { return g_heap_total_size - g_heap_used_size; }
-
-/* =============================================================================
- * kheap_run_test_suite() — Adım 2.3 Doğrulama Testi
- * =============================================================================
- */
-void kheap_run_test_suite(void) {
-    serial_printf("[KHEAP TEST] Running Dynamic Kernel Heap Allocator test suite...\n");
-
-    /* 1. Farklı boyutlarda dinamik bellek tahsisleri yap */
-    char     *str  = (char*)kmalloc(64);
-    uint32_t *arr  = (uint32_t*)kmalloc(10 * sizeof(uint32_t));
-    void     *blk  = kmalloc(512);
-
-    serial_printf("[KHEAP TEST] kmalloc(64)   -> Pointer: %p\n", (void*)str);
-    serial_printf("[KHEAP TEST] kmalloc(40)   -> Pointer: %p\n", (void*)arr);
-    serial_printf("[KHEAP TEST] kmalloc(512)  -> Pointer: %p\n", blk);
-
-    /* String işlemi testi */
-    if (str) {
-        const char *msg = "ZeruX Kernel Heap Works!";
-        int i = 0;
-        while (msg[i]) {
-            str[i] = msg[i];
-            i++;
-        }
-        str[i] = '\0';
-        serial_printf("[KHEAP TEST] Data written to Heap string: \"%s\"\n", str);
-    }
-
-    /* 2. Ortadaki bloğu serbest bırak (arr / 40 byte) */
-    serial_printf("[KHEAP TEST] Freeing arr block (%p)...\n", (void*)arr);
-    kfree(arr);
-
-    /* 3. Yeniden küçük bir blok iste (32 byte) -> Serbest bırakılan yeri kullanmalı */
-    void *reused = kmalloc(32);
-    serial_printf("[KHEAP TEST] Re-allocated 32 bytes -> Pointer: %p\n", reused);
-
-    if (reused == arr) {
-        serial_printf("\n=======================================================\n");
-        serial_printf(" [KHEAP TEST PASSED] Dynamic Alloc, Free & Coalescing Verified!\n");
-        serial_printf("   - str    = %p\n", (void*)str);
-        serial_printf("   - arr    = %p (Freed)\n", (void*)arr);
-        serial_printf("   - blk    = %p\n", blk);
-        serial_printf("   - reused = %p (Exact Reuse of Freed Heap Block)\n", reused);
-        serial_printf("=======================================================\n\n");
-    } else {
-        serial_printf("[KHEAP TEST WARNING] Reused address %p differs from %p\n", reused, (void*)arr);
-    }
-
-    kfree(str);
-    kfree(reused);
-    kfree(blk);
-}

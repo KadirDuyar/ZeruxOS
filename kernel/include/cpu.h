@@ -104,4 +104,24 @@ static inline void cpu_relax(void) {
     __asm__ volatile ("pause");
 }
 
+/* =============================================================================
+ * irq_save() / irq_restore() — iç içe kullanılabilen kritik bölge
+ * =============================================================================
+ * Tek çekirdekte bu, kernel verisini hem kesmelere hem de başka görevlere karşı
+ * korur: syscall'lar zaten kesmeler kapalı çalışır, kernel thread'leri ise açık;
+ * ortak veriye dokunan thread bu çifti kullanmazsa ortasında kesilebilir.
+ * SMP'ye geçerken spinlock'a dönüşecek tek yer burasıdır.
+ * Bölge içinde task_sleep_ms()/task_block() çağrılabilir: bayraklar görev başına
+ * saklandığından diğer görevler kendi kesme durumlarıyla çalışmaya devam eder.
+ */
+static inline uint32_t irq_save(void) {
+    uint32_t flags;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags) :: "memory");
+    return flags;
+}
+
+static inline void irq_restore(uint32_t flags) {
+    __asm__ volatile ("push %0; popf" :: "r"(flags) : "memory", "cc");
+}
+
 #endif /* CPU_H */

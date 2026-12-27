@@ -1,0 +1,1062 @@
+# ZeruX — Yapılacaklar Listesi ve Yol Haritası
+
+> Bu dosya, yapılan konuşmalarda alınan kararları ve kalan işleri tek yerde tutar.
+> Her iş bitince `[ ]` → `[x]` yapın; yeni karar alınınca ilgili bölüme ekleyin.
+> Son güncelleme: 2026-12-27
+
+---
+
+## 0. İlkeler (bunlar değişmez)
+
+- **Kernel kalp, programlar organ.** Kernel küçük ve sağlam kalır: CPU, bellek, işlemler,
+  zamanlayıcı, dosya sistemi, sürücüler, TCP/IP çekirdeği. Geri kalan her şey
+  (HTTP, PNG/HTML motorları, uygulamalar, masaüstü uygulamaları) kullanıcı alanında ELF olur.
+- **Linux değil ZeruX.** Linux ve Windows'taki iyi çözümler alınır, birebir kopyalanmaz.
+  Örnekler: oops modeli (Linux), explorer.exe gibi masaüstünün çökünce sistemi düşürmemesi
+  (Windows), "her şey dosya + ctl dosyası" (Plan 9), servis yöneticisi (Windows SCM + init).
+- **ABI'yi bozma.** Syscall numaraları ve struct düzenleri yalnızca `include/zerux/abi.h`
+  dosyasında tanımlanır; var olan bir numaranın anlamı değişmez, yenileri sona eklenir.
+  Ayrıntı: [ABI.md](ABI.md).
+- **Önce sağlamlık.** Yeni özellikten önce panic vermeyen kernel. Kritik olmayan görev
+  çökerse yalnızca o görev ölür.
+- **Lisans.** Linux kodu (GPL-2.0) okunabilir ama birebir/yakın çeviri alınmaz.
+  Davranış spesifikasyondan veya BSD/MIT lisanslı projelerden (FreeBSD, Haiku, SerenityOS,
+  TinyUSB, EDK2) öğrenilip kod kendimiz yazılır.
+- **Hedef donanımla en iyi uyum (2026-12-27).** ZeruX, Foxconn H55MXV-LE + Core i3-540 üzerinde
+  olabildiğince iyi çalışacak (bölüm 13). Yeni sürücü ve kernel kararlarında önce bu makine
+  düşünülür; QEMU geliştirme ve test ortamıdır, hedef değildir.
+
+---
+
+## 1. Tamamlananlar
+
+- [x] **Güvenlik/hata düzeltmeleri (18 madde):** ELF argv taşması, ELF segment sınır
+      kontrolü, `vmm_free_dir` sızıntısı, DNS taşma/OOB/spoofing, pipe EOF ve sızıntı,
+      FAT32 vnode havuzu, firewall giden trafik + MAC filtresi + kural sırası, zombi görev,
+      TCP connect bloklama, WebSocket yarışı, kullanıcı stack koruması, 64 KB ELF sınırı.
+- [x] **Masaüstü simgeleri:** tek tık seçer, çift tık açar, açık uygulama öne gelir, kademeli pencere.
+- [x] **Aşama 1 — ABI temizliği:** tek fd modeli, `stat/fstat/lseek/dup/dup2/chdir/getcwd/
+      mkdir/unlink/rmdir/getppid/spawnve/execve`, fd/cwd/ortam mirası, errno, `environ`,
+      `abitest` (53/53 geçti).
+- [x] **Aşama A — kernel sağlamlaştırma + UART:**
+  - [x] Seviyeli log (`kerr/kwarn/kinfo/kdbg`), `loglevel`, açılış özeti, `dmesg`
+  - [x] Açılış testleri kaldırıldı → `selftest` komutu
+  - [x] Oops modeli: kritik olmayan thread çökerse sistem ayakta kalır
+  - [x] Ağ `netd`, masaüstü `desktop`, log yazıcı `klogd` thread'lerine taşındı
+  - [x] GUI terminali: worker thread + pipe ile stdin/stdout, Ctrl+C
+  - [x] FAT32 sürücü kilidi
+  - [x] Panik ekranı framebuffer'da, çağrı yığını raporu
+  - [x] Ölü kod silindi (`gui.c`, usermode demo, istisna testleri, `drivers/shell.c`)
+  - [x] `mkfat32.py` resimleri küçültüyor (Pillow)
+  - [x] `timer_sleep_ms` sonsuz bekleme hatası, `gfx_put_pixel` çizmeme hatası
+- [x] **Aşama B (1. kısım) — ilk organ nakli:**
+  - [x] HTTP + WebSocket sunucusu kullanıcı alanına taşındı (`HTTPD.ELF`)
+  - [x] Kullanıcı alanı servis yöneticisi `INIT.ELF` + `/disk/fat0/CFG/SERVICES.CFG`
+  - [x] Kernel dosya arayüzleri: `/live/{dmesg,netstats,pcap,ctl}`, `/wire/console`
+  - [x] `poll` (46) ve `wait` (47, WNOHANG) syscall'ları
+  - [x] libc: `malloc/free`, `snprintf`, `poll`, `wait`, yeni string fonksiyonları
+  - [x] **Doğrulanmadı:** derlenip QEMU'da denenmeli (httpd, init, web terminali)
+        → 2026-12-26'da `make test` ile doğrulandı; web terminali sonra kaldırıldı (bölüm 2.2)
+
+---
+
+## 2. Test altyapısı
+
+Amaç: değişikliklerin bir şeyi bozup bozmadığını ekrana bakmadan, tek komutla görmek.
+
+```
+make test                    # ekransız QEMU; sonuç make'in çıkış kodunda
+make test TEST_TIMEOUT=600   # yavaş makinede süreyi uzat (varsayılan 300 sn)
+```
+
+Tam çıktı `build/test.log` dosyasındadır. `make test` ayrı bir imaj (`zerux-test.img`) kullanır;
+normal imaja dokunmaz. Çalışan sistemde kernel testleri `selftest`, program testleri
+`abitest` ve `systest` komutlarıyla elle de çalıştırılabilir.
+
+- [x] `make test` + `isa-debug-exit` (16 = başarılı, 17+n = n hata, 126 = panic) + `tools/test_report.py`
+- [x] Test modu: `/disk/fat0/CFG/BOOT.CFG` içinde `test=1` (aynı dosya: `loglevel=`, `init=`)
+- [x] Ortak çıktı biçimi: `[PASS] grup: açıklama` / `[FAIL] …`, sonda `=== SONUC: X/Y ===`
+- [x] **Kernel testi** (`kernel/tests/selftest.c`): bellek, görevler, oops kurtarma, VFS, pipe,
+      FAT32, ELF, loopback TCP, firewall, DNS, pencere, PNG, HTML; her grupta sızıntı ölçümü
+- [x] **Sistem testi** (`user_apps/bin/systest.c`): malloc, hatalı işaretçiler, işlemler, pipe,
+      httpd, WebSocket, ftpd; spawn sızıntı ölçümü
+- [x] İlk `make test` çalıştırması (Kali): 193 geçti, 5 kaldı. Kalanların nedenleri düzeltildi:
+      systest'in 64 KB'lık yığın çerçevesi ve httpd'nin yanlış Base64 dolgusu.
+- [x] **Doğrulanmadı (2026-12-26 düzeltmeleri):** aşağıdaki 2.1 yalnızca libclang ile
+      denetlendi; gcc/nasm ile derlenip 64, 96, 128 ve 256 MB ile çalıştırılmalı
+      (`make test TEST_MEM=128M`).
+      → **Doğrulandı (Kali, 2026-12-26):** dört bellek boyutunda da 261 geçti, 0 kaldı.
+
+Yeni bir hata düzeltildiğinde onu yakalayan test de eklenir.
+
+### 2.1 Dış inceleme düzeltmeleri (2026-12-26)
+
+Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
+
+- [x] Syscall'lar kullanıcı aralığının tamamını denetler; `SYS_INFO/TIME/GUI` kernel'e yazamaz/okuyamaz (T)
+- [x] `VirtualAlloc/Free`, `sbrk`: yalnızca işlemin kendi heap'i, ya hep ya hiç, sayfalar geri verilir (T)
+- [x] Semafor/mutex/olay: tür denetimi, zaman aşımı, üst sınır; ölen görev kuyrukta kalmaz (T)
+- [x] ZXAPI'nin yazılmamış işlevleri başarı uydurmaz, `NOT_SUPPORTED` döner (T)
+- [x] userfs ofset taşması ve düğüm tükenmesi; `O_TRUNC` yerinde boşaltır; açma kipi denetlenir (T)
+- [x] FAT32: vnode önbelleği dolunca geri kazanılır; silinmiş dosyaya yazma yeni dosyayı bozmaz (T)
+- [x] `vmm_free_dir` ortak kernel tablolarını serbest bırakamaz (T)
+- [x] 128 MB ve üstü RAM'de çökme: PMM 128 MB'ta sınırlandı (fazlası kullanılmaz, uyarı basılır)
+- [x] Kesme/syscall girişlerinde `cld` (T: DF=1 ile syscall)
+- [x] httpd yönetim arayüzü varsayılan olarak yalnızca 127.0.0.1'e açık (T); Base64 dolgusu (T)
+- [x] TCP: sarma güvenli sıra karşılaştırması, sağlama denetimi, RST/ACK doğrulaması, rastgele ISN
+- [x] DHCP: durum makinesi, seçenek sınırları, rastgele xid; UDP tek baytlı sağlama
+- [x] Konsol: `%02x` biçimi, `cd/mkdir/rm/edit` VFS üzerinden; `ping` gerçek kayıp oranı
+- [x] Boot: E820 tamponu sınırlı ve VBE tamponuyla çakışmıyor, disk okuma yeniden denenir, A20 denetlenir
+- [x] 24 bpp ekranlarda `fb_present` satırları doğru çevirir; derlemede SSE/MMX kapalı
+
+### 2.2 Uzaktan yönetim, telnet ve FTP (2026-12-27)
+
+**Karar:** dışarıya açık tek yönetim yolu telnettir. Dışarıya masaüstü verilmez.
+
+- [x] Web yönetimi kaldırıldı: `/api`, WebSocket terminali, `--remote-admin`, `/wire/console` (T)
+- [x] Web masaüstü (`desktop.js`, `style.css`) disk imajına konmuyor; kaynakları `web/` altında duruyor
+- [x] httpd yalnızca web dosyası sunar, varsayılan olarak kapalı (T)
+- [x] **`TELNETD.ELF`:** port 23, standart istemciler, seçenek pazarlığı, satır düzenleme, geçmiş,
+      Ctrl+C, program girdisi/çıktısı, her oturum ayrı işlem, en çok 4 oturum (T)
+- [x] Parola kaynak kodda değil: `/disk/fat0/CFG/LOGIN.CFG`, yoksa ilk açılışta rastgele üretilir (T)
+- [x] ftpd: kısa dosya uzunun üzerine yazılınca eski içeriğin kalması, dizin denetimi, disk ve
+      bağlantı hatalarının bildirilmesi, susan istemcide takılma (T)
+- [x] ftpd: `EPSV/PASV/NLST/SIZE`; curl ve Python ftplib gibi standart istemciler bağlanabilir (T)
+- [x] ftp istemcisi: girdi bitince sonsuz döngü, sunucuda olmayan dosya için boş yerel dosya (T)
+- [x] `kill <pid>` konsol komutu (T); `ping <adres> [sayı]` tampona yazarken kendiliğinden biter (T)
+- [x] `/live/ctl` komutları çağıranın dizininde çalışır; komut sırasında öldürülen işlem kilidi tutmaz
+- [x] Dinleyen sokette `poll()` bekleyen bağlantıyı bildirir (T)
+- [x] **`make test-net`:** bu bilgisayardan QEMU'nun ağ kartı üzerinden telnet + ftplib testi
+- [x] Gerçek donanım için: seri port gönderimi FIFO'yu bekler (sınırlı süre), aynı IRQ hattını
+      4 sürücü paylaşabilir, DHCP yanıt gelmezse yeniden dener, kapatılamayan makinede konsol donmaz
+- [x] **Doğrulanmadı (2026-12-27):** bu bölüm libclang ile denetlendi; `make test` ve
+      `make test-net` ile çalıştırılmalı. (T) işareti olmayanların testi henüz yok.
+      → **Çalıştırıldı (Kali, 2026-12-27, 64 MB):** test-net 28/28, systest 112/112, abitest 53/53,
+      kernel 121/122. Kalan tek hata (`elf: bellek sizintisi`, 232 bayt) test zamanlamasıydı:
+      telnetd parolasını ELF testi sürerken üretiyordu. Testler artık port 23 açılınca başlıyor (2.3).
+
+### 2.3 Tema ve grafik düzeltmeleri (2026-12-27)
+
+- [x] Yeni duvar kağıdı, açılış ekranı, logo, Terminal ve Görevler simgeleri (`assets/zerux_*.png`) (T)
+- [x] Bütün arayüz renkleri tek dosyada: `kernel/include/theme.h`
+- [x] Simgeler imaja çizildikleri boyutta konuyor: kernel ölçeklemez, kenarlar pürüzsüz
+- [x] Simge etiketi ve pencere başlığı saydam zeminli yazılıyor (T)
+- [x] Birden çok hasar dikdörtgeni: uzak iki değişiklik tüm ekranı yeniden çizdirmez (T)
+- [x] VRAM'e yalnızca kırpma alanındaki kısım kopyalanıyor
+- [x] Framebuffer write-combining (PAT); PAT yoksa eskisi gibi (T: yalnızca sayfa bayrağı, hız ölçülmedi)
+- [x] Masaüstü döngüsü sabit 20 ms aralıklı (eskiden 20 ms + çizim süresi)
+- [x] BMP resimleri opak yükleniyor; ölçeklenince görünmez olmuyor (T)
+- [x] Desteklenmeyen çözünürlük/renk derinliği gölge tamponu taşırmak yerine reddediliyor
+- [x] FAT32: FAT sektörü ve dosya konumu önbelleği; sıralı okuma zinciri baştan yürümez (T)
+- [x] Simge seçimi ve pencere odağı değişince ekran hemen yenileniyor
+- [x] Görev çubuğunda yıl "20" yerine doğru yazılıyor; 1 baytlık dizi taşması giderildi
+- [x] **Doğrulanmadı:** bu bölüm libclang ile denetlendi, disk imajı üretildi; QEMU'da
+      `make test` ve `make run` ile denenmeli.
+      → **Doğrulandı (Kali, 2026-12-27, 64 MB):** 302 geçti, 0 kaldı; açılış 3,8 sn'den 1,9 sn'ye indi.
+
+### 2.5 Ağ organları: UDP, DNS, HTTP (2026-12-27)
+
+- [x] UDP soketleri: `socket(SOCK_DGRAM)`, `bind`, `connect`, `poll`, `sendto` (48), `recvfrom` (49) (T)
+- [x] `libznet` (statik kütüphane): `net.h` + `libc/resolv.c` (DNS), `http.h` + `libc/http.c` (T)
+- [x] `WGET.ELF` ve `HOST.ELF`; kernel'deki `wget`, `host`, `http_client.c`, `http_parser.c` kaldırıldı (T)
+- [x] `httpd` aynı HTTP okuyucusunu kullanır (T)
+- [x] `connect` artık nedenini söyler: `ECONNREFUSED` / `ETIMEDOUT` (T)
+- [x] Ethernet sınırı 1500 yerine 1514 bayt (başlık dahil): tam boy paketler sessizce düşüyordu (T)
+- [ ] **Doğrulanmadı:** libclang ile denetlendi; `make test` ve `make test-net` ile çalıştırılmalı.
+
+### 2.4 Konsol denemesinde bulunanlar (2026-12-27)
+
+- [x] `ping`: yanıt vermeyen adreste konsol sonsuza dek bekliyordu; artık 4 paket (veya verilen sayı)
+      gönderip biter, yanıt gelmezse "Request timeout" yazar (T)
+- [x] `ping 127.0.0.1` ve kendi adresi: loopback üzerinden yanıtlanır (T)
+- [x] `help` komut adlarını yazmıyordu ("12s"): `cmd_printf` `%-12s` biçimini destekler (T)
+- [x] `ls /` çıktısında `user` iki kez listeleniyordu (T)
+- [x] `/proc/...` yazan başlıklar `/live/...` oldu; `help` durum dosyalarını gösterir
+- [ ] **Doğrulanmadı:** libclang ile denetlendi; `make test` ile çalıştırılmalı.
+- [ ] Seri konsolda Ctrl+C çalışan kernel komutunu durdurmalı (bugün yalnızca klavyeden çalışır).
+
+### 2.6 128 MB sınırı kaldırıldı (2026-12-27)
+
+- [x] Kernel artık RAM'in ilk **1 GB**'ını kullanır (eskiden 128 MB). Kullanıcı alanı `0x50000000–0x80000000`'e
+      taşındı; düzen `kernel/include/vmm.h`'de tek yerde (T)
+- [x] Tek programın kullanabileceği bellek ~47 MB'tan ~766 MB'a çıktı (RAM yettiği sürece) (T)
+- [x] E820: yarım sayfalar ve üst üste binen ayrılmış bölgeler artık serbest sayılmıyor (gerçek BIOS'lar için).
+- [x] `make test-mem`: aynı testler 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
+- [ ] **Doğrulanmadı:** libclang ile denetlendi; `make clean`, `make test`, `make test-mem` ile çalıştırılmalı.
+      (`make clean` şart: eski adrese bağlanmış ELF'ler reddedilir.)
+- **Neden higher-half değil:** o taşıma boot kodunu ve bütün DMA sürücülerini değiştirir; 1 GB'a kadar aynı
+  sonucu bu küçük değişiklik veriyor. 1 GB'ın üstü için kmap ya da x86-64 gerekir (13.2).
+
+### 2.7 Hata toplama (2026-12-27)
+
+- [x] `make run` her çalıştırmanın loglarını `logs/<tarih_saat>/` klasörüne yazar: `zerux.log` (debug dahil
+      bütün kernel çıktısı), `qemu.log` (triple fault, hatalı aygıt erişimi), `hatalar.log` (özet) (T)
+- [x] Yol: kernel → QEMU hata ayıklama portu (0xE9) → dosya. Dosya sistemi kullanılmaz, panic'te de çalışır (T)
+- [x] `BOOT.LOG`: son 4 KB yerine 16 KB halkanın tamamı; yazılırken başka görevlerin logu artık kaybolmuyor
+- [ ] **Doğrulanmadı:** özet programı Windows'ta denendi; kernel tarafı `make run` ve `make test-net` ile denenmeli.
+- [ ] Gerçek makinede 0xE9 yoktur: seri kablo ya da `BOOT.LOG`. Panic raporunu yeniden başlatmadan sonra
+      okuyabilmek için ayrılmış disk sektörlerine yazmak (AHCI sürücüsünden sonra).
+- [ ] Program çıktısı (GUI terminali ve telnet içindeki stdout/stderr) loga girmez; yalnızca çökmeleri girer.
+
+---
+
+## 3. Aşama B'nin kalanı — ağ organları
+
+- [x] **Kullanıcı alanına UDP soketleri** (şu an soket syscall'ları yalnızca TCP için denendi). → 2.5
+- [ ] **DNS çözümleyici libc'ye** (`getaddrinfo` benzeri); kernel'deki `dns.c` kaldırılır.
+      → Kütüphane yazıldı (`net_resolve`, 2.5). Kernel'deki `dns.c`'yi `ping` ve Aurora hâlâ kullanıyor;
+      Aurora kullanıcı alanına taşınınca (bölüm 5) kaldırılacak.
+- [x] **`libhttp` (statik kütüphane):** istemci + ayrıştırıcı + httpd'nin sunucu tarafı.
+      Şu an aynı iş iki yerde: `kernel/apps/http_client.c` ve `apps/aurora/http_client.c`,
+      ayrıca `kernel/net/http_parser.c`.
+      → `libznet` içinde (2.5). Aurora'nın kendi istemcisi, tarayıcı taşınınca buna geçecek (bölüm 5).
+- [x] **`WGET.ELF`:** libhttp kullanan küçük program; kernel'deki `wget` komutu ve
+      `http_client.c` kaldırılır.
+- [ ] (İleride) DHCP istemcisini de kullanıcı alanı servisine taşımayı değerlendir.
+- [ ] (İleride) Paylaşılan kütüphane (`.so`/`.dll` benzeri) için dinamik yükleyici.
+
+---
+
+## 4. Aşama C — Kayıt defteri (`/cfg`)
+
+- [ ] `rootfs`'teki boş `/cfg` dizinini diske bağla (`/disk/fat0/CFG`).
+- [ ] İki katman: kernel yalnızca `/cfg/boot.cfg` okur (init yolu, log seviyesi, güvenli mod,
+      test modu); geri kalanını kullanıcı alanı kütüphanesi okur (Windows'ta shell32 gibi).
+- [ ] **Roller (Varsayılan uygulamalar):** `filemanager`, `browser`, `terminal`,
+      `imageviewer`, `texteditor`… → ELF yolu. "explorer.exe yerine x.exe" mantığı.
+- [ ] **Dosya açma sırası:** kullanıcı seçimi → uzantı→rol → dosya başı "magic" bayt
+      (`7F ELF`, `89 PNG`) → "Birlikte aç".
+- [ ] **Fiiller:** `open`, `edit`, `run` (Windows'tan).
+- [ ] **Güvenlik ağı:** kayıtlı uygulama açılamazsa yerleşik olana dön; başarılı açılıştan sonra
+      `/cfg` yedeklensin, açılış çökerse yedekten başlansın ("Son Bilinen İyi Yapılandırma").
+- [ ] Ortam değişkenleri dosyası (`/cfg/environ`) — kernel'deki `kenv` buradan beslensin.
+- [ ] `open <dosya>` komutu + kütüphane fonksiyonu (ShellExecute benzeri).
+- [ ] Ağ yapılandırması `/disk/fat0/etc/network/net.cfg` (küçük harfli, Linux tarzı) →
+      `/cfg` düzenine taşınsın.
+
+---
+
+## 5. Aşama D — GUI'yi kullanıcı alanına açmak
+
+> **Karar (2026-12-27):** kernel içinde kullanıcı uygulaması kalmayacak. Bu bölümü ayrı bir oturum yapıyor;
+> adımlar, dosya sahipliği ve bitiş ölçütü: [GOREV_MASAUSTU.md](GOREV_MASAUSTU.md).
+> Pencere yöneticisi ve compositor uygulamalar taşınana kadar kernel'de kalır.
+
+- [ ] **Karar:** pencere yöneticisi + compositor bir süre kernel'de kalsın mı
+      (Windows `win32k.sys` modeli, önerilen ara durak) yoksa doğrudan kullanıcı alanı
+      display server mı?
+- [x] **Pencere syscall'ları (Adım 1 — libclang ile denetlendi, Kali'de `make test` bekliyor):**
+      50..56 numaralı `ZX_SYS_WIN_{CREATE,DESTROY,MAP,DAMAGE,EVENT,SET,GET}` eklendi;
+      4 KB sayfa hizalı paylaşılan yüzey (`0x200` / `VMM_FLAG_SHARED` bitiyle `vmm_free_dir` ve
+      `user_pages_unmap` korumalı), katman desteği (`DESKTOP`/`NORMAL`/`TASKBAR`), pencere başına
+      olay kuyruğu, klavye `0xE0`/F1–F12/değiştirici ve USB tekerlek olayları. Testler:
+      `kernel/tests/selftest_gui.c`, `user_apps/bin/guitest.c`.
+      Mevcut `SYS_GUI` (29) uyumluluk için korundu.
+- [x] Görev sonlanınca pencereleri otomatik kapat (`ZX_OBJ_WINDOW` handle + `owner_pdir = NULL` güvenli temizlik).
+- [x] **PNG + inflate + BMP → kullanıcı alanı kütüphanesi.** (`libzui`; kernel kopyası masaüstü taşınınca silinir)
+- [ ] **HTML motoru (dom, html_parser, url) → kütüphane.**
+- [ ] Uygulamaları taşı (her biri ayrı ELF): dosya gezgini, terminal, görev yöneticisi,
+      firewall arayüzü, Aurora tarayıcı, masaüstü kabuğu.
+- [ ] **Dosya gezgini iyileştirmesi (bekleyen istek):** araç çubuğu (geri/ileri/üst/yenile),
+      adres çubuğu, kenar çubuğu (konumlar), simgeli liste, sütunlar (ad/tür/boyut),
+      kaydırma + klavye, çift tıkla aç, önizleme paneli, durum çubuğu, yeni klasör/sil
+      (onaylı). Kayıt defterindeki rollerle dosya açma.
+- [ ] (Uzun vade) Kernel yalnızca `/wire/fb0` + girdi aygıtı sunar, compositor kullanıcı alanında.
+
+### 5.1 Durum (2026-12-27, ikinci oturum bıraktıktan sonra devralındı)
+
+> Buradaki `[x]` = yazıldı ve libclang ile tür/sembol denetiminden geçti. Kali'de henüz derlenmedi, çalıştırılmadı.
+
+- [x] Arayüz kütüphanesi `libzui.a` (Adım 2): tema, düğme, metin kutusu, menü, PNG/BMP, Türkçe yazı tipi
+- [x] Terminal, Güvenlik Duvarı ve Görev Yöneticisi ayrı program (Adım 4): `user_apps/apps/<ad>/`,
+      veri ve pencere kodu ayrı dosyada; masaüstü simgeleri artık bunları başlatıyor
+- [x] Pencere API'si sağlamlaştırıldı: boyut değişirken çizen program sayfa hatası almaz; ölen ya da execve
+      yapan programın penceresi hemen kapanır; piksel belleği kernel heap'inden değil çerçevelerden gelir;
+      donmuş programı X'e ikinci tık sonlandırır
+- [x] `firewall` konsol komutu tam: `status`, `policy`, `flush`, `reset`, `add` (alt ağ, yön, protokol, port, MAC, ad)
+- [x] ★★★ Kali'de `make test` geçince `kernel/gui/{terminal,firewall,taskmgr}_app.c` silinsin. Bugün yalnızca
+      ELF başlatılamazsa devreye giren yedektir.
+- [ ] ★★★ Dosya yöneticisi: `user_apps/apps/explorer/` (Adım 5), ardından masaüstü kabuğu (6), Ayarlar (7), Aurora (8)
+
+---
+
+### 5.2 Kali sonucu (2026-12-27, 5.1'deki kod)
+
+- [x] `make clean` + derleme temiz; `kernel.bin` 294 380 / 409 600 bayt, 22 program
+- [x] `make test` 443/443 (önceki 302) · `make test-net` 37/37 · `make run` 2,0 sn'de açıldı, panic/oops/hata 0
+- [x] `make test-mem`: 128 MB, 256 MB ve 1 GB'ta 443/443. 6 GB bu kez denenemedi: test bilgisayarında boş bellek
+      yoktu (2026-12-26'da 261 testle geçmişti). Artık bu durumda hata vermez, `ATLANDI` yazar
+- [x] ★★★ **Ara sıra kalan test, nedeni bulundu ve düzeltildi:** ikinci 1 GB koşusunda `zui: gecerli 24bpp BMP`
+      testi kaldı (439 geçti, 3 kaldı; diğer ikisi bunun sonucu). RAM miktarıyla ilgisi yoktu:
+      `elf32_spawn()` yeni işlemi önce zamanlayıcıya ekliyor, heap adresini sonra yazıyordu. Araya zamanlayıcı
+      girerse program `heap_end = 0` ile çalışıyor, `malloc` başarısız oluyordu. İşlem bu arada bitip toplanırsa
+      serbest bırakılmış belleğe de yazılabilirdi
+  - [x] Görev artık listeye en son, tamamen hazırken eklenir. Aynı yarış `kthread_create_arg` (argüman) ve
+        pid sayacında da vardı, onlar da kapatıldı
+  - [x] Test: `systest child-exit` her çalışmada `malloc` dener (30'dan fazla başlatma); `zuidemo` bellek
+        ayrılamayınca testi sessizce atlamaz
+  - [x] PMM çift ya da geçersiz sayfa bırakmayı loga yazar; NULL bırakmak 0. sayfayı boşa çıkaramaz (testli)
+  - [x] **Doğrulanmadı:** Kali'de art arda koşulmalı: `make test-mem TEST_MEMS="1G 1G 1G 1G 1G"`
+
+### 5.3 Kernel'i boşaltma, birinci kat (2026-12-27)
+
+> **Karar (sıra değişti):** çok çekirdek öne alındı. Kernel'de ne kadar az kod kalırsa o kadar az kilit gerekir;
+> bu yüzden önce boşaltma, hemen ardından SMP (10.1). Güvenlik temeli, masaüstü kabuğu, Ayarlar ve Aurora
+> bundan sonra aynı sırayla sürer.
+>
+> `[x]` = yazıldı, tür/sembol denetiminden geçti. **Kali'de derlenmedi ve çalıştırılmadı.**
+
+- [x] Dosya Gezgini ayrı program (`EXPLORER.ELF`, `user_apps/apps/explorer/`): geri/ileri/üst/yenile, adres
+      çubuğu, konumlar, sağ tık menüsü, yeni klasör, kopyala/kes/yapıştır (klasörler dahil), yeniden adlandır,
+      onaylı silme, özellikler, klavye kısayolları, metin ve resim önizleme. Testi: `explorer test`
+- [x] `rename` syscall'ı (57), FAT32'de yeniden adlandırma ve taşıma. Hedef varsa üzerine yazmaz (`-EEXIST`);
+      taşımada yeni girdi önce yazılır, elektrik kesilirse dosya kaybolmaz
+- [x] Kernel içindeki terminal, gezgin, güvenlik duvarı ve görev yöneticisi silindi (1495 satır)
+- [x] Çağrılmayan 40'tan fazla kernel fonksiyonu ve çizim yapmayan `vbe_terminal` silindi
+- [ ] Gezgin: simge görünümü ve sütuna göre sıralama
+- Kali sonucu (2026-12-27): `make test` 470/470, `TEST_SMP=1` 468/468, `make test-mem` 1 GB x 5 hepsi 470/470,
+  `make test-net` 37/37. Yukarıdaki maddeler ve 10.1 temeli doğrulandı (`TEST_SMP=2` ve gerçek donanım hariç)
+- [x] Resim Görüntüleyici (`RESIM.ELF`, `user_apps/apps/resim/`): sığdır, %5-%800 yakınlaştırma, sürükleyerek
+      kaydırma, klasördeki önceki/sonraki resim. Gezgin PNG/BMP dosyalarını buna açtırır. Testi: `resim test`
+- [x] Görev çubuğu: açık pencere düğmeleri (öne getir / küçült / geri getir), logo = masaüstünü göster, ağ durumu,
+      iki satırlı saat ve tarih. Kapat ve yeniden başlat ikinci tıkla onaylanır
+- [x] İkinci `INIT.ELF` çalışınca hemen kapanır (gezginden açılınca telnetd'yi durmadan yeniden başlatıyordu);
+      dolu porta `bind` artık `EADDRINUSE` döndürür. Testi: `init test`
+- [x] Türkçe Q klavye (varsayılan; `BOOT.CFG` `keyboard=us` ya da `keymap us` ile ABD): ğüşıöç, İ/I, AltGr, sayı
+      takımı ve Num Lock. Pencere olayındaki karakter artık Unicode
+- [x] Metin kutuları ve terminal: sol/sağ ok, Home, End, Delete ile satır içi düzenleme, Türkçe harf. Aurora'nın
+      adres satırına ok tuşu artık "[A" yazmıyor
+- [ ] Kernel konsolu ve Aurora adres satırı ASCII dışı harfi atlar; FAT32 adları (8.3) Türkçe harf kabul etmez
+- Kali sonucu (2026-12-27): `make test` 491/491; Resim Görüntüleyici ve görev çubuğu ekranda görüldü
+- [x] Görev çubuğunda ağ simgesi (IP yazısının yerine): bağlantı yokken sönük ve üstü çizili. Sol tık Ağ Durumu
+      panelini açar (`AGPANEL.ELF`: IP, maske, ağ geçidi, DNS, MAC, arayüz, DHCP yenileme). Testi: `agpanel test`
+- [x] Kablo durumu iki ağ kartından okunur; kablo takılınca DHCP beklemeden yeniden sorar
+- [ ] ★★★ Ayarlar uygulaması (`SETTINGS.ELF`, `user_apps/apps/settings/`), ilk bölüm **Ağ**: DHCP / sabit adres, maske,
+      ağ geçidi, DNS. Ağ simgesine sağ tık `SETTINGS.ELF ag` ile açar (yönlendirme hazır; pencere başlığı "Ayarlar" olmalı)
+- [x] Kernel'de kalan tek uygulama: Aurora (`kernel/gui/browser_app.c` + `apps/aurora/`, yaklaşık 2350 satır)
+- [ ] **Doğrulanmadı:** son beş madde libclang ile denetlendi; Kali'de `make clean && make test` ve `make run` ile denenmeli
+- [ ] Sonraki kat: Aurora + HTML motoru (yaklaşık 2000 satır), ardından masaüstü kabuğu
+- [x] **Aurora ayrı program:** `AURORA.ELF` (`user_apps/apps/aurora/`). Kernel'de uygulama kalmadı; tarayıcı, HTML ayrıştırıcı,
+      HTTP istemcisi ve yalnızca onların kullandığı pencere geri çağrıları silindi. İndirme alt işlemde (`libznet`), pencere donmaz.
+      Yeni: ileri düğmesi, adres satırında ok tuşları ve Türkçe harf, tablo, ağdan resim, diskten sayfa, `chunked`.
+      Gezgin `.HTM` dosyasını Aurora ile açar. Testi: `aurora test` (kernel'deki `html` test grubu oraya taşındı)
+- [x] Açılış özeti INIT ve konsol başlamadan yazılır; satırlar birbirine karışmaz
+- [ ] Kernel'deki `dns.c`'yi artık yalnızca `ping` kullanıyor: `ping` kullanıcı programı olunca silinecek (ham ICMP soketi ister)
+- [ ] Aurora'da CSS (en azından `style="color/background"`) ve form gönderme yok; HTTPS için önce TLS kütüphanesi gerekir
+- [ ] **Doğrulanmadı:** Aurora ve ağ simgesi Kali'de `make clean && make test` ve `make run` ile denenmeli
+
+## 6. Aşama E — Kullanıcılar ve yetkiler
+
+> Ayrıntılı tasarım ve uygulama sırası: bölüm 18.
+
+- [ ] Kullanıcı/grup modeli, dosya izinleri, çalıştırma izni.
+- [x] `/live/ctl` şu an her işleme açık → yetki denetimi.
+- [ ] Servislerin hangi kullanıcıyla çalışacağı (`SERVICES.CFG`'ye alan).
+
+---
+
+## 7. Sonraya bırakılanlar (GNU tarafı ve POSIX eksikleri)
+
+- [ ] Kullanıcı alanı shell (`sh`): PATH, `$VAR`, `|`, `>`, iş kontrolü.
+- [ ] coreutils: `cp`, `mv`, `rm`, `mkdir`, `ps` (`/live` üzerinden)… Kernel shell komutları
+      acil durum konsolu olarak küçültülür; kullanıcı alanındaki `ls`/`cat` ile tekrar eden kopyalar kalkar.
+- [ ] `fork`, sinyaller, `O_CLOEXEC`, gerçek tty katmanı.
+- [x] FAT32 uzun dosya adı (LFN) desteği; şu an yalnızca 8.3.
+
+---
+
+## 8. USB yol haritası (ayrı plan)
+
+Mevcut durum: `usb.c`, `uhci.c`, `usb_hid_mouse.c` var (yalnızca UHCI, tek cihaz, yalnızca
+HID boot mouse, hub/hotplug yok, bulk transfer yok). Önerilen sıra: **0 → 1 → 3 → 4 → 5**,
+hub (2) sonra. xHCI en büyük iş (tek başına 1–5 toplamı kadar sürebilir).
+
+- [ ] **0.** QEMU'ya `piix3-usb-uhci` + `usb-mouse` ekle, mevcut mouse'u doğrula; gerçek
+      donanımda `pci_dump_devices` ile denetleyicileri listele.
+- [ ] **1.** USB core refaktörü: cihaz başına durum, birden çok interrupt endpoint,
+      enumeration'ı ayrı kernel thread'ine/iş kuyruğuna taşı (IRQ0 bağlamında olmamalı),
+      root hub port-change ile hotplug, `bInterval`, config descriptor sınırını kaldır.
+- [ ] **2.** Hub sınıfı (0x09): port power, reset, status change, derinlik 1–2.
+- [ ] **3.** UHCI bulk transfer: endpoint başına data toggle, stall/halt temizleme, timeout.
+- [ ] **4.** Mass Storage (0x08/0x06/0x50, BOT + SCSI): Get Max LUN, CBW/CSW, INQUIRY,
+      TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10), WRITE(10), reset recovery.
+- [ ] **5.** Block device katmanı: ATA ve USB aynı arayüz, sektör önbelleği, MBR/GPT tarama,
+      FAT32'yi volume başına örnek yap (şu an `ata_read_sector` + sabit LBA 2048 + tek `g_bpb`),
+      VFS'e unmount + cihaz çıkarılma. Hedef: `/disk/usb0` altında `ls`, `cat`.
+- [ ] **6.** EHCI, sonra xHCI; BIOS legacy USB devri (UHCI `LEGSUP`, EHCI/xHCI handoff).
+- [ ] **7.** HID klavye; isteğe bağlı report descriptor ayrıştırma.
+- [ ] QEMU testleri: `usb-storage` (FAT32 imajla), sonra `usb-ehci`, `qemu-xhci`.
+- [x] `assets/usb/` içindeki eski kopyalar derlemeye girmiyor → silinsin.
+- [ ] Gerçek donanım notları: Intel 5-serisi (H55) gibi chipset'lerde BIOS legacy ayarı
+      denetleyiciyi önceden yapılandırmış olabilir; USB 2.0 bellekler UHCI companion portunda
+      full-speed (12 Mbit) çalışır.
+- Kaynaklar: USB 2.0 bölüm 9, Intel UHCI Design Guide, EHCI 1.0, xHCI 1.2, USB Mass Storage
+  Bulk-Only 1.0, HID 1.11, SCSI SBC-3; OSDev wiki; FreeBSD `sys/dev/usb`, Haiku, SerenityOS,
+  TinyUSB, EDK2 (UsbBusDxe, EhciDxe, XhciDxe, UsbMassStorageDxe).
+
+---
+
+## 9. Rust kullanımı (karar)
+
+Rust, **dışarıdan gelen veriyi ayrıştıran** kodda kullanılacak (bellek güvenliği hatalarının
+çoğu buradan çıktı). Çalışan C kodu sırf Rust olsun diye yeniden yazılmaz.
+
+- [ ] **Ön koşul — FPU/SSE durumu kaydı (Rust olsun olmasın gerekli):** görev değişiminde
+      yalnızca genel yazmaçlar kaydediliyor. Görev başına `FXSAVE`/`FXRSTOR`
+      (tercihen CR0.TS ile tembel kayıt). Aksi halde kayan nokta kullanan iki program
+      birbirinin değerlerini bozar; Rust'ın i686 hedefi SSE2 kullanır.
+- [ ] **Ön koşul — test altyapısı** (bölüm 2): Rust parçasının C sürümüyle aynı davrandığını doğrulamak için.
+- [ ] **Derleme:** `make` tek giriş noktası kalır. `rust/` altında Cargo workspace;
+      Makefile `cargo build --release` çağırır, çıkan `.a` linklemeye eklenir
+      (C → gcc → `.o`, Rust → cargo → `.a`, hepsi → `ld`). Ayrı bash betikleri yok.
+- [ ] **İlk deneme — kullanıcı alanı:** DNS çözümleyici (Aşama B'de zaten libc'ye taşınacak,
+      güvenilmez ağ verisi işliyor, geçmişte 3 güvenlik hatası çıkardı). `#![no_std]`
+      statik kütüphane, `extern "C"` arayüzle `wget.c` gibi C programlarından çağrılır.
+- [ ] Başarılı olursa yeni ayrıştırıcı ağırlıklı kodlar baştan Rust: USB descriptor/Mass Storage,
+      FAT32 uzun dosya adı (LFN), HTTP ayrıştırıcı, PNG/inflate, HTML ayrıştırıcı.
+- [ ] **Kernel içinde Rust (sonra):** özel hedef tanımı (target JSON), muhtemelen nightly +
+      `-Z build-std=core,alloc`, `kmalloc` üzerine `GlobalAlloc`, panic handler → kernel oops/panic.
+      Ancak FPU/SSE kaydı düzeldikten ve nightly kabul edildikten sonra.
+- Bedeli: katkı verenler `rustup` kurmalı ve iki dili bilmeli; ikili dosya biraz büyür;
+  C↔Rust sınırındaki işaretçiler `unsafe` olarak doğrulanmalı.
+
+---
+
+## 10. Çok çekirdek (SMP)
+
+Sıfırdan yazmak gerekmez ama kernel'in tek CPU varsayımı her yerde: kritik bölümler `cli`/`sti`
+ile korunuyor (10 dosyada ~30 yer), tek `g_current_task`, tek TSS, eski 8259 PIC.
+Yol: önce "büyük kernel kilidi" (Linux BKL / FreeBSD Giant), sonra inceltme.
+Ön koşullar: test altyapısı (`make test` QEMU `-smp 2/4` ile tekrar tekrar), FPU/SSE kaydı.
+Organlar kernel'den çıktıkça kilitlenecek kod azalır.
+
+- [ ] **1. Hazırlık (tek çekirdekte yapılabilir, risksiz):** tüm `cli`'li bölümleri
+      `spin_lock_irqsave/unlock` API'sine çevir (UP'de yine cli olarak derlenir);
+      CPU başına veri yapısı (GS tabanı); `kmalloc`'a kilit.
+- [ ] **2. Diğer çekirdekleri uyandır:** ACPI MADT ayrıştırma, LAPIC + IOAPIC (8259 PIC yerine),
+      INIT-SIPI-SIPI + düşük bellekte gerçek mod başlatma kodu, CPU başına TSS/GDT girdisi,
+      CPU başına LAPIC timer.
+- [ ] **3. Büyük kernel kilidi:** syscall/kesme girişinde tek global kilit; kullanıcı
+      programları paralel, kernel kodu tek çekirdekte.
+- [ ] **4. Zamanlayıcı:** CPU başına çalışan görev; CPU başına kuyruk veya kilitli ortak kuyruk;
+      yük dengeleme.
+- [ ] **5. TLB shootdown:** sayfa tablosu değişince diğer çekirdeklere IPI.
+- [ ] **6. İnceltme:** zamanlayıcı, ağ, VFS/FAT32, pipe kendi kilitlerine; büyük kilit küçülür.
+
+### 10.1 Temel (2026-12-27, öne alındı)
+
+> `[x]` = yazıldı, tür/sembol denetiminden geçti. **Kali'de derlenmedi ve çalıştırılmadı.** Çekirdek uyandırma
+> kodunun 16 bitlik kısmı burada hiç sınanamadı; ilk bakılacak yer `kernel/arch/smp_asm.asm`.
+
+- [x] Çekirdekleri bulma: ACPI RSDP → RSDT → MADT (`kernel/arch/acpi.c`), uzunluk ve sağlama denetimli
+- [x] Uyandırma: INIT-SIPI-SIPI, 0x6000'deki başlangıç kodu, çekirdek başına yığın (`kernel/arch/smp.c`).
+      Yanıt vermeyen çekirdek yeniden uyutulur, sistem kalanlarla açılır
+- [x] Uyanan çekirdekler `hlt`'de bekler, kesmeyle (IPI) iş alır: `smp_call()` / `smp_wait()`
+- [x] `spinlock.h`; elle yazılmış bütün `pushf/cli` blokları `irq_save()`'e çevrildi (tek yerden kilide döner)
+- [x] Diğer çekirdekte işlemci hatası olursa yalnızca o çekirdek durur
+- [x] Testler (`smp` grubu): 200 tur iş dağıtma, 4 çekirdeğin aynı sayacı kilitle artırması. `make test` artık
+      4 çekirdekle koşar (`TEST_SMP=1` ile tek), `make test-net` tek çekirdekle
+- [x] Kapatma anahtarı: `CFG/BOOT.CFG` içinde `smp=0`. Durum: `cat /live/cpus`
+
+**Bugünkü sınır:** görevler hâlâ yalnızca ilk çekirdekte çalışır. Programların paralel çalışması için sıra:
+
+- [ ] ★★★ **a.** Yukarıdaki temel Kali'de geçsin: `make test`, `make test TEST_SMP=1`, `make test TEST_SMP=2`
+- [ ] ★★★ **b.** Çekirdek başına veri: çalışan görev, TSS, GDT'de TSS girdisi, boşta görevi, `schedule()` sayaçları
+- [ ] ★★★ **c.** Büyük kernel kilidi: syscall, kesme ve hata girişinde alınır, kullanıcıya dönerken bırakılır.
+      Derinliği görev başına tutulur; `task_block`/`task_sleep_ms` kilidi bırakıp uyanınca geri alır
+      (`irq_save` bölgeleri uyuyabildiği için düz spinlock'a çevrilemez)
+- [ ] ★★★ **d.** Çekirdek başına LAPIC zamanlayıcısı ve ortak hazır kuyruğundan görev seçme
+- [ ] ★★★ **e.** Görev başına FPU/SSE kaydı (bugün hiç yok) ve sayfa tablosu değişince TLB kesmesi
+- [ ] ★★ **f.** IOAPIC: aygıt kesmeleri 8259 yerine APIC'ten. **g.** Kilidi inceltme (bölüm 10, madde 6)
+
+---
+
+## 11. Normal bir işletim sisteminde olup ZeruX'ta olmayan temel özellikler
+
+SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★★ orta, ★ uzun vade.
+
+### Bellek
+- [ ] ★★★ **Sayfa koruma bayrakları:** ELF segmentlerinin hepsi yazılabilir map'leniyor;
+      kod salt okunur + NX (PAE gerekir) olmalı. Kernel `-fno-stack-protector` ile derleniyor.
+- [ ] ★★★ **Talep üzerine sayfalama (demand paging):** page fault şu an işlemi öldürüyor;
+      sayfalar erişildikçe ayrılmalı (heap/stack büyümesi, büyük ELF'ler).
+- [ ] ★★ **Copy-on-write + `fork`**, **`mmap`** (dosya eşleme), **paylaşımlı bellek**.
+- [ ] ★★ **Sayfa/blok önbelleği:** disk her seferinde yeniden okunuyor.
+- [ ] ★ Swap, ASLR, işlem başına bellek sınırları.
+
+### İşlemler ve zamanlama
+- [ ] ★★★ **Sinyaller:** Ctrl+C → SIGINT, çöken programa SIGSEGV, `kill()` syscall'ı
+      (şu an kullanıcı alanından işlem sonlandırılamıyor).
+- [ ] ★★★ **Gerçek uyku/uyandırma:** pipe, wait, poll, konsol vb. `task_sleep_ms` döngüsüyle
+      yokluyor; bekleme kuyruklarıyla olaya bağlı uyandırma olmalı (CPU ve gecikme kazancı).
+- [ ] ★★ **Öncelikli zamanlama:** `priority` alanı var ama kullanılmıyor (saf round-robin);
+      CPU kullanım istatistiği (görev yöneticisi için).
+- [ ] ★★ **Kullanıcı alanı thread'leri** (`SYS_THREAD` taslak), mutex/koşul değişkeni.
+- [ ] ★ İşlem grupları/oturumlar, kaynak sınırları.
+
+### Zaman
+- [x] `SYS_TIME` gerçek RTC tarihini döndürür.
+- [ ] ★★ Saat dilimi, yüksek çözünürlüklü zamanlayıcı (HPET/TSC).
+
+### Dosya sistemi ve depolama
+- [ ] ★★★ **Eksik dosya işlemleri:** `rename`, `truncate/ftruncate`, `fsync`; dosya zaman
+      damgaları; `mount/umount` syscall'ı.
+- [ ] ★★★ **Block device katmanı + bölüm tablosu** (şu an sabit LBA 2048) — USB planı aşama 5 ile ortak.
+- [ ] ★★ **DMA + kesmeye dayalı disk G/Ç:** ATA şu an PIO + meşgul bekleme.
+- [ ] ★★ Çökme tutarlılığı (journaling veya en azından fsck), uzun dosya adı (LFN).
+- [ ] ★ Sembolik/sert bağlantılar, dosya kilitleme, FAT dışında yerli bir dosya sistemi.
+
+### Aygıtlar ve sürücüler
+- [ ] ★★★ **Yüklenebilir kernel modülleri:** sürücüler kernel'i yeniden derlemeden
+      yüklenebilmeli ("dışarıdan derlenmiş kod" fikrinin sürücü tarafı).
+- [ ] ★★ **Sürücü modeli:** ortak aygıt kaydı, probe, hotplug, `/wire` altında otomatik düğümler.
+- [ ] ★★ **TTY/pty katmanı:** satır disiplini, terminal boyutu, iş kontrolü.
+- [ ] ★★ **Klavye düzeni (Türkçe Q) ve UTF-8 yazı tipi** (ç, ğ, ı, ö, ş, ü).
+- [ ] ★★ **ACPI güç yönetimi:** kapatma şu an sihirli port yazımı; düzgün kapanış/yeniden başlatma.
+- [ ] ★ Ses, uyku/hazırda bekletme.
+
+### Ağ
+- [x] ★★★ Kullanıcı alanına UDP soketleri (bölüm 3 ile ortak). → 2.5
+- [ ] ★★ Gerçek loopback arayüzü, yönlendirme tablosu, soket seçenekleri.
+- [ ] ★ IPv6.
+
+### Güvenlik
+- [ ] ★★★ Kullanıcı/yetki modeli (bölüm 6).
+- [ ] ★★ Yığın koruması (stack canary), syscall argüman doğrulamasının tamamlanması
+      (ör. eski `SYS_GUI` kullanıcı işaretçilerini doğrulamıyor).
+
+### Açılış ve platform
+- [ ] ★★ **Standart açılış:** Multiboot (GRUB) ve/veya UEFI; kendi bootloader'ı yalnızca
+      eski BIOS'ta çalışıyor.
+- [ ] ★★ **Dinamik linkleme / paylaşılan kütüphaneler.**
+- [ ] ★ **64-bit (x86_64):** 32-bit mimari 4 GB adres alanı ile sınırlı; modern sistemlerin
+      hepsi 64-bit. Büyük iş — önce temel eksikler kapanmalı.
+- [ ] ★ Çökme dökümü (crash dump) diske, güncelleme mekanizması.
+
+### Kullanıcı alanı
+- [ ] ★★ libc tamamlama: `FILE*` + tamponlu stdio, `math`, `time`, `pthread`.
+- [ ] ★ Paket yöneticisi.
+
+---
+
+## 12. Bilinen sorunlar ve küçük işler
+
+- [ ] GUI terminali kapanınca içinde çalışan program **sonlandırılmıyor** (yalnızca stdin EOF).
+      Linux SIGHUP / Windows konsol davranışı gibi kapanışta öldürülmeli (`ta_kill_children` hazır).
+- [ ] GUI terminali ile UART konsolu aynı `g_cwd`'yi paylaşıyor; `cd` birbirini etkiler.
+- [ ] `ping`, `wget`, `selftest` çıktısı doğrudan UART'a gidiyor; GUI terminalinde görünmüyor.
+      → `wget` artık program olduğu için düzeldi (2.5); `ping` ve `selftest` kaldı.
+- [x] Kernel'in başlattığı `INIT.ELF`'in ebeveyni artık PID 1 (reaper); init biterse zombisi toplanır.
+- [x] ★★★ **128 MB'tan fazla RAM kullanımı:** kullanıcı adresleri 128 MB'tan başladığı için kernel
+      RAM'in yalnızca ilk 128 MB'ını kullanır. Kalıcı çözüm: kernel'i üst yarıya taşımak (higher-half).
+      → Sınır 1 GB oldu, higher-half gerekmeden (2.6).
+- [x] ★★★ **Kimlik doğrulama:** `httpd --remote-admin` şifresizdir. Aşama E'deki kullanıcı/yetki
+      modeliyle birlikte parola + oturum eklenmeli; ftpd'nin sabit parolası da kaldırılmalı.
+      → `--remote-admin` kaldırıldı, ftpd ve telnetd `LOGIN.CFG` kullanıyor (2.2). Kullanıcı modeli Aşama E'de.
+- [ ] `net_random()` kriptografik değildir; parola/anahtar işlerinden önce gerçek bir CSPRNG gerekir.
+- [ ] Mutex sahibi ölürse mutex kilitli kalır (Windows'taki `WAIT_ABANDONED` karşılığı yok).
+- [ ] Pencere yöneticisinde kilit yok; pencereyi masaüstü thread'i dışından açan kod dikkatli olmalı.
+- [x] `.gitignore` UTF-16 kodlu; git bu dosyayı okuyamaz, UTF-8 olarak kaydedilmeli.
+- [ ] Kernel heap 32 MB açılışta baştan ayrılıyor (açılıştan sonra ~25 MB boş RAM).
+- [x] WebSocket terminali tek istemci için tasarlandı; iki tarayıcı açılırsa konsol çıktısı bölünür.
+      → WebSocket terminali kaldırıldı (2.2).
+- [ ] `/live/ctl` aynı anda tek komut çalıştırır (basit kilit); yetki yok.
+- [x] Kernel stack'lerinde koruma sayfası yok.
+- [ ] FAT32: her FAT girdisi için sektör okunuyor (önbellek yok) — USB'de yavaş olur.
+- [ ] `kernel/implementation_plan.md` boş/bozuk kodlamalı — silinebilir; plan bu dosyada.
+- [ ] `/live/ctl` komutu sürerken yerel konsolun `g_cwd`'si geçici olarak değişir (paylaşılan değişken).
+- [ ] `/live/ctl` çıktısı 16 KB ile sınırlı; telnet'te `dmesg` uzun loglarda kesilir.
+- [ ] Program başlatırken fd'ler ayrım yapmadan miras kalıyor; telnetd bunu bir ara işlemle (`--exec`)
+      aşıyor. Kalıcı çözüm `O_CLOEXEC` (bölüm 7).
+- [ ] `LOGIN.CFG` parolayı düz metin tutar; özet (hash) için önce CSPRNG + SHA-256 gerekir.
+
+---
+
+## 13. Gerçek donanım hedefi: Foxconn H55MXV-LE
+
+Core i3-540 (2 çekirdek / 4 thread, x86-64, PAE/NX), 6 GB RAM, SATA (IDE bağlantısı yok),
+RTL8111DL ağ, PS/2, H55 EHCI USB (UHCI yok), ALC662 HDA ses, anakartta COM pinleri.
+
+### 13.1 İlk açılış denetim listesi
+
+Bugünkü kernel ile açılabilmesi için beklenen koşullar; hiçbiri donanımda denenmedi.
+
+- [ ] BIOS: SATA kipi **IDE** (AHCI sürücüsü yok), "Legacy USB" açık, UEFI/Secure Boot yok.
+- [ ] **Boş, içindekiler silinebilir** bir disk kullanın: imaj diskin başına yazılır, bölüm tablosunu ezer.
+- [ ] PS/2 klavye ve fare (USB klavye/fare BIOS'tan sonra çalışmaz: EHCI + hub sürücüsü yok).
+- [ ] COM pinlerinden 38400 8N1 seri kablo: ekran gelmese bile açılış logu görünür.
+- [ ] Önce benzer bir QEMU ile: `qemu-system-x86_64 -cpu Westmere -smp 4 -m 6G ...`
+      (6 GB'ın yalnızca ilk 128 MB'ı kullanılır; bu beklenen davranış).
+      → Artık ilk 1 GB kullanılır (2.6); `make test-mem` 6 GB'ı da dener.
+- [ ] Bakılacaklar: E820 haritası, disk modeli, `ls-pci` çıktısı (8086:3b.. SATA, 10ec:8168 ağ),
+      `dhcp` ile adres, ardından başka bir bilgisayardan `telnet <adres>`.
+
+### 13.2 Bu makine için büyük işler (önerilen sırayla)
+
+- [ ] ★★★ **Higher-half kernel**, ardından fiziksel bellek için geçici eşleme (`kmap`):
+      128 MB sınırı kalkar, 32 bitte ~3 GB kullanılabilir.
+      → 128 MB sınırı bundan bağımsız kalktı (1 GB, 2.6). Geriye 1 GB'ın üstü kaldı; acil değil,
+      sıradaki iş blok katmanı ve AHCI.
+- [ ] ★★★ **Blok aygıt katmanı + MBR/GPT bölüm tablosu** (USB planı 5. adım ile ortak). Sabit LBA 2048 kalkar.
+- [ ] ★★★ **AHCI sürücüsü:** PCI sınıf 01/06, HBA portları, komut listesi, DMA okuma/yazma.
+- [ ] ★★ **ACPI (küçük):** RSDP → RSDT/XSDT → FADT, DSDT içinden `_S5` ile gerçek kapatma, FADT reset
+      yazmacı, MADT (SMP için). Tablolar RAM'in sonundadır; önce higher-half/kmap gerekir.
+- [ ] ★★ **EHCI + hub:** H55'te portlar dahili "rate matching hub" arkasındadır; HID klavye/fare için
+      EHCI split transaction ve hub sınıfı şart. Ardından Mass Storage.
+- [ ] ★★ **Görev başına FXSAVE/FXRSTOR** (bölüm 9'daki ön koşul).
+- [ ] ★★ **PAE + NX**, sonra **x86-64**: 6 GB'ın tamamı için asıl çözüm 64 bittir. PAE'yi atlayıp
+      doğrudan 64 bite geçmek daha az toplam iş olabilir; karar higher-half bittikten sonra.
+- [ ] ★★ **SMP:** bölüm 10; ACPI MADT ve LAPIC/IOAPIC'e bağlı.
+- [ ] ★ PAT/MTRR ile write-combining framebuffer, 1024x768 üstü çözünürlükler.
+- [ ] ★ DHCP kira yenileme (T1/T2): süre dolunca adres geçersiz kalabilir.
+- [ ] ★ HDA ses (ALC662), TSC/HPET yüksek çözünürlüklü zaman.
+- [ ] ★ boot2: kernel'i INT 13h AH=42h (LBA) ile okuma, CHS yedek. Kernel ilk silindirde olduğundan
+      bugün zorunlu değil; kernel 400 KB'ı aşınca birlikte ele alınmalı.
+
+---
+
+## 14. Hedef klasör düzeni (kademeli geçiş)
+
+Hedef: modüler hibrit kernel. Klasörler topluca değil, ilgili iş yapılırken taşınır; her taşıma
+yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geçsin. Boş klasör açılmaz.
+
+| Hedef | Bugün | Ne zaman |
+|---|---|---|
+| `boot/` | `bootloader/` | LBA/bölüm tablosu işiyle birlikte |
+| `arch/x86/` (gdt, idt, irq, paging, switch, syscall girişi) | `kernel/arch/` + `kernel/mm/vmm.c`'nin sayfa tablosu kısmı | higher-half işinde |
+| `kernel/` (çekirdek, görev, zamanlayıcı, bellek, eşitleme) | `kernel/`, `kernel/task`, `kernel/mm` | arch ayrıldıktan sonra |
+| `drivers/{block,net,input,video,usb,serial}/` | `kernel/drivers/` (düz) | blok katmanı ve AHCI ile |
+| `net/` | `kernel/net/` | DNS ve HTTP kernel'den çıkınca |
+| `fs/` | `kernel/fs/` | blok katmanından sonra |
+| `user/{bin,lib,services}/` | `user_apps/`, `apps/aurora/` | `libhttp` ve libc büyüyünce |
+| `include/zerux/uapi/` | `include/zerux/abi.h` | ABI ikinci dosyaya bölünmek zorunda kalınca |
+| `config/` | Makefile değişkenleri, `CFG/*.CFG` | ikinci mimari/derleme profili gelince |
+| `tests/` | `kernel/tests/`, `user_apps/bin/{abi,sys}test.c`, `tools/test_*.py` | `user/` taşınırken |
+| `linker/` | `kernel/linker.ld`, `user_apps/linker.ld` | higher-half işinde |
+| `rust/` | yok | bölüm 9'daki ön koşullar bitince |
+
+- [ ] `docs/ARCHITECTURE.md`, `docs/MEMORY.md`, `docs/SECURITY.md`: ilgili kod yerine oturunca
+      yazılır; higher-half bellek düzenini baştan değiştireceği için MEMORY.md ondan sonraya.
+### 14.1 Dış değerlendirme (2026-12-27) ve kararlar
+
+- [x] Çok dosyalı uygulamalar `user_apps/apps/<ad>/` altında; tek dosyalık programlar `user_apps/bin/` içinde kalır
+- [x] Görev paylaşımı: `kernel/gui` = pencere ve çizim altyapısı; `apps/desktop` = duvar kağıdı, simge, görev çubuğu,
+      başlat menüsü, sağ tık; `apps/explorer` = yalnızca dosya işlemleri; `apps/settings` = tercihler;
+      `apps/aurora` = tarayıcının tamamı (motor + pencere)
+- [x] Ayarlar dosyada durur, kayıt defteri taklit edilmez. Kaynağı `config/`, sistemde `/disk/fat0/CFG/`
+- [x] `web/` bir masaüstü değildir: `index.html` Aurora test sayfası, `desktop.js` ve `style.css` eski prototip, imaja girmez
+- [x] ★ `assets/` içindeki eski kaynak kopyaları (`ftp.c`, `ftpd.c`, `ftp_common.h`, `syscall.h`, `syscalls.c`, `usb/`)
+      silinsin: derlemeye girmiyor, güncel sürümleri `user_apps/` ve `kernel/` içinde
+- [ ] ★ `assets/` alt klasörleri (`icons/`, `wallpapers/`, `screenshots/`); README ve `mkfat32.py` yolları birlikte değişir
+
+- [ ] Sürücüler arası sınır: sürücü yalnızca kayıt arayüzünü (`irq_install_handler`, blok, ağ, girdi)
+      kullanır; doğrudan başka bir sürücünün değişkenine erişmez.
+
+---
+
+## 15. Test ilkesi
+
+**Yazılan her kodu sınayan başka bir kod vardır ve sonucunu loglar.**
+
+| Ne | Kim sınar | Log |
+|---|---|---|
+| Kernel içi | `selftest` | `build/test.log` |
+| Syscall ABI'si | `abitest` | `build/test.log` |
+| Servisler ve programlar (içeriden) | `systest` | `build/test.log` |
+| Servisler (dışarıdan, gerçek ağ yolu) | `tools/test_net.py` | `build/test-net.log`, `build/test-net-serial.log` |
+
+- [ ] Testi olmayanlar: DHCP yeniden deneme, IRQ paylaşımı, seri FIFO beklemesi, 24 bpp ekran, gerçek donanım.
+- [ ] Yavaş/kayıplı ağ testi (paket düşürme, sıra bozma) ve uzun süreli çalışma (soak) testi.
+
+---
+
+## 16. Uzaktan yönetim — sonrası
+
+- [ ] **SSH:** telnet'in yerini alacak asıl çözüm. Önce CSPRNG, SHA-256, Curve25519, Ed25519,
+      ChaCha20-Poly1305 gerekir; bölüm 9'daki Rust adayıdır.
+- [ ] Telnet'i yalnızca belirli ağlara açma (firewall kuralı hazır şablonu), başarısız girişte adres engelleme.
+- [ ] Gerçek tty/pty: tam ekran programlar (`edit`) uzaktan çalışamıyor, pencere boyutu bilinmiyor.
+- [ ] FTP: alt dizin desteği, aynı anda birden çok istemci.
+
+---
+
+## 17. Grafik, animasyon ve video yol haritası
+
+İki dış incelemeden (2026-12-27) derlendi, kodla karşılaştırıldı.
+
+**Bugünkü durum:** 2D çizim, 16 pencere, compositor, PNG (8 bit, Adam7 yok) ve BMP var. Basit animasyon
+`on_update` ile yapılabilir. Video, ses, GIF, JPEG, WebP, SVG ve donanım hızlandırma yok.
+
+**İncelemelerdeki düzeltmeler:**
+- PNG alfası atılmıyor: `png.c` saklıyor, `gfx_stretch_blit` piksel başına harmanlıyor. `gfx_blit` ve
+  `gfx_blit_alpha` pencere yüzeyleri içindir ve alfaya bilerek bakmaz (`surface.h`'deki not).
+- `fb_present`'teki 24 bit hatası önceki düzeltmelerde giderilmişti.
+- "128 MB üstü RAM'de INIT.ELF çöküyor" artık geçerli değil: 128 ve 256 MB ile bütün testler geçti;
+  fazla RAM kullanılmıyor. Kalıcı çözüm higher-half (13.2).
+- VESA ile güvenilir VSync yolu yok; Intel HD sürücüsüne kadar beklemede.
+
+### 17.1 Altyapı (sırayla)
+
+- [ ] ★★★ **Zaman kaynağı:** TSC (PIT ile kalibre) veya HPET. Bugün tick 10 ms, üst sınır ~50 kare/sn.
+- [ ] ★★★ **Animasyon yardımcısı:** geçen süreye göre ilerleyen değer (başlangıç, bitiş, süre, yumuşatma);
+      kare atlansa da animasyon aynı sürede biter. İlk kullanım: pencere açılış/kapanış geçişi, bekleme simgesi.
+- [ ] ★★ **Kare ölçümü:** çizim süresi, geciken kare sayısı, saniyedeki kare; Görev Yöneticisi'nde ve
+      `/live` altında. Write-combining kazancı gerçek kartta bununla ölçülür.
+- [ ] ★★ **Çözünürlük yönetimi:** gölge tamponu sabit 1024x768 yerine moda göre ayır; 24 bit yolu test et.
+- [ ] ★★ **Disk hızı:** ATA çok sektörlü okuma, bitişik cluster'ları tek istekte okuma, daha büyük cluster;
+      ardından AHCI + DMA (13.2). Bugünkü PIO okuma videoyu besleyemez.
+- [ ] ★★ **Bellek:** tam ekran bir kare 3 MB, kernel heap'i 32 MB. Animasyon kareleri baştan toplu
+      yüklenmez; 2-3 karelik halka tampon kullanılır.
+- [ ] ★★ Görev başına FXSAVE/FXRSTOR (13.2): SSE kullanan çözücüler için şart.
+- [ ] ★ Compositor'da pencere gölgesi ve yarı saydam pencere (alfa kanallı pencere yüzeyi).
+
+### 17.2 Görüntüler
+
+- [ ] ★★ **Resim görüntüleyici:** ölçekleme, kaydırma, sığdırma. Simgesi hazır (`assets/ResimGörüntüleyici.png`).
+- [ ] ★★ Yumuşak ölçekleme (küçültürken alan ortalaması); bugün en yakın piksel.
+- [ ] ★★ JPEG (baseline) çözücü: MJPEG'in de ön koşulu.
+- [ ] ★ PNG: 1/2/4/16 bit derinlik, Adam7, tRNS. ★ GIF: LZW + kare süreleri.
+
+### 17.3 Kullanıcı alanına taşıma (Aşama D ile ortak)
+
+- [x] ★★★ `SYS_GUI` pencere açıyor ama çizim ve mesaj çağrıları boş: paylaşılan yüzey, "şu bölge değişti"
+      bildirimi ve olay kuyruğu (tuş, tık, boyut, kapat). (50..56 syscall'ları eklendi — Kali doğrulaması bekliyor.)
+- [ ] ★★★ PNG/JPEG çözücüleri kullanıcı alanına: bozuk bir resim en fazla o programı düşürsün.
+- [ ] ★★ Compositor kullanıcı alanına; kernel'de framebuffer erişimi ve girdi olayları kalır.
+
+### 17.4 Animasyon ve video aşamaları
+
+1. [ ] Sprite animasyonu: PNG/BMP kareleri belirli aralıkla
+2. [ ] Sessiz MJPEG (AVI kapsayıcı), küçük çözünürlük; kare süresi ölçülerek
+3. [ ] HDA ses sürücüsü (ALC662): PCM çıkış, DMA halka tamponu; ardından WAV çalar
+4. [ ] Ses/görüntü eşitleme: ses saati esas, görüntü kare atlar ya da bekler
+5. [ ] MPEG-1/MPEG-4 veya VP8. i3-540'ta hız ancak ölçülerek söylenebilir.
+6. [ ] Intel HD (Ironlake) sürücüsü: mod ayarı, VSync, donanımsal kopyalama (uzun vade)
+
+### 17.5 Tema
+
+- [x] Açılış ekranında kare kare dolan çubuk (`kernel/gui/splash.c`): 24 kare, 1,5 sn; açılışa ek süre katmaz
+- [x] Tema dosyası uygulamalarda okunuyor (`config/THEME.CFG` → `/disk/fat0/CFG/THEME.CFG`)
+- [ ] Tema dosyası: `/disk/fat0/CFG/THEME.CFG` (kayıt defteri `/cfg` gelince); duvar kağıdı seçimi
+- [ ] Tarayıcı, Dosyalar ve Güvenlik simgelerini yeni temayla aynı çizgide yeniden çizmek
+- [ ] Türkçe karakterler: 8x16 yazı tipinde ç ğ ı ö ş ü yok ("Guvenlik", "Gorevler")
+
+---
+
+## 18. Güvenlik mimarisi — kimlik ve izinler (Aşama E'nin ayrıntısı, 2026-12-27)
+
+**İlke:** izin penceresi güvenlik değildir. Güvenlik, uygulama pencereyi atlayıp syscall'ı ya da aygıtı doğrudan
+kullandığında da kernel'in reddetmesidir. Pencere yalnızca kararı sorar.
+
+```
+İnsan kullanıcı      hesap · oturum · tercihler
+      ↓
+Güvenlik Yöneticisi  kullanıcı alanı servisi: manifest, kararlar, izin penceresi, ayarlar
+      ↓  (kararı kernel'e yalnızca bu servis bildirebilir)
+Kernel               işlemin kimliği + yetki maskesi; her erişimde denetim; olay kaydı
+      ↑
+Uygulamalar ve sistem hizmetleri (dosya, ağ, ses, kamera)
+```
+
+### 18.1 Üç kimlik
+
+| Kimlik | Örnek | Kim belirler |
+|---|---|---|
+| Sistem | kernel, `INIT`, Güvenlik Yöneticisi | açılış; sıradan uygulamaya devredilmez, her hizmet yalnızca işine yeten yetkiyi alır |
+| Uygulama | `org.zerux.aurora` | kernel, çalıştırılan dosyadan; programın kendi söylediği ad, pencere başlığı veya simge sayılmaz |
+| İnsan | `uid 1000`, `uid 1001` | giriş ekranı; yönetici olmak ayrı bir yetkidir |
+
+Etkin yetki = uygulamaya verilen izin **ve** kullanıcının yetkisi. Bir kullanıcının verdiği izin diğerine geçmez.
+
+### 18.2 Bugünkü durum (koddan, 2026-12-27)
+
+Hiçbir işlemin kimliği yok; bütün programlar aynı güce sahip. Kapanması gereken açıklar, önem sırasıyla:
+
+- [x] ★★★ `/live/ctl`: her program kernel komutu çalıştırabiliyor (`kill`, `firewall flush`, `service`…).
+      Diğer bütün izinleri boşa çıkarır; ilk kapanacak yer burasıdır.
+- [x] ★★★ Dosyalar: `CFG/LOGIN.CFG` (düz parola) her programa okunur, `/BIN` içindeki programlar yazılabilir.
+      `/BIN` yazılabilir kaldıkça uygulama kimliği de sahtelenebilir.
+- [x] ★★★ `/wire/kbd` ve `/live/pcap`: tuş ve ağ dinleme yolu. Yalnızca sistem hizmetine açık olmalı.
+- [x] ★★ Pencere katmanı: her program `TASKBAR`/`DESKTOP` katmanında pencere açıp sahte görev çubuğu veya
+      sahte izin penceresi çizebilir. (Başkasının penceresini değiştirmek zaten reddediliyor.)
+- [ ] ★★ Ağ: her program port dinleyebilir ve her adrese bağlanabilir.
+
+### 18.3 Kararlar (değerlendirmeden alınan ve ZeruX'e uyarlanan)
+
+- **Kernel küçük kalır.** Kernel'e yalnızca kimlik, yetki maskesi, denetim ve olay kaydı girer:
+  `kernel/security/{cred,audit}.c`. Manifest okuma, izin veritabanı, süreler ve pencere kullanıcı alanındadır
+  (`user_apps/apps/permission-manager/`, `apps/settings/`). Önerideki `permission.c` ve `policy.c` bu yüzden kernel'e girmez.
+- **`capability.c` yazılmaz, var olan handle tablosu genişler** (`kernel/task/object.c`): handle'a hak maskesi eklenir.
+  Açılmış dosya, soket ya da kamera oturumu zaten bir handle'dır.
+- **Yetki yalnızca azalır.** Uygulama kendi yetkisini bırakabilir, artıramaz. Çocuk işlem kendi kimliğini alır; ebeveynin
+  yetkisini kazanmaz. Terminalden açılan program terminalin yetkisini taşımaz.
+- **Denetim tek noktada:** `sec_check(task, izin, nesne)`. Kural listesi dağılırsa biri mutlaka unutulur.
+  Varsayılan yanıt ret; yeni syscall eklerken hangi izni istediği tabloya yazılmadan derlenmez.
+- **FAT32'de sahip/izin alanı yok.** İlk aşamada kural yol üzerindendir: `/BIN` ve `/CFG` yalnızca sisteme yazılır, her
+  kullanıcıya `/HOME/<AD>`, her uygulamaya kendi veri klasörü. Gerçek dosya izinleri yeni dosya sistemiyle gelir.
+- **Dosya izni "bütün disk" demek değildir.** Uygulama kendi klasörünü sormadan kullanır; başka dosya için sistemin dosya
+  seçicisi açılır ve uygulamaya yalnızca seçilen dosyanın handle'ı verilir. `filesystem.read/write` genel izni istisnadır.
+- **Sahte pencereye karşı:** izin penceresi yalnızca Güvenlik Yöneticisi'nin açabildiği ayrı bir katmanda durur, arkası
+  kararır, uygulamanın adı manifestten değil kayıtlı kimlikten yazılır. Açıldıktan sonraki kısa sürede tık sayılmaz.
+- **Süre, duvar saatine bağlanmaz.** RTC geri alınabilir; "bu kullanım" iznini işlemin ömrü, oturum iznini oturum bitirir.
+- **İptal hemen etkilidir:** yetki maskesi düşer ve o izinle açılmış handle'lar kapatılır.
+- **Kurtarma yolu:** fiziksel konsol (UART) yönetici sayılır; bozuk izin dosyası sistemi kilitlemez, güvenli varsayılana döner.
+
+### 18.4 Biçimler
+
+Manifest programın yanında durur (8.3 ad): `/BIN/AURORA.APP`. İzin istemek, izne sahip olmak değildir;
+manifestte olmayan izin ise hiç istenemez.
+
+```ini
+id=org.zerux.aurora
+name=Aurora
+version=0.1.0
+permissions=network,notifications
+```
+
+Karar kaydı (`/CFG/PERMS.CFG`, yalnızca Güvenlik Yöneticisi yazar): `uid, app_id, app_hash, izin, karar, tür, tarih`.
+Tür: `once` (her seferinde sor) · `session` (bu kullanım) · `always` · `deny`. `app_hash` programın SHA-256 özetidir;
+program değişirse hassas izinler yeniden sorulur.
+
+| İzin | İlk sürümde | Not |
+|---|---|---|
+| `system.control` | evet | `/live/ctl`, başka işlemi sonlandırma, güvenlik duvarı. Telnet, terminal ve Görev Yöneticisi için |
+| `network` · `network.listen` | evet | dinlemek ayrı izindir |
+| `filesystem.read` · `filesystem.write` | evet | kendi klasörü dışı |
+| `ui.system` | evet | görev çubuğu ve masaüstü katmanı |
+| `process.spawn` | evet | sormadan verilir, kaydı tutulur |
+| `notifications` | sonra | bildirim sistemi yok |
+| `microphone` · `camera` | sonra | HDA ve USB kamera sürücüsü yok; `camera` önce sahte kaynakla sınanır |
+| `location` | sonra | konum kaynağı yok |
+
+### 18.5 Uygulama sırası
+
+1. **Kimlik temeli (kernel)**
+   - [ ] `task_t` sonuna `uid`, `app_id`, `caps`; `spawn`/`execve` yeni kimliği çalıştırılan dosyadan belirler
+   - [ ] `sec_check()` + syscall → izin tablosu; ret `-EPERM` ve `klog`'a `audit` satırı (sel basmaya karşı sınırlı)
+   - [x] `/live/ctl`, `/wire/kbd`, `/live/pcap`, `/BIN` ve `/CFG` yazma, sistem pencere katmanları denetime bağlanır
+   - [x] Önce **yalnızca kayıt** kipi (`BOOT.CFG`: `security=log`), testler temizse `security=enforce`
+2. **Güvenlik Yöneticisi (kullanıcı alanı)**
+   - [ ] `SECMGR.ELF`: manifest okur, kararı saklar, kernel'e tek bir ayrıcalıklı syscall ile bildirir
+   - [ ] Sahte kamera kaynağı (`/wire/testcam`) ile iste → sor → izin ver → iptal döngüsü
+3. **Gerçek denetim**
+   - [ ] Soket ve dosya yolları; dosya seçiciden handle devri; iptalde açık handle'ların kapanması
+4. **Hesaplar ve arayüz**
+   - [ ] Ön koşul: CSPRNG + SHA-256 + yavaş parola özeti (bölüm 12). i3-540'ta `RDRAND` yok; entropi kesme
+         zamanlarından toplanır
+   - [ ] Giriş ekranı, `/HOME`, yönetici onayı; `LOGIN.CFG`'deki düz parola kalkar
+   - [ ] Ayarlar → Gizlilik: verilen izinler, iptal, son erişimler. Kamera/mikrofon açıkken görev çubuğunda gösterge
+
+Yeni syscall'lar 58–63 aralığını tüketmesin: tek numara altında alt komut kullanılır (`ZX_SYS_SEC`).
+
+### 18.6 Testler (her biri izinsiz programın *reddedildiğini* gösterir)
+
+- [x] İzinsiz program `/live/ctl`, `/wire/kbd`, `/CFG/LOGIN.CFG` açamaz; `/BIN`'e yazamaz; `-EPERM` alır ve kayıt düşer
+- [ ] Manifesti değiştirmek, dosyayı başka adla kopyalamak ya da `execve` yetki kazandırmaz; yetkili ebeveynin çocuğu yetkisizdir
+- [x] Uygulama kendine izin veremez: izin syscall'ı Güvenlik Yöneticisi dışındaki herkese kapalı
+- [ ] İptal edilen izinle açık handle bir sonraki kullanımda hata verir
+- [ ] Bir kullanıcının izni diğer kullanıcıda geçersiz; bozuk `PERMS.CFG` hiçbir izin vermez, sistem açılır
+
+### 18.7 Sıradaki yeri
+
+Kimlik temeli (adım 1), dosya gezgini ELF olduktan sonra ve Aurora taşınmadan önce yapılır: Aurora dışarıdan gelen
+veriyi işleyen en riskli programdır, baştan kısıtlı doğmalıdır. Uygulamalar kernel içinde kaldıkça izin onlara
+uygulanamaz; bölüm 5 bu yüzden ön koşuldur. Sınırlar: işlem yalıtımı kernel hatasına karşı korumaz (W^X/NX, bölüm 11
+ve 13), diski başka bilgisayara takan kişiye karşı da korumaz (disk şifreleme planda yok).
+
+---
+
+## 19. Dış inceleme (2026-12-27): doğrulananlar ve sıra
+
+İncelemedeki her madde koda bakılarak denetlendi. Ayrıntısı başka bölümde olanlar burada tekrar edilmez.
+
+### 19.1 Yapıldı
+
+- [x] **Uzun ve küçük harfli dosya adları:** `index.html`, `aurora.elf`, `wallpaper.png`, `Çalışma notları.txt`. Eski sınır FAT32'nin
+      8.3 kısa ad biçimiydi. FAT32 sürücüsünün dizin katmanı yeniden yazıldı; imaj aracı, `wget`, `httpd`, Gezgin ve Aurora uyarlandı
+- [x] **Boşta görevi sıraya girmiyor** (`scheduler_idle_loop`): `hlt` ile zaman dilimi harcıyordu; uyanan görev artık tick'i beklemez
+- [x] `connect()`: karşı taraf hemen kapatırsa (`CLOSE_WAIT`) bağlantı başarılı sayılır
+- [x] `CR0.WP`: kernel salt okunur sayfaya yazamaz (copy-on-write'ın ön koşulu)
+- [x] **FAT yazma/okuma hataları yutulmuyor** (`EIO`); iki FAT kopyası da denetlenir; diske yazılamayan silme zinciri boşaltmaz
+- [x] ATA: disk dışı sektör reddedilir; yazma ve önbellek boşaltma sonucu denetlenir
+- [x] FSInfo: boş alan "bilinmiyor" yazılır; imaj artık geçerli FSInfo ve yedek önyükleme sektörü taşıyor
+- [x] İlk açılışta `net.cfg` 2 bayt fazla yazılıyordu
+- [ ] **Doğrulanmadı:** hepsi Kali'de `make clean && make test`, `make test-net`, `make run` ile denenmeli
+
+### 19.2 Yeni maddeler (planda yoktu)
+
+- [x] ★★★ **Double fault için ayrı yığın:** vektör 8'e TSS + task gate; kernel yığını bozulunca rapor yazılabilsin.
+      Kernel yığınlarına koruma sayfasıyla (bölüm 12) birlikte yapılmalı: biri olmadan diğeri işe yaramaz
+- [ ] ★★★ **Uyanınca hemen zamanlama:** `need_resched` + kesme çıkışında `schedule()`; pipe, `poll`, `connect`, `wait` yoklama yerine
+      bekleme kuyruğu kullanır (bugün 5-20 ms'de bir bakıyorlar)
+- [ ] ★★ Çıkış nedeni ayrımı: çöken, öldürülen ve `exit(-1)` bugün aynı `-1`
+- [ ] ★★ İşlem sayısı sınırı (sürekli çocuk açan program sistemi tüketebilir)
+- [ ] ★★ Mutex sahibi ölünce bekleyenlere bildirilmesi (`WAIT_ABANDONED` karşılığı)
+- [ ] ★★ Test derlemesinde kilit sırası denetimi (SMP zamanlayıcısından önce)
+- [ ] ★★ `priority` alanı kullanılmıyor; görev başına CPU süresi ölçülmüyor (Görev Yöneticisi için de gerekli)
+- [ ] ★ LBA48 (128 GB üstü disk): AHCI ile gelir, eski ATA sürücüsüne ayrıca eklenmez
+- [ ] ★ SNTP istemcisi (saat yalnızca RTC'den); FAT32 dosya tarihleri RTC'den yazılsın
+
+### 19.3 İncelemede olup bizde farklı olanlar
+
+- Türkçe klavye ve harfler var (2026-12-27); inceleme önceki sürüme bakmış.
+- FPU/SSE kaydı eksik, ama bugün ondalık sayı kullanan program yok: gizli hata. SMP adım **e** (bölüm 10) ile yapılır.
+- `telnetd` bilerek açık: tek uzaktan yönetim yolu. QEMU'da yalnızca `127.0.0.1`'e açılır. Gerçek makinede yerel ağa açık olur;
+  gerçek donanım denemesinden önce varsayılanı kararlaştırılacak.
+
+### 19.4 Önerilen sıra
+
+1. Koruma sayfası + double fault yığını, uyanınca hemen zamanlama, görev başına FPU kaydı
+2. Kimlik ve `/live/ctl` yetkisi (bölüm 18.5, adım 1)
+3. Ayarlar uygulaması (ağ bölümüyle), masaüstü kabuğunun ELF'e taşınması
+4. Blok katmanı + AHCI (gerçek makine)
+5. **Karar:** 64 bit. PAE, NX ve çekirdek başına zamanlayıcıdan önce verilmeli; bu üçünün kodu 64 bitte büyük ölçüde değişir
+
+---
+
+## 20. Dayanıklılık yaması (2026-12-27)
+
+Dışarıda hazırlanan yama eski bir sürüme göreydi; bugünkü kodla üç yönlü birleştirildi, körü körüne uygulanmadı.
+
+### 20.1 Alınanlar
+
+- [x] Koruma alanlı kernel yığınları, salt okunur kernel kodu, kapalı 0. sayfa, ayrı yığında çift hata
+- [x] Kesme işleyicisinde, PID 1'de ve hata temizliğinde oluşan hatadan kurtulma
+- [x] Uyandırılan görev hemen çalışır; pipe, `wait` ve FAT kilidi bekleme kuyruğu kullanır; kuyruklar bellek ayırmaz
+- [x] Görev başına x87 kaydı (tembel, #NM ile)
+- [x] Çok sektörlü disk okuma; `panic_reboot=N`; `make test-fault` ve `stress.elf`
+
+### 20.2 Birleştirirken düzeltilenler
+
+- [x] `execve` sonrası yeni program eski programın x87 yazmaçlarını görüyordu (`fpu_reset`)
+- [x] Paylaşılan hatta susturulmayan aygıt kesme fırtınası yaratabilirdi: tick başına 500 kesmede hat kapanır
+- [x] Hata raporu yığının üstündeki koruma alanını okuyup ikinci hataya yol açabilirdi
+- [x] Uyumaya hazırlanırken uyandırılan görev "hazır" durumunda çalışmayı sürdürüyordu
+- [x] Çift hata yığını 4 KB yerine 8 KB (panic ekranı da orada çiziliyor)
+- [x] FAT32 okuma yolu yeniden yazılan sürücüye göre sade biçimde uyarlandı
+
+### 20.3 Kalanlar
+
+- [ ] **Doğrulanmadı:** `make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
+- [ ] ★★ `connect` ve `poll` hâlâ belirli aralıklarla bakıyor; bekleme kuyruğuna geçmeli
+- [ ] ★★ SSE kapalı (derleme `-mno-sse`): SSE açılırsa kayıt FXSAVE'e geçmeli, görevler diğer çekirdeklere dağılırsa sahiplik çekirdek başına olmalı
+- [ ] ★★ Yazma hâlâ sektör sektör ve her sektörden sonra önbellek boşaltıyor
+- [ ] ★ Çöken görevin yarım bıraktığı veri yapıları onarılmaz; bazı durumlarda belleği de geri alınmaz
+
+### 20.4 Kali sonucu (2026-12-27, QEMU)
+
+- [x] `make test-fault`: 8/8 SAGLAM; 60 rastgele sistem çağrısı turunda oops 0, panic 0, heap artışı 0
+- [x] Kernel testleri 205/205; uzun adlar, koruma alanları, x87, pipe ve disk grupları dahil
+- [x] `make run`: panic, oops, hata ve uyarı 0
+- [x] `make test` 542 geçti / 5 kaldı, `make test-net` 35/37: kalanların hepsi büyük harfli eski ad bekleyen testlerdi, düzeltildi
+- [x] Düzeltilen testler Kali'de yeniden çalıştırılmalı (beklenen: 0 kaldı, 37/37)
+- [ ] ★★ Dosya okuma 2,3 MB/sn: küme 512 bayt ve PIO. Ölçülüp iyileştirilecek (daha büyük küme, sonra AHCI + DMA)
+
+---
+
+## 21. Program yetkileri: kimlik temeli (2026-12-27)
+
+Bölüm 18.5'in 1. adımı. Kod: `kernel/security/security.c`, tablo: `docs/ABI.md`.
+
+### 21.1 Yapılanlar
+
+- [x] Her işlemin kimliği (çalıştırılan dosyanın tam yolu) ve yetki maskesi var; ikisini de kernel belirler
+- [x] Yetki = programın izni **ve** başlatanın yetkisi. Terminal ve telnetd'nin `--exec` ara işlemi verilen kernel komutunu
+      çalıştırdığı için yalnızca programın iznine bakmak yetmezdi: izinsiz program terminali çalıştırıp yetki kazanırdı
+- [x] `/live/ctl`, `/live/pcap`, `/wire/kbd`, `login.cfg`, `bin` ve `cfg` içine yazma, sistem pencere katmanları denetleniyor
+- [x] Güvenlik duvarı ve ağ paneli `/live/ctl`'de yalnızca `firewall` ve `dhcp` çalıştırabilir
+- [x] Yeni çağrılar: `ZX_SYS_KILL` (58; Aurora ve Görev Yöneticisi artık `/live/ctl` istemez), `ZX_SYS_SEC` (59; oku/bırak)
+- [x] Retler loga `audit` etiketiyle, saniyede en çok 10 satır yazılır; programın verdiği metin log satırı uyduramaz
+- [x] Masaüstü açıkken konsol girdisi klavyeyi okumaz: arka plandaki program başka pencereye yazılanı alabiliyordu
+- [x] Testler: kernel `yetki` grubu, `systest` ve izinsiz çalışan yeni `sectest.elf` (18.6'nın ilk üç maddesi)
+
+### 21.2 Bölüm 18'den ayrılan kararlar
+
+- Varsayılan `security=enforce`: "önce yalnızca kayıt" yerine reddetme testlerle birlikte geldi. Sorun çıkarsa `security=log`.
+- `uid` eklenmedi: kullanıcı hesabı yok, kullanılmayan alan olurdu. Adım 4 ile gelir.
+- İzin tablosu şimdilik kernel'de. Manifest ve Güvenlik Yöneticisi (adım 2) gelince tablo yalnızca sistem programlarını tutar.
+
+### 21.3 Kalanlar
+
+- [ ] **Doğrulanmadı:** `make clean && make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
+- [ ] ★★ Ağ: her program port dinleyebilir ve her adrese bağlanabilir (18.5 adım 3)
+- [ ] ★★ Kenarlıksız, tam ekran normal pencere hâlâ sahte masaüstü çizebilir (izin penceresi gelmeden çözülmeli)
+- [ ] ★ Konsol girdisi UART'ı bütün programlarla paylaşıyor; seri konsolda yazılanı arka plandaki program okuyabilir
+- [ ] ★ Yeni syscall'ın hangi izni istediği yazılmadan derlenmemesi (18.3) henüz zorlanmıyor
+
+---
+
+## 22. Kullanıcı kararları: Rust ve kullanıcı katmanları (2026-12-27)
+
+### 22.1 Yeni uygulamalarda dil
+
+- Yeni eklenen programlar Rust'ın iyi olduğu yerde Rust, C'nin iyi olduğu yerde C ile yazılır. Çalışan C kodu yalnızca dil
+  değişsin diye yeniden yazılmaz (bölüm 9 geçerli).
+- **Rust:** dışarıdan gelen veriyi işleyenler: resim/arşiv/belge açıcılar, ağ protokolleri, manifest ve izin kaydı okuyan
+  Güvenlik Yöneticisi, Ayarlar uygulaması.
+- **C:** kernel, sürücüler, libc/libzui ve birkaç satırlık küçük araçlar.
+- [ ] ★★ İlk Rust programından önce derleme yolu. Aday: `i586-unknown-linux-gnu` hedefi, `no_std`, `panic=abort`; SSE
+      kullanmadığından bugünkü x87 kaydı yeter ve bölüm 9'daki FPU ön koşulu SSE'siz karşılanır. Kali'de denenecek.
+- [ ] ★★ `libc` ve `libzui` için ince Rust sarmalayıcısı; ilk program küçük olacak ve C programlarıyla aynı testlerden geçecek
+
+### 22.2 Kullanıcı katmanları (Android benzeri)
+
+| Katman | Hedef | Bugün |
+|---|---|---|
+| Sistem | tek, en yetkili kimlik; insan bu kimlikle oturum açmaz | kernel ve init; ayrı bir kullanıcı numarası yok |
+| Yönetici insan | en yetkili insan kullanıcı; izin verir, geri alır | yok: terminale oturan herkes tam yetkili |
+| Diğer insanlar | kendi klasörü ve izinleri | yok |
+| Uygulama | her birinin kendi kullanıcı numarası, veri klasörü ve izinleri | dosya yoluna bağlı kimlik ve izin var; numara, klasör ve sorma yok |
+
+- [ ] ★★★ Her uygulamaya kendi numarası ve veri klasörü; başka uygulamanın dosyasına erişim reddedilir.
+      Bugün `bin` ve `cfg` dışındaki dosyaları her program okuyup yazabiliyor
+- [ ] ★★ İzin isteme penceresi: sor, izin ver, geri al (18.5 adım 2)
+- [ ] ★★ Yönetici ve diğer insan hesapları, giriş ekranı (18.5 adım 4)
+
+---
+
+## 23. Kali sonucu (2026-12-27, SSH ile, QEMU)
+
+- [x] Derleme hatasız; kernel 276.968 / 409.600 bayt
+- [x] `make test` 578 geçti / 0 kaldı (kernel 212/212, yetki ve `sectest` dahil); `make test-net` 37/37
+- [x] `make test-fault`: 8/8 SAGLAM; 60 rastgele çağrı turu iki kez: oops 0, panic 0, heap artışı 0
+- [x] Heap artışı artık `test-fault`'u başarısız sayar; ölçüm servisler açıldıktan sonra başlar (telnetd'nin soketi 200 bayt büyüme gibi görünüyordu)
+- [x] Ekransız 25 saniyelik normal açılış: hata, uyarı ve yetki reddi yok
+- [ ] Pencereli `make run`: gezgin, Görev Yöneticisi, güvenlik duvarı, ağ paneli ve terminal elle denenmeli
+- [ ] ★★ Rust: Kali'deki `rustc` 1.99.1 yalnızca x86_64 hedefiyle geliyor; ilk Rust programı için 32 bit hedef kitaplığı kurulacak
+
+---
+
+## 24. ZeruX ve Kali aynı yerel ağda (2026-12-27)
+
+`make test-lan` (`tools/test_lan.py`): Kali `192.168.50.1`, ZeruX adresini dnsmasq'tan DHCP ile alır, arada NAT yoktur.
+curl, ftplib, telnet, nmap ve ping doğrudan ZeruX'un adresine bağlanır. `sudo` gerekmez, Kali'nin ağ ayarları değişmez.
+
+**Bulunan ve düzeltilen hatalar**
+
+- [x] ★★★ DHCP isteği adres alınmadan `10.0.2.15` kaynağıyla gidiyordu; Linux ağ geçidi atıyor, ZeruX adres alamıyordu. Şimdi `0.0.0.0`
+- [x] ★★★ Tanınmayan aygıta yanıt verirken netd uyuyarak ARP bekliyordu: bütün ağ 0,5 sn duruyordu. Paket artık kuyrukta bekler
+- [x] ★★ ARP tablosu 16 aygıtla dolunca yenisi hiç öğrenilmiyordu. Şimdi 32 kayıt, en eskisi çıkar, 2 dakika sessiz kalan yeniden sorulur
+- [x] ★★ Güvenlik duvarı: varsayılan `drop` ZeruX'un kendi indirme, DNS ve ping yanıtlarını da kesiyordu. Açık bağlantılar ve beklenen yanıtlar geçer
+- [x] ★★ Güvenlik duvarı: IP parçaları tek başına paket gibi işleniyordu (port alanı uydurma olabilir). Hepsi atılır
+- [x] ★ Güvenlik duvarı: `drop out icmp` kuralı ping yanıtlarını durdurmuyordu
+- [x] ★★ Terminalde ve telnette `firewall add ...` yazınca komut yerine pencere açılıyordu. Argüman verilirse komut çalışır
+
+**Kalanlar**
+
+- [x] ★★ Güvenlik duvarı kuralları yeniden başlatınca kayboluyor: `/disk/fat0/cfg/firewall.cfg`'ye yazılıp açılışta yüklenmeli
+- [ ] ★ Telnet ve FTP parolayı şifresiz taşır; yalnızca güvenilen ağda açılmalı
+- [ ] ★ Test ağı QEMU içindedir: gerçek H55 anakartta RTL8168 ve ev yönlendiricisiyle ayrıca denenmeli
+
+### 24.1 Kalıcı güvenlik duvarı kuralları (2026-12-27)
+
+- [x] `kernel/net/firewall_cfg.c`: kurallar ve varsayılan politika `/disk/fat0/cfg/firewall.cfg`'de. Satırlar `firewall`
+      komutunun argümanlarıdır, elle de düzenlenebilir; bozuk satır atlanır ve logda uyarı çıkar
+- [x] Açılışta ağdan önce yüklenir. Değişiklik en geç 1 sn sonra yazılır; `reboot`, `shutdown` ve kapatma düğmesi yazılmasını bekler
+- [x] Kayıt yarıda kesilirse (`firewall.new`) sonraki açılışta tamamlanır
+- [x] `firewall status` çıktısında `saved yes|no`
+- [x] `make run-disk`: diski yeniden oluşturmadan açar (`make run` her seferinde temiz disk kurar, kurallar da gider)
+- [x] Kali: `make test` 587/0, `test-lan` 77/77 (`reboot` ve ani kapanma dahil), `test-net` 37/37, `test-fault` 8/8, heap artışı 0
+- [x] ★ Görev Yöneticisi `init`'i kapatmadan önce uyarmalı: `init` ölünce servisler bir daha kendiliğinden açılmıyor
+      → İlk istekte kırmızı uyarı ve "Emin misin?" düğmesi; ikinci istek 0,5-10 sn içinde gelmeli. Basılı tutulan
+      Delete onay sayılmaz. Terminal ve telnetteki `kill` uyarmaz. `make test` 591/0, ekran görüntüsüyle de doğrulandı

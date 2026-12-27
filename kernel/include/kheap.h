@@ -37,9 +37,7 @@ void  kfree(void *ptr);
 
 uint32_t kheap_get_total_size(void);
 uint32_t kheap_get_used_size(void);
-uint32_t kheap_get_free_size(void);
 
 /* Adım 2.3 Doğrulama Testi */
-void kheap_run_test_suite(void);
 
 #endif /* KHEAP_H */

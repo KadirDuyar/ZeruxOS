@@ -4,10 +4,15 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "udp.h"
 #include "net.h"
 #include "serial.h"
 #include "kheap.h"
+#include "cpu.h"
+#include "wait.h"
+#include "poll.h"
+#include "zerux/abi.h"
 
 #define MAX_UDP_LISTENERS 64
 
@@ -19,22 +24,66 @@ typedef struct {
 
 static udp_listener_entry_t g_listeners[MAX_UDP_LISTENERS];
 
+/* Kullanıcı alanı soketleri. Paketleri netd iş parçacığı kuyruğa koyar. */
+#define MAX_UDP_SOCKETS 32
+#define UDP_RXQ_MAX     16      /* okunmayan paket sınırı: fazlası düşer (UDP'de olağan) */
+
+typedef struct udp_dgram {
+    struct udp_dgram *next;
+    uint32_t ip;
+    uint16_t port;
+    uint16_t len;
+    uint8_t  data[];
+} udp_dgram_t;
+
+typedef struct {
+    bool              used;
+    uint16_t          port;          /* 0 = henüz bağlanmadı */
+    uint32_t          peer_ip;
+    uint16_t          peer_port;     /* 0 = connect() yapılmadı */
+    uint32_t          sent_ip;       /* en son buraya yollandı: yanıtı güvenlik duvarından geçer */
+    uint16_t          sent_port;
+    udp_dgram_t      *head, *tail;
+    uint32_t          count;
+    wait_queue_head_t rxq;
+} udp_sock_t;
+
+static udp_sock_t g_udp_socks[MAX_UDP_SOCKETS];
+
+static bool udp_port_used(uint16_t port) {
+    for (int i = 0; i < MAX_UDP_LISTENERS; i++) if (g_listeners[i].active && g_listeners[i].port == port) return true;
+    for (int i = 0; i < MAX_UDP_SOCKETS; i++) if (g_udp_socks[i].used && g_udp_socks[i].port == port) return true;
+    return false;
+}
+
+/* 127.x ile kendi adresimiz aynı makinedir */
+static uint32_t udp_canon(uint32_t ip) { return (ip >> 24) == 127 ? g_local_ip : ip; }
+
+bool udp_expects(uint32_t ip, uint16_t port, uint16_t local_port) {
+    for (int i = 0; i < MAX_UDP_LISTENERS; i++)      /* kernelin DHCP ve DNS istemcileri; yanıtı kendileri doğrular */
+        if (g_listeners[i].active && g_listeners[i].port == local_port) return true;
+    for (int i = 0; i < MAX_UDP_SOCKETS; i++) {
+        const udp_sock_t *s = &g_udp_socks[i];
+        if (s->used && s->port == local_port && s->sent_port == port && udp_canon(s->sent_ip) == ip) return true;
+    }
+    return false;
+}
+
+static udp_sock_t *udp_sock(int id) {
+    return (id >= 0 && id < MAX_UDP_SOCKETS && g_udp_socks[id].used) ? &g_udp_socks[id] : NULL;
+}
+
 void udp_init(void) {
     for (int i = 0; i < MAX_UDP_LISTENERS; i++) {
         g_listeners[i].active = false;
     }
-    serial_printf("[UDP] User Datagram Protocol Layer Initialized.\n");
+    kdbg("udp", "User Datagram Protocol Layer Initialized.");
 }
 
 bool udp_register_listener(uint16_t port, udp_listener_t callback) {
     if (!callback) return false;
     
-    /* Zaten kayitli mi kontrol et */
-    for (int i = 0; i < MAX_UDP_LISTENERS; i++) {
-        if (g_listeners[i].active && g_listeners[i].port == port) {
-            return false; /* Port is already in use */
-        }
-    }
+    if (udp_port_used(port)) return false;
     
     /* Bos yer bul */
     for (int i = 0; i < MAX_UDP_LISTENERS; i++) {
@@ -42,21 +91,11 @@ bool udp_register_listener(uint16_t port, udp_listener_t callback) {
             g_listeners[i].port = port;
             g_listeners[i].callback = callback;
             g_listeners[i].active = true;
-            serial_printf("[UDP] Listener registered on port %u\n", port);
+            kdbg("udp", "Listener registered on port %u", port);
             return true;
         }
     }
     return false;
-}
-
-void udp_unregister_listener(uint16_t port) {
-    for (int i = 0; i < MAX_UDP_LISTENERS; i++) {
-        if (g_listeners[i].active && g_listeners[i].port == port) {
-            g_listeners[i].active = false;
-            serial_printf("[UDP] Listener unregistered from port %u\n", port);
-            return;
-        }
-    }
 }
 
 /* UDP Pseudo-Header (for Checksum Calculation) */
@@ -84,7 +123,7 @@ void udp_send(uint8_t target_ip[4], uint16_t src_port, uint16_t dest_port, const
     kmemcpy(udp_packet + sizeof(udp_hdr_t), payload, payload_len);
     
     /* Pseudo-header checksum hesaplama (opsiyonel ancak dhcp/dns sunuculari dogrulayabilir) */
-    uint32_t src = htonl(g_local_ip);
+    uint32_t src = htonl(net_source_ip(((uint32_t)target_ip[0] << 24) | (target_ip[1] << 16) | (target_ip[2] << 8) | target_ip[3]));
     uint32_t dst = htonl((target_ip[0] << 24) | (target_ip[1] << 16) | (target_ip[2] << 8) | target_ip[3]);
     
     uint32_t sum = 0;
@@ -101,7 +140,7 @@ void udp_send(uint8_t target_ip[4], uint16_t src_port, uint16_t dest_port, const
     }
     
     if (udp_total_len & 1) {
-        sum += (udp_packet[udp_total_len - 1] << 8); /* endianness */
+        sum += udp_packet[udp_total_len - 1];   /* tek kalan bayt 16 bitin düşük yarısıdır */
     }
     
     while (sum >> 16) {
@@ -125,7 +164,8 @@ void udp_receive(const uint8_t *ipv4_packet, const udp_hdr_t *udp, uint32_t tota
     uint16_t udp_len = ntohs(udp->length);
     
     if (udp_len > total_len) udp_len = total_len;
-    
+    if (udp_len < sizeof(udp_hdr_t)) return; /* payload_len underflow koruması */
+
     uint32_t payload_len = udp_len - sizeof(udp_hdr_t);
     const uint8_t *payload = (const uint8_t*)udp + sizeof(udp_hdr_t);
     
@@ -145,5 +185,141 @@ void udp_receive(const uint8_t *ipv4_packet, const udp_hdr_t *udp, uint32_t tota
         }
     }
     
-    /* Eger dinleyen yoksa sessizce drop edilir (ICMP Port Unreachable gönderilebilir ama simdilik atliyoruz) */
+    /* Kullanıcı alanı soketi; dinleyen yoksa paket sessizce düşer */
+    uint32_t fl = irq_save();
+    for (int i = 0; i < MAX_UDP_SOCKETS; i++) {
+        udp_sock_t *s = &g_udp_socks[i];
+        if (!s->used || s->port != dest_port) continue;
+        if (s->peer_port && (s->peer_port != src_port || udp_canon(s->peer_ip) != ip_addr)) break;
+        udp_dgram_t *d = s->count < UDP_RXQ_MAX ? kmalloc(sizeof(*d) + payload_len) : NULL;
+        if (!d) { g_net_rx_dropped++; break; }
+        d->next = NULL;
+        d->ip   = (ip_addr == g_local_ip) ? 0x7F000001u : ip_addr;   /* accept() ile aynı kural */
+        d->port = src_port;
+        d->len  = (uint16_t)payload_len;
+        kmemcpy(d->data, payload, payload_len);
+        if (s->tail) s->tail->next = d; else s->head = d;
+        s->tail = d;
+        s->count++;
+        wake_up_all(&s->rxq);
+        break;
+    }
+    irq_restore(fl);
+}
+
+/* =============================================================================
+ * Kullanıcı alanı UDP soketleri
+ * =============================================================================
+ */
+int udp_sock_open(void) {
+    uint32_t fl = irq_save();
+    int id = -ZX_ENFILE;
+    for (int i = 0; i < MAX_UDP_SOCKETS && id < 0; i++) {
+        if (g_udp_socks[i].used) continue;
+        kmemset(&g_udp_socks[i], 0, sizeof(g_udp_socks[i]));
+        init_waitqueue_head(&g_udp_socks[i].rxq);
+        g_udp_socks[i].used = true;
+        id = i;
+    }
+    irq_restore(fl);
+    return id;
+}
+
+void udp_sock_close(int id) {
+    uint32_t fl = irq_save();
+    udp_sock_t *s = udp_sock(id);
+    if (s) {
+        while (s->head) {
+            udp_dgram_t *d = s->head;
+            s->head = d->next;
+            kfree(d);
+        }
+        s->tail = NULL;
+        s->used = false;
+        wake_up_all(&s->rxq);
+    }
+    irq_restore(fl);
+}
+
+int udp_sock_bind(int id, uint16_t port) {
+    uint32_t fl = irq_save();
+    udp_sock_t *s = udp_sock(id);
+    int r = 0;
+    if (!s) r = -ZX_EBADF;
+    else if (s->port) r = -ZX_EINVAL;                    /* zaten bağlı */
+    else if (port) { if (udp_port_used(port)) r = -ZX_EADDRINUSE; }
+    else {                                               /* tahmin edilemeyen boş port */
+        for (int k = 0; k < 64 && !port; k++) {
+            uint16_t p = (uint16_t)(49152u + (net_random() & 16383u));
+            if (!udp_port_used(p)) port = p;
+        }
+        if (!port) r = -ZX_EADDRINUSE;
+    }
+    if (r == 0) s->port = port;
+    irq_restore(fl);
+    return r;
+}
+
+int udp_sock_connect(int id, uint32_t ip, uint16_t port) {
+    udp_sock_t *s = udp_sock(id);
+    if (!s) return -ZX_EBADF;
+    if (!ip || !port) return -ZX_EINVAL;
+    if (!s->port) {
+        int r = udp_sock_bind(id, 0);
+        if (r < 0) return r;
+    }
+    uint32_t fl = irq_save();
+    s->peer_ip = ip;
+    s->peer_port = port;
+    irq_restore(fl);
+    return 0;
+}
+
+int udp_sock_send(int id, const void *buf, uint32_t len, uint32_t ip, uint16_t port) {
+    udp_sock_t *s = udp_sock(id);
+    if (!s) return -ZX_EBADF;
+    if (len > ZX_UDP_MAX) return -ZX_EMSGSIZE;
+    if (!ip && !port) {
+        if (!s->peer_port) return -ZX_ENOTCONN;
+        ip = s->peer_ip;
+        port = s->peer_port;
+    }
+    if (!ip || !port) return -ZX_EINVAL;
+    if (!s->port) {
+        int r = udp_sock_bind(id, 0);
+        if (r < 0) return r;
+    }
+    uint8_t to[4] = { (uint8_t)(ip >> 24), (uint8_t)(ip >> 16), (uint8_t)(ip >> 8), (uint8_t)ip };
+    s->sent_ip   = ip;
+    s->sent_port = port;
+    udp_send(to, s->port, port, buf, len);
+    return (int)len;
+}
+
+int udp_sock_recv(int id, void *buf, uint32_t len, uint32_t *ip, uint16_t *port, bool wait) {
+    uint32_t fl = irq_save();
+    udp_sock_t *s;
+    while ((s = udp_sock(id)) != NULL && !s->head) {
+        if (!wait) { irq_restore(fl); return -ZX_EAGAIN; }
+        wait_event_interruptible(&s->rxq);
+    }
+    if (!s) { irq_restore(fl); return -ZX_EBADF; }
+    udp_dgram_t *d = s->head;
+    s->head = d->next;
+    if (!s->head) s->tail = NULL;
+    s->count--;
+    irq_restore(fl);
+
+    if (len > d->len) len = d->len;                      /* sığmayan kısım atılır (POSIX) */
+    kmemcpy(buf, d->data, len);
+    if (ip) *ip = d->ip;
+    if (port) *port = d->port;
+    kfree(d);
+    return (int)len;
+}
+
+int udp_sock_poll(int id, short events) {
+    udp_sock_t *s = udp_sock(id);
+    if (!s) return POLLERR;
+    return ((s->head ? POLLIN : 0) | POLLOUT) & events;
 }

@@ -29,7 +29,7 @@ Kendi bootloader'ı, bellek yöneticisi, önleyici zamanlayıcısı, TCP/IP yı�
 - [11. Shell](#11-shell)
 - [12. Aurora Tarayıcı Motoru](#12-aurora-tarayıcı-motoru)
 - [13. FTP İstemci ve Sunucu](#13-ftp-istemci-ve-sunucu)
-- [14. WebOS – Tarayıcıdan Uzaktan Masaüstü](#14-webos--tarayıcıdan-uzaktan-masaüstü)
+- [14. Uzaktan Yönetim (Telnet)](#14-uzaktan-yönetim-telnet)
 - [15. Test ve Doğrulama Altyapısı](#15-test-ve-doğrulama-altyapısı)
 - [Derleme ve Çalıştırma](#derleme-ve-çalıştırma)
 - [Proje Ağacı](#proje-ağacı)
@@ -51,7 +51,7 @@ Amaç bir üretim sistemi değil; işletim sistemi kavramlarının **çalışan,
 - **Kirli dikdörtgen (dirty rect) izleyen kompozitör** — hiçbir şey değişmediyse VRAM'e tek bayt bile yazılmaz
 - **Windows NT'den ilham alan nesne yöneticisi** — referans sayımlı, tip güvenli handle tablosu
 - **Kendi yazdığı tarayıcı** (Aurora) — DOM ağacı, 45 etiketli HTML ayrıştırıcı, blok/satır içi layout motoru
-- **Tarayıcıdan erişilebilen WebOS** — REST API + WebSocket üzerinden gerçek kernel konsolu
+- **Telnet ile uzaktan yönetim** — sıradan istemcilerle parola korumalı komut satırı
 - **Otomatik uygulama keşfi** — `user_apps/bin/` içine bir `.c` dosyası bırak, `make` çalıştır, komut shell'de hazır
 
 ---
@@ -120,9 +120,11 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Ethernet/ARP/IPv4 | ✅ | Soft-IRQ kuyruğu, ARP cache, ICMP ping |
 | TCP | ✅ | Tam durum makinesi, cwnd/ssthresh, retransmit |
 | UDP / DHCP / DNS | ✅ | Port listener'ları, DHCP DORA, domain çözümleme |
+| Program Yetkileri | ✅ | Programa bağlı yetki maskesi; izinsiz istek kernel'de reddedilir ve loglanır |
 | Güvenlik Duvarı | ✅ | 64 kural, L2/L3/L4, CIDR, port aralığı, MAC |
 | Paket Yakalama | ✅ | 128 paket halka tamponu, Wireshark `.pcap` dışa aktarım |
-| HTTP Sunucu | ✅ | Statik dosya + REST API + WebSocket yükseltme |
+| Telnet Sunucu | ✅ | Ring 3 servis; dışa açık tek yönetim yolu |
+| HTTP Sunucu | ✅ | Ring 3, yalnızca statik dosya; varsayılan kapalı |
 | Grafik | ✅ | VESA LFB, 3 MB shadow buffer, kirli dikdörtgen |
 | Pencere Yöneticisi | ✅ | 16 pencere, z-order, sürükleme, maximize |
 | PNG / BMP | ✅ | Sıfırdan DEFLATE (inflate) + PNG chunk çözücü |
@@ -197,7 +199,7 @@ jmp 0x0000:0x8000
 
 | Bölüm | Tip | Başlangıç LBA | Sektör |
 |---|---|---|---|
-| 1 | `0x0C` (FAT32 LBA) | 256 | 300 |
+| 1 | `0x0C` (FAT32 LBA) | 2048 | 65536 |
 | 2–4 | boş | — | — |
 
 Sonda `0xAA55` imzası. Disk okuma hatasında INT 10h ile `'E'` basılıp `hlt` edilir.
@@ -206,9 +208,9 @@ Sonda `0xAA55` imzası. Disk okuma hatasında INT 10h ile `'E'` basılıp `hlt` 
 
 **1. Boot info yapısını hazırla** — `0x7E00`'daki 32 baytlık `boot_info_t` sıfırlanır.
 
-**2. E820 bellek haritası** — `INT 15h, EAX=0xE820, EDX='SMAP'` ile 24 baytlık kayıtlar `0x9000`'a yazılır. Başarılıysa magic `0x5A455255` ("ZERU"), kayıt sayısı ve pointer `0x7E00`'a konur.
+**2. E820 bellek haritası** — `INT 15h, EAX=0xE820, EDX='SMAP'` ile 24 baytlık kayıtlar `0x9800`'e yazılır (en fazla 64). Başarılıysa magic `0x5A455255` ("ZERU"), kayıt sayısı ve pointer `0x7E00`'a konur.
 
-**3. Kernel yükleme** — `INT 13h AH=08h` ile disk geometrisi (SectorsPerTrack, Heads) okunur, ardından CHS döngüsüyle **500 sektör (250 KB)** `0x1000:0000` = fiziksel `0x10000` adresine alınır. Her sektörde ES `0x20` segment ilerletilir, CHS manuel artırılır (sektör → head → cylinder).
+**3. Kernel yükleme** — `INT 13h AH=08h` ile disk geometrisi (SectorsPerTrack, Heads) okunur, ardından CHS döngüsüyle **800 sektör (400 KB)** `0x1000:0000` = fiziksel `0x10000` adresine alınır. Her sektörde ES `0x20` segment ilerletilir, CHS manuel artırılır (sektör → head → cylinder).
 
 **4. VESA/VBE kurulumu** — `AX=0x4F00` ile VBE2 info block `0x9200`'e alınır. `VideoModePtr`'dan mod listesi dolaşılır, her mod için `AX=0x4F01` ile ModeInfoBlock `0x9400`'e çekilir. Fallback zinciri:
 
@@ -241,7 +243,7 @@ ENTRY(kernel_main)
 ```
 Sektör 0        boot.bin            (MBR, 512 B)
 Sektör 1–4      boot2.bin           (Stage 2)
-Sektör 5+       kernel.bin          (ham binary, maks 250 KB)
+Sektör 5+       kernel.bin          (ham binary, maks 400 KB)
 Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
 ```
 
@@ -264,10 +266,10 @@ Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
 14. rtl8168_init() ?: rtl8139_init() → fw_init() → net/udp/tcp/dhcp/dns
 15. net_load_config() (DHCP veya statik IP)
 16. cpu_sti()                              ← kesmeler burada açılır
-17. BOOT.PNG açılış logosu (2 sn)
-18. kernel_selftest()
+17. boot.png açılış logosu (2 sn)
+18. boot.cfg içinde test=1 ise selftest thread'i başlar (make test)
 19. shell_init()
-20. http_server_run(80)
+20. init.elf → servisler (telnetd)
 21. ═══ IDLE LOOP ═══
       her 3 tick : wm_update() → compositor_compose() → vbe_refresh_screen()
       her döngü  : net_poll() → tcp_timer_poll() → hlt
@@ -285,7 +287,7 @@ Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
 typedef struct {
     uint32_t magic;          /* 0x5A455255 "ZERU" */
     uint32_t e820_count;
-    uint32_t e820_addr;      /* 0x9000 */
+    uint32_t e820_addr;      /* 0x9800 */
     uint32_t vbe_mode, vbe_phys_base, vbe_pitch;
     uint32_t vbe_width, vbe_height, vbe_bpp;
 } __attribute__((packed)) boot_info_t;
@@ -299,7 +301,7 @@ Sayfa boyutu **4 KB**. Bitmap `uint32_t` dizisi olarak `_kernel_end` adresine, y
 
 **Başlatma algoritması:**
 
-1. E820'den en yüksek kullanılabilir fiziksel adres bulunur (4 GB tavanı uygulanır — PAE yok)
+1. E820'den en yüksek kullanılabilir fiziksel adres bulunur (1 GB tavanı uygulanır)
 2. Tüm bitmap **DOLU (`0xFFFFFFFF`)** işaretlenir
 3. E820'de `Usable` olan bölgeler serbest bırakılır
 4. İki kritik bölge tekrar kilitlenir:
@@ -317,7 +319,7 @@ Page Directory (1024 PDE) → Page Table (1024 PTE) → 4 KB sayfa
 
 **Bayraklar:** `PRESENT(1)`, `WRITABLE(2)`, `USER(4)`, `WRITETHROUGH(8)`, `CACHE_DISABLE(16)`, `ACCESSED(32)`, `DIRTY(64)`.
 
-**Identity mapping:** `0x00000000`'dan toplam kullanılabilir RAM + 1 MB'a kadar (minimum 64 MB) birebir haritalanır. Sanal = fiziksel olduğu için PMM'den dönen ham adreslere (yeni page table'lar dahil) doğrudan erişilebilir.
+**Identity mapping:** `0x00000000`'dan kullanılan RAM'in sonuna kadar (minimum 64 MB, en fazla 1 GB) birebir haritalanır. Sanal = fiziksel olduğu için PMM'den dönen ham adreslere (yeni page table'lar dahil) doğrudan erişilebilir.
 
 `CR3` yüklenir, `CR0.PG` (bit 31) ile donanımsal sayfalama açılır. Her `vmm_map_page` sonunda `invlpg` ile TLB girdisi temizlenir.
 
@@ -350,12 +352,12 @@ typedef struct heap_header {
 | `0x00000000 – 0x000FFFFF` | Düşük bellek (rezerve, PMM'de kilitli) |
 | `0x00100000` | Çekirdek (`.entry/.text/.rodata/.data/.bss`) |
 | `_kernel_end` | PMM bitmap |
-| `0x08048000 +` | Kullanıcı ELF yükleme alanı (zorunlu alt sınır) |
-| `0x0B000000 +` | Kullanıcı stack'leri (PID başına 8 KB aralık) |
-| `0x10000000` | Kullanıcı heap üst limiti (`sbrk`, 128 MB) |
+| `… 0x3FFFFFFF` | RAM'in birebir haritası (en fazla 1 GB; üstü kullanılmaz) |
 | `0x40000000` | Kernel heap (32 MB) |
-| `0xC0000000` | Kullanıcı alanı üst sınırı (syscall doğrulaması) |
-| PCI BAR | VESA lineer framebuffer (identity map) |
+| `0x50000000` | Kullanıcı ELF yükleme adresi, ardından program heap'i |
+| `0x7FDF0000` | Kullanıcı heap üst sınırı |
+| `0x7FEF8000 – 0x7FF00000` | Kullanıcı stack'i (32 KB, her işlemin kendi sayfa dizininde) |
+| `0x80000000 +` | Aygıt belleği: framebuffer, PCI BAR (identity map) |
 
 ---
 
@@ -454,7 +456,7 @@ typedef struct task {
 
 **Durumlar:** `READY` · `RUNNING` · `SLEEPING` · `WAITING` · `BLOCKED` · `ZOMBIE`
 
-**Kernel stack:** görev başına `kmalloc(16384)` = **16 KB** (Aurora fetch gibi derin çağrı yığınları için büyütülmüş).
+**Kernel stack:** görev başına `kmalloc(16384)` = **16 KB**.
 
 ### 4.2 Görev Oluşturma
 
@@ -476,13 +478,17 @@ Böylece ilk `switch_to` doğrudan `popad; popfd; ret` ile göreve dalar.
 **`user_process_create()`** — Ring 3 için:
 
 - FD'ler: `fds[0]=-10` (stdin), `fds[1]=-11` (stdout), `fds[2]=-12` (stderr), kalanlar `-1`
-- Kullanıcı stack'i: `0x0B000000 + pid*8KB`, 1 sayfa, PMM'den alınıp sıfırlanır, `PRESENT|WRITABLE|USER` ile map edilir
+- Kullanıcı stack'i: `0x7FEF8000 – 0x7FF00000`, 8 sayfa, PMM'den alınıp sıfırlanır, `PRESENT|WRITABLE|USER` ile map edilir
 - **argc/argv SysV ABI'ye uygun kurulur:** string'ler tepeden aşağı kopyalanır → 4 bayt hizalı `argv[]` dizisi (+NULL) → **16 bayt hizalama** → `push argv` → `push argc`
 - Kernel stack'e `enter_usermode(entry, ustack_top)` için C çağrı çerçevesi yerleştirilir
 
 ### 4.3 Zamanlayıcı
 
-**Önleyici Round-Robin**, PIT IRQ0'a bağlı (100 Hz = 10 ms tick), zaman dilimi **2 tick = 20 ms**.
+**Önleyici Round-Robin**, PIT IRQ0'a bağlı (100 Hz = 10 ms tick), zaman dilimi **2 tick = 20 ms**. PID 0 (boşta görevi) sıraya girmez; yalnızca hazır başka görev yokken çalışır. Uyandırılan görev, uyandıran kesme biter bitmez çalışır; sık uyananlar sırayı yutmasın diye en geç 2 tick'te bir seçim sıradan yapılır.
+
+**Kernel'in kendini koruması:** kod ve sabitler salt okunur, 0. sayfa haritada yok, her kernel yığınının altında 16 KB boş koruma alanı var.
+Yığın taşması çift hata olarak ayrı yığında işlenir ve yalnızca taşan görev ölür. Kesme işleyicisindeki hata o işleyiciyi kapatır.
+`boot.cfg` içinde `panic_reboot=10`: panic'ten 10 saniye sonra yeniden başlar (varsayılan kapalı).
 
 ```c
 void schedule(void) {
@@ -559,7 +565,7 @@ if ((uint64_t)e_phoff + (uint64_t)e_phnum * e_phentsize > (uint64_t)bytes_read)
     return -1;  /* REJECTED */
 
 /* 2. Yükleme adresi kullanıcı alanında olmalı (privilege escalation koruması) */
-if (vaddr < 0x08048000 || (uint64_t)vaddr + memsz > 0xC0000000)
+if (vaddr < VMM_USER_BASE || (uint64_t)vaddr + memsz > USER_HEAP_LIMIT)
     return -1;  /* REJECTED */
 ```
 
@@ -574,14 +580,16 @@ user_apps/bin/*.c
       ↓  user_apps/Makefile (kendi crt0.asm ve linker.ld'si ile)
 user_apps/bin/*.elf
       ↓  tools/mkfat32.py — glob() ile OTOMATİK KEŞİF
-FAT32 imajında /BIN/ADIN.ELF
+FAT32 imajında /bin/adin.elf
       ↓  shell_dispatch fallback
 Shell'de doğrudan "adin" yazarak çalıştır
 ```
 
-`make_83_name()` dosya adını 8.3 formatına çevirir (alfanümerik olmayanları atar, 8 karaktere kırpar). Çakışmada dosya atlanır ve uyarı basılır.
+Dosya adı olduğu gibi yazılır (`aurora.elf`); 8.3 sınırı yoktur.
 
 `/BIN` dizini FAT32'de gerçek bir alt dizin olarak (`.` ve `..` girdileriyle) yaratılır.
+
+Birden çok dosyadan oluşan uygulamalar `user_apps/apps/<ad>/*.c` altına konur ve aynı yolla `/bin/<ad>.elf` olur.
 
 > **Sonuç:** `user_apps/bin/` içine yeni bir `.c` at, `make` çalıştır — uygulama otomatik olarak sistemde belirir. Hiçbir yerde manuel kayıt gerekmez.
 
@@ -600,7 +608,7 @@ _start:
     call exit
 ```
 
-Kullanıcı ELF'leri `ENTRY(_start)`, `. = 0x08048000` ile linklenir — standart Linux ELF yükleme adresi ve kernel doğrulayıcısının alt sınırıyla birebir uyumlu.
+Kullanıcı ELF'leri `ENTRY(_start)`, `. = 0x50000000` ile linklenir; kernel daha alttaki adresleri reddeder.
 
 ---
 
@@ -671,8 +679,13 @@ static int is_user_range_valid(page_directory_t *pdir, uint32_t addr, uint32_t l
 static int strnlen_user(page_directory_t *pdir, const char *str, uint32_t max_len);
 ```
 
-Sınırlar: `0x08048000 ≤ addr` ve `addr + len ≤ 0xC0000000`.
+Sınırlar: `0x50000000 ≤ addr` ve `addr + len ≤ 0x80000000`.
 `sys_spawn` ayrıca `argv` dizisini eleman eleman doğrular, 128 argüman sanity limiti uygular.
+
+**Program yetkileri** (`kernel/security/security.c`): bir programın yetkisi, kendi izni ile onu başlatanın yetkisinin
+kesişimidir. `/live/ctl`, `login.cfg`, `bin` ve `cfg` içine yazma, klavye ve paket izleme, başkasının programını sonlandırma ve
+sistem pencere katmanları yetki ister. Dosyayı kopyalamak, adını değiştirmek, `execve` ya da yetkili bir programı çalıştırmak
+yetki kazandırmaz. Tablo: `docs/ABI.md`. Yalnızca loglamak için: `ZERUX_BOOT_CFG="security=log" make run`.
 
 ### 6.4 Nesne Yöneticisi (NT-benzeri Handle Modeli)
 
@@ -919,15 +932,17 @@ Unix'ten kasten farklı isimlendirme kullanılır:
 
 ### 7.3 FAT32 Sürücüsü
 
-- Birim başlangıcı LBA **512**; BPB okunarak hesaplanır:
+- Birim başlangıcı LBA **2048**; BPB okunarak hesaplanır:
   ```
   first_fat_lba  = start + reserved_sector_count
   first_data_lba = first_fat_lba + (num_fats * fat_size_32)
   total_clusters = (total_sectors_32 - data_offset) / sectors_per_cluster
   ```
-- **Gerçek okuma + yazma:** `fat32_read_fat_entry` / `fat32_write_fat_entry` (yazarken **FAT2 kopyası da güncellenir**), cluster zinciri takibi, `fat32_create`, `fat32_mkdir`, `fat32_find_entry`, silme
-- 8.3 isim dönüşümü çift yönlü, karşılaştırma **büyük/küçük harf duyarsız**
-- 64 düğümlük vnode önbelleği; her dosya için `entry_dir_cluster` + `entry_index` saklanır (boyut güncellemesi için)
+- **Gerçek okuma + yazma:** oluşturma, silme, taşıma, dizinler; FAT'in iki kopyası da yazılır ve sonucu denetlenir. Okunamayan FAT girdisi "zincir bitti" sayılmaz, `EIO` döner
+- **Uzun ad (LFN):** en çok 127 bayt UTF-8 (`index.html`, `Çalışma notları.txt`). 8.3'e sığan adlar tek girdide, küçük harf
+  bilgisi NTRes bitlerinde durur; uzunların yanında 8.3 takma adı olur (`INDEX~1.HTM`). Windows ve Linux aynı adları görür
+- Arama **büyük/küçük harf duyarsızdır** (ASCII); ad yazıldığı harflerle saklanır
+- 256 düğümlük vnode önbelleği (anahtar: üst dizin + ad)
 
 ### 7.4 `mkfat32.py` — İmaj Üretici
 
@@ -935,12 +950,13 @@ Unix'ten kasten farklı isimlendirme kullanılır:
 
 ```
 Sektör    0        VBR / BPB      (OEM "ZERUXOS ", 512 B/sektör, 1 sektör/cluster)
+Sektör    1        FSInfo         (boş alan "bilinmiyor": açan sistem sayar; 0 ve 1'in yedeği 6-7'de)
 Sektör   32–543    FAT1           (512 sektör)
 Sektör  544–1055   FAT2           (512 sektör)
 Sektör 1056+       Veri alanı     (cluster 2 = kök dizin)
 ```
 
-Kök dizine eklenenler: `WELCOME.TXT`, `NOTES.TXT`, `INDEX.HTM`, `STYLE.CSS`, `DESKTOP.JS` ve PNG varlıkları — `WALLPAPR.PNG`, `AURORA.PNG`, `EXPLORER.PNG`, `FIREWALL.PNG`, `TERMINAL.PNG`, `START.PNG`, `BOOT.PNG`, `SHUTDOWN.PNG`, `RESTART.PNG`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `ag.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 
@@ -951,7 +967,7 @@ Kök dizine eklenenler: `WELCOME.TXT`, `NOTES.TXT`, `INDEX.HTM`, `STYLE.CSS`, `D
 ### 8.1 Katman Haritası
 
 ```
-Uygulama   HTTP sunucu/istemci · WebSocket · DNS · DHCP · FTP (Ring 3)
+Uygulama   HTTP istemci · DNS · DHCP · Telnet, FTP, HTTP sunucuları (Ring 3)
 Soket      BSD API: socket/bind/listen/accept/connect/send/recv/close
 Taşıma     TCP (tam durum makinesi)  ·  UDP (port listener)
 Ağ         IPv4 · ICMP · ARP (cache + resolve)
@@ -978,7 +994,7 @@ Kernel idle loop → net_poll()  ← IRQ BAĞLAMI DIŞINDA
 
 Böylece uzun protokol işlemleri kesme içinde kilitlenme yaratmaz.
 
-**Paket yakalama:** 128 paketlik `g_pcap_buffer` halka tamponu, her paket zaman damgalı (`PCAP_MAX_LEN 1514`). `/api/net/pcap` üzerinden **gerçek Wireshark uyumlu `.pcap`** dosyası indirilebilir (libpcap global header `0xa1b2c3d4`, per-packet header, Ethernet link tipi).
+**Paket yakalama:** 128 paketlik `g_pcap_buffer` halka tamponu, her paket zaman damgalı (`PCAP_MAX_LEN 1514`). `/live/pcap` dosyasından **gerçek Wireshark uyumlu `.pcap`** dosyası indirilebilir (libpcap global header `0xa1b2c3d4`, per-packet header, Ethernet link tipi).
 
 **İstatistikler:** `rx_packets` · `rx_bytes` · `tx_packets` · `tx_bytes` · `rx_dropped`
 
@@ -1089,9 +1105,9 @@ typedef struct {
 
 **64 kural**, varsayılan politika `ALLOW` (değiştirilebilir). İstatistikler: `total_in/out`, `dropped_in/out`, `allowed_in/out`, `logged_count`.
 
-Kolaylık API'leri: `fw_open_port()`, `fw_close_port()`, `fw_block_ip()`, `fw_allow_ip()`, `fw_flush()`.
+Varsayılan `DROP` iken açık bağlantıların ve ZeruX'un kendi isteklerinin yanıtları geçer; açık kurallar her pakete uygulanır. Parçalanmış IP paketleri atılır. Kurallar `/disk/fat0/cfg/firewall.cfg` dosyasında saklanır ve açılışta ağdan önce yüklenir.
 
-Yönetim üç kanaldan yapılabilir: **GUI penceresi** (`gui/firewall_app.c`), **shell komutu** (`firewall`), **WebOS REST API'si**.
+Yönetim iki kanaldan yapılabilir: **GUI penceresi** (`user_apps/apps/firewall/`) ve **shell komutu** (`firewall`, telnet üzerinden de).
 
 ### 8.7 Ağ Sürücüleri
 
@@ -1121,7 +1137,7 @@ VRAM (Lineer Framebuffer, PCI BAR)
 
 ### 9.2 VBE
 
-Mod bilgisi bootloader'dan `boot_info_t` ile gelir (çalışma anı için BGA portları `0x1CE`/`0x1D0` de tanımlıdır). LFB fiziksel adresi **sayfa sayfa identity map** edilir çünkü genel identity map yalnızca ~64 MB'ı kapsar, BAR0 çok daha yukarıdadır.
+Mod bilgisi bootloader'dan `boot_info_t` ile gelir (çalışma anı için BGA portları `0x1CE`/`0x1D0` de tanımlıdır). LFB fiziksel adresi **sayfa sayfa identity map** edilir çünkü genel identity map yalnızca RAM'i kapsar, BAR0 çok daha yukarıdadır. İşlemcide PAT varsa sayfalar **write-combining** eşlenir.
 
 **Hızlandırma:** `rep stosl` (`vbe_stosl`) ve `rep movsl` (`vbe_movsl`) inline assembly.
 
@@ -1133,7 +1149,7 @@ Mod bilgisi bootloader'dan `boot_info_t` ile gelir (çalışma anı için BGA po
 
 ```c
 typedef struct {
-    uint32_t *pixels;       /* row-major 32bpp, 0x00RRGGBB */
+    uint32_t *pixels;       /* row-major 32bpp, 0xAARRGGBB (AA yalnızca resimlerde) */
     uint32_t  width, height, pitch;
     bool      owns_memory;
     int32_t   clip_x, clip_y, clip_w, clip_h;   /* her çizimde uygulanır */
@@ -1151,10 +1167,10 @@ typedef struct {
 | Temel | `gfx_put_pixel` · `gfx_draw_line` · `gfx_draw_rect` · `gfx_fill_rect` |
 | Daire | `gfx_draw_circle` · `gfx_fill_circle` |
 | Yuvarlatılmış | `gfx_draw_round_rect` · `gfx_fill_round_rect` |
-| Metin | `gfx_draw_char` · `gfx_draw_text` |
+| Metin | `gfx_draw_char` · `gfx_draw_text` · `gfx_draw_text_over` (saydam zemin) |
 | Blit | `gfx_blit` · `gfx_blit_alpha` (sabit alfa harmanlama) |
 | Gradyan | `gfx_gradient_rect` (dikey/yatay) |
-| Ölçekleme | `gfx_stretch_blit` (nearest-neighbor, FPU'suz) |
+| Ölçekleme | `gfx_stretch_blit` (nearest-neighbor, FPU'suz, piksel başına alfa) |
 | Desen | `gfx_fill_hatched` — GDI tarzı: HORIZONTAL · VERTICAL · FDIAGONAL · BDIAGONAL · CROSS · DIAGCROSS |
 
 ### 9.5 Kirli Dikdörtgen Sistemi
@@ -1166,18 +1182,15 @@ typedef struct {
 
 ### 9.6 Kompozitör
 
-**İki geçişli hasar hesabı:**
-
-1. **Geçiş 1** — Her pencerenin önceki kare snapshot'ı (`g_prev[]`) ile karşılaştırılır. Taşındı/boyutlandı/kirli ise **hem eski hem yeni dikdörtgen** hasara eklenir. Sadece içerik değiştiyse yalnızca içeriğin kendi kirli bölgesi eklenir.
-2. **Geçiş 2** — Geçen karede var olup bu karede olmayan (kapatılan) pencerelerin eski alanı hasara eklenir.
+**Hasar listesi (en çok 16 dikdörtgen):** Taşınan veya boyutlanan pencerenin hem eski hem yeni yeri, değişen içeriğin kendi kirli bölgesi, kapanan pencerelerin eski yeri ve `compositor_damage()` ile bildirilen bölgeler eklenir. Değen dikdörtgenler birleşir, uzak olanlar ayrı ayrı çizilir.
 
 Hasar yoksa fonksiyon hiçbir şey yapmadan döner.
 
 **Hasar varsa çizim sırası:**
 
 ```
-clip ayarla → arka plan rengi (0x1E1E2E)
-→ /disk/fat0/WALLPAPR.PNG duvar kağıdı (ortalanmış, clip'e saygılı)
+her dikdörtgen için: clip ayarla
+→ /disk/fat0/wallpaper.png duvar kağıdı (ortalanmış, clip'e saygılı)
 → masaüstü ikonları (background fazı)
 → z-order'a göre ARKADAN ÖNE pencereler   ← occlusion doğru kalır
 → taskbar (foreground fazı, her zaman üstte)
@@ -1185,7 +1198,7 @@ clip ayarla → arka plan rengi (0x1E1E2E)
 
 Taskbar ayrıca **RTC saniyesi veya `g_local_ip` değiştiğinde** yeniden çizilir.
 
-**Pencere dekorasyonu:** başlık çubuğu (odaklı `0x0A5FBF` / odaksız `0x707070`), maximize butonu, kırmızı kapatma butonu (X çizgileriyle), 1 px kenarlık.
+**Pencere dekorasyonu:** başlık çubuğu (odaklıyken mavi geçiş, odaksızken `THEME_PANEL`), maximize butonu, kırmızı kapatma butonu (X çizgileriyle), 1 px kenarlık.
 
 ### 9.7 Pencere Yöneticisi
 
@@ -1231,32 +1244,40 @@ struct window {
 
 ### 9.9 Masaüstü Ortamı
 
-**Tokyo Night paleti:**
+**Tema:** bütün renkler `kernel/include/theme.h` dosyasındadır ve logodan (`assets/zerux_logo.png`) alınmıştır.
 
 | Öğe | Renk |
 |---|---|
-| Taskbar | `0x1A1B26` |
-| Taskbar kenarı | `0x24283B` |
-| Accent | `0x7AA2F7` |
-| Metin | `0xC0CAF5` |
-| Sönük metin | `0x565F89` |
-| Menü | `0x1F2335` |
-| IP yeşili | `0x9ECE6A` |
-| Güç kırmızısı | `0xF7768E` |
+| Görev çubuğu, terminal | `0x06101C` |
+| Pencere içi | `0x0B1A2B` |
+| Panel | `0x10233B` |
+| Düğme | `0x1C3F5E` |
+| Kenarlık | `0x2A5C80` |
+| Vurgu | `0x35B4E6` · `0x6FF3FA` |
+| Metin / sönük metin | `0xE4EEF7` · `0x8FA9C0` |
+| Başarı / uyarı / hata | `0x3DDC97` · `0xFFC857` · `0xFF6B81` |
 
-Masaüstü ikonları 64×64, 96 px dikey aralık: **Tarayıcı · Dosyalar · Terminal · Güvenlik · Görevler**. PNG yüklenemezse **prosedürel yedek ikonlar** çizilir (yuvarlatılmış kutu + renk kodlu rozet: WEB / DIR / `>_` / SEC / CPU). Etiketlerde 1 px offset gölge efekti vardır.
+Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `zerux_logo.png`, `zerux_terminal.png`, `zerux_gorevler.png`.
+
+Masaüstü ikonları 64×64, 96 px dikey aralık: **Tarayıcı · Dosyalar · Terminal · Güvenlik · Görevler**. PNG yüklenemezse yedek ikon çizilir (yuvarlatılmış kutu + adın ilk iki harfi). Etiketlerde 1 px offset gölge efekti vardır.
 
 Üst taskbar: ZeruX OS logosu, canlı saat (RTC), aktif IP adresi, Kapat butonu. Başlat menüsü, restart ve shutdown desteklenir.
 
 ### 9.10 GUI Uygulamaları
 
-| Uygulama | Dosya | Satır |
-|---|---|---:|
-| Aurora Tarayıcı | `gui/browser_app.c` | 1283 |
-| Güvenlik Duvarı Yöneticisi | `gui/firewall_app.c` | 586 |
-| Görev Yöneticisi | `gui/taskmgr_app.c` | 306 |
-| Terminal | `gui/terminal_app.c` | 218 |
-| Dosya Gezgini | `gui/explorer_app.c` | 207 |
+Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz kütüphanesi `libzui`):
+
+| Uygulama | Program | Kendi testi |
+|---|---|---|
+| Ağ Durumu paneli | `/bin/agpanel.elf` | `agpanel test` |
+| Aurora tarayıcı | `/bin/aurora.elf` | `aurora test` |
+| Dosya Gezgini | `/bin/explorer.elf` | `explorer test` |
+| Güvenlik Duvarı | `/bin/firewall.elf` | `firewall test` |
+| Görev Yöneticisi | `/bin/taskmgr.elf` | `taskmgr test` |
+| Resim Görüntüleyici | `/bin/resim.elf` | `resim test` |
+| Terminal | `/bin/terminal.elf` | `terminal test` |
+
+Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.HTM` dosyalarını Aurora ile açar. Görev çubuğu ve masaüstü simgeleri `kernel/gui/desktop_ui.c` içindedir.
 
 ---
 
@@ -1265,13 +1286,13 @@ Masaüstü ikonları 64×64, 96 px dikey aralık: **Tarayıcı · Dosyalar · Te
 | Sürücü | Dosya | Detay |
 |---|---|---|
 | **PIT Timer** | `timer.c` | 100 Hz (10 ms). Zamanlayıcı IRQ0'ı devraldığı için tick artırımını `timer_increment_tick()` yapar |
-| **PS/2 Klavye** | `keyboard.c` | IRQ1, scancode→ASCII, halka tampon, LED kontrolü, **`keyboard_inject_char()`** (WebSocket terminali için) |
+| **PS/2 Klavye** | `keyboard.c` | IRQ1, Türkçe Q (varsayılan) ve ABD düzeni, AltGr, sayı takımı, Num/Caps Lock ışıkları. `boot.cfg`: `keyboard=trq\|us`, komut: `keymap` |
 | **PS/2 Mouse** | `mouse.c` | IRQ12, `mouse_x/mouse_y/mouse_left_btn` globalleri |
 | **USB / UHCI** | `usb.c` · `uhci.c` · `usb_hid_mouse.c` | Aşağıda ayrıntılı |
 | **ATA/IDE** | `ata.c` | PIO modu, IDENTIFY (0xEC), BSY/DRQ timeout'lu bekleme, floating bus tespiti (0xFF) |
 | **PCI** | `pci.c` | `0xCF8`/`0xCFC` konfigürasyon alanı, 32 cihaz tablosu, sınıf bazlı arama |
 | **RTC** | `rtc.c` | CMOS'tan gerçek tarih/saat, taskbar saatini besler |
-| **Serial (COM1)** | `serial.c` | 38400 baud 8N1, kendi `serial_printf`'i (`%s %d %u %x %p %b`), **`serial_set_capture_fn()`** ile WebSocket'e yönlendirme |
+| **Serial (COM1)** | `serial.c` | 38400 baud 8N1, kendi `serial_printf`'i (`%s %d %u %x %p %b`) |
 | **klog** | `klog.c` | Halka tampon kernel log'u, **her 5 saniyede diske flush** (bare-metal debug) |
 | **VGA metin** | `include/vga.h` | `0xB8000`, renk attribute'ları, panic ekranı ve durum çubuğu için korunmuş |
 
@@ -1434,11 +1455,11 @@ typedef int (*cmd_handler_t)(int argc, char **argv, char *out_buf, uint32_t out_
 
 `out_buf == NULL` → çıktı `serial_printf`'e; doluysa buffer'a yazılır.
 
-> **Bu ikili mod sayesinde aynı komut kodu hem seri terminal, hem GUI terminali, hem de WebOS `/api/shell` endpoint'i tarafından kullanılabilir.**
+> **Bu ikili mod sayesinde aynı komut kodu hem seri terminal, hem GUI terminali, hem de telnet oturumu (`/live/ctl`) tarafından kullanılabilir.**
 
 Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 
-### 11.3 Komut Listesi (31 komut)
+### 11.3 Komut Listesi (30 komut)
 
 #### Sistem
 
@@ -1471,12 +1492,12 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `cd` | `cd <yol>` | `resolve_path()` ile normalize ederek değiştirir |
 | `ls` | `ls [yol]` | VFS `readdir` ile dizin listesi |
 | `cat` | `cat <yol>` | Dosya içeriği |
-| `mkdir` | `mkdir <dizin>` | FAT32'de `fat32_mkdir`, userfs'te RAM düğümü |
+| `mkdir` | `mkdir <dizin>` | FAT32'de dizin, userfs'te RAM düğümü |
 | `touch` | `touch <dosya>` | Boş dosya |
 | `rm` | `rm <dosya>` | Dosya/dizin siler |
-| `edit` | `edit <dosya>` | Terminal içi metin editörü *(interaktif — HTTP API'de reddedilir)* |
+| `edit` | `edit <dosya>` | Terminal içi metin editörü *(interaktif — telnet'te çalışmaz)* |
 | `ls-pci` | `ls-pci` | PCI cihaz dökümü |
-| `run` | `run <yol>` | `run /disk/fat0/BIN/HELLO.ELF` |
+| `run` | `run <yol>` | `run /disk/fat0/bin/hello.elf` |
 
 CWD yardımcıları: `path_join()` · `resolve_path()` · `is_fat32_cwd()` · `is_user_cwd()` · `fat32_cwd_cluster()` — shell hem FAT32 hem userfs bağlamını ayırt eder.
 
@@ -1486,15 +1507,13 @@ CWD yardımcıları: `path_join()` · `resolve_path()` · `is_fat32_cwd()` · `i
 |---|---|---|
 | `ifconfig` | `ifconfig` | IP, MAC, gateway, netmask |
 | `dhcp` | `dhcp` | `dhcp_discover()` tetikler |
-| `ping` | `ping <ip\|host>` | ICMP echo; hostname verilirse DNS çözer |
+| `ping` | `ping <ip\|host> [sayı]` | ICMP echo (varsayılan 4 paket); hostname verilirse DNS çözer, `127.0.0.1` ve kendi adresi loopback ile yanıtlanır |
 | `netstat` | `netstat` | Aktif soketler ve istatistikler |
-| `host` | `host <domain>` | DNS çözümlemesi |
-| `wget` | `wget <host> <yol> [çıktı]` | HTTP GET indirici |
-| `httpserver` | `httpserver [port]` | WebOS sunucusunu başlatır *(bloklayıcı)* |
+| `host` | `host <ad> [sunucu[:port]]` | DNS çözümlemesi (program: `host.elf`) |
+| `wget` | `wget <url> [dosya]` | HTTP indirici (program: `wget.elf`); `-` ekrana yazar, yönlendirme ve chunked destekler |
 | `tcp` | `tcp <ip> <port>` | Ham TCP bağlantı testi |
 | `tcpdump` | `tcpdump` | Son 10 paketi zaman damgası + ilk 16 baytın hex dökümüyle listeler |
-| `firewall` | `firewall list \| add <ip> \| del <id>` | `add` → `/32` maskeyle DROP kuralı |
-| `aurora` | `aurora [url]` | Grafik tarayıcıyı açar (700×480) |
+| `firewall` | `firewall list \| status \| add <ip[/bit]\|any> [seçenekler] \| del <id> \| flush \| policy allow\|drop` | Argümansız: pencere açılır |
 
 ### 11.4 Dispatcher ve `/BIN` Fallback
 
@@ -1504,7 +1523,7 @@ int shell_dispatch(int argc, char **argv, char *out_buf, uint32_t out_max) {
     const shell_command_t *cmd = shell_find_command(argv[0]);
     if (cmd) return cmd->handler(argc, argv, out_buf, out_max);
 
-    /* 2. /disk/fat0/BIN/<ARGV0>.ELF   (büyük harfe çevrilir) */
+    /* 2. /disk/fat0/bin/<argv0>.elf */
     int pid = elf32_load_and_exec(bin_path, argc, (const char**)argv);
     if (pid > 0) return task_waitpid(pid);     /* senkron bekle */
 
@@ -1530,195 +1549,50 @@ Komut adı 32 karakterle sınırlıdır (buffer taşması koruması).
 
 ## 12. Aurora Tarayıcı Motoru
 
-Dört katman: **URL Parser → HTTP Client → HTML Parser → DOM → Layout/Paint**
+Aurora ayrı bir programdır (`/bin/aurora.elf`, kaynak `user_apps/apps/aurora/`). Kernel'de tarayıcı, HTML ya da HTTP kodu yoktur;
+bozuk bir sayfa en kötü durumda yalnızca Aurora'yı kapatır.
 
-### 12.1 URL Ayrıştırıcı
+| Dosya | İş |
+|---|---|
+| `main.c` | Pencere, adres çubuğu, geçmiş, resimler, testler |
+| `fetch.c` | Göreli adres çözme, indirme alt işlemi |
+| `html.c`, `dom.h` | HTML ayrıştırıcı ve belge ağacı |
+| `layout.c` | Yerleşim (düz çizim listesi) ve çizim |
 
-```c
-typedef struct {
-    char     host[128];
-    char     path[256];
-    uint16_t port;
-    bool     is_https;      /* parse edilir ama http_client reddeder */
-} aurora_url_t;
+### 12.1 Adresler
 
-bool aurora_url_parse(const char *raw, aurora_url_t *out);
-```
+`example.com/a` · `http://sunucu:8080/a` · `/disk/fat0/index.html` (diskten) · `about:home`. Bağlantılardaki `../`, `?x`, `//sunucu/...`
+çözülür. **Ağdan gelen sayfa diskteki bir dosyaya bağlanamaz**; `file:`, `javascript:`, `mailto:` açılmaz.
 
-Kabul edilen formatlar: `http://example.com` · `example.com/index.html` · `192.168.1.10:8080/` · `https://...` (ayrıştırılır, sonra reddedilir — TLS yok)
+### 12.2 İndirme
 
-### 12.2 HTTP İstemcisi
+`fetch_start()` Aurora'yı `--fetch` ile alt işlem olarak başlatır; alt işlem `libznet`'in `http_get()` işlevini çağırır (DNS, 5 yönlendirme,
+`chunked`) ve sonucu boruya yazar. Pencere bu sırada donmaz; **Durdur** alt işlemi sonlandırır. Sınır: sayfa ya da resim başına 2 MB.
 
-```c
-#define AURORA_HTTP_MAX_RESPONSE (24 * 1024)
+### 12.3 HTML ve belge ağacı
 
-typedef struct {
-    char    *raw;          /* tam cevap (header+body), NUL-terminated */
-    char    *body;         /* raw içinde body başlangıcı */
-    uint32_t body_len;
-    int      status_code;  /* 200, 404...; ayrıştırılamazsa -1 */
-    bool     truncated;
-} aurora_http_response_t;
-
-bool aurora_http_get(const char *url, aurora_http_response_t *resp);
-void aurora_http_free(aurora_http_response_t *resp);
-```
-
-**Akış:**
-
-```
-aurora_url_parse()
-  → resolve_host()   : önce net_parse_ip(), değilse dns_resolve()
-  → tcp_socket_open() → tcp_connect() → tcp_send() (GET, Connection: close)
-  → grow_buffer()    : kapasiteyi ikiye katlayarak büyüt, tavan 24 KB
-  → parse_status_code()  : ilk satırdan 3 haneli kod
-  → find_header_end()    : "\r\n\r\n" arar, body offset'i
-```
-
-**Kritik tasarım:** Fonksiyon bloklayıcıdır ama `task_sleep_ms()` ile uyur — **scheduler bu sırada GUI ve shell'i normal çalıştırır, sistem donmaz.**
-
-### 12.3 DOM Ağacı
-
-**Temsil:** Klasik **first-child / next-sibling** N-ary ağaç — her düğüm değişken sayıda çocuğa sahip olabilirken struct içinde dinamik dizi gerekmez.
-
-**Bellek stratejisi:** Düğümler `kmalloc`/`kfree` ile tek tek değil, **BSS'te duran sabit havuzdan** alınır. Sayfa değişiminde `dom_reset()` ile havuz tek seferde boşaltılır.
-
-```c
-#define DOM_MAX_NODES     512
-#define DOM_MAX_TEXT_LEN  256
-#define DOM_MAX_ATTR_LEN  256
-
-typedef struct dom_node {
-    dom_tag_type_t   tag;
-    char             text[256];      /* sadece DOM_TAG_TEXT için */
-    char             attr[256];      /* A->href, IMG->src */
-    char             attr2[256];     /* IMG->alt */
-    int32_t          attr_w, attr_h; /* IMG->width/height */
-    uint16_t         list_index;     /* OL->LI sıra numarası */
-    struct dom_node *first_child, *next_sibling, *parent;
-} dom_node_t;
-```
-
-**Desteklenen etiketler (~45 tip):**
+Tek geçişli ayrıştırıcı. Kapatılmamış `<p> <li> <td> <tr> <dt> <dd>` yenisi gelince kapanır; `<script>` ve `<style>` atlanır.
+Düğüm ve metin alanı kaynağın uzunluğundan hesaplanır, sayfa kapanınca birden bırakılır (en çok 20 000 düğüm, 40 kat iç içelik).
 
 | Kategori | Etiketler |
 |---|---|
-| Yapı | `html` `head` `body` `title` `div` `span` |
-| Başlıklar | `h1` `h2` `h3` `h4` `h5` `h6` |
-| Paragraf | `p` `br` `hr` |
-| Biçimlendirme | `b`(+`strong`) `i`(+`em`) `u` `s`(+`del`/`strike`) `code`(+`kbd`/`samp`) `mark` `small` `pre` `blockquote` |
-| Bağlantı/medya | `a` `img` |
-| Listeler | `ul` `ol` `li` |
-| Tanım listesi | `dl` `dt` `dd` |
-| Tablo | `table` `thead` `tbody` `tfoot` `caption` `tr` `th` `td` |
-| HTML5 semantik | `header` `nav` `main` `section` `article` `aside` `footer` |
-| Özel | `TEXT` (metin taşıyıcı) · `UNKNOWN` (tanınmayan — çocukları işlenir) |
+| Yapı | `html` `head` `body` `title` `div` `span` `header` `nav` `main` `section` `article` `aside` `footer` `form` `center` `figure` |
+| Metin | `h1`-`h6` `p` `br` `hr` `pre` `blockquote` `b`/`strong` `i`/`em` `u`/`ins` `s`/`del`/`strike` `code`/`kbd`/`samp`/`tt` `mark` `small` |
+| Bağlantı, resim | `a` `img` (PNG 8 bit, BMP 24/32 bit; sayfa başına 24) |
+| Liste, tablo | `ul` `ol` `li` `dl` `dt` `dd` `table` `thead` `tbody` `tfoot` `caption` `tr` `th` `td` |
 
-### 12.4 HTML Ayrıştırıcı
+Öznitelikler: `href` `src` `alt` `width` `height` `color` `bgcolor`. Karakter başvuruları: sayısal ve 37 ad, UTF-8 olarak.
 
-Yığın derinliği `PARSE_STACK_MAX 48`. İç içe `<ol>` listelerinin doğru numaralandırılması için **ayrı bir OL sayaç yığını** vardır.
+### 12.4 Yerleşim
 
-| Girdi | Davranış |
-|---|---|
-| `<!-- ... -->` | `-->` görene kadar atla |
-| `<!DOCTYPE ...>` | `>` görene kadar atla |
-| `<script>` / `<style>` | **İçerik tamamen atlanır** — aksi halde JS/CSS kodu sayfada düz metin görünürdü |
-| `</tag>` | Yığında o tag'e sahip **en yakın açık düğümü** ara; bulursa yığını kırp, bulamazsa yok say → **hatalı iç içe HTML'e dayanıklı** |
-| `<tag attr=...>` | Düğüm yarat, attribute'ları ayrıştır (`href` · `src` · `alt` · `width` · `height`) |
-| `<br/>` | `>` öncesi `/` tespitiyle self-closing |
-| Metin | Entity çözümüyle TEXT düğümü |
+Ağaç, belge koordinatlarında düz bir listeye çevrilir (metin, dikdörtgen, hücre, resim). Kaydırma yalnızca görünen öğeleri çizer;
+liste pencere genişliği ya da bir resim değişince yeniden kurulur. Tablo sütunları eşit genişliktedir. Yazı tipi tektir (8x16):
+kalın yazı iki kez çizilir, eğik yazı kalın görünür.
 
-**HTML Entity çözücü — iki yollu:**
+### 12.5 Kullanım
 
-1. **Sayısal** — `&#NNN;` (ondalık) ve `&#xHH;` (hex). 0x20–0x7E aralığı doğrudan ASCII. Ayrıca Unicode → ASCII eşlemeleri: `0xA0`(nbsp)→boşluk, `0x2014`/`0x2013`→`-`, `0x201C`/`0x201D`→`"`, `0x2018`/`0x2019`→`'`
-2. **İsimli tablo (36 entity)** — `&amp; &apos; &bull; &cent; &copy; &deg; &divide; &euro; &frac12; &frac14; &gt; &laquo; &lt; &mdash; &micro; &middot; &minus; &nbsp; &ndash; &not; &para; &plusmn; &pound; &quot; &raquo; &reg; &sect; &shy; &sup2; &sup3; &times; &trade; &uml; &yen; &#39;`
-
-### 12.5 Layout Motoru
-
-**Box modeli** (CSS box modelinin basitleştirilmiş hali):
-
-```c
-typedef enum { BOX_BLOCK, BOX_INLINE, BOX_IMAGE } box_type_t;
-
-typedef struct layout_box {
-    box_type_t   type;
-    dom_node_t  *node;
-    int32_t x, y, w, h;
-    int32_t margin_top/bottom/left/right;
-    int32_t padding_top/bottom/left/right;
-    int32_t content_x, content_y, content_w, content_h;
-    gfx_surface_t *image;
-    struct layout_box *first_child, *next_sibling;
-} layout_box_t;
-
-#define MAX_LAYOUT_BOXES 1024      /* DOM ile aynı havuz deseni */
-```
-
-**Satır içi (inline) layout context:**
-
-```c
-typedef struct {
-    int32_t cx;        /* mevcut X imleci */
-    int32_t y;         /* mevcut içerik Y */
-    int32_t x0;        /* satır başlangıç X */
-    int32_t max_x;     /* sağ sınır — kelime kaydırma noktası */
-    int32_t scroll_y, surf_h;
-    bool    pending_newline;
-} layout_ctx_t;
-```
-
-**Kural:** Inline elementler (`TEXT, B, I, A, CODE, MARK, SMALL, S, SPAN`) aynı context'i paylaşır; blok elementler (`P, H1-H6, LI, DIV, TABLE...`) yeni context başlatır. Kelime bazlı satır sarma **UTF-8 farkındalıklıdır** (Türkçe karakterler ASCII'ye indirgenir).
-
-**Metrikler:**
-
-```
-BR_CHAR_W 8      BR_CHAR_H 16       (8×16 bitmap font)
-BR_LINE_H 18     BR_H1_H 24  BR_H2_H 22  BR_H3_H 20
-BR_MARGIN_X 12   BR_TOOLBAR_H 26    BR_STATUS_H 18   BR_SCROLLBAR_W 12
-```
-
-**Stil paleti (26 renk):** `h1` `0x0D0D2E` · `h2` `0x1A2E4A` · `h3` `0x1A4A2E` · link `0x0645AD` (hover `0xCC3300`) · `code` kırmızı metin + gri zemin · `mark` sarı zemin · `blockquote` sol kenar çubuğu + açık gri zemin · `th` mavimsi başlık · tablo kenarları `0xCCCCCC`
-
-### 12.6 Asenkron Fetch Mimarisi
-
-`br_fetch_and_render()` doğrudan HTTP çekmez; bunun yerine:
-
-```c
-kthread_create(br_fetch_thread, "aurora-fetch");
-```
-
-ile **ayrı bir kernel thread** başlatır. Bu yüzden `TASK_STACK_SIZE` 16 KB'a çıkarılmıştır.
-
-Thread bittiğinde `return` yapmaz, kendini manuel ZOMBIE işaretler:
-
-```c
-task_t *me = task_get_current();
-me->exit_code = 0;
-me->state = TASK_STATE_ZOMBIE;
-for (;;) __asm__ volatile("hlt");
-```
-
-> Sebep kodda yazılı: *"kthread_create dönüş adresini ayarlamıyor — return yaparsak heap magic (0x48454150) adresine atlayıp kernel panic olur."* Zombie'yi PID 1 (init) reaper'ı temizler.
-
-**Race condition yönetimi:**
-
-| Bayrak | İşlev |
-|---|---|
-| `window_closed` | Kullanıcı yüklenirken pencereyi kapatırsa thread `bs`'yi kendisi `kfree` eder |
-| `fetch_running` | Çifte fetch engellenir |
-| `redraw_needed` | Thread set eder, `br_on_update()` (her kare) okuyup `br_redraw()` çağırır |
-
-### 12.7 Tarayıcı UI
-
-**Durumlar:** `BR_STATE_IDLE` · `BR_STATE_LOADING` · `BR_STATE_DONE` · `BR_STATE_ADDR_INPUT`
-
-**Bileşenler:** adres çubuğu (yazılabilir, kursörlü) · Geri/Yenile butonları · kaydırma çubuğu · alt durum çubuğu
-
-**Durum mesajları:** `Baglaniyor...` · `Hazir | <url>` · `Baglanti hatasi!` · `HTML parse hatasi!`
-
-**Geçmiş:** 16 girdilik yığın. Aynı URL tekrarlanmaz; geri gidilmişken yeni linke tıklanırsa ileri kısmı silinir (tarayıcı standardı davranış).
-
-**Link tablosu:** 128 girdi (`link_rect_t {y, x, w, href}`), `br_resolve_href(base_url, href, ...)` ile göreli URL'ler mutlak hale getirilir.
+F5 yenile · Ctrl+L adres · Alt+Sol/Sağ geçmiş (32 sayfa, konum korunur) · Esc durdur · ok, PgUp/PgDn, Home/End, boşluk, tekerlek kaydırma.
+Gezgin `.HTM` dosyalarını Aurora ile açar. Testler: `aurora test`.
 
 ---
 
@@ -1731,22 +1605,22 @@ FTP, kernel'de değil **tamamen Ring 3'te** çalışan iki ELF uygulamasıdır. 
 ```c
 #define FTP_CTRL_PORT   2121
 #define FTP_DATA_PORT   2122
-#define FTP_USER        "zerux"
-#define FTP_PASS        "zerux"
 ```
 
-**Sabit veri portu kararı:** Gerçek FTP'de `PASV` sunucunun kendi IP'sini `227 (h1,h2,h3,h4,p1,p2)` formatında bildirmesini gerektirir. ZeruX kullanıcı alanında **yerel IP'yi okuyacak bir syscall yoktur** (kernel'de `g_local_ip` var ama dışarı açılmamış). Bu yüzden iki taraf da baştan anlaşılmış sabit bir veri portu kullanır.
+Kullanıcı adı ve parola `/disk/fat0/cfg/login.cfg` dosyasındadır (telnet ile ortak).
 
-> Kodun kendi yorumu: *"işlevsel olarak passive mode ile aynı sonucu verir, sadece 227 mesajı yerine 'sabit port' anlaşması var. İleride kernel'e SYS_GETIFADDR gibi bir syscall eklenip gerçek PASV'a geçilebilir."*
+**Sabit veri portu:** Veri kanalı her zaman 2122'dir. Standart istemciler (curl, lftp, Python ftplib) `EPSV` ya da `PASV` yollar ve aynı portu yanıtta görür; ZeruX'in kendi `ftp` programı doğrudan bağlanır. Aktif kip (`PORT`) yoktur.
+
+`ftpd` varsayılan olarak kapalıdır: `ftpd` yazarak ya da `services.cfg` içinde `always` yaparak açılır.
 
 **Veri kanalı akışı:**
 
 ```
 Sunucu  : 2121 (kontrol) + 2122 (veri) portlarını önceden bind + listen eder
 İstemci : LIST/RETR/STOR gönderir → "150 ..." yanıtını alır
-          → hemen 2122'ye connect()
+          → hemen 2122'ye connect()   (EPSV/PASV kullanan istemci komuttan önce bağlanır)
 Sunucu  : accept(data_listen)
-Transfer: 512 baytlık (XFER_BUF) parçalarla
+Transfer: 2 KB'lık (XFER_BUF) parçalarla
 Sunucu  : veri soketini kapatır → "226 Aktarim tamamlandi"
 ```
 
@@ -1756,7 +1630,6 @@ Sunucu  : veri soketini kapatır → "226 Aktarim tamamlandi"
 uint16_t ftp_htons(uint16_t);
 uint32_t ftp_htonl(uint32_t);
 int      ftp_parse_ip(const char *s, uint32_t *out);   /* oktet ≤255, ≤3 hane, 4 parça */
-void     ftp_strip_newline(char *s);
 int      ftp_recv_line(int fd, char *buf, int maxlen);  /* CRLF/LF sonlu; -1 = kapandı */
 void     ftp_send_line(int fd, const char *s);          /* CRLF ekler */
 void     ftp_build_path(char *out, int size, const char *fname);  /* → /disk/fat0/... */
@@ -1771,12 +1644,14 @@ void     ftp_build_path(char *out, int size, const char *fname);  /* → /disk/f
 | *(bağlantıda)* | — | `220 ZeruX FTP Sunucusuna Hos Geldiniz` |
 | `USER <ad>` | — | `331 Sifre gerekli` |
 | `PASS <şifre>` | — | `230 Giris basarili` / `530 Giris basarisiz` |
-| `SYST` | — | `215 ZeruX OS` |
-| `TYPE` | — | `200 Tip ayarlandi` *(parametre yok sayılır)* |
-| `PWD` | — | `257 "/" guncel dizin` |
-| `CWD /` | — | `250 Dizin degistirildi`; başkası → `550 Alt dizin desteklenmiyor` |
+| `SYST` | — | `215 UNIX Type: L8 (ZeruX)` |
+| `TYPE` | ✅ | `200 Tip ayarlandi` *(aktarım her zaman ikilidir)* |
+| `PWD` | ✅ | `257 "/" guncel dizin` |
+| `CWD /` | ✅ | `250 Dizin degistirildi`; başkası → `550 Alt dizin desteklenmiyor` |
 | `NOOP` | — | `200 OK` |
-| `LIST` | ✅ | `150` → veri → `226` |
+| `EPSV` / `PASV` | ✅ | `229` / `227` + veri portu |
+| `LIST` / `NLST` | ✅ | `150` → veri → `226` |
+| `SIZE <dosya>` | ✅ | `213 <bayt>` |
 | `RETR <dosya>` | ✅ | `150` → veri → `226`; yoksa `550 Dosya bulunamadi` |
 | `STOR <dosya>` | ✅ | `150` → veri → `226` |
 | `QUIT` | — | `221 Gorusuruz` |
@@ -1786,14 +1661,7 @@ Auth yoksa: `530 Once giris yapin (USER/PASS)`. Argüman eksikse: `501 Dosya adi
 
 **Komut ayrıştırma:** komut adı **yerinde büyük harfe** çevrilir, argüman pointer'ı döndürülür, çoklu boşluk atlanır.
 
-**Path traversal koruması (`STOR`):**
-
-```c
-for (const char *p = fname; *p; p++)
-    if (*p == '/') { ftp_send_line(ctrl, "553 Gecersiz dosya adi..."); return; }
-```
-
-Kernel `sys_creat_handler` da aynı kontrolü yapar — **çift katmanlı koruma**.
+**Path traversal koruması:** `RETR`, `STOR` ve `SIZE` yalnızca kök dizindeki sade adları kabul eder; içinde `/` ya da `..` olan ad `553` alır. Böylece `cfg/login.cfg` FTP ile okunamaz.
 
 ### 13.4 İstemci (`ftp`)
 
@@ -1807,8 +1675,8 @@ Ornek   : ftp 10.0.2.15
 | `user <ad>` / `pass <şifre>` | Kimlik doğrulama |
 | `pwd` / `syst` | Bilgi sorgusu |
 | `ls` / `dir` | LIST + veri kanalından okuyup ekrana bas |
-| `get <dosya>` | RETR — uzaktaki dosyayı `/disk/fat0/` altına indir |
-| `put <dosya>` | STOR — yereldeki dosyayı sunucuya yükle |
+| `get <uzak> [yerel]` | RETR — uzaktaki dosyayı `/disk/fat0/` altına indir |
+| `put <yerel> [uzak]` | STOR — yereldeki dosyayı sunucuya yükle |
 | `quit` / `exit` | QUIT gönder, çık |
 | `help` | Komut listesi |
 
@@ -1818,55 +1686,40 @@ Ornek   : ftp 10.0.2.15
 
 FTP ikilisi, ZeruX'in Ring 3 yeteneklerinin **en kapsamlı canlı testidir**:
 
-`SYS_WRITE` · `SYS_SLEEP` · `SYS_EXIT` · `SYS_OPEN` · `SYS_READ` · `SYS_CLOSE` · `SYS_READDIR` · `SYS_SOCKET` · `SYS_BIND` · `SYS_LISTEN` · `SYS_ACCEPT` · `SYS_CONNECT` · `SYS_CREAT`
+`SYS_WRITE` · `SYS_SLEEP` · `SYS_EXIT` · `SYS_OPEN` · `SYS_READ` · `SYS_CLOSE` · `SYS_READDIR` · `SYS_SOCKET` · `SYS_BIND` · `SYS_LISTEN` · `SYS_ACCEPT` · `SYS_CONNECT` · `SYS_POLL`
 
 > Sunucu çalıştığında TCP durum makinesi, accept kuyruğu, FAT32 yazma, VFS readdir, Ring 3 soket çağrıları ve süreç izolasyonu **aynı anda** test edilmiş olur.
 
 ---
 
-## 14. WebOS – Tarayıcıdan Uzaktan Masaüstü
+## 14. Uzaktan Yönetim (Telnet)
 
-Kernel açılışta otomatik olarak **port 80'de HTTP sunucusu** başlatır.
+Dışarıya açık **tek** yönetim yolu `telnetd` servisidir (`user_apps/bin/telnetd.c`, port 23). Metin tabanlıdır; dışarıya masaüstü verilmez, web yönetim arayüzü yoktur.
 
-### 14.1 REST API
-
-| Metod | Endpoint | İşlev |
-|---|---|---|
-| POST | `/api/shell` | Shell komutu çalıştır, çıktıyı düz metin döndür |
-| POST | `/api/firewall/add` | Güvenlik duvarı kuralı ekle |
-| POST | `/api/firewall/del` | Kural sil |
-| POST | `/api/file/<yol>` | Dosya kaydet (rm + touch + write) |
-| GET | `/api/mem` | Bellek durumu |
-| GET | `/api/dmesg` | Kernel log |
-| GET | `/api/firewall` | Kural listesi |
-| GET | `/api/net/stats` | Ağ istatistikleri |
-| GET | `/api/net/connections` | Aktif bağlantılar |
-| GET | `/api/net/pcap` | **Wireshark uyumlu `.pcap` indir** |
-| GET | `/api/files` | Dizin listesi |
-| GET | `/api/file` | Dosya içeriği |
-| GET | `/ws/terminal` | **WebSocket'e yükselt** |
-
-Statik dosya servisi MIME tipi tespitiyle yapılır (`html` `htm` `css` `js` `png` `jpg` `txt`), 8 KB dosya tamponu kullanılır.
-
-### 14.2 WebSocket Terminali
-
-```
-İstemci: GET /ws/terminal + Sec-WebSocket-Key
-Sunucu : websocket_generate_accept() (SHA-1 + Base64)
-         → "101 Switching Protocols"
-         → g_ws_active_sock = client_sock
-
-Gelen  : frame çöz (opcode, mask XOR, 126 uzatılmış uzunluk)
-         → keyboard_inject_char()   ← kernel klavye kuyruğuna bas
-Giden  : serial_set_capture_fn(ws_serial_capture)
-         → kernel serial çıktısı → WebSocket frame'i
+```bash
+make run TELNET_LOGIN=zerux:parolam     # imaja giriş bilgisi yazar
+telnet 127.0.0.1 2323                   # başka bir terminalde (QEMU 2323 -> 23)
 ```
 
-**Sonuç: tarayıcıdan gerçek bir kernel konsolu.**
+`TELNET_LOGIN` verilmezse ZeruX ilk açılışta rastgele bir parola üretir. Görmek için yerel konsolda:
 
-### 14.3 PCAP İndirme
+```
+cat /disk/fat0/cfg/login.cfg
+```
 
-Libpcap global header (`0xa1b2c3d4`, v2.4, snaplen 65535, Ethernet) + per-packet header (timestamp sec/usec, caplen, len) üretilir. Aktarım 4 KB'lık parçalara bölünür ve aralarda `task_sleep_ms(15)` ile NIC tamponunun boşalmasına izin verilir.
+İmaj her `make run` ile yeniden oluşturulduğundan rastgele parola da değişir. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
+
+| Özellik | Davranış |
+|---|---|
+| İstemci | Linux/Windows `telnet`, PuTTY (Telnet kipi) |
+| Komutlar | `cd`, `pwd`, `clear`, `run`, `help`, `exit` + PATH'teki programlar + kernel konsol komutları |
+| Tuşlar | geri silme, ↑/↓ geçmiş, Ctrl+U satırı sil, Ctrl+C programı durdur, Ctrl+D girdiyi bitir |
+| Sınırlar | 4 eşzamanlı oturum, 3 hatalı denemede kapanma, 15 dakika boşta kalınca kapanma |
+| Çalışmayanlar | `edit`, `selftest` (yalnızca yerel konsol), tam ekran programlar |
+
+> **Güvenlik:** Telnet şifreleme yapmaz; parola ve komutlar ağda açık gider. Yalnızca güvendiğiniz yerel
+> ağda kullanın, internete açmayın. Kapatmak için `/disk/fat0/cfg/services.cfg` içinde `telnetd` satırını
+> `never` yapın. SSH yol haritasındadır.
 
 ---
 
@@ -1874,18 +1727,26 @@ Libpcap global header (`0xa1b2c3d4`, v2.4, snaplen 65535, Ethernet) + per-packet
 
 Çekirdek, açılışta kademeli olarak **kendini test eder** — seri porta PASS/FAIL raporu basar.
 
+```bash
+make test        # ekransız QEMU; başarısızsa make hata koduyla biter (tam çıktı: build/test.log)
+make test TEST_MEM=128M   # başka bir bellek miktarıyla
+make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
+make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
+make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
+make test-net    # bu bilgisayardan ZeruX'a telnet ve FTP ile bağlanır (çıktı: build/test-net.log)
+make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, kesmede hata...) ve verimi ölçer; FAULT=3 tek senaryo
+```
+
 | Test | Doğruladığı şey |
 |---|---|
-| `pmm_run_test_suite()` | 3 blok ayır → ortadakini bırak → tekrar ayır → **aynı adres mi?** |
-| `vmm_run_test_suite()` | `0xA0000000` → fiziksel map, `0xDEADBEEF` yaz/oku, çeviri doğrulaması |
-| `kheap_run_test_suite()` | Alloc/free/coalescing, serbest bloğun tam yeniden kullanımı |
-| `task_run_test_suite()` | PCB oluşturma ve trampoline frame doğrulaması |
-| GDT/TSS testi | `str ax` ile TR selector = `0x28` mi? |
-| Usermode testi | CS=`0x1B`, DS=`0x23`; Ring 3'te `cli` → `#GP` tetikleniyor mu? |
-| `vfs/devfs/procfs/fat32_run_test_suite()` | Mount, okuma, dirent doğrulaması |
-| `kernel_selftest()` | PMM leak testi · TCP soket allocation testi · `test_net_all()` |
-| `tests/net/test_tcp.c` | TCP birim testleri (141 satır) |
-| `debug/tests.c` | `trigger_divide_error()` vb. exception tetikleyicileri |
+| `selftest` (`kernel/tests/selftest.c`) | Bellek, görevler, oops kurtarma, VFS, pipe, FAT32, ELF, TCP, firewall, DNS, GUI, PNG, HTML + sızıntı ölçümü |
+| `abitest` (`user_apps/bin/abitest.c`) | Syscall ABI'si: dosya, dizin, fd, exec, ortam, errno |
+| `systest` (`user_apps/bin/systest.c`) | malloc, hatalı işaretçiler, işlemler, httpd, ftpd, ftp istemcisi, telnetd + sızıntı ölçümü |
+| `sectest` (`user_apps/bin/sectest.c`) | Yetkisiz programın reddedildiği; `systest` başlatır |
+| `test-net` (`tools/test_net.py`) | Telnet ve FTP, dışarıdan ve standart istemciyle; web yönetiminin kapalı olduğu |
+| `test-lan` (`tools/test_lan.py`) | NAT olmadan aynı Ethernet üzerinde DHCP, ARP, HTTP, FTP, telnet, DNS ve güvenlik duvarı; `dnsmasq`, `curl`, `nmap` ister |
+
+İlk üçü çalışan sistemde konsol komutu olarak da kullanılabilir.
 
 ---
 
@@ -1914,7 +1775,7 @@ make all
 **Derleme bayrakları:**
 
 ```makefile
-CFLAGS  = -ffreestanding -O2 -Wall -Wextra -Wunused-function -m32 -nostdlib \
+CFLAGS  = -ffreestanding -O2 -Wall -Wextra -Wunused-function -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -nostdlib \
           -fno-stack-protector -fno-builtin -fno-pic -fno-pie \
           -Iinclude -Ikernel/include
 LDFLAGS = -T kernel/linker.ld -m elf_i386 --no-undefined
@@ -1925,13 +1786,14 @@ ASFLAGS = -f bin
 
 ```bash
 # Kullanıcı modu ağ (SLIRP NAT) — en kolay yol
-make run-vbe
+make run              # bellek: make run MEM=128M
+make run-disk         # diski yeniden oluşturmaz: önceki çalışmada değişen dosya ve ayarlar durur
 
 # TAP arayüzü ile (köprülü ağ, root gerektirir)
 sudo ip tuntap add dev tap0 mode tap user $USER
 sudo ip link set tap0 up
 sudo ip addr add 192.168.50.1/24 dev tap0
-make run
+make run-tap
 ```
 
 **QEMU parametreleri:**
@@ -1941,9 +1803,18 @@ make run
 -m 64M
 -no-reboot -no-shutdown
 -device VGA,vgamem_mb=16
--serial stdio              ← tüm kernel logları burada
+-serial stdio              ← konsol ve kernel logları burada
+-debugcon file:logs/…      ← aynı çıktı + debug satırları, dosyaya
 -netdev user,id=n1 -device rtl8139,netdev=n1
 ```
+
+**Loglar:** her `make run`, `logs/<tarih_saat>/` klasörü açar; `logs/son` en sonuncuyu gösterir.
+
+| Dosya | İçerik |
+|---|---|
+| `hatalar.log` | Özet: panic, oops, çöken program, hata ve uyarılar; adresler fonksiyon adına çevrilmiş. QEMU kapanınca yazılır |
+| `zerux.log` | Kernel'in bütün çıktısı (debug dahil). Çalışırken izlemek için: `tail -f logs/son/zerux.log` |
+| `qemu.log` | CPU sıfırlamaları (triple fault) ve hatalı aygıt erişimleri |
 
 ### İlk Adımlar
 
@@ -1952,7 +1823,7 @@ make run
 zerux:/# help
 zerux:/# ifconfig
 zerux:/# ls /disk/fat0
-zerux:/# ls /disk/fat0/BIN
+zerux:/# ls /disk/fat0/bin
 zerux:/# hello
 zerux:/# ping 8.8.8.8
 zerux:/# ps
@@ -1962,8 +1833,8 @@ zerux:/# meminfo
 #   Masaüstü ikonlarına tıklayarak Tarayıcı / Dosyalar / Terminal /
 #   Güvenlik / Görevler uygulamalarını aç
 
-# WebOS'a bağlan (SLIRP modunda port yönlendirme gerekir):
-#   http://<zerux-ip>/
+# Uzaktan bağlan (başka bir terminalde):
+#   telnet 127.0.0.1 2323
 ```
 
 ### Yeni Bir Uygulama Ekleme
@@ -1995,35 +1866,36 @@ zerux/
 │   ├── kernel.c                kernel_main — açılış zinciri + idle loop
 │   ├── linker.ld               0x100000, .entry ilk
 │   ├── arch/                   GDT · TSS · IDT · ISR · PIC · IRQ · syscall · usermode
+│   │                           acpi · smp (diğer çekirdekleri bulma ve uyandırma)
 │   ├── mm/                     pmm.c · vmm.c · kheap.c
 │   ├── task/                   task.c · scheduler.c · elf.c · sync.c · wait.c · object.c
 │   ├── fs/                     vfs · rootfs · fat32 · devfs · procfs · userfs · pipe
 │   ├── net/                    net · tcp · tcp_timer · udp · dhcp · dns · socket
-│   │                           firewall · http_parser · websocket
+│   │                           firewall
 │   ├── drivers/                vbe · framebuffer · surface · gfx2d · dirty_rect
 │   │                           png · inflate · bmp · font8x16.h
 │   │                           ata · pci · rtl8139 · rtl8168 · usb · uhci · usb_hid_mouse
-│   │                           keyboard · mouse · timer · rtc · serial · klog · vbe_terminal
-│   ├── gui/                    window · compositor · desktop_ui · gui
-│   │                           browser_app · terminal_app · explorer_app
-│   │                           firewall_app · taskmgr_app
+│   │                           keyboard · mouse · timer · rtc · serial · klog
+│   ├── gui/                    window · compositor · desktop_ui
 │   ├── shell/                  shell_core · shell_parser · shell_dispatch
 │   ├── commands/               cmd_sys · cmd_task · cmd_fs · cmd_net
-│   ├── apps/                   http_server.c · http_client.c
-│   ├── tests/                  net/test_tcp.c
-│   ├── debug/                  tests.c
+│   ├── security/               security.c — program yetkileri
+│   ├── tests/                  selftest · selftest_gui · faultinject
 │   └── include/                ~70 başlık dosyası
-├── apps/aurora/                url · http_client · dom · html_parser
 ├── user_apps/
 │   ├── Makefile
-│   ├── linker.ld               ENTRY(_start), . = 0x08048000
+│   ├── linker.ld               ENTRY(_start), . = 0x50000000
 │   ├── libc/                   crt0.asm · syscalls.c · stdio.c · string.c
+│   │                           resolv.c (DNS) · http.c → libznet.a
 │   ├── include/                syscall.h · stdio.h · string.h · dirent.h · ftp_common.h
 │   ├── api/                    ZXAPI — core · memory · process · ipc · io
 │   │                           gui · network · system
+│   ├── libzui/                 arayüz kütüphanesi → libzui.a
+│   ├── apps/                   terminal · taskmgr · firewall (çok dosyalı uygulamalar)
 │   └── bin/                    hello · merhaba · ls · cat · echo · clear
-│                               testapp · ftp · ftpd
-├── web/                        WebOS ön yüzü — desktop.js · style.css · index.html
+│                               testapp · ftp · ftpd · httpd · telnetd · init · wget · host
+├── web/                        index.html (Aurora test sayfası) · eski web masaüstü kaynakları (imaja konmaz)
+├── config/                     theme.cfg (imajda /CFG)
 ├── tools/mkfat32.py            FAT32 imaj üretici + otomatik ELF keşfi
 ├── BURADA/                     Ekran görüntüleri ve PNG varlıkları
 ├── Notlar/                     Geliştirme planları (FAZ1–FAZ6)
@@ -2041,7 +1913,6 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 - **PAE yok** → 4 GB fiziksel bellek tavanı
 - **SMP yok** — tek çekirdek
 - Shadow buffer statik `1024×768` boyutunda (BSS'te 3 MB); daha büyük çözünürlük için yeniden boyutlandırma gerekir
-- MBR partition tablosu FAT32'yi **LBA 256**'da gösteriyor, ancak Makefile `seek=512` ile yazıyor ve `fat32.c` içinde `FAT32_VOLUME_START_LBA 512`. Gerçek mount noktası **512**'dir; MBR tablosu ve `mkfat32.py` docstring'i eski bilgidir
 
 ### Bellek ve Süreç
 
@@ -2050,7 +1921,7 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 - `SYS_THREAD` create henüz stub — gerçek `kthread_create`'e bağlanmamış
 - `SYS_TIME` tarih sorgusu sabit değer döndürüyor (2026/9/5) — RTC'ye bağlanmamış
 - `SYS_ENV` her zaman `-1` döndürüyor
-- **`kthread_create` dönüş adresi kurmuyor** — thread'ler `return` yapamaz, manuel ZOMBIE işaretlemesi gerekir (Aurora fetch thread'inde bu geçici çözüm uygulanmış)
+- **`kthread_create` dönüş adresi kurmuyor** — thread'ler `return` yapamaz, manuel ZOMBIE işaretlemesi gerekir
 
 ### ZXAPI
 
@@ -2068,17 +1939,15 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 
 ### Dosya Sistemi
 
-- FAT32 yalnızca **8.3 kısa isim** destekliyor (LFN yok), 1 sektör/cluster
+- FAT32: harf eşleştirme yalnızca ASCII (`Ğ` ile `ğ` ayrı addır), dosya tarihleri 1 Ocak 1980, imaj 1 sektör/cluster
 - `userfs` düğüm başına 4 KB, toplam 64 düğüm ile sınırlı
 - `SYS_CREAT` yalnızca `/disk/fat0/` kökünde, alt dizinsiz (flat) dosya yaratabiliyor
 
 ### Ağ ve Tarayıcı
 
 - **TLS/HTTPS yok** — Aurora `https://` URL'lerini ayrıştırır ama reddeder
-- Aurora **`Transfer-Encoding: chunked` çözmüyor** — chunked cevapta ham hex chunk-size satırları body'de görünür
-- Aurora cevapları **24 KB'ta kesiliyor**; DOM 512 düğüm, layout 1024 kutu ile sınırlı
+- Aurora: sayfa en çok 2 MB, 20 000 düğüm; CSS ve JavaScript yok
 - Aurora yalnızca **GET** destekliyor (POST/HEAD yok)
-- `firewall add` shell komutu her zaman `/32` DROP kuralı ekliyor — CIDR/port/MAC/yön parametreleri motorda var ama yalnızca WebOS API'sinden erişilebiliyor
 
 ### USB
 
@@ -2089,14 +1958,14 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 ### FTP ve Shell
 
 - FTP **tek eşzamanlı oturum** (sequential accept)
-- Gerçek `PASV` yok (sabit veri portu), alt dizin desteklenmiyor, `TYPE` yok sayılıyor
-- FTP kimlik bilgileri kaynak kodda sabit (`zerux`/`zerux`)
+- FTP veri portu sabit (2122), alt dizin desteklenmiyor, aynı anda tek istemci
+- Telnet ve FTP şifrelenmez; `login.cfg` parolayı düz metin tutar
 - Shell komut adları 32 karakterle sınırlı
 - `/BIN` fallback senkron (`task_waitpid` ile bloklar) — arka plan `&` operatörü yok
 
 ### Web Arayüzü
 
-- `web/index.html` şu an WebOS masaüstü değil, **Aurora layout motoru test sayfasıdır**. `desktop.js` ve `style.css` WebOS arayüzünü içerir ancak `index.html` bunlara referans vermez
+- `web/index.html` **Aurora layout motoru test sayfasıdır**. `desktop.js` ve `style.css` eski web masaüstünün kaynaklarıdır; disk imajına konmaz
 
 ---
 
@@ -2105,15 +1974,14 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 - [ ] ZXAPI syscall numarası uyuşmazlığının düzeltilmesi
 - [ ] `SYS_THREAD` create'in gerçek `kthread_create`'e bağlanması
 - [ ] `sys_virtual_free` fiziksel frame iadesi
-- [ ] `SYS_GETIFADDR` syscall'ı → FTP'de gerçek `PASV` desteği
-- [ ] FAT32 uzun dosya adı (LFN) desteği
-- [ ] Aurora: chunked transfer-encoding çözücü
+- [x] FAT32 uzun dosya adı (LFN) desteği
+- [x] Aurora: chunked transfer-encoding çözücü
 - [ ] TLS/HTTPS katmanı (`ZX_SOCKET_TLS` zaten rezerve)
 - [ ] `ZX_PROTOCOL` çerçevesi üzerine MQTT/SMTP eklentileri
 - [ ] Shell: arka plan işleri (`&`), boru hattı (`|`) operatörleri
 - [ ] USB: çoklu cihaz, klavye HID sınıf sürücüsü
 - [ ] APIC/IOAPIC (8259A yerine)
-- [ ] `index.html`'in WebOS masaüstüne geri bağlanması
+- [ ] SSH (telnet yerine)
 
 ---
 

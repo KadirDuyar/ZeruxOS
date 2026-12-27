@@ -3,22 +3,29 @@
 #include "../../core/zx_handle.h"
 
 #define SYS_WRITE   1
-#define SYS_READ    7
+#define SYS_READ    9   /* ZX_SYS_READ */
 #define SYS_SOCKET  14
 #define SYS_CONNECT 18
 
 extern int syscall3(int sys_num, int arg1, int arg2, int arg3);
 extern int syscall1(int sys_num, int arg1);
 
-/* Basit htons / inet_addr implementasyonlari stub */
-static WORD host_to_net_short(WORD v) { return (v >> 8) | (v << 8); }
+static WORD host_to_net_short(WORD v) { return (WORD)((v >> 8) | (v << 8)); }
 
-static DWORD parse_ip(const char* ip_str) {
-    /* Basit IP parsing stub (Kernel tarafindaki arp/ip stack'e baglanacak).
-       Ornek: "192.168.1.10" -> 0x0A01A8C0 (little endian)
-       Simdilik dummy bir IP donelim (0x0). */
-    (void)ip_str;
-    return 0x0; 
+/* "192.168.1.10" -> ağ bayt sırası. Dönüş: 0 | -1 (geçersiz) */
+static int parse_ip(const char *s, DWORD *out) {
+    BYTE part[4];
+    if (!s) return -1;
+    for (int i = 0; i < 4; i++) {
+        int v = 0, digits = 0;
+        while (*s >= '0' && *s <= '9' && digits < 4) { v = v * 10 + (*s++ - '0'); digits++; }
+        if (!digits || v > 255) return -1;
+        if (*s != (i < 3 ? '.' : '\0')) return -1;
+        s++;
+        part[i] = (BYTE)v;
+    }
+    *out = (DWORD)part[0] | ((DWORD)part[1] << 8) | ((DWORD)part[2] << 16) | ((DWORD)part[3] << 24);
+    return 0;
 }
 
 HANDLE SocketCreate(DWORD socket_type) {
@@ -45,7 +52,8 @@ BOOL SocketConnect(HANDLE socket, LPCSTR ip, WORD port) {
     
     addr.sin_family = 2; /* AF_INET */
     addr.sin_port = host_to_net_short(port);
-    addr.sin_addr = parse_ip(ip);
+    if (parse_ip(ip, &addr.sin_addr) < 0) { SetLastError(ZX_ERROR_INVALID_PARAMETER); return FALSE; }
+    for (int i = 0; i < 8; i++) addr.sin_zero[i] = 0;
     
     int res = syscall3(SYS_CONNECT, (uint32_t)socket, (uint32_t)&addr, 16);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }

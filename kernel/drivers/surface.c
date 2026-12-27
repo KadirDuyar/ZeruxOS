@@ -6,10 +6,12 @@
 
 #include "surface.h"
 #include "kheap.h"
+#include "pmm.h"
 #include <stddef.h>
 
 gfx_surface_t *surface_create(uint32_t width, uint32_t height) {
     if (width == 0 || height == 0) return NULL;
+    if (width > 0x3FFFFFFFu / height) return NULL;   /* width * height * 4 taşmasın */
 
     gfx_surface_t *surf = (gfx_surface_t *)kzalloc(sizeof(gfx_surface_t));
     if (!surf) return NULL;
@@ -25,14 +27,51 @@ gfx_surface_t *surface_create(uint32_t width, uint32_t height) {
     surf->height       = height;
     surf->pitch        = width; /* tightly packed, no row padding */
     surf->owns_memory  = true;
+    surf->is_shared    = false;
+    surf->byte_size    = 0;
+    surface_reset_clip(surf);
+    return surf;
+}
+
+/* Kernel'in kendi işleri (sayfa tabloları, ağ) için bırakılan çerçeve payı */
+#define SHARED_RESERVE 256u
+
+/* Piksel belleği kernel heap'inden değil doğrudan çerçevelerden gelir: birkaç büyük
+ * pencere 32 MB'lık heap'i tüketip kernel'i belleksiz bırakamasın. */
+gfx_surface_t *surface_create_shared(uint32_t width, uint32_t height) {
+    if (width == 0 || height == 0 || width > 2048u || height > 2048u) return NULL;
+    uint32_t bytes = (width * height * (uint32_t)sizeof(uint32_t) + PMM_PAGE_SIZE - 1u) & ~(PMM_PAGE_SIZE - 1u);
+    uint32_t pages = bytes / PMM_PAGE_SIZE;
+    if (pages + SHARED_RESERVE > pmm_get_free_blocks()) return NULL;
+
+    gfx_surface_t *surf = (gfx_surface_t *)kzalloc(sizeof(gfx_surface_t));
+    if (!surf) return NULL;
+    uint32_t *pixels = (uint32_t *)pmm_alloc_blocks(pages);
+    if (!pixels) {
+        kfree(surf);
+        return NULL;
+    }
+    for (uint32_t i = 0; i < bytes / 4u; i++) pixels[i] = 0;   /* eski içerik programa sızmasın */
+
+    surf->pixels      = pixels;
+    surf->width       = width;
+    surf->height      = height;
+    surf->pitch       = width;
+    surf->owns_memory = true;
+    surf->is_shared   = true;
+    surf->byte_size   = bytes;
     surface_reset_clip(surf);
     return surf;
 }
 
 void surface_destroy(gfx_surface_t *surf) {
     if (!surf) return;
-    if (surf->owns_memory && surf->pixels) {
-        kfree(surf->pixels);
+    if (surf->owns_memory) {
+        if (surf->is_shared) {
+            pmm_free_blocks(surf->pixels, surf->byte_size / PMM_PAGE_SIZE);
+        } else if (surf->pixels) {
+            kfree(surf->pixels);
+        }
     }
     kfree(surf);
 }
@@ -45,6 +84,8 @@ void surface_wrap(gfx_surface_t *out, uint32_t *pixels,
     out->height       = height;
     out->pitch        = pitch;
     out->owns_memory  = false;
+    out->is_shared    = false;
+    out->byte_size    = 0;
     out->is_dirty     = false;
     surface_reset_clip(out);
 }

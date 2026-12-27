@@ -14,6 +14,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "idt.h"
 #include "serial.h"
 #include "ports.h"
@@ -44,6 +45,10 @@ void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags) {
     idt[num].high_offset = (uint16_t)((base >> 16) & 0xFFFF);
 }
 
+void idt_load_cpu(void) {
+    __asm__ volatile ("lidt %0" : : "m"(idtr) : "memory");
+}
+
 /* =============================================================================
  * idt_init() — IDT Tablosunu Sıfırla ve CPU'ya Yükle
  * =============================================================================
@@ -63,18 +68,8 @@ void idt_init(void) {
     idtr.base  = (uint32_t)&idt;
 
     /* 3. `lidt` instruction'ı ile IDTR'yi CPU'ya yükle
-     *
-     * inline asm syntax:
-     *   "lidt %0" : operand 0 (m constraint = memory)
-     *   "m"(idtr) : derleyiciye idtr struct'ının adresini operand olarak vermesini söyler
      */
-    __asm__ volatile (
-        "lidt %0"
-        :
-        : "m"(idtr)
-        : "memory"
-    );
+    idt_load_cpu();
 
-    serial_printf("[IDT] Initialized 256 gates (base: %p, limit: 0x%x)\n",
-                  (void*)idtr.base, idtr.limit);
+    kdbg("cpu", "IDT: 256 gates at %p", (void*)idtr.base);
 }

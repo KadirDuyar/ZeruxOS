@@ -4,6 +4,10 @@
  * =============================================================================
  */
 
+#include "fpu.h"
+#include "window.h"
+#include "cpu.h"
+#include "klog.h"
 #include "elf.h"
 #include "serial.h"
 
@@ -17,31 +21,31 @@ int elf32_check_header(const elf32_ehdr_t *ehdr) {
 
     /* Check Magic (0x7F 'E' 'L' 'F') */
     if (*(uint32_t*)ehdr->e_ident != ELF_MAGIC) {
-        serial_printf("[ELF] Error: Invalid Magic Number\n");
+        kerr("elf", "Invalid Magic Number");
         return 0;
     }
 
     /* Check Class (32-bit) */
     if (ehdr->e_ident[EI_CLASS] != ELFCLASS32) {
-        serial_printf("[ELF] Error: Not a 32-bit ELF\n");
+        kerr("elf", "Not a 32-bit ELF");
         return 0;
     }
 
     /* Check Endianness (Little Endian) */
     if (ehdr->e_ident[EI_DATA] != ELFDATA2LSB) {
-        serial_printf("[ELF] Error: Not Little Endian\n");
+        kerr("elf", "Not Little Endian");
         return 0;
     }
 
     /* Check Machine (x86) */
     if (ehdr->e_machine != EM_386) {
-        serial_printf("[ELF] Error: Not compiled for x86 (EM_386)\n");
+        kerr("elf", "Not compiled for x86 (EM_386)");
         return 0;
     }
 
     /* Check Type (Executable) */
     if (ehdr->e_type != ET_EXEC) {
-        serial_printf("[ELF] Error: Not an Executable (ET_EXEC)\n");
+        kerr("elf", "Not an Executable (ET_EXEC)");
         return 0;
     }
 
@@ -49,25 +53,7 @@ int elf32_check_header(const elf32_ehdr_t *ehdr) {
 }
 
 /* =============================================================================
- * elf32_dump_header() — Print ELF Header Details
- * =============================================================================
- */
-void elf32_dump_header(const elf32_ehdr_t *ehdr) {
-    if (!ehdr) return;
-
-    serial_printf("=== ELF32 Header Dump ===\n");
-    serial_printf("  Magic    : 0x%x\n", *(uint32_t*)ehdr->e_ident);
-    serial_printf("  Type     : %d (2=EXEC)\n", ehdr->e_type);
-    serial_printf("  Machine  : %d (3=386)\n", ehdr->e_machine);
-    serial_printf("  Entry Pt : 0x%x\n", ehdr->e_entry);
-    serial_printf("  PH Off   : %u bytes\n", ehdr->e_phoff);
-    serial_printf("  PH Num   : %u\n", ehdr->e_phnum);
-    serial_printf("  PH Size  : %u bytes\n", ehdr->e_phentsize);
-    serial_printf("=========================\n");
-}
-
-/* =============================================================================
- * elf32_load_and_exec() — Load ELF from VFS and Create Ring 3 Process
+ * ELF yükleme — Aşama 1 (spawn / execve ortak çekirdeği)
  * =============================================================================
  */
 #include "vfs.h"
@@ -75,131 +61,246 @@ void elf32_dump_header(const elf32_ehdr_t *ehdr) {
 #include "vmm.h"
 #include "pmm.h"
 #include "task.h"
+#include "security.h"
+#include "zerux/abi.h"
 
-int elf32_load_and_exec(const char *path, int argc, const char **argv) {
-    serial_printf("[ELF] Attempting to load '%s'\n", path);
+#define ELF_MAX_FILE_SIZE (4u * 1024u * 1024u)
 
-    int fd = vfs_open(path, 0);
-    if (fd < 0) {
-        serial_printf("[ELF] Failed to open '%s'\n", path);
-        return -1;
-    }
+/* Yolu çağıran görevin cwd'sine göre mutlak yola çevirir */
+static int elf_resolve_path(const char *path, char *out, uint32_t out_sz) {
+    task_t *cur = task_get_current();
+    const char *cwd = (cur && cur->cwd[0] == '/') ? cur->cwd : "/";
+    return vfs_path_normalize(cwd, path, out, out_sz);
+}
 
-    /* GCC page-aligns segments, so even a small C program can have a 12KB+ ELF file.
-     * We allocate 64KB to ensure we read the entire file. */
-    uint32_t file_size = 65536; 
-    uint8_t *file_buf = kmalloc(file_size);
-    if (!file_buf) {
-        serial_printf("[ELF] Out of memory allocating file buffer\n");
+static const char *elf_basename(const char *path) {
+    const char *b = path;
+    for (const char *p = path; *p; p++) if (*p == '/') b = p + 1;
+    return *b ? b : path;
+}
+
+/* 'virt' bu süreçte zaten map'li bir kullanıcı sayfası mı? Fiziksel adres | 0 */
+static uint32_t elf_user_page(page_directory_t *pdir, uint32_t virt) {
+    const uint32_t need = VMM_FLAG_PRESENT | VMM_FLAG_USER;
+    pd_entry_t pde = pdir->entries[virt >> 22];
+    if ((pde & need) != need) return 0;
+    pt_entry_t pte = ((page_table_t*)(pde & 0xFFFFF000u))->entries[(virt >> 12) & 0x3FF];
+    return ((pte & need) == need) ? (pte & 0xFFFFF000u) : 0;
+}
+
+/* ELF dosyasını yeni bir sayfa dizinine yükler. 0 | -errno.
+ * Başarıda *out_pdir sahipliği çağırana geçer. */
+static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
+                          uint32_t *out_entry, uint32_t *out_brk) {
+    kdbg("elf", "Loading '%s'", abs_path);
+
+    vfs_node_t *node = vfs_lookup(abs_path);
+    if (!node) return -ZX_ENOENT;
+    if (vfs_node_type(node) == VFS_DIRECTORY) return -ZX_EACCES;
+    if (vfs_node_type(node) != VFS_FILE) return -ZX_ENOEXEC;
+
+    int fd = vfs_open(abs_path, 0);
+    if (fd < 0) return -ZX_ENOENT;
+
+    /* Dosya boyutunu VFS node'undan öğren; bilinmiyorsa 64KB'lık tampon kullan.
+     * Kırpılmış (truncated) bir ELF asla yüklenmez. */
+    uint32_t known_size = node->length;
+    uint32_t file_size = known_size ? known_size : 65536u;
+    if (file_size > ELF_MAX_FILE_SIZE) {
+        kwarn("elf", "REJECTED: '%s' too large (%u bytes)", abs_path, file_size);
         vfs_close(fd);
-        return -1;
+        return -ZX_E2BIG;
     }
 
-    int bytes_read = vfs_read(fd, file_buf, file_size);
+    /* +1: boyutu bilinmeyen dosyalarda kırpılmayı tespit etmek için */
+    uint8_t *file_buf = kmalloc(file_size + 1);
+    if (!file_buf) {
+        vfs_close(fd);
+        return -ZX_ENOMEM;
+    }
+
+    int bytes_read = 0;
+    while ((uint32_t)bytes_read < file_size + 1) {
+        int r = vfs_read(fd, file_buf + bytes_read, file_size + 1 - (uint32_t)bytes_read);
+        if (r <= 0) break;
+        bytes_read += r;
+    }
     vfs_close(fd);
 
-    if (bytes_read == (int)file_size) {
-        serial_printf("[ELF] WARNING: File size reached 64KB limit. It might be truncated!\n");
-    }
-
-    if (bytes_read < (int)sizeof(elf32_ehdr_t)) {
-        serial_printf("[ELF] File too small to be an ELF\n");
-        kfree(file_buf);
-        return -1;
-    }
-
+    int err = 0;
     elf32_ehdr_t *ehdr = (elf32_ehdr_t*)file_buf;
 
-    if (!elf32_check_header(ehdr)) {
-        serial_printf("[ELF] Invalid ELF format in '%s'\n", path);
-        kfree(file_buf);
-        return -1;
+    if ((uint32_t)bytes_read > file_size) {
+        kwarn("elf", "REJECTED: '%s' exceeds %u byte buffer (would be truncated)", abs_path, file_size);
+        err = -ZX_E2BIG;
+    } else if (bytes_read < (int)sizeof(elf32_ehdr_t) || !elf32_check_header(ehdr)) {
+        kwarn("elf", "Invalid ELF format in '%s'", abs_path);
+        err = -ZX_ENOEXEC;
+    } else if ((uint64_t)ehdr->e_phoff + (uint64_t)ehdr->e_phnum * (uint64_t)ehdr->e_phentsize > (uint64_t)bytes_read
+               || ehdr->e_phentsize < sizeof(elf32_phdr_t)) {
+        kwarn("elf", "REJECTED: Program Headers exceed file size in '%s'", abs_path);
+        err = -ZX_ENOEXEC;
     }
+    if (err) { kfree(file_buf); return err; }
 
-    /* Adım 1.5: e_phnum Sınır Kontrolü (Güvenlik) - Integer Overflow Korumalı */
-    if ((uint64_t)ehdr->e_phoff + (uint64_t)ehdr->e_phnum * (uint64_t)ehdr->e_phentsize > (uint64_t)bytes_read) {
-        serial_printf("[ELF] REJECTED: Program Headers exceed file size in '%s'\n", path);
-        kfree(file_buf);
-        return -1;
-    }
-
-    /* Adım 2: Süreç İzolasyonu - Yeni Page Directory oluştur */
     page_directory_t *pdir = vmm_create_user_dir();
-    if (!pdir) {
-        serial_printf("[ELF] Failed to create Page Directory\n");
-        kfree(file_buf);
-        return -1;
-    }
-
-    elf32_phdr_t *phdr = (elf32_phdr_t*)(file_buf + ehdr->e_phoff);
+    if (!pdir) { kfree(file_buf); return -ZX_ENOMEM; }
 
     uint32_t max_vaddr = 0;
+    for (int i = 0; i < ehdr->e_phnum && !err; i++) {
+        elf32_phdr_t *ph = (elf32_phdr_t*)(file_buf + ehdr->e_phoff + (uint32_t)i * ehdr->e_phentsize);
+        if (ph->p_type != PT_LOAD) continue;
 
-    serial_printf("=== ELF32 Program Headers ===\n");
-    for (int i = 0; i < ehdr->e_phnum; i++) {
-        if (phdr[i].p_type == PT_LOAD) {
-            uint32_t memsz = phdr[i].p_memsz;
-            uint32_t filesz = phdr[i].p_filesz;
-            uint32_t vaddr = phdr[i].p_vaddr;
-            uint32_t offset = phdr[i].p_offset;
+        uint32_t memsz  = ph->p_memsz;
+        uint32_t filesz = ph->p_filesz;
+        uint32_t vaddr  = ph->p_vaddr;
+        uint32_t offset = ph->p_offset;
 
-            /* Adım 2.5: Güvenlik vaddr Doğrulaması (Privilege Escalation Koruması) */
-            /* User Space = 0x08048000. Altındaki her şey (0x0 - 32MB arası) Kernel paylaşımlı alandır. */
-            if (vaddr < 0x08048000 || (uint64_t)vaddr + memsz > 0xC0000000) {
-                serial_printf("[ELF] REJECTED: p_vaddr (0x%x) points to kernel/invalid memory!\n", vaddr);
-                pmm_free_block(pdir); /* Sızıntıyı önle */
-                kfree(file_buf);
-                return -1;
-            }
+        /* Segmentler kullanıcı bölgesinde kalmalı (kernel/stack'e taşmamalı) */
+        if (vaddr < VMM_USER_BASE || (uint64_t)vaddr + memsz > USER_HEAP_LIMIT) {
+            kwarn("elf", "REJECTED: p_vaddr (0x%x) points to kernel/invalid memory!", vaddr);
+            err = -ZX_ENOEXEC;
+            break;
+        }
+        /* Segment verisi dosya sınırları içinde olmalı (OOB okuma koruması) */
+        if (filesz > memsz || (uint64_t)offset + (uint64_t)filesz > (uint64_t)bytes_read) {
+            kwarn("elf", "REJECTED: segment data (off 0x%x, size %u) exceeds file bounds!", offset, filesz);
+            err = -ZX_ENOEXEC;
+            break;
+        }
+        if (vaddr + memsz > max_vaddr) max_vaddr = vaddr + memsz;
 
-            if (vaddr + memsz > max_vaddr) {
-                max_vaddr = vaddr + memsz;
-            }
-
-            serial_printf("  [PT_LOAD] Offset: 0x%x -> VAddr: 0x%x (MemSz: %u bytes)\n", offset, vaddr, memsz);
-
-            /* Allocate and Map Pages for this segment */
-            for (uint32_t j = 0; j < memsz; j += 4096) {
-                void *phys = pmm_alloc_block();
-                if (!phys) {
-                    serial_printf("[ELF] Out of physical memory!\n");
-                    pmm_free_block(pdir);
-                    kfree(file_buf);
-                    return -1;
-                }
-
-                vmm_map_page(pdir, vaddr + j, (uint32_t)phys, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER);
-
-                /* Initialize page to 0 (BSS) */
-                uint8_t *dest = (uint8_t*)phys;
+        /* Segment sayfa sınırında başlamayabilir ve önceki segmentle aynı
+         * sayfayı paylaşabilir: sayfa sayfa ilerle, map'li sayfayı yeniden kullan. */
+        for (uint32_t page = vaddr & ~0xFFFu; memsz && page < vaddr + memsz; page += 4096) {
+            uint8_t *dest = (uint8_t*)elf_user_page(pdir, page);
+            if (!dest) {
+                dest = (uint8_t*)pmm_alloc_block();
+                if (!dest) { err = -ZX_ENOMEM; break; }
                 for (int k = 0; k < 4096; k++) dest[k] = 0;
-
-                /* Copy file data into the physical page */
-                if (j < filesz) {
-                    uint32_t to_copy = (filesz - j > 4096) ? 4096 : (filesz - j);
-                    uint8_t *src = file_buf + offset + j;
-                    for (uint32_t k = 0; k < to_copy; k++) dest[k] = src[k];
+                if (vmm_map_page(pdir, page, (uint32_t)dest,
+                                 VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER) < 0) {
+                    pmm_free_block(dest);
+                    err = -ZX_ENOMEM;
+                    break;
                 }
             }
+            uint32_t from = (page > vaddr) ? page : vaddr;                        /* bu sayfadaki ilk bayt */
+            uint32_t to   = (page + 4096 < vaddr + filesz) ? page + 4096 : vaddr + filesz;
+            for (uint32_t a = from; a < to; a++) dest[a - page] = file_buf[offset + (a - vaddr)];
         }
     }
-    serial_printf("=============================\n");
 
-    /* Create the task using the new Page Directory */
-    task_t *new_task = user_process_create((void (*)(void))ehdr->e_entry, "ELF App", pdir, argc, argv);
-    if (!new_task) {
-        serial_printf("[ELF] Failed to create user process\n");
-        kfree(file_buf);
-        return -1;
-    } else {
-        /* Initialize User Heap (sbrk) */
-        uint32_t heap_start = (max_vaddr + 0xFFF) & ~0xFFF; /* Align to 4KB */
-        new_task->heap_start = heap_start;
-        new_task->heap_end = heap_start;
+    uint32_t entry = ehdr->e_entry;
+    kfree(file_buf);
 
-        serial_printf("[ELF] Application loaded and scheduled. PID: %u\n", new_task->pid);
+    if (err) {
+        vmm_free_dir(pdir);
+        return err;
     }
 
-    kfree(file_buf);
-    return new_task->pid;
+    *out_pdir  = pdir;
+    *out_entry = entry;
+    *out_brk   = (max_vaddr + 0xFFFu) & ~0xFFFu;
+    return 0;
+}
+
+/* =============================================================================
+ * elf32_spawn() — Yeni işlem (posix_spawn benzeri). pid | -errno
+ * =============================================================================
+ * envp == NULL: ortam miras alınır. user_src: argv/envp Ring 3 belleğinde mi.
+ */
+int elf32_spawn(const char *path, const char *const *argv, const char *const *envp, int user_src) {
+    char abs[ZX_PATH_MAX];
+    int r = elf_resolve_path(path, abs, sizeof(abs));
+    if (r < 0) return r;
+
+    /* argv'yi ELF'i yüklemeden ÖNCE kopyala/doğrula (EFAULT erken dönsün) */
+    task_args_t args;
+    r = task_args_pack(&args, argv, envp, user_src);
+    if (r < 0) return r;
+
+    page_directory_t *pdir = NULL;
+    uint32_t entry = 0, brk = 0;
+    r = elf_load_image(abs, &pdir, &entry, &brk);
+    if (r < 0) { task_args_free(&args); return r; }
+
+    int pid = user_process_create(entry, brk, abs, pdir, &args);
+    task_args_free(&args);
+    if (pid < 0) vmm_free_dir(pdir);
+    else kdbg("elf", "'%s' scheduled as PID %d", abs, pid);
+    return pid;
+}
+
+/* =============================================================================
+ * elf32_spawn_detached() — Başlatıp beklemeyen kernel thread'leri için
+ * =============================================================================
+ * İşlem PID 1'e (reaper) devredilir; bitince zombi kalmaz. argv kernel belleğidir.
+ */
+int elf32_spawn_detached(const char *path, const char *const *argv) {
+    int pid = elf32_spawn(path, argv, NULL, 0);
+    if (pid < 0) return pid;
+    uint32_t fl = irq_save();
+    task_t *head = task_get_list_head(), *t = head;
+    do {
+        if (t->pid == (uint32_t)pid) { t->parent_pid = 1; break; }
+        t = t->next;
+    } while (t != head);
+    irq_restore(fl);
+    return pid;
+}
+
+/* =============================================================================
+ * elf32_execve() — Çağıran işlemin görüntüsünü değiştirir
+ * =============================================================================
+ * Başarıda: yeni sayfa dizini etkin, eskisi serbest; *out_entry / *out_esp
+ * syscall dönüş çerçevesine yazılmalıdır. Hata durumunda eski görüntü
+ * dokunulmadan kalır (Linux'taki "point of no return" öncesi hata).
+ * Açık fd'ler, cwd, pid ve ebeveyn korunur.
+ */
+int elf32_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
+                 uint32_t *out_entry, uint32_t *out_esp) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+
+    char abs[ZX_PATH_MAX];
+    int r = elf_resolve_path(path, abs, sizeof(abs));
+    if (r < 0) return r;
+
+    /* Eski adres alanı yok edilmeden önce argv/envp kernel'e kopyalanır */
+    task_args_t args;
+    r = task_args_pack(&args, argv, envp, user_src);
+    if (r < 0) return r;
+
+    page_directory_t *pdir = NULL;
+    uint32_t entry = 0, brk = 0, esp = 0;
+    r = elf_load_image(abs, &pdir, &entry, &brk);
+    if (r < 0) { task_args_free(&args); return r; }
+
+    r = task_build_user_stack(pdir, &args, &esp);
+    if (r == 0) r = task_set_env(t, &args);
+    task_args_free(&args);
+    if (r < 0) { vmm_free_dir(pdir); return r; }
+
+    /* Point of no return: yeni görüntüye geç. Eski görüntünün pencereleri, eşlemeleri
+     * eski sayfa dizininde olduğu için onunla birlikte gider. */
+    wm_release_owner_windows((int32_t)t->pid);
+    page_directory_t *old = t->page_directory;
+    t->page_directory = pdir;
+    vmm_switch_page_directory(pdir);
+    vmm_free_dir(old);
+
+    fpu_reset(t);
+    t->heap_start = brk;
+    t->heap_end   = brk;
+    const char *bn = elf_basename(abs);
+    uint32_t i = 0;
+    for (; bn[i] && i < TASK_NAME_MAX_LEN - 1; i++) t->name[i] = bn[i];
+    t->name[i] = '\0';
+    sec_set_identity(t, abs, t);
+
+    kdbg("elf", "PID %u execve -> '%s'", t->pid, abs);
+    *out_entry = entry;
+    *out_esp   = esp;
+    return 0;
 }

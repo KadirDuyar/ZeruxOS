@@ -33,23 +33,29 @@ BOOL GetSystemInfo(SYSTEM_INFO *info) {
     return TRUE;
 }
 
-/* Environment API (Stub) */
+/* Environment API — POSIX libc üzerine ince katman (ortam libc'de: environ) */
+extern char *getenv(const char *name);
+extern int   setenv(const char *name, const char *value, int overwrite);
+extern int   unsetenv(const char *name);
+extern char *getcwd(char *buf, int size);
+extern int   chdir(const char *path);
+
 LPCSTR GetEnvironmentVariable(LPCSTR name) {
-    /* İleride process control block icindeki env arrayine erisecek */
-    (void)name;
-    return NULL;
+    return getenv(name);
 }
 BOOL SetEnvironmentVariable(LPCSTR name, LPCSTR value) {
-    (void)name; (void)value;
-    return FALSE;
+    int r = value ? setenv(name, value, 1) : unsetenv(name);
+    if (r < 0) { SetLastError(ZX_ERROR_INVALID_PARAMETER); return FALSE; }
+    return TRUE;
 }
 LPCSTR GetCurrentDirectory(void) {
-    /* syscall32 GET_CWD */
-    return "/"; /* stub */
+    static char cwd[256];
+    if (!getcwd(cwd, sizeof(cwd))) return "/";
+    return cwd;
 }
 BOOL SetCurrentDirectory(LPCSTR path) {
-    (void)path;
-    return FALSE;
+    if (chdir(path) < 0) { SetLastError(ZX_ERROR_INVALID_PARAMETER); return FALSE; }
+    return TRUE;
 }
 LPCSTR GetCommandLine(void) {
     return "";

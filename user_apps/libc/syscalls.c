@@ -1,97 +1,267 @@
+/* =============================================================================
+ * ZeruX libc — POSIX syscall sarmalayıcıları
+ * =============================================================================
+ * Kernel hata durumunda -errno döndürür; buradaki sarmalayıcılar bunu errno'ya
+ * yazar ve -1 döndürür (POSIX kuralı). Numaralar: include/zerux/abi.h
+ */
 #include "syscall.h"
+#include "dirent.h"
+#include "string.h"
+#include <errno.h>
+#include <sys/stat.h>
+
+int errno = 0;
 
 int syscall0(int eax) {
     int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax));
+    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax) : "memory");
     return ret;
 }
 
 int syscall1(int eax, int ebx) {
     int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx));
+    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx) : "memory");
     return ret;
 }
 
 int syscall2(int eax, int ebx, int ecx) {
     int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx));
-    return ret;
-}
-
-int syscall4(int eax, int ebx, int ecx, int edx, int esi) {
-    int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx), "d"(edx), "S"(esi));
+    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx) : "memory");
     return ret;
 }
 
 int syscall3(int eax, int ebx, int ecx, int edx) {
     int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx), "d"(edx));
+    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx), "d"(edx) : "memory");
     return ret;
 }
 
-int write(int fd, const void *buf, int count) {
-    return syscall3(SYS_WRITE, fd, (int)buf, count);
+int syscall4(int eax, int ebx, int ecx, int edx, int esi) {
+    int ret;
+    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx), "d"(edx), "S"(esi) : "memory");
+    return ret;
 }
 
-int getpid(void) {
-    return syscall0(SYS_GETPID);
+/* Negatif dönüşü errno'ya çevir. Kernel'in eski "-1" dönüşleri EPERM olarak görünür. */
+static int sc_ret(int r) {
+    if (r < 0) {
+        errno = -r;
+        return -1;
+    }
+    return r;
 }
 
-void yield(void) {
-    syscall0(SYS_YIELD);
+/* ── Dosya G/Ç ─────────────────────────────────────────────────────────── */
+int write(int fd, const void *buf, int count) { return sc_ret(syscall3(SYS_WRITE, fd, (int)buf, count)); }
+int read(int fd, void *buf, int count)        { return sc_ret(syscall3(SYS_READ, fd, (int)buf, count)); }
+int open(const char *path, int flags)         { return sc_ret(syscall2(SYS_OPEN, (int)path, flags)); }
+int close(int fd)                             { return sc_ret(syscall1(SYS_CLOSE, fd)); }
+int creat(const char *path)                   { return open(path, O_CREAT | O_WRONLY | O_TRUNC); }
+int lseek(int fd, int offset, int whence)     { return sc_ret(syscall3(SYS_LSEEK, fd, offset, whence)); }
+int dup(int fd)                               { return sc_ret(syscall1(SYS_DUP, fd)); }
+int dup2(int oldfd, int newfd)                { return sc_ret(syscall2(SYS_DUP2, oldfd, newfd)); }
+int pipe(int fds[2])                          { return sc_ret(syscall1(SYS_PIPE, (int)fds)); }
+int unlink(const char *path)                  { return sc_ret(syscall1(SYS_UNLINK, (int)path)); }
+int mkdir(const char *path)                   { return sc_ret(syscall1(SYS_MKDIR, (int)path)); }
+int rmdir(const char *path)                   { return sc_ret(syscall1(SYS_RMDIR, (int)path)); }
+int rename(const char *from, const char *to)  { return sc_ret(syscall2(ZX_SYS_RENAME, (int)from, (int)to)); }
+int kill_pid(int pid)                         { return sc_ret(syscall1(ZX_SYS_KILL, pid)); }
+int sec_caps(void)                            { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_GET, 0)); }
+int sec_drop(int caps)                        { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_DROP, caps)); }
+int chdir(const char *path)                   { return sc_ret(syscall1(SYS_CHDIR, (int)path)); }
+int stat(const char *path, struct stat *st)   { return sc_ret(syscall2(SYS_STAT, (int)path, (int)st)); }
+int fstat(int fd, struct stat *st)            { return sc_ret(syscall2(SYS_FSTAT, fd, (int)st)); }
+
+char *getcwd(char *buf, int size) {
+    if (sc_ret(syscall2(SYS_GETCWD, (int)buf, size)) < 0) return 0;
+    return buf;
 }
 
-void sleep(int ms) {
-    syscall1(SYS_SLEEP, ms);
-}
-
-void exit(int status) {
-    syscall1(SYS_EXIT, status);
-    while (1);
-}
-
-int spawn(const char *path, const char **argv) {
-    return syscall2(SYS_SPAWN, (int)path, (int)argv);
-}
-
-int waitpid(int pid) {
-    return syscall1(SYS_WAITPID, pid);
-}
-
-int open(const char *path, int flags) {
-    return syscall2(SYS_OPEN, (int)path, flags);
-}
-
-int read(int fd, void *buf, int count) {
-    return syscall3(SYS_READ, fd, (int)buf, count);
-}
-
-int close(int fd) {
-    return syscall1(SYS_CLOSE, fd);
-}
-struct dirent *readdir(int fd, int index) { return (struct dirent *)syscall2(SYS_READDIR, fd, index); }
-
-int socket(int domain, int type, int protocol) {
-    return syscall3(SYS_SOCKET, domain, type, protocol);
-}
-
-int bind(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
-    return syscall3(SYS_BIND, sockfd, (int)addr, (int)addrlen);
-}
-
-int listen(int sockfd, int backlog) {
-    return syscall2(SYS_LISTEN, sockfd, backlog);
-}
-
-int accept(int sockfd, struct sockaddr *addr, unsigned int *addrlen) {
-    return syscall3(SYS_ACCEPT, sockfd, (int)addr, (int)addrlen);
-}
-
-int connect(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
-    return syscall3(SYS_CONNECT, sockfd, (int)addr, (int)addrlen);
+struct dirent *readdir(int fd, int index) {
+    static struct dirent ent;
+    int r = syscall3(SYS_READDIR, fd, index, (int)&ent);
+    if (r < 0) { errno = -r; return 0; }
+    return (r == 1) ? &ent : 0;
 }
 
 int creat_fat0(const char *path) {
-    return syscall1(SYS_CREAT, (int)path);
+    return sc_ret(syscall1(SYS_CREAT, (int)path)) < 0 ? -1 : 0;
+}
+
+/* ── İşlemler ──────────────────────────────────────────────────────────── */
+int  getpid(void)  { return syscall0(SYS_GETPID); }
+int  getppid(void) { return syscall0(SYS_GETPPID); }
+void yield(void)   { syscall0(SYS_YIELD); }
+void sleep(int ms) { syscall1(SYS_SLEEP, ms); }
+int  uptime_ms(void) { return syscall1(ZX_SYS_TIME, 0) * 10; }
+
+void exit(int status) {
+    syscall1(SYS_EXIT, status);
+    for (;;) { }
+}
+
+int waitpid(int pid) { return syscall1(SYS_WAITPID, pid); }
+
+/* POSIX wait(): herhangi bir çocuğu bekler, pid döndürür, çıkış kodu *status'a */
+int wait(int *status)                 { return sc_ret(syscall3(SYS_WAIT, -1, (int)status, 0)); }
+int wait_pid(int pid, int *status)    { return sc_ret(syscall3(SYS_WAIT, pid, (int)status, 0)); }
+int wait_nohang(int pid, int *status) { return sc_ret(syscall3(SYS_WAIT, pid, (int)status, ZX_WNOHANG)); }
+
+#include <poll.h>
+int poll(struct pollfd *fds, unsigned int nfds, int timeout_ms) {
+    return sc_ret(syscall3(SYS_POLL, (int)fds, (int)nfds, timeout_ms));
+}
+
+int spawnve(const char *path, const char **argv, char *const *envp) {
+    return sc_ret(syscall3(SYS_SPAWNVE, (int)path, (int)argv, (int)envp));
+}
+
+int spawn(const char *path, const char **argv) {
+    return spawnve(path, argv, environ);
+}
+
+int execve(const char *path, const char **argv, char *const *envp) {
+    return sc_ret(syscall3(SYS_EXECVE, (int)path, (int)argv, (int)envp));
+}
+
+int execv(const char *path, const char **argv) {
+    return execve(path, argv, environ);
+}
+
+/* $PATH araması (execvp gibi): önce "<ad>", sonra "<ad>.elf". Bulunursa yolu out'a yazar. */
+int path_find(const char *file, char *out, int out_sz) {
+    for (const char *c = file; *c; c++) {
+        if (*c == '/') {
+            int n = strlen(file);
+            if (n >= out_sz) { errno = ENAMETOOLONG; return -1; }
+            strcpy(out, file);
+            return 0;
+        }
+    }
+    int flen = strlen(file);
+    if (flen == 0 || flen > 64) { errno = ENOENT; return -1; }
+
+    const char *path = getenv("PATH");
+    if (!path || !*path) path = "/disk/fat0/bin";
+
+    while (*path) {
+        const char *start = path;
+        while (*path && *path != ':') path++;
+        int dlen = (int)(path - start);
+        if (*path == ':') path++;
+        if (dlen == 0 || dlen + flen + 6 >= out_sz) continue;
+
+        for (int variant = 0; variant < 2; variant++) {
+            int o = 0;
+            for (int i = 0; i < dlen; i++) out[o++] = start[i];
+            if (out[o - 1] != '/') out[o++] = '/';
+            for (int i = 0; i < flen; i++) {
+                out[o++] = file[i];
+            }
+            if (variant == 1) { out[o++] = '.'; out[o++] = 'e'; out[o++] = 'l'; out[o++] = 'f'; }
+            out[o] = '\0';
+
+            struct stat st;
+            if (stat(out, &st) == 0 && S_ISREG(st.st_mode)) return 0;
+        }
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+int spawnvp(const char *file, const char **argv) {
+    char full[PATH_MAX];
+    if (path_find(file, full, sizeof(full)) < 0) return -1;
+    return spawnve(full, argv, environ);
+}
+
+int execvp(const char *file, const char **argv) {
+    char full[PATH_MAX];
+    if (path_find(file, full, sizeof(full)) < 0) return -1;
+    return execve(full, argv, environ);
+}
+
+/* ── Soketler ──────────────────────────────────────────────────────────── */
+int socket(int domain, int type, int protocol) {
+    return sc_ret(syscall3(SYS_SOCKET, domain, type, protocol));
+}
+
+int bind(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
+    return sc_ret(syscall3(SYS_BIND, sockfd, (int)addr, (int)addrlen));
+}
+
+int listen(int sockfd, int backlog) {
+    return sc_ret(syscall2(SYS_LISTEN, sockfd, backlog));
+}
+
+int accept(int sockfd, struct sockaddr *addr, unsigned int *addrlen) {
+    return sc_ret(syscall3(SYS_ACCEPT, sockfd, (int)addr, (int)addrlen));
+}
+
+int connect(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
+    return sc_ret(syscall3(SYS_CONNECT, sockfd, (int)addr, (int)addrlen));
+}
+
+int sendto(int sockfd, const void *buf, int len, int flags, const struct sockaddr_in *to, unsigned int tolen) {
+    if (len < 0 || (to && tolen < sizeof(*to))) { errno = EINVAL; return -1; }
+    struct zx_msg m = { (uint32_t)buf, (uint32_t)len, (uint32_t)flags, to ? to->sin_addr : 0, to ? to->sin_port : 0, 0 };
+    return sc_ret(syscall2(SYS_SENDTO, sockfd, (int)&m));
+}
+
+int recvfrom(int sockfd, void *buf, int len, int flags, struct sockaddr_in *from, unsigned int *fromlen) {
+    if (len < 0) { errno = EINVAL; return -1; }
+    struct zx_msg m = { (uint32_t)buf, (uint32_t)len, (uint32_t)flags, 0, 0, 0 };
+    int r = sc_ret(syscall2(SYS_RECVFROM, sockfd, (int)&m));
+    if (r >= 0 && from) {
+        memset(from, 0, sizeof(*from));
+        from->sin_family = AF_INET;
+        from->sin_port = m.port;
+        from->sin_addr = m.addr;
+        if (fromlen) *fromlen = sizeof(*from);
+    }
+    return r;
+}
+
+/* ── strerror ──────────────────────────────────────────────────────────── */
+const char *strerror(int e) {
+    switch (e) {
+        case 0:            return "Basarili";
+        case EPERM:        return "Islem izni yok";
+        case ENOENT:       return "Boyle bir dosya veya dizin yok";
+        case ESRCH:        return "Boyle bir islem yok";
+        case EIO:          return "G/C hatasi";
+        case E2BIG:        return "Arguman listesi cok uzun";
+        case ENOEXEC:      return "Calistirilabilir bicim hatasi";
+        case EBADF:        return "Gecersiz dosya tanimlayici";
+        case ECHILD:       return "Cocuk islem yok";
+        case EAGAIN:       return "Kaynak gecici olarak kullanilamiyor";
+        case ENOMEM:       return "Bellek yetersiz";
+        case EACCES:       return "Erisim reddedildi";
+        case EFAULT:       return "Gecersiz adres";
+        case EBUSY:        return "Kaynak mesgul";
+        case EEXIST:       return "Dosya zaten var";
+        case EXDEV:        return "Hedef baska bir diskte";
+        case ENOTDIR:      return "Bir dizin degil";
+        case EISDIR:       return "Bir dizin";
+        case EINVAL:       return "Gecersiz arguman";
+        case ENFILE:       return "Sistemde cok fazla acik dosya";
+        case EMFILE:       return "Cok fazla acik dosya";
+        case ENOSPC:       return "Aygitta yer kalmadi";
+        case ESPIPE:       return "Gecersiz konumlandirma";
+        case EROFS:        return "Salt okunur dosya sistemi";
+        case EPIPE:        return "Kirik boru (broken pipe)";
+        case ERANGE:       return "Sonuc cok buyuk";
+        case ENAMETOOLONG: return "Dosya adi cok uzun";
+        case ENOSYS:       return "Fonksiyon uygulanmamis";
+        case ENOTEMPTY:    return "Dizin bos degil";
+        case EPROTO:       return "Bozuk veya yarim kalan yanit";
+        case EMSGSIZE:     return "Paket cok buyuk";
+        case EPROTONOSUPPORT: return "Protokol desteklenmiyor (HTTPS yok)";
+        case EOPNOTSUPP:   return "Islem bu sokette desteklenmiyor";
+        case EADDRINUSE:   return "Port kullanimda";
+        case ENOTCONN:     return "Baglanti yok";
+        case ETIMEDOUT:    return "Zaman asimi: yanit yok";
+        case ECONNREFUSED: return "Baglanti reddedildi";
+        default:           return "Bilinmeyen hata";
+    }
 }

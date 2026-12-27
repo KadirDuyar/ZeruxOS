@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "pci.h"
 #include "ports.h"
 #include "serial.h"
@@ -72,9 +73,6 @@ static void itoa_hex(uint32_t num, char *str) {
 }
 
 void pci_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — PCI Bus Scanner\n");
-    serial_printf("===========================================\n");
     
     g_pci_device_count = 0;
     
@@ -162,13 +160,12 @@ void pci_init(void) {
                     itoa_hex(device_id, dhex);
                     itoa_hex(class_id, ccl);
                     
-                    serial_printf("[PCI] Found Device %u:%u:%u -> Vendor: 0x%s, Device: 0x%s, Class: 0x%s\n",
-                                  bus, device, func, vhex, dhex, ccl);
+                    kdbg("pci", "%u:%u.%u %s:%s class %s", bus, device, func, vhex, dhex, ccl);
                 }
             }
         }
     }
-    serial_printf("===========================================\n\n");
+    kinfo("pci", "%u devices found", g_pci_device_count);
 }
 
 pci_device_t* pci_find_device(uint16_t vendor_id, uint16_t device_id) {

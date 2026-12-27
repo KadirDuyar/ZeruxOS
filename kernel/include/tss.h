@@ -49,6 +49,9 @@ typedef struct {
 void     tss_init(uint16_t kernel_ss, uint32_t kernel_esp);
 void     tss_set_kernel_stack(uint32_t esp0);
 uint16_t tss_get_tr(void);
-void     dump_tss(void);
+/* #DF kendi TSS'i ve yığınıyla çalışır: kernel yığını taşsa bile rapor alınır */
+void     tss_init_double_fault(uint32_t cr3);
+void     tss_load_ap(int cpu);              /* görev kapısının çalışması için geçerli bir TR gerekir */
+tss_entry_t *tss_get_main(void);            /* #DF anında CPU yazmaçları buraya kaydeder */
 
 #endif /* TSS_H */

@@ -6,8 +6,17 @@
 #include "wait.h"
 #include "object.h"
 
+/* ZXAPI (Win32 tarzı) hata kodları: user_apps/api/core/zx_error.h ile aynı.
+ * 21..31 numaralı syscall'lar -errno yerine bunların negatifini döndürür. */
+#define ZXE_ACCESS_DENIED      5
+#define ZXE_INVALID_HANDLE     6
+#define ZXE_NO_MEMORY          8
+#define ZXE_NOT_SUPPORTED     50
+#define ZXE_INVALID_PARAMETER 87
+#define ZXE_TIMEOUT         1460
+
 typedef struct {
-    uint32_t locked;
+    uint32_t locked;      /* özyineleme derinliği (0 = serbest) */
     uint32_t owner_pid;
     wait_queue_head_t wait_queue;
 } zx_kernel_mutex_t;

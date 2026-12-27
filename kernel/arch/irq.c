@@ -8,14 +8,39 @@
  * =============================================================================
  */
 
+#include "klog.h"
 #include "irq.h"
 #include "pic.h"
 #include "idt.h"
 #include "serial.h"
+#include "scheduler.h"
+#include "ports.h"
+#include "timer.h"
 #include <stddef.h>
 
 /* 16 IRQ hattı için C callback handler dizisi */
-static irq_handler_t irq_handlers[16] = { NULL };
+static irq_handler_t irq_handlers[16][IRQ_SHARE_MAX];
+
+/* Şu an çalışan işleyici ve hata olursa dönülecek nokta */
+static void ** volatile g_irq_recover = NULL;
+static volatile int     g_irq_line, g_irq_slot;
+static int              g_timer_faults = 0;
+
+/* Hattı seviye tetiklemeli PCI aygıtıyla paylaşan diğer sürücü çalışmaya devam etsin */
+static void irq_ignore(registers_t *regs) { (void)regs; }
+
+/* Susturulmayan aygıt paylaşılan hattı sürekli çeker: bir tick içinde bu kadar
+ * kesme fırtınadır, hat kapatılır (hattı paylaşan sürücü de durur, sistem yaşar). */
+#define IRQ_STORM 500u
+static void irq_storm_check(int irq) {
+    static uint32_t tick, count;
+    uint32_t now = timer_get_ticks();
+    if (now != tick) { tick = now; count = 0; }
+    if (++count < IRQ_STORM) return;
+    count = 0;
+    pic_mask_irq((uint8_t)irq);
+    serial_printf("IRQ%d: kesme firtinasi, hat kapatildi\n", irq);
+}
 
 /* Dış Assembly IRQ Stub Bildirimleri (irq_asm.asm'den gelir) */
 extern void irq_stub_0(void);
@@ -55,37 +80,28 @@ void irq_init(void) {
     /* 2. IRQ 0..15 stub'larını IDT Kapılarına (32..47) kaydet */
     for (int i = 0; i < 16; i++) {
         idt_set_gate((uint8_t)(32 + i), (uint32_t)irq_stubs[i], 0x08, IDT_FLAGS_KERNEL_INT);
-        irq_handlers[i] = NULL;
     }
-
-    serial_printf("[IRQ] Installing IRQ0-IRQ15 stubs to IDT gates 32..47...\n");
-    serial_printf("[IRQ] Registered 16 IRQ handlers successfully.\n");
 }
 
 /* =============================================================================
  * irq_install_handler() — Donanım Sürücüsü Callback Kaydı
  * =============================================================================
  * Sürücü (örn: Timer veya Keyboard) bu fonksiyon ile kendi handler'ını kaydeder.
+ * PCI aygıtları aynı hattı paylaşabilir: her hatta IRQ_SHARE_MAX sürücü kaydolur ve
+ * kesmede hepsi çağrılır; her sürücü kendi aygıtının durumuna bakıp karar verir.
  * Kayıt sonrasında ilgili IRQ'nun PIC üzerindeki maskesi otomatik kaldırılır (unmask).
  */
 void irq_install_handler(uint8_t irq, irq_handler_t handler) {
-    if (irq < 16) {
-        irq_handlers[irq] = handler;
+    if (irq >= 16 || !handler) return;
+    for (int k = 0; k < IRQ_SHARE_MAX; k++) {
+        if (irq_handlers[irq][k] == handler) return;          /* zaten kayıtlı */
+        if (irq_handlers[irq][k]) continue;
+        irq_handlers[irq][k] = handler;
         pic_unmask_irq(irq);   /* Sürücü hazır -> IRQ hattını aç */
-        serial_printf("[IRQ] Registered handler for IRQ%u and unmasked on PIC.\n", irq);
+        kdbg("irq", "IRQ%u handler %d installed", irq, k + 1);
+        return;
     }
-}
-
-/* =============================================================================
- * irq_uninstall_handler() — Sürücü Callback Kaydını Kaldır
- * =============================================================================
- */
-void irq_uninstall_handler(uint8_t irq) {
-    if (irq < 16) {
-        irq_handlers[irq] = NULL;
-        pic_mask_irq(irq);     /* Sürücü kaldırıldı -> IRQ hattını kapat */
-        serial_printf("[IRQ] Unregistered handler for IRQ%u and masked on PIC.\n", irq);
-    }
+    kerr("irq", "IRQ%u is shared by too many drivers", irq);
 }
 
 /* =============================================================================
@@ -104,8 +120,49 @@ void irq_handler(registers_t *regs) {
      */
     pic_send_eoi(irq);
 
-    /* 2. Kayıtlı sürücü handler'ını çalıştır */
-    if (irq < 16 && irq_handlers[irq] != NULL) {
-        irq_handlers[irq](regs);
+    /* 2. Kayıtlı sürücü handler'larını çalıştır. İşleyici içinde hata olursa
+     * isr_handler() buraya döner: suçlu, kesilen görev değil işleyicidir. */
+    if (irq < 16) {
+        void *saved[5];
+        for (volatile int k = 0; k < IRQ_SHARE_MAX && irq_handlers[irq][k]; k++) {
+            if (__builtin_setjmp(saved) == 0) {
+                g_irq_recover = saved;
+                g_irq_line = irq;
+                g_irq_slot = k;
+                irq_handlers[irq][k](regs);
+                if (irq_handlers[irq][k] == irq_ignore) irq_storm_check((int)irq);
+            }
+            g_irq_recover = NULL;
+        }
     }
+
+    scheduler_irq_exit();
+}
+
+int irq_in_handler(void) { return g_irq_recover != NULL; }
+
+__attribute__((noinline)) void irq_recover_from_fault(void) {
+    void **to = g_irq_recover;
+    if (!to) return;
+    if (g_irq_line == IRQ0_TIMER) {
+        /* Zamanlayıcı olmadan sistem yaşamaz: birkaç hataya katlan, sonra panic */
+        if (++g_timer_faults > 3) return;
+        serial_printf("  -> zamanlayici isleyicisindeki hata atlandi (%d/3)\n\n", g_timer_faults);
+    } else {
+        irq_handlers[g_irq_line][g_irq_slot] = irq_ignore;
+        int left = 0;
+        for (int k = 0; k < IRQ_SHARE_MAX && irq_handlers[g_irq_line][k]; k++)
+            if (irq_handlers[g_irq_line][k] != irq_ignore) left++;
+        /* Aygıtı susturacak kimse kalmadı: hat açık kalırsa kesme fırtınası olur */
+        if (!left) pic_mask_irq((uint8_t)g_irq_line);
+        serial_printf("  -> IRQ%d isleyicisi devre disi, sistem calismaya devam ediyor.\n\n", g_irq_line);
+    }
+    g_irq_recover = NULL;
+    __builtin_longjmp(to, 1);
+}
+
+void irq_abandon(void) {
+    g_irq_recover = NULL;
+    outb(0xA0, 0x0B); if (inb(0xA0)) outb(0xA0, 0x20);   /* hizmette görünen kesmeyi bitir */
+    outb(0x20, 0x0B); if (inb(0x20)) outb(0x20, 0x20);
 }

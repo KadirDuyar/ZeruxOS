@@ -4,19 +4,24 @@
  * =============================================================================
  *
  * Canlı Sistem İnceleme ("Açık Kalp Ameliyatı" - /proc):
- *   - Sistem çalışan durumdayken /proc/tasks veya /proc/meminfo okunduğunda
+ *   - Sistem çalışan durumdayken /live/tasks veya /live/meminfo okunduğunda
  *     anlık çekirdek durumunu dinamik metin (text) olarak üretir ve döndürür.
  * =============================================================================
  */
 
+#include "klog.h"
 #include "procfs.h"
+#include "version.h"
 #include "vfs.h"
 #include "task.h"
+#include "security.h"
+#include "zerux/abi.h"
 #include "pmm.h"
 #include "kheap.h"
 #include "serial.h"
+#include "cpu.h"
 
-#define PROCFS_MAX_ENTRIES 3
+#define PROCFS_MAX_ENTRIES 8
 
 static vfs_node_t g_proc_nodes[PROCFS_MAX_ENTRIES];
 static struct dirent g_proc_dirents[PROCFS_MAX_ENTRIES];
@@ -75,7 +80,7 @@ static int itoa_dec(int32_t num, char *str) {
 }
 
 /* =============================================================================
- * /proc/tasks Dynamic Generator Callback
+ * /live/tasks Dynamic Generator Callback
  * =============================================================================
  */
 static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
@@ -85,10 +90,11 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
     int len = 0;
 
     const char *header = "---------------------------------------------------\n"
-                         " Active ZeruX Kernel Tasks & PCBs (/proc/tasks)\n"
+                         " Active ZeruX Kernel Tasks & PCBs (/live/tasks)\n"
                          "---------------------------------------------------\n";
     for (int i = 0; header[i]; i++) text[len++] = header[i];
 
+    uint32_t fl = irq_save();      /* liste gezilirken görev bitip serbest kalmasın */
     task_t *curr = task_get_current();
     if (curr) {
         task_t *t = curr;
@@ -111,6 +117,7 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
             t = t->next;
         } while (t != NULL && t != curr && len < 4000);
     }
+    irq_restore(fl);
 
     if (offset >= (uint32_t)len) {
         kfree(text);
@@ -127,7 +134,7 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
 }
 
 /* =============================================================================
- * /proc/meminfo Dynamic Generator Callback
+ * /live/meminfo Dynamic Generator Callback
  * =============================================================================
  */
 static int32_t proc_meminfo_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
@@ -144,7 +151,7 @@ static int32_t proc_meminfo_read(vfs_node_t *node, uint32_t offset, uint32_t siz
     uint32_t kheap_used = kheap_get_used_size();
     
     const char *header = "---------------------------------------------------\n"
-                         " ZeruX Physical & Heap Memory Status (/proc/meminfo)\n"
+                         " ZeruX Physical & Heap Memory Status (/live/meminfo)\n"
                          "---------------------------------------------------\n";
     for (int i = 0; header[i]; i++) text[len++] = header[i];
     
@@ -186,28 +193,250 @@ static int32_t proc_meminfo_read(vfs_node_t *node, uint32_t offset, uint32_t siz
 }
 
 /* =============================================================================
- * /proc/version Callback
+ * /live/version
  * =============================================================================
  */
-static int32_t proc_version_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
-    (void)node;
-    const char *ver = "ZeruX Operating System v0.1 (IA-32 Protected Mode Kernel, Build Jul 2026)\n";
-    uint32_t len = kstrlen(ver);
-
+static int32_t proc_slice(const char *text, uint32_t len, uint32_t offset, uint32_t size, uint8_t *buffer) {
     if (offset >= len) return 0;
     uint32_t rem = len - offset;
     if (size < rem) rem = size;
-
-    for (uint32_t i = 0; i < rem; i++) {
-        buffer[i] = ver[offset + i];
-    }
-    return rem;
+    for (uint32_t i = 0; i < rem; i++) buffer[i] = (uint8_t)text[offset + i];
+    return (int32_t)rem;
 }
 
-/* Device Operations Structs */
-static vfs_node_ops_t g_proc_tasks_ops   = { .read = proc_tasks_read };
-static vfs_node_ops_t g_proc_meminfo_ops = { .read = proc_meminfo_read };
-static vfs_node_ops_t g_proc_version_ops = { .read = proc_version_read };
+static int32_t proc_version_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    const char *ver = "ZeruX " ZERUX_VERSION " (IA-32, built " __DATE__ " " __TIME__ ")\n";
+    return proc_slice(ver, (uint32_t)kstrlen(ver), offset, size, buffer);
+}
+
+/* Küçük metin oluşturucu (procfs kendi yardımcılarını kullanır; libc.h çakışır) */
+typedef struct { char *buf; uint32_t len, cap; } pbuf_t;
+
+static void pb_str(pbuf_t *b, const char *s) {
+    while (*s && b->len < b->cap) b->buf[b->len++] = *s++;
+}
+
+static void pb_u32(pbuf_t *b, uint32_t v) {
+    char tmp[12];
+    int n = 0;
+    do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n && b->len < b->cap) b->buf[b->len++] = tmp[--n];
+}
+
+/* =============================================================================
+ * /live/cpus — bulunan işlemciler ve durumları
+ * =============================================================================
+ */
+#include "smp.h"
+static int32_t proc_cpus_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    char text[512];
+    pbuf_t b = { text, 0, sizeof(text) };
+    for (int i = 0; i < smp_cpu_found(); i++) {
+        pb_str(&b, "cpu ");
+        pb_u32(&b, (uint32_t)i);
+        pb_str(&b, i == 0 ? ": gorevler\n" : smp_is_online(i) ? ": bosta\n" : ": kapali\n");
+    }
+    return proc_slice(text, b.len, offset, size, buffer);
+}
+
+/* =============================================================================
+ * /live/dmesg — kernel log halkası (DEBUG dahil tüm seviyeler)
+ * =============================================================================
+ */
+static int32_t proc_dmesg_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    char *text = (char *)kmalloc(KLOG_BUF_SIZE);
+    if (!text) return -1;
+    uint32_t len = klog_dump(text, KLOG_BUF_SIZE);
+    int32_t r = proc_slice(text, len, offset, size, buffer);
+    kfree(text);
+    return r;
+}
+
+/* =============================================================================
+ * /live/netstats — ağ durumu ve sayaçlar (JSON)
+ * =============================================================================
+ */
+#include "net.h"
+static int32_t proc_netstats_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    char text[512];
+    uint8_t ip[4], mac[6];
+    pbuf_t b = { text, 0, sizeof(text) };
+    net_get_ip(ip);
+    pb_str(&b, "{\"ip\":\"");
+    for (int i = 0; i < 4; i++) { pb_u32(&b, ip[i]); pb_str(&b, i < 3 ? "." : "\", "); }
+    pb_str(&b, "\"dns\":\"");
+    for (int i = 3; i >= 0; i--) { pb_u32(&b, (g_dns_ip >> (i * 8)) & 0xFF); pb_str(&b, i ? "." : "\", "); }
+    pb_str(&b, "\"rx_packets\":");  pb_u32(&b, g_net_rx_packets);
+    pb_str(&b, ", \"rx_bytes\":");   pb_u32(&b, g_net_rx_bytes);
+    pb_str(&b, ", \"tx_packets\":"); pb_u32(&b, g_net_tx_packets);
+    pb_str(&b, ", \"tx_bytes\":");   pb_u32(&b, g_net_tx_bytes);
+    pb_str(&b, ", \"rx_dropped\":"); pb_u32(&b, g_net_rx_dropped);
+    pb_str(&b, ", \"mask\":\"");
+    for (int i = 3; i >= 0; i--) { pb_u32(&b, (g_subnet_mask >> (i * 8)) & 0xFF); pb_str(&b, i ? "." : "\", "); }
+    pb_str(&b, "\"gateway\":\"");
+    for (int i = 3; i >= 0; i--) { pb_u32(&b, (g_gateway_ip >> (i * 8)) & 0xFF); pb_str(&b, i ? "." : "\", "); }
+    pb_str(&b, "\"mac\":\"");
+    net_get_mac(mac);
+    for (int i = 0; i < 6; i++) {
+        const char *hex = "0123456789abcdef";
+        char h[4] = { hex[mac[i] >> 4], hex[mac[i] & 15], i < 5 ? ':' : '\0', '\0' };
+        pb_str(&b, h);
+    }
+    pb_str(&b, "\", \"nic\":\"");   pb_str(&b, net_nic_name());
+    pb_str(&b, "\", \"link\":");     pb_str(&b, net_link_up() ? "1" : "0");
+    pb_str(&b, ", \"up\":");         pb_str(&b, net_is_up() ? "1" : "0");
+    pb_str(&b, ", \"dhcp\":");       pb_str(&b, net_uses_dhcp() ? "1" : "0");
+    pb_str(&b, "}\n");
+    return proc_slice(text, b.len, offset, size, buffer);
+}
+
+/* =============================================================================
+ * /live/pcap — son yakalanan paketler, libpcap dosya biçiminde (Wireshark açar)
+ * =============================================================================
+ */
+static int32_t proc_pcap_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    extern uint32_t g_pcap_head, g_pcap_count;
+    static const uint8_t hdr[24] = {
+        0xd4, 0xc3, 0xb2, 0xa1, 0x02, 0x00, 0x04, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xff, 0xff, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00
+    };
+
+    /* Akış biçiminde üret: yalnızca [offset, offset+size) aralığını kopyala */
+    uint32_t pos = 0, out = 0;
+    #define PCAP_EMIT(src, n) do {                                          \
+        const uint8_t *s_ = (const uint8_t *)(src);                         \
+        for (uint32_t k_ = 0; k_ < (uint32_t)(n); k_++, pos++) {            \
+            if (pos >= offset && out < size) buffer[out++] = s_[k_];        \
+        }                                                                   \
+    } while (0)
+
+    PCAP_EMIT(hdr, 24);
+    uint32_t h = g_pcap_head;
+    for (uint32_t i = 0; i < g_pcap_count && out < size; i++) {
+        pcap_packet_t *p = &g_pcap_buffer[h];
+        uint32_t len = p->len > PCAP_MAX_LEN ? PCAP_MAX_LEN : p->len;
+        uint32_t rec[4] = { p->timestamp_sec, p->timestamp_msec * 1000, len, len };
+        PCAP_EMIT(rec, 16);
+        PCAP_EMIT(p->data, len);
+        h = (h + 1) % PCAP_MAX_PACKETS;
+    }
+    #undef PCAP_EMIT
+    return (int32_t)out;
+}
+
+/* =============================================================================
+ * /live/ctl — kernel kontrol dosyası (Plan 9 "ctl" dosyası fikri)
+ * =============================================================================
+ * Bir kernel konsol komutu yazılır (ör. "firewall list", "netstat",
+ * "service network restart"); ardından aynı işlem okuyunca çıktıyı alır.
+ * Böylece kullanıcı alanı servisleri (telnetd) kernel iç yapısına bağlanmadan
+ * yönetim işlemlerini yapabilir. Komut, yazan işlemin çalışma dizininde yürür.
+ * ZX_CAP_CONTROL her komutu, ZX_CAP_NETWORK yalnızca ağ komutlarını çalıştırabilir. Denetim
+ * yazarken de yapılır: açık bir ctl fd'sini miras almak yetki sayılmaz.
+ */
+#include "shell.h"
+#include "shell_cmd.h"
+#define CTL_OUT_MAX 16384
+static char            g_ctl_out[CTL_OUT_MAX];
+static uint32_t        g_ctl_len = 0;
+static volatile uint32_t g_ctl_owner = 0xFFFFFFFF;
+static volatile int    g_ctl_busy = 0;
+static uint32_t        g_ctl_holder = 0;      /* kilidi tutan pid */
+
+/* Komut yürürken öldürülen işlem kilidi bırakamaz; ölmüş sahibin kilidi devralınır */
+static int ctl_holder_alive(void) {
+    task_t *head = task_get_list_head(), *t = head;
+    if (t) do {
+        if (t->pid == g_ctl_holder) return t->state != TASK_STATE_ZOMBIE;
+        t = t->next;
+    } while (t != head);
+    return 0;
+}
+
+/* İlk sözcük bir ağ komutu mu? Kabukta komut zinciri yoktur, sonrası yalnızca argümandır. */
+static int ctl_is_network(const char *cmd) {
+    static const char *const names[] = { "firewall", "dhcp" };
+    for (int i = 0; i < 2; i++) {
+        int k = 0;
+        while (names[i][k] && cmd[k] == names[i][k]) k++;
+        if (!names[i][k] && (cmd[k] == '\0' || cmd[k] == ' ')) return 1;
+    }
+    return 0;
+}
+
+static int32_t proc_ctl_write(vfs_node_t *node, uint32_t offset, uint32_t size, const uint8_t *buffer) {
+    (void)node; (void)offset;
+    char cmd[256];
+    uint32_t n = 0;
+    while (n < size && n < sizeof(cmd) - 1 && buffer[n] != '\n' && buffer[n] != '\0') {
+        cmd[n] = (char)buffer[n];
+        n++;
+    }
+    cmd[n] = '\0';
+
+    /* Etkileşimli komutlar burada çalıştırılamaz */
+    if ((cmd[0] == 'e' && cmd[1] == 'd' && cmd[2] == 'i' && cmd[3] == 't')) return -1;
+
+    if (sec_check(ctl_is_network(cmd) ? ZX_CAP_CONTROL | ZX_CAP_NETWORK : ZX_CAP_CONTROL, cmd) < 0) return -ZX_EACCES;
+
+    task_t *t = task_get_current();
+    if (!t) return -1;
+    for (;;) {   /* tek seferde bir komut */
+        uint32_t fl = irq_save();
+        int mine = !g_ctl_busy || !ctl_holder_alive();
+        if (mine) { g_ctl_busy = 1; g_ctl_holder = t->pid; }
+        irq_restore(fl);
+        if (mine) break;
+        task_sleep_ms(5);
+    }
+    char saved_cwd[sizeof(g_cwd)];
+    kstrncpy(saved_cwd, g_cwd, sizeof(saved_cwd));
+    kstrncpy(g_cwd, t->cwd, sizeof(g_cwd));
+    g_ctl_out[0] = '\0';
+    shell_execute_command_to_buffer(cmd, g_ctl_out, CTL_OUT_MAX);
+    kstrncpy(g_cwd, saved_cwd, sizeof(g_cwd));
+    g_ctl_len = (uint32_t)kstrlen(g_ctl_out);
+    g_ctl_owner = t->pid;
+    g_ctl_busy = 0;
+    return (int32_t)size;
+}
+
+static int32_t proc_ctl_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    task_t *t = task_get_current();
+    if (!t || t->pid != g_ctl_owner) return 0;   /* yalnızca komutu yazan okuyabilir */
+    return proc_slice(g_ctl_out, g_ctl_len, offset, size, buffer);
+}
+
+/* =============================================================================
+ * Dizin tablosu
+ * =============================================================================
+ */
+static vfs_node_ops_t g_proc_tasks_ops    = { .read = proc_tasks_read };
+static vfs_node_ops_t g_proc_meminfo_ops  = { .read = proc_meminfo_read };
+static vfs_node_ops_t g_proc_cpus_ops     = { .read = proc_cpus_read };
+static vfs_node_ops_t g_proc_version_ops  = { .read = proc_version_read };
+static vfs_node_ops_t g_proc_dmesg_ops    = { .read = proc_dmesg_read };
+static vfs_node_ops_t g_proc_netstats_ops = { .read = proc_netstats_read };
+static vfs_node_ops_t g_proc_pcap_ops     = { .read = proc_pcap_read };
+static vfs_node_ops_t g_proc_ctl_ops      = { .read = proc_ctl_read, .write = proc_ctl_write };
+
+static const struct { const char *name; vfs_node_ops_t *ops; } g_proc_table[PROCFS_MAX_ENTRIES] = {
+    { "tasks",    &g_proc_tasks_ops },
+    { "meminfo",  &g_proc_meminfo_ops },
+    { "version",  &g_proc_version_ops },
+    { "cpus",     &g_proc_cpus_ops },
+    { "dmesg",    &g_proc_dmesg_ops },
+    { "netstats", &g_proc_netstats_ops },
+    { "pcap",     &g_proc_pcap_ops },
+    { "ctl",      &g_proc_ctl_ops },
+};
 
 /* /proc Directory Callbacks */
 static vfs_node_t* procfs_finddir(vfs_node_t *node, const char *name) {
@@ -242,65 +471,18 @@ static vfs_node_t g_procfs_root = {
 };
 
 /* =============================================================================
- * procfs_init() — /proc Canlı Sistem İnceleme Dosya Sistemini Yükler
+ * procfs_init() — /live canlı sistem dosyalarını kurar
  * =============================================================================
  */
 void procfs_init(void) {
-    /* 1. /proc/tasks */
-    kstrncpy(g_proc_nodes[0].name, "tasks", VFS_MAX_NAME_LEN);
-    g_proc_nodes[0].flags = VFS_FILE;
-    g_proc_nodes[0].inode = 1;
-    g_proc_nodes[0].ops   = &g_proc_tasks_ops;
-    kstrncpy(g_proc_dirents[0].name, "tasks", VFS_MAX_NAME_LEN);
-    g_proc_dirents[0].ino = 1;
-
-    /* 2. /proc/meminfo */
-    kstrncpy(g_proc_nodes[1].name, "meminfo", VFS_MAX_NAME_LEN);
-    g_proc_nodes[1].flags = VFS_FILE;
-    g_proc_nodes[1].inode = 2;
-    g_proc_nodes[1].ops   = &g_proc_meminfo_ops;
-    kstrncpy(g_proc_dirents[1].name, "meminfo", VFS_MAX_NAME_LEN);
-    g_proc_dirents[1].ino = 2;
-
-    /* 3. /proc/version */
-    kstrncpy(g_proc_nodes[2].name, "version", VFS_MAX_NAME_LEN);
-    g_proc_nodes[2].flags = VFS_FILE;
-    g_proc_nodes[2].inode = 3;
-    g_proc_nodes[2].ops   = &g_proc_version_ops;
-    kstrncpy(g_proc_dirents[2].name, "version", VFS_MAX_NAME_LEN);
-    g_proc_dirents[2].ino = 3;
-
-    /* VFS'e "/live" olarak mount et */
-    vfs_register_mount("/live", &g_procfs_root);
-
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — Process File System (/live)\n");
-    serial_printf("===========================================\n");
-    serial_printf("[PROCFS] Mounted live diagnostic files: /live/tasks, /live/meminfo, /live/version\n");
-    serial_printf("===========================================\n\n");
-}
-
-/* =============================================================================
- * procfs_run_test_suite() — Adım 4.4 procfs "Açık Kalp Ameliyatı" Testi
- * =============================================================================
- */
-void procfs_run_test_suite(void) {
-    serial_printf("[PROCFS TEST] Reading '/live/tasks' live diagnostic file...\n");
-    int fd_tasks = vfs_open("/live/tasks", 0);
-
-    if (fd_tasks >= 0) {
-        char buf[512] = {0};
-        int32_t bytes = vfs_read(fd_tasks, buf, sizeof(buf) - 1);
-        vfs_close(fd_tasks);
-
-        serial_printf("\n--- [LIVE /live/tasks READ] ---\n%s-------------------------------\n", buf);
-
-        if (bytes > 0) {
-            serial_printf("\n=======================================================\n");
-            serial_printf(" [PROCFS TEST PASSED] Live System Diagnostic (/live) Verified!\n");
-            serial_printf("   - /live/tasks live task PCB list read successfully\n");
-            serial_printf("   - Open-Heart System Inspection Active without stopping CPU\n");
-            serial_printf("=======================================================\n\n");
-        }
+    for (int i = 0; i < PROCFS_MAX_ENTRIES; i++) {
+        kstrncpy(g_proc_nodes[i].name, g_proc_table[i].name, VFS_MAX_NAME_LEN);
+        g_proc_nodes[i].flags = VFS_FILE;
+        g_proc_nodes[i].inode = (uint32_t)(i + 1);
+        g_proc_nodes[i].ops   = g_proc_table[i].ops;
+        kstrncpy(g_proc_dirents[i].name, g_proc_table[i].name, VFS_MAX_NAME_LEN);
+        g_proc_dirents[i].ino = (uint32_t)(i + 1);
     }
+    vfs_register_mount("/live", &g_procfs_root);
+    kdbg("vfs", "/live: tasks meminfo version dmesg netstats pcap ctl");
 }

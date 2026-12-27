@@ -4,8 +4,8 @@
 /* Mevcut/Yeni Syscall Numaralari */
 #define SYS_GETPID      2
 #define SYS_EXIT        5
-#define SYS_SPAWN       11
-#define SYS_WAITPID     12
+#define SYS_SPAWN       6   /* ZX_SYS_SPAWN */
+#define SYS_WAITPID     7   /* ZX_SYS_WAITPID */
 #define SYS_PROCESS_EXT 24 /* Expanded process syscalls */
 
 extern int syscall0(int sys_num);

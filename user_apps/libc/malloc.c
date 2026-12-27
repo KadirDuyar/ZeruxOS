@@ -1,0 +1,96 @@
+/* =============================================================================
+ * ZeruX libc — malloc / free / calloc / realloc
+ * =============================================================================
+ * sbrk() üzerine basit ilk-uygun (first-fit) ayırıcı. Bloklar bölünür ve
+ * serbest bırakılınca sonraki serbest blokla birleştirilir.
+ */
+#include "syscall.h"
+#include "string.h"
+#include "stdlib.h"
+
+typedef struct mblk {
+    uint32_t     size;     /* yük boyutu (başlık hariç), 8'in katı */
+    uint32_t     free;
+    struct mblk *next;
+    uint32_t     magic;
+} mblk_t;
+
+#define MBLK_MAGIC 0x4D414C43u   /* "MALC" */
+#define ALIGN8(n)  (((n) + 7u) & ~7u)
+
+static mblk_t *g_head = 0;
+static mblk_t *g_tail = 0;
+
+void *sbrk(int increment) {
+    int r = syscall1(SYS_SBRK, increment);
+    if (r == -1) { errno = ENOMEM; return (void *)-1; }
+    return (void *)r;
+}
+
+void *malloc(size_t n) {
+    if (n == 0) return 0;
+    uint32_t need = ALIGN8((uint32_t)n);
+
+    for (mblk_t *b = g_head; b; b = b->next) {
+        if (b->free && b->size >= need) {
+            if (b->size >= need + sizeof(mblk_t) + 16) {   /* böl */
+                mblk_t *rest = (mblk_t *)((uint8_t *)(b + 1) + need);
+                rest->size  = b->size - need - sizeof(mblk_t);
+                rest->free  = 1;
+                rest->next  = b->next;
+                rest->magic = MBLK_MAGIC;
+                b->next = rest;
+                b->size = need;
+                if (g_tail == b) g_tail = rest;
+            }
+            b->free = 0;
+            return b + 1;
+        }
+    }
+
+    mblk_t *b = (mblk_t *)sbrk((int)(sizeof(mblk_t) + need));
+    if (b == (void *)-1) return 0;
+    b->size = need;
+    b->free = 0;
+    b->next = 0;
+    b->magic = MBLK_MAGIC;
+    if (g_tail) g_tail->next = b; else g_head = b;
+    g_tail = b;
+    return b + 1;
+}
+
+void free(void *p) {
+    if (!p) return;
+    mblk_t *b = (mblk_t *)p - 1;
+    if (b->magic != MBLK_MAGIC || b->free) return;   /* bozuk veya çift free: yok say */
+    b->free = 1;
+    /* sonraki serbest bloklarla birleştir (bitişikler; sbrk sırayla büyür) */
+    while (b->next && b->next->free &&
+           (uint8_t *)(b + 1) + b->size == (uint8_t *)b->next) {
+        mblk_t *n = b->next;
+        b->size += sizeof(mblk_t) + n->size;
+        b->next = n->next;
+        if (g_tail == n) g_tail = b;
+    }
+}
+
+void *calloc(size_t count, size_t size) {
+    size_t n = count * size;
+    if (size && n / size != count) return 0;
+    void *p = malloc(n);
+    if (p) memset(p, 0, n);
+    return p;
+}
+
+void *realloc(void *p, size_t n) {
+    if (!p) return malloc(n);
+    if (n == 0) { free(p); return 0; }
+    mblk_t *b = (mblk_t *)p - 1;
+    if (b->magic != MBLK_MAGIC) return 0;
+    if (b->size >= n) return p;
+    void *q = malloc(n);
+    if (!q) return 0;
+    memcpy(q, p, b->size);
+    free(p);
+    return q;
+}

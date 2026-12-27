@@ -11,6 +11,7 @@
 #include <stdbool.h>
 
 void rtl8139_init(void);
+bool rtl8139_link_up(void);              /* kart var ve kablo takılı */
 bool rtl8139_send_packet(const void *data, uint32_t len);
 void rtl8139_get_mac(uint8_t *mac_out);
 

@@ -18,9 +18,10 @@
 /* Public API Bildirimleri */
 void scheduler_init(void);
 void schedule(void);
-void sys_yield(void);
-void scheduler_enable(void);
-void scheduler_disable(void);
+void scheduler_idle_loop(void) __attribute__((noreturn));   /* PID 0, açılış bitince */
+void scheduler_forget(task_t *t);  /* görev listeden çıkarılıyor */
+void scheduler_request(void);      /* bu kesmenin çıkışında schedule() çağrılsın */
+void scheduler_irq_exit(void);     /* irq_handler() sonunda */
 
 /* Low-level Assembly Context Switch Stub'ı (switch_asm.asm'de tanımlı) */
 extern void switch_to(task_t *old, task_t *next);

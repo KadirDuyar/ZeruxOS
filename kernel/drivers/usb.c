@@ -24,6 +24,7 @@
  *   8) Bulunan interrupt-IN endpoint'i usb_hid_mouse_attach()'e devret.
  * ============================================================================= */
 
+#include "klog.h"
 #include "usb.h"
 #include "serial.h"
 #include <stddef.h>
@@ -47,7 +48,7 @@ static void usb_memzero(void *p, uint32_t n) {
 void usb_init(void) {
     g_device_count = 0;
     g_next_address = 1;
-    serial_printf("[USB] Generic USB core initialized.\n");
+    kdbg("usb", "Generic USB core initialized.");
 }
 
 /* Küçük yardımcı: standart bir GET_DESCRIPTOR kontrol transferi kurar. */
@@ -106,7 +107,7 @@ static int usb_hid_set_idle(usb_device_t *dev, uint8_t iface_num, uint8_t durati
 
 void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_speed) {
     if (g_device_count >= USB_MAX_DEVICES) {
-        serial_printf("[USB] Device table full, ignoring new device.\n");
+        kwarn("usb", "Device table full, ignoring new device.");
         return;
     }
 
@@ -122,7 +123,7 @@ void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_spe
     usb_device_descriptor_t dd;
     usb_memzero(&dd, sizeof(dd));
     if (usb_get_descriptor(dev, USB_DESC_DEVICE, 0, &dd, 8) < 8) {
-        serial_printf("[USB] Initial GET_DESCRIPTOR(DEVICE,8) failed.\n");
+        kwarn("usb", "Initial GET_DESCRIPTOR(DEVICE,8) failed.");
         return;
     }
     if (dd.bMaxPacketSize0 == 8 || dd.bMaxPacketSize0 == 16 ||
@@ -133,23 +134,23 @@ void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_spe
     /* --- 2) SET_ADDRESS --- */
     uint8_t new_addr = g_next_address++;
     if (usb_set_address(dev, new_addr) < 0) {
-        serial_printf("[USB] SET_ADDRESS failed.\n");
+        kwarn("usb", "SET_ADDRESS failed.");
         return;
     }
     dev->address = new_addr;
 
     /* --- 3) Tam device descriptor (18 bayt) --- */
     if (usb_get_descriptor(dev, USB_DESC_DEVICE, 0, &dd, sizeof(dd)) < (int)sizeof(dd)) {
-        serial_printf("[USB] Full GET_DESCRIPTOR(DEVICE) failed.\n");
+        kwarn("usb", "Full GET_DESCRIPTOR(DEVICE) failed.");
         return;
     }
-    serial_printf("[USB] Device addr=%d VID=%x PID=%x class=%x\n",
+    kdbg("usb", "Device addr=%d VID=%x PID=%x class=%x",
                   dev->address, dd.idVendor, dd.idProduct, dd.bDeviceClass);
 
     /* --- 4) Configuration descriptor: önce 9 baytlık header --- */
     usb_config_descriptor_t cfg_hdr;
     if (usb_get_descriptor(dev, USB_DESC_CONFIGURATION, 0, &cfg_hdr, sizeof(cfg_hdr)) < (int)sizeof(cfg_hdr)) {
-        serial_printf("[USB] GET_DESCRIPTOR(CONFIG header) failed.\n");
+        kwarn("usb", "GET_DESCRIPTOR(CONFIG header) failed.");
         return;
     }
 
@@ -159,7 +160,7 @@ void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_spe
     static uint8_t cfg_buf[USB_MAX_CONFIG_DESC_LEN];
     usb_memzero(cfg_buf, sizeof(cfg_buf));
     if (usb_get_descriptor(dev, USB_DESC_CONFIGURATION, 0, cfg_buf, total_len) < (int)total_len) {
-        serial_printf("[USB] GET_DESCRIPTOR(CONFIG full) failed.\n");
+        kwarn("usb", "GET_DESCRIPTOR(CONFIG full) failed.");
         return;
     }
 
@@ -198,13 +199,13 @@ void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_spe
     }
 
     if (hid_iface == NULL || int_in_ep == NULL) {
-        serial_printf("[USB] No HID interrupt-IN endpoint found (not a boot-protocol HID device?).\n");
+        kdbg("usb", "No HID interrupt-IN endpoint found (not a boot-protocol HID device?).");
         return;
     }
 
     /* --- 6) SET_CONFIGURATION --- */
     if (usb_set_configuration(dev, cfg_hdr.bConfigurationValue) < 0) {
-        serial_printf("[USB] SET_CONFIGURATION failed.\n");
+        kwarn("usb", "SET_CONFIGURATION failed.");
         return;
     }
 
@@ -212,7 +213,7 @@ void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_spe
     usb_hid_set_idle(dev, hid_iface->bInterfaceNumber, 0, 0);
     usb_hid_set_boot_protocol(dev, hid_iface->bInterfaceNumber);
 
-    serial_printf("[USB] HID device ready: iface=%d ep=0x%x maxpkt=%d interval=%d\n",
+    kdbg("usb", "HID device ready: iface=%d ep=0x%x maxpkt=%d interval=%d",
                   hid_iface->bInterfaceNumber, int_in_ep->bEndpointAddress,
                   int_in_ep->wMaxPacketSize, int_in_ep->bInterval);
 

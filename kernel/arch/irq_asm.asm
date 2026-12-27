@@ -54,6 +54,7 @@ global irq_common_stub
 irq_common_stub:
     ; 1. Tüm Genel Amaçlı Register'ları Sakla (EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI)
     pusha
+    cld                         ; kullanici DF=1 birakmis olabilir; C kodu DF=0 varsayar
 
     ; 2. Mevcut Data Segment Selector'ı Sakla
     mov ax, ds

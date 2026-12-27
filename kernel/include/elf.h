@@ -92,7 +92,14 @@ typedef struct {
 
 /* Function Prototypes */
 int elf32_check_header(const elf32_ehdr_t *ehdr);
-void elf32_dump_header(const elf32_ehdr_t *ehdr);
-int elf32_load_and_exec(const char *path, int argc, const char **argv);
+
+/* Aşama 1: argv/envp NULL-sonlu dizilerdir. envp == NULL -> ortam miras alınır.
+ * user_src = 1 ise diziler çağıran Ring 3 işleminin belleğinden okunur ve doğrulanır. */
+int elf32_spawn(const char *path, const char *const *argv, const char *const *envp, int user_src);
+int elf32_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
+                 uint32_t *out_entry, uint32_t *out_esp);
+
+/* Kernel thread'inden başlat ve bekleme: işlemi PID 1 toplar. pid | -errno */
+int elf32_spawn_detached(const char *path, const char *const *argv);
 
 #endif /* ELF_H */

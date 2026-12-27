@@ -21,6 +21,7 @@ extern int32_t mouse_y;
 extern bool mouse_left_btn;
 extern bool mouse_right_btn;
 extern bool mouse_middle_btn;
+extern volatile int32_t mouse_wheel_delta;
 
 /* Public API */
 void mouse_init(void);

@@ -5,28 +5,31 @@
  */
 
 #include "klog.h"
+#include "cpu.h"
+#include "ports.h"
 
 static char     g_klog_buf[KLOG_BUF_SIZE];
 static uint32_t g_klog_head = 0;      /* bir sonraki yazımın gideceği konum */
 static uint32_t g_klog_total = 0;     /* şimdiye kadar yazılan toplam bayt (taşma tespiti için) */
-static bool     g_klog_suppress = false;
+
+/* QEMU/Bochs hata ayıklama portu (-debugcon). Buraya yazılan bayt doğrudan ana
+ * bilgisayardaki dosyaya gider; sürücü, kesme ya da bekleme gerektirmediği için
+ * panic sırasında da çalışır. Port yoksa okuma 0xE9 döndürmez ve hiç yazılmaz. */
+#define DEBUGCON_PORT 0xE9
+static bool g_debugcon = false;
 
 void klog_init(void) {
+    g_debugcon = (inb(DEBUGCON_PORT) == DEBUGCON_PORT);
     g_klog_head = 0;
     g_klog_total = 0;
-    g_klog_suppress = false;
 }
 
 void klog_putchar(char c) {
-    if (g_klog_suppress) return;
+    if (g_debugcon) outb(DEBUGCON_PORT, (uint8_t)c);
 
     g_klog_buf[g_klog_head] = c;
     g_klog_head = (g_klog_head + 1) % KLOG_BUF_SIZE;
     g_klog_total++;
-}
-
-void klog_set_suppress(bool suppress) {
-    g_klog_suppress = suppress;
 }
 
 uint32_t klog_dump(char *out, uint32_t max_len) {
@@ -50,47 +53,104 @@ uint32_t klog_dump(char *out, uint32_t max_len) {
     return n;
 }
 
-#include "fat32.h"
+/* =============================================================================
+ * Seviyeli günlük
+ * =============================================================================
+ */
+#include "serial.h"
+#include "timer.h"
+#include <stdarg.h>
+
+static volatile int g_klog_level = LOG_INFO;
+
+void klog_set_level(int level) {
+    if (level < LOG_ERR) level = LOG_ERR;
+    if (level > LOG_DEBUG) level = LOG_DEBUG;
+    g_klog_level = level;
+}
+
+int klog_get_level(void) {
+    return g_klog_level;
+}
+
+const char *klog_level_name(int level) {
+    switch (level) {
+        case LOG_ERR:   return "err";
+        case LOG_WARN:  return "warn";
+        case LOG_INFO:  return "info";
+        default:        return "debug";
+    }
+}
+
+void klog_printf(int level, const char *tag, const char *fmt, ...) {
+    /* Önek: "[sssss.mmm] L tag    " — serial_printf genişlik desteklemediği
+     * için elle biçimlenir. */
+    char pre[40];
+    uint32_t ms  = timer_get_uptime_ms();
+    uint32_t sec = ms / 1000, frac = ms % 1000;
+    int o = 0;
+    pre[o++] = '[';
+    char digits[10];
+    int nd = 0;
+    do { digits[nd++] = (char)('0' + sec % 10); sec /= 10; } while (sec && nd < 9);
+    for (int pad = nd; pad < 5; pad++) pre[o++] = ' ';
+    while (nd) pre[o++] = digits[--nd];
+    pre[o++] = '.';
+    pre[o++] = (char)('0' + (frac / 100) % 10);
+    pre[o++] = (char)('0' + (frac / 10) % 10);
+    pre[o++] = (char)('0' + frac % 10);
+    pre[o++] = ']';
+    pre[o++] = ' ';
+    pre[o++] = "EWID"[(level < 0 || level > 3) ? 3 : level];
+    pre[o++] = ' ';
+    int tl = 0;
+    if (tag) { while (tag[tl] && tl < 6) pre[o++] = tag[tl++]; }
+    while (tl++ < 6) pre[o++] = ' ';
+    pre[o++] = ' ';
+    pre[o] = '\0';
+
+    int quiet = (level > g_klog_level);
+    uint32_t flags = 0;
+    if (quiet) {
+        flags = irq_save();
+        serial_set_quiet(1);
+    }
+
+    serial_puts(pre);
+    va_list args;
+    va_start(args, fmt);
+    serial_vprintf(fmt, args);
+    va_end(args);
+
+    uint32_t fl = 0;
+    while (fmt[fl]) fl++;
+    if (fl == 0 || fmt[fl - 1] != '\n') serial_putchar('\n');
+
+    if (quiet) {
+        serial_set_quiet(0);
+        irq_restore(flags);
+    }
+}
+
 #include "vfs.h"
 
 void klog_flush_to_disk(void) {
-    uint32_t root = fat32_get_root_cluster();
-    if (root == 0) return;
+    static uint32_t s_written = 0;      /* diskteki dosyanın içerdiği son bayt */
+    uint32_t total = g_klog_total;
+    if (total == s_written) return;     /* yeni log yok: diske boşuna yazma */
 
-    /* Ensure VAR directory exists */
-    uint32_t var_cluster = fat32_find_entry(root, "VAR");
-    if (!var_cluster) var_cluster = fat32_find_entry(root, "var");
-    if (!var_cluster) var_cluster = fat32_mkdir(root, "VAR");
-    if (!var_cluster) return;
-
-    /* Ensure LOG directory exists under VAR */
-    uint32_t log_cluster = fat32_find_entry(var_cluster, "LOG");
-    if (!log_cluster) log_cluster = fat32_find_entry(var_cluster, "log");
-    if (!log_cluster) log_cluster = fat32_mkdir(var_cluster, "LOG");
-    if (!log_cluster) return;
-
-    /* Ensure BOOT.LOG exists under LOG */
-    uint32_t file_cluster = fat32_find_entry(log_cluster, "BOOT.LOG");
-    if (!file_cluster) file_cluster = fat32_find_entry(log_cluster, "boot.log");
-    if (!file_cluster) file_cluster = fat32_create(log_cluster, "BOOT.LOG");
-    if (!file_cluster) return;
-
-    /* Temporarily suppress klog while writing log file so we don't recurse */
-    klog_set_suppress(true);
-
-    int fd = vfs_open("/disk/fat0/VAR/LOG/BOOT.LOG", 0);
-    if (fd < 0) {
-        fd = vfs_open("/disk/fat0/var/log/boot.log", 0);
+    static const char PATH[] = "/disk/fat0/var/log/boot.log";
+    if (!vfs_lookup(PATH)) {
+        vfs_mkdir("/disk/fat0/var");             /* varsa hata verir, önemsiz */
+        vfs_mkdir("/disk/fat0/var/log");
+        if (vfs_create(PATH) < 0) return;
     }
+    int fd = vfs_open(PATH, 0);
+    if (fd < 0) return;
 
-    if (fd >= 0) {
-        static char dump_tmp[4096];
-        uint32_t dump_len = klog_dump(dump_tmp, sizeof(dump_tmp) - 1);
-        if (dump_len > 0) {
-            vfs_write(fd, dump_tmp, dump_len);
-        }
-        vfs_close(fd);
-    }
-
-    klog_set_suppress(false);
+    /* Halkanın tamamı; önceki açılıştan kalan daha uzun dosyanın sonu karışmasın */
+    static char dump_tmp[KLOG_BUF_SIZE];
+    uint32_t dump_len = klog_dump(dump_tmp, sizeof(dump_tmp));
+    if (vfs_truncate(fd) == 0 && vfs_write(fd, dump_tmp, dump_len) == (int32_t)dump_len) s_written = total;
+    vfs_close(fd);
 }

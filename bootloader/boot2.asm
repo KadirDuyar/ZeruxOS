@@ -3,9 +3,11 @@
 
 ; ─── Compile-time constants ──────────────────────────────────────────────────
 KERNEL_LBA      equ 5                   ; Kernel starts at sector 6 (LBA 5)
-KERNEL_SECTORS  equ 500                 ; 500 sectors = 250 KB
+KERNEL_SECTORS  equ 800                 ; 800 sectors = 400 KB (Makefile checks this; ends at 0x74000, below the 0x90000 stack)
 KERNEL_LOAD_SEG equ 0x1000              ; Physical 0x10000
 KERNEL_FINAL    equ 0x100000            ; Kernel final address (1 MB)
+E820_BUF        equ 0x9800              ; E820 map (VBE buffers: 0x9200-0x94FF)
+E820_MAX        equ 64                  ; 64 * 24 bytes = 0x600 -> ends at 0x9E00, below 0x10000
 
 ; Segment Selectors for GDT
 CODE_SEG        equ gdt_code - gdt_start
@@ -44,10 +46,16 @@ start:
     ; Setup VESA
     call setup_vesa
 
-    ; Enable A20 Line (Fast A20)
+    ; Enable A20 line: BIOS first, then "Fast A20" (checked in init_pm)
+    mov ax, 0x2401
+    int 0x15
     in al, 0x92
+    test al, 2
+    jnz .a20_done
     or al, 2
+    and al, 0xFE                ; Bit 0 would reset the machine
     out 0x92, al
+.a20_done:
 
     ; Switch to Protected Mode
     mov si, msg_pmode
@@ -231,9 +239,7 @@ find_mode:
 ; STAGE 1.5 — BIOS E820 Memory Detection
 ; =============================================================================
 detect_memory_e820:
-    mov di, 0x8000              ; ES:DI = 0x0000:0x8000 (temp buffer for array, wait, our code is at 0x8000!)
-    ; Oh no, our code is at 0x8000. Let's put the E820 map at 0x9000!
-    mov di, 0x9000
+    mov di, E820_BUF            ; ES:DI = entry buffer
     xor ebx, ebx                ; Continuation marker (start at 0)
     xor ebp, ebp                ; EBP = entry count
     mov edx, 0x534D4150         ; EDX = 'SMAP' (0x534D4150)
@@ -249,6 +255,8 @@ detect_memory_e820:
     inc ebp                     ; Valid entry -> count++
     cmp ebx, 0                  ; EBX == 0 means end of list
     je .e820_done
+    cmp ebp, E820_MAX           ; Buffer full: the rest of the map is ignored
+    jae .e820_done
     add di, 24                  ; Advance destination buffer by 24 bytes
     mov eax, 0x0000E820         ; Reset EAX = 0xE820
     mov dword [es:di + 20], 1   ; Default ACPI 3.0 attribute = 1
@@ -260,7 +268,7 @@ detect_memory_e820:
 .e820_done:
     mov dword [0x7E00], 0x5A455255 ; Boot info magic "ZERU"
     mov [0x7E04], ebp              ; Entry count
-    mov dword [0x7E08], 0x9000     ; E820 map pointer (Updated to 0x9000)
+    mov dword [0x7E08], E820_BUF   ; E820 map pointer
     ret
 
 .e820_failed:
@@ -303,14 +311,24 @@ load_kernel:
     cmp di, 0
     je .done
 
-    ; Read 1 sector
+    ; Read 1 sector (up to 3 tries; POPA does not change the carry flag)
+    mov si, 3
+.try:
     mov ah, 0x02
     mov al, 1
     pusha
     int 0x13
-    jc disk_error_pop
     popa
+    jnc .read_ok
+    dec si
+    jz disk_error
+    pusha
+    xor ah, ah                  ; Reset the drive (DL), then retry
+    int 0x13
+    popa
+    jmp .try
 
+.read_ok:
     dec di
     
     ; Advance memory buffer
@@ -335,10 +353,6 @@ load_kernel:
 .done:
     ret
 
-disk_error_pop:
-    popa
-    ; fall-through to disk_error
-
 disk_error:
     mov si, msg_disk_error
     call print_string
@@ -361,16 +375,6 @@ msg_disk_error  db "Disk error!", 13, 10, 0
 msg_vesa_ok     db "VESA OK.", 13, 10, 0
 msg_vesa_fail   db "VESA Failed! Booting VGA Text.", 13, 10, 0
 vbe_mode        dw 0
-
-; Disk Address Packet (DAP) for INT 13h AH=42h
-dap:
-    dap_size      db 0x10
-    dap_zero      db 0
-    dap_count     dw 0
-    dap_offset    dw 0
-    dap_segment   dw 0
-    dap_lba_lower dd 0
-    dap_lba_upper dd 0
 
 ; -----------------------------------------------------------------------------
 ; Global Descriptor Table (GDT)
@@ -422,6 +426,22 @@ init_pm:
     mov esp, 0x90000
     mov ebp, esp
 
+    ; A20 check: with A20 off, 0x100500 aliases 0x000500 and the kernel copy
+    ; below would destroy low memory instead of loading at 1 MB.
+    mov dword [0x000500], 0
+    mov dword [0x100500], 0x5A5AA5A5
+    cmp dword [0x000500], 0x5A5AA5A5
+    jne .a20_ok
+    mov dx, 0x3F8
+    mov al, 'A'                 ; "A2" on the serial port = A20 could not be enabled
+    out dx, al
+    mov al, '2'
+    out dx, al
+.a20_halt:
+    hlt
+    jmp .a20_halt
+.a20_ok:
+
     ; Move Kernel from physical 0x10000 to final address 0x100000
     mov esi, KERNEL_LOAD_SEG * 16       ; Source: 0x10000
     mov edi, KERNEL_FINAL               ; Destination: 0x100000
@@ -433,3 +453,6 @@ init_pm:
     push dword 0x7E00                   ; Argument 1: boot_info_t pointer
     push dword 0x00000000               ; Dummy return address
     jmp CODE_SEG:KERNEL_FINAL
+
+; Stage 1 loads exactly 4 sectors: NASM stops here if Stage 2 outgrows them
+times 2048 - ($ - $$) db 0

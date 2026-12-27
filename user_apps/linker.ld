@@ -2,8 +2,8 @@ ENTRY(_start)
 OUTPUT_FORMAT(elf32-i386)
 
 SECTIONS {
-    /* Standard ELF load address */
-    . = 0x08048000;
+    /* Kernel'deki VMM_USER_BASE (kernel/include/vmm.h) ile aynı olmalı */
+    . = 0x50000000;
 
     .text : {
         *(.text)

@@ -22,11 +22,13 @@
 #include <stdbool.h>
 
 typedef struct {
-    uint32_t *pixels;      /* row-major 32bpp pixel data, 0x00RRGGBB           */
+    uint32_t *pixels;      /* satır satır 32bpp piksel, bkz. aşağıdaki not     */
     uint32_t  width;       /* visible width in pixels                          */
     uint32_t  height;      /* visible height in pixels                         */
     uint32_t  pitch;       /* pixels PER ROW in the backing buffer (>= width)  */
-    bool      owns_memory; /* true => surface_destroy() must kfree(pixels)     */
+    bool      owns_memory; /* true => surface_destroy() frees the pixels       */
+    bool      is_shared;   /* true => pixels sayfa hizalıdır (Ring 3 ile paylaşılabilir) */
+    uint32_t  byte_size;   /* is_shared ise sayfa katı toplam bayt             */
 
     /* Clip rectangle — every gfx2d.h drawing call is additionally clipped
      * to this rect before touching a pixel. This is the same role GDI's
@@ -40,10 +42,19 @@ typedef struct {
     int32_t   dirty_x0, dirty_y0, dirty_x1, dirty_y1;
 } gfx_surface_t;
 
+/* Piksel biçimi: 0xAARRGGBB.
+ *   Resimler (png_load, bmp_load): AA gerçek saydamlıktır; gfx_stretch_blit
+ *     piksel başına harmanlar (aynı boyutta da kullanılabilir).
+ *   Pencere ve ekran yüzeyleri: her zaman opaktır, AA'ya bakılmaz (çizim
+ *     işlevleri 0 yazar). gfx_blit / gfx_blit_alpha bunlar içindir. */
+
 /* Allocates a new, owned, off-screen surface (pitch == width). Zero-filled. */
 gfx_surface_t *surface_create(uint32_t width, uint32_t height);
 
-/* Frees a surface created with surface_create(). Safe to call with NULL. */
+/* Ring 3 ile paylaşılabilecek 4 KB sayfa hizalı yüzey ayırır (pitch == width). */
+gfx_surface_t *surface_create_shared(uint32_t width, uint32_t height);
+
+/* Frees a surface created with surface_create() / surface_create_shared(). Safe to call with NULL. */
 void surface_destroy(gfx_surface_t *surf);
 
 /* Fills 'out' as a non-owning view over caller-supplied pixel memory

@@ -190,8 +190,5 @@ static inline void io_wait(void) {
  *   - Gelecekte: IOPL kontrolü veya port erişim logging buraya eklenebilir
  */
 void    outb_p(uint16_t port, uint8_t val);
-uint8_t inb_p(uint16_t port);
-void    outw_p(uint16_t port, uint16_t val);
-uint16_t inw_p(uint16_t port);
 
 #endif /* PORTS_H */

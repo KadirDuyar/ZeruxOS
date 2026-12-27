@@ -6,6 +6,9 @@
 
 #include "socket.h"
 #include "tcp.h"
+#include "udp.h"
+#include "cpu.h"
+#include "zerux/abi.h"
 #include "net.h"
 #include "vfs.h"
 #include "poll.h"
@@ -16,15 +19,18 @@ static struct socket g_sockets[MAX_BSD_SOCKETS];
 
 /* Allocate a BSD socket structure */
 static struct socket* alloc_socket(void) {
+    uint32_t fl = irq_save();
     for (int i = 0; i < MAX_BSD_SOCKETS; i++) {
         if (g_sockets[i].state == 0) {
             g_sockets[i].state = 1; /* Allocated */
             g_sockets[i].ops = NULL;
             g_sockets[i].sk = NULL;
             g_sockets[i].file = NULL;
+            irq_restore(fl);
             return &g_sockets[i];
         }
     }
+    irq_restore(fl);
     return NULL;
 }
 
@@ -105,7 +111,13 @@ static int tcp_sock_accept(struct socket *sock, struct socket *newsock, struct s
     
     if (addr && addrlen && *addrlen >= sizeof(struct sockaddr_in)) {
         struct sockaddr_in *sin = (struct sockaddr_in *)addr;
+        uint32_t ip; uint16_t port;
+        tcp_get_peer(child, &ip, &port);
+        if (ip == g_local_ip) ip = 0x7F000001u;     /* bu makineden: her zaman 127.0.0.1 */
         sin->sin_family = AF_INET;
+        sin->sin_port   = htons(port);
+        sin->sin_addr   = htonl(ip);
+        for (uint32_t i = 0; i < sizeof(sin->sin_zero); i++) sin->sin_zero[i] = 0;
         *addrlen = sizeof(struct sockaddr_in);
     }
     return child;
@@ -151,31 +163,66 @@ struct sock_ops g_tcp_sock_ops = {
 };
 
 /* =============================================================================
+ * UDP Protocol Socket Ops
+ * ============================================================================= */
+static int udp_id(struct socket *sock) { return (int)(uint32_t)sock->sk; }
+
+static int udp_op_bind(struct socket *sock, const struct sockaddr *addr, uint32_t addrlen) {
+    if (addrlen < sizeof(struct sockaddr_in)) return -ZX_EINVAL;
+    return udp_sock_bind(udp_id(sock), ntohs(((const struct sockaddr_in *)addr)->sin_port));
+}
+
+static int udp_op_connect(struct socket *sock, const struct sockaddr *addr, uint32_t addrlen) {
+    if (addrlen < sizeof(struct sockaddr_in)) return -ZX_EINVAL;
+    const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
+    return udp_sock_connect(udp_id(sock), ntohl(sin->sin_addr), ntohs(sin->sin_port));
+}
+
+static int udp_op_sendmsg(struct socket *sock, const void *buf, size_t len, int flags) {
+    (void)flags;
+    return udp_sock_send(udp_id(sock), buf, len, 0, 0);
+}
+
+static int udp_op_recvmsg(struct socket *sock, void *buf, size_t len, int flags) {
+    (void)flags;
+    return udp_sock_recv(udp_id(sock), buf, len, NULL, NULL, true);
+}
+
+static int udp_op_poll(struct socket *sock, short events) { return udp_sock_poll(udp_id(sock), events); }
+static int udp_op_close(struct socket *sock) { udp_sock_close(udp_id(sock)); return 0; }
+
+static struct sock_ops g_udp_sock_ops = {
+    .bind    = udp_op_bind,
+    .connect = udp_op_connect,
+    .sendmsg = udp_op_sendmsg,
+    .recvmsg = udp_op_recvmsg,
+    .poll    = udp_op_poll,
+    .close   = udp_op_close
+};
+
+/* =============================================================================
  * BSD Socket API
  * ============================================================================= */
 int socket(int domain, int type, int protocol) {
     (void)protocol;
-    if (domain != AF_INET || type != SOCK_STREAM) {
-        return -1; /* Only IPv4 TCP supported for now */
-    }
-    
-    int tcp_id = tcp_socket_open();
-    if (tcp_id < 0) return -1;
-    
+    if (domain != AF_INET || (type != SOCK_STREAM && type != SOCK_DGRAM)) return -1;
+
     struct socket *sock = alloc_socket();
-    if (!sock) {
-        tcp_close(tcp_id);
+    if (!sock) return -1;
+
+    int id = (type == SOCK_STREAM) ? tcp_socket_open() : udp_sock_open();
+    if (id < 0) {
+        free_socket(sock);
         return -1;
     }
-    
     sock->type = type;
-    sock->ops = &g_tcp_sock_ops;
-    sock->sk = (void*)(uint32_t)tcp_id;
+    sock->ops = (type == SOCK_STREAM) ? &g_tcp_sock_ops : &g_udp_sock_ops;
+    sock->sk = (void*)(uint32_t)id;
     
     vfs_node_t *node = (vfs_node_t *)kmalloc(sizeof(vfs_node_t));
     if (!node) {
+        sock->ops->close(sock);
         free_socket(sock);
-        tcp_close(tcp_id);
         return -1;
     }
     
@@ -194,8 +241,8 @@ int socket(int domain, int type, int protocol) {
     
     int fd = vfs_alloc_fd(node, 0);
     if (fd < 0) {
+        sock->ops->close(sock);
         free_socket(sock);
-        tcp_close(tcp_id);
         kfree(node);
         return -1;
     }
@@ -272,14 +319,27 @@ int connect(int sockfd, const struct sockaddr *addr, uint32_t addrlen) {
     return sock->ops->connect(sock, addr, addrlen);
 }
 
-int send(int sockfd, const void *buf, size_t len, int flags) {
-    (void)flags; /* Handled via node->flags or sendmsg if passed */
-    return vfs_write(sockfd, buf, len);
-}
-
 int recv(int sockfd, void *buf, size_t len, int flags) {
     (void)flags; /* Handled via node->flags or recvmsg if passed */
     return vfs_read(sockfd, buf, len);
+}
+
+/* UDP soketi | NULL */
+static struct socket *dgram_socket(int sockfd) {
+    vfs_node_t *node = vfs_get_node(sockfd);
+    if (!node || node->ops != &g_socket_ops) return NULL;
+    struct socket *sock = (struct socket*)node->device_data;
+    return (sock && sock->type == SOCK_DGRAM) ? sock : NULL;
+}
+
+int sendto(int sockfd, const void *buf, size_t len, uint32_t ip, uint16_t port) {
+    struct socket *sock = dgram_socket(sockfd);
+    return sock ? udp_sock_send(udp_id(sock), buf, len, ip, port) : -ZX_EOPNOTSUPP;
+}
+
+int recvfrom(int sockfd, void *buf, size_t len, uint32_t *ip, uint16_t *port, bool wait) {
+    struct socket *sock = dgram_socket(sockfd);
+    return sock ? udp_sock_recv(udp_id(sock), buf, len, ip, port, wait) : -ZX_EOPNOTSUPP;
 }
 
 int close(int sockfd) {

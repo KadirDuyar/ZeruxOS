@@ -29,9 +29,7 @@ void     pmm_free_blocks(void *phys_addr, uint32_t count);
 
 uint32_t pmm_get_total_blocks(void);
 uint32_t pmm_get_free_blocks(void);
-uint32_t pmm_get_used_blocks(void);
 
 /* PMM Doğrulama & Sınama Testi (Adım 2.1) */
-void pmm_run_test_suite(void);
 
 #endif /* PMM_H */

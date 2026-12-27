@@ -9,7 +9,6 @@
 #include "task.h"
 #include "serial.h"
 #include "keyboard.h"
-#include "vbe_terminal.h"
 #include "vga.h"
 #include "libc.h"
 
@@ -53,9 +52,7 @@ int shell_execute_command_to_buffer(const char *cmdline, char *out_buf, uint32_t
 }
 
 static void shell_prompt(void) {
-    vbe_term_set_color(VBE_TERM_FG_PROMPT, VBE_TERM_BG_DEFAULT);
     serial_printf("zerux:%s# ", g_cwd);
-    vbe_term_reset_color();
 }
 
 static void shell_task_entry(void) {
@@ -65,9 +62,7 @@ static void shell_task_entry(void) {
     g_cwd[1] = '\0';
 
     s_shell_backend = 1; /* UART Mode by default */
-    serial_set_vbe_mirror(0);
-    serial_printf("\n[SHELL] Modular Interactive Shell Activated!\n");
-    serial_printf("[SHELL REPL] Type 'help' for available commands.\n");
+    serial_printf("ZeruX kernel console - 'help' komutlari listeler.\n");
     shell_prompt();
 
     g_line_pos = 0;
@@ -196,6 +191,5 @@ static void shell_task_entry(void) {
 }
 
 void shell_init(void) {
-    kthread_create(shell_task_entry, "Shell_REPL");
-    serial_printf("[STEP 6] Shell REPL Task Registered with Scheduler.\n");
+    kthread_create(shell_task_entry, "console");
 }

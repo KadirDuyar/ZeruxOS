@@ -1,7 +1,9 @@
 ﻿#include "zx_thread.h"
 #include "../core/zx_error.h"
 
+#define SYS_GETPID   2
 #define SYS_YIELD    3
+#define SYS_EXIT     5
 #define SYS_SLEEP    4
 #define SYS_THREAD   25 /* Expanded thread syscalls */
 
@@ -22,12 +24,12 @@ HANDLE CreateThread(ZX_THREAD_START_ROUTINE start_address, void* parameter, DWOR
 }
 
 void ExitThread(DWORD exit_code) {
-    syscall1(SYS_THREAD, 1 /* action: exit */);
+    syscall1(SYS_EXIT, (int)exit_code);   /* tek thread'li işlem: thread'in sonu işlemin sonudur */
     while(1);
 }
 
 DWORD GetCurrentThreadId(void) {
-    return (DWORD)syscall0(SYS_THREAD /* action: get_id implicitly or we can use another syscall */);
+    return (DWORD)syscall0(SYS_GETPID);   /* işlem başına tek thread: kimliği pid'dir */
 }
 
 HANDLE GetCurrentThread(void) {

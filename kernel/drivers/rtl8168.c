@@ -20,6 +20,8 @@
  * =============================================================================
  */
 
+#include "klog.h"
+#include "cpu.h"
 #include "rtl8168.h"
 #include "pci.h"
 #include "ports.h"
@@ -140,7 +142,6 @@ static uint32_t     cur_tx = 0;
  */
 static inline uint8_t  RTL_R8(uint32_t reg)  { return *(volatile uint8_t  *)(rtl_mmio + reg); }
 static inline uint16_t RTL_R16(uint32_t reg) { return *(volatile uint16_t *)(rtl_mmio + reg); }
-static inline uint32_t RTL_R32(uint32_t reg) { return *(volatile uint32_t *)(rtl_mmio + reg); }
 static inline void RTL_W8(uint32_t reg, uint8_t val)   { *(volatile uint8_t  *)(rtl_mmio + reg) = val; }
 static inline void RTL_W16(uint32_t reg, uint16_t val) { *(volatile uint16_t *)(rtl_mmio + reg) = val; }
 static inline void RTL_W32(uint32_t reg, uint32_t val) { *(volatile uint32_t *)(rtl_mmio + reg) = val; }
@@ -170,7 +171,7 @@ static volatile uint8_t *map_mmio_bar(pci_device_t *pdev) {
             vmm_flush_tlb_entry(phys + off);
         }
 
-        serial_printf("[RTL8168] MMIO BAR%d mapped at phys 0x%x\n", i + 1, phys);
+        kdbg("nic", "MMIO BAR%d mapped at phys 0x%x", i + 1, phys);
         return (volatile uint8_t *)phys;
     }
     return NULL;
@@ -196,10 +197,10 @@ static void rtl8168_handler(registers_t *regs) {
             const char *speed = (phy & PHYSTAT_1000F) ? "1000" :
                                  (phy & PHYSTAT_100)   ? "100"  :
                                  (phy & PHYSTAT_10)    ? "10"   : "?";
-            serial_printf("[RTL8168] Link UP: %sMbps %s-duplex\n",
+            kdbg("nic", "Link UP: %sMbps %s-duplex",
                           speed, (phy & PHYSTAT_FULL_DUP) ? "full" : "half");
         } else {
-            serial_printf("[RTL8168] Link DOWN.\n");
+            kdbg("nic", "Link DOWN.");
         }
     }
 
@@ -226,7 +227,7 @@ static void rtl8168_handler(registers_t *regs) {
     }
 
     if (status & INT_SYS_ERR) {
-        serial_printf("[RTL8168] WARNING: PCI system error (SYSErr) reported.\n");
+        kwarn("nic", "PCI system error (SYSErr) reported.");
     }
 }
 
@@ -235,19 +236,16 @@ static void rtl8168_handler(registers_t *regs) {
  * =============================================================================
  */
 bool rtl8168_init(void) {
-    serial_printf("===========================================\n");
-    serial_printf(" ZeruX OS — RTL8168/8111 Gigabit Network Driver\n");
-    serial_printf("===========================================\n");
 
     /* RTL8111/8168/8411/RTL8111DL all enumerate under PCI Device ID 0x8168 */
     pci_device_t *pdev = pci_find_device(0x10EC, 0x8168);
     if (!pdev) {
-        serial_printf("[RTL8168] No RTL8168/8111-family device found on PCI bus.\n");
+        kdbg("nic", "No RTL8168/8111-family device found on PCI bus.");
         return false;
     }
 
     rtl_irq = pdev->interrupt_line;
-    serial_printf("[RTL8168] Found device %02x:%02x.%x, IRQ %u\n",
+    kdbg("nic", "Found device %x:%x.%x, IRQ %u",
                   pdev->bus, pdev->device, pdev->function, rtl_irq);
 
     /* Enable PCI Memory Space + Bus Mastering (this card is MMIO, not I/O) */
@@ -259,7 +257,7 @@ bool rtl8168_init(void) {
     /* Locate & map the MMIO register BAR */
     rtl_mmio = map_mmio_bar(pdev);
     if (!rtl_mmio) {
-        serial_printf("[RTL8168] ERROR: No memory BAR found — cannot continue.\n");
+        kerr("nic", "No memory BAR found — cannot continue.");
         return false;
     }
 
@@ -268,27 +266,30 @@ bool rtl8168_init(void) {
     int timeout = 100000;
     while (RTL_R8(R_CHIP_CMD) & CMD_RESET) {
         if (--timeout == 0) {
-            serial_printf("[RTL8168] Reset timeout!\n");
+            kwarn("nic", "Reset timeout!");
             return false;
         }
     }
-    serial_printf("[RTL8168] Software reset completed.\n");
+    kdbg("nic", "Software reset completed.");
 
     /* Read the station MAC address (IDR0..IDR5) */
-    serial_printf("[RTL8168] MAC Address: ");
     const char *hex = "0123456789abcdef";
+    char mac_str[18];
     for (int i = 0; i < 6; i++) {
         mac_address[i] = RTL_R8(R_MAC0 + i);
         uint8_t b = mac_address[i];
-        serial_printf("%c%c%s", hex[b >> 4], hex[b & 0xF], i == 5 ? "\n" : ":");
+        mac_str[i * 3]     = hex[b >> 4];
+        mac_str[i * 3 + 1] = hex[b & 0xF];
+        mac_str[i * 3 + 2] = (i == 5) ? '\0' : ':';
     }
+    kinfo("nic", "RTL8168 irq %u, MAC %s", rtl_irq, mac_str);
 
     /* --- Allocate descriptor rings (must be at least 256-byte aligned;
      *     a full physical page trivially satisfies that) --- */
     rx_ring = (rtl_desc_t *)pmm_alloc_block();
     tx_ring = (rtl_desc_t *)pmm_alloc_block();
     if (!rx_ring || !tx_ring) {
-        serial_printf("[RTL8168] CRITICAL ERROR: Could not allocate descriptor rings!\n");
+        kerr("nic", "Could not allocate descriptor rings!");
         return false;
     }
     for (uint32_t i = 0; i < 4096 / sizeof(rtl_desc_t); i++) {
@@ -304,7 +305,7 @@ bool rtl8168_init(void) {
     uint32_t tx_pages = ((NUM_TX_DESC * RTL_BUF_SIZE) + 4095) / 4096;
     uint8_t *tx_mem = (uint8_t *)pmm_alloc_blocks(tx_pages);
     if (!rx_mem || !tx_mem) {
-        serial_printf("[RTL8168] CRITICAL ERROR: Could not allocate packet buffers!\n");
+        kerr("nic", "Could not allocate packet buffers!");
         return false;
     }
 
@@ -359,13 +360,13 @@ bool rtl8168_init(void) {
 
     /* Hook the IRQ line */
     irq_install_handler(rtl_irq, rtl8168_handler);
-    serial_printf("[RTL8168] Hooked IRQ %u.\n", rtl_irq);
+    kdbg("nic", "Hooked IRQ %u.", rtl_irq);
 
     /* Finally enable RX and TX */
     RTL_W8(R_CHIP_CMD, CMD_RX_ENB | CMD_TX_ENB);
 
     rtl_present = true;
-    serial_printf("[RTL8168] RX/TX Enabled. Initialization complete.\n");
+    kdbg("nic", "RX/TX Enabled. Initialization complete.");
 
     /* Report current link state right away (don't wait for the first
      * link-change interrupt — on some setups it may already be up). */
@@ -374,13 +375,12 @@ bool rtl8168_init(void) {
         const char *speed = (phy & PHYSTAT_1000F) ? "1000" :
                              (phy & PHYSTAT_100)   ? "100"  :
                              (phy & PHYSTAT_10)    ? "10"   : "?";
-        serial_printf("[RTL8168] Link UP: %sMbps %s-duplex\n",
+        kdbg("nic", "Link UP: %sMbps %s-duplex",
                       speed, (phy & PHYSTAT_FULL_DUP) ? "full" : "half");
     } else {
-        serial_printf("[RTL8168] Link currently DOWN (waiting for cable/negotiation)...\n");
+        kdbg("nic", "Link currently DOWN (waiting for cable/negotiation)...");
     }
 
-    serial_printf("===========================================\n\n");
     return true;
 }
 
@@ -392,12 +392,15 @@ void rtl8168_get_mac(uint8_t *mac_out) {
     for (int i = 0; i < 6; i++) mac_out[i] = mac_address[i];
 }
 
+bool rtl8168_link_up(void) {
+    return rtl_mmio && rtl_present && (RTL_R8(R_PHY_STATUS) & PHYSTAT_LINK);
+}
+
 bool rtl8168_send_packet(const void *data, uint32_t len) {
     if (!rtl_mmio || !rtl_present) return false;
     if (len > RTL_BUF_SIZE - 4) return false;
 
-    uint32_t cpu_flags;
-    asm volatile("pushf; pop %0; cli" : "=r"(cpu_flags));
+    uint32_t cpu_flags = irq_save();
 
     /* Wait for this slot's previous transmission to finish (OWN bit clear) */
     int timeout = 500000;
@@ -405,8 +408,8 @@ bool rtl8168_send_packet(const void *data, uint32_t len) {
         /* spin */
     }
     if (timeout <= 0) {
-        serial_printf("[RTL8168] TX slot %u timeout, buffer busy!\n", cur_tx);
-        asm volatile("push %0; popf" :: "r"(cpu_flags));
+        kwarn("nic", "TX slot %u timeout, buffer busy!", cur_tx);
+        irq_restore(cpu_flags);
         return false;
     }
 
@@ -430,6 +433,6 @@ bool rtl8168_send_packet(const void *data, uint32_t len) {
 
     cur_tx = (cur_tx + 1) % NUM_TX_DESC;
 
-    asm volatile("push %0; popf" :: "r"(cpu_flags));
+    irq_restore(cpu_flags);
     return true;
 }

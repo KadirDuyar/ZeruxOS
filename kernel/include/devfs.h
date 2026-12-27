@@ -17,6 +17,5 @@
 #include "vfs.h"
 
 void devfs_init(void);
-void devfs_run_test_suite(void);
 
 #endif /* DEVFS_H */

@@ -6,6 +6,7 @@
 
 #include "tcp.h"
 #include "timer.h"
+#include "cpu.h"
 
 /* External state from tcp.c */
 extern tcp_socket_t g_tcp_sockets[MAX_TCP_SOCKETS];
@@ -77,10 +78,40 @@ static void tcp_timer_timewait(tcp_socket_t *sock, uint32_t current_ms) {
 }
 
 /*
+ * Kapanış zamanlayıcısı: FIN yeniden iletimi ve yarım kalan bağlantılar.
+ * Bunlar olmadan karşı tarafı kaybolan her bağlantı 64 soketten birini
+ * sonsuza dek tutardı.
+ */
+static void tcp_timer_closing(tcp_socket_t *sock, uint32_t current_ms) {
+    uint32_t idle = current_ms - sock->last_activity_tick;
+    switch (sock->state) {
+        case TCP_STATE_SYN_RECEIVED:
+            if (idle >= 10000) tcp_destroy_socket(sock);
+            break;
+        case TCP_STATE_FIN_WAIT_2:
+            if (idle >= 15000) tcp_destroy_socket(sock);
+            break;
+        case TCP_STATE_FIN_WAIT_1:
+        case TCP_STATE_CLOSING:
+        case TCP_STATE_LAST_ACK:
+            if (idle >= 15000) {
+                tcp_destroy_socket(sock);
+            } else if (!sock->tx_queue_head && current_ms - sock->last_send_tick >= 1000) {
+                tcp_send_segment(sock, sock->snd_nxt - 1, TCP_FIN | TCP_ACK, NULL, 0);
+                sock->last_send_tick = current_ms;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+/*
  * Global TCP Timer Polling.
  * Called periodically by the kernel main loop or scheduler tick.
  */
 void tcp_timer_poll(void) {
+    uint32_t fl = irq_save();   /* soket durumu syscall'larla paylaşılıyor */
     uint32_t current_ms = timer_get_uptime_ms();
     
     for (int i=0; i<MAX_TCP_SOCKETS; i++) {
@@ -94,5 +125,9 @@ void tcp_timer_poll(void) {
         if (!sock->active) continue;
         
         tcp_timer_timewait(sock, current_ms);
+        if (!sock->active) continue;
+
+        tcp_timer_closing(sock, current_ms);
     }
+    irq_restore(fl);
 }

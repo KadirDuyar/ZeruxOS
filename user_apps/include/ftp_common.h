@@ -10,20 +10,12 @@
  *   - Ortak dosya yolu / port sabitleri
  *
  * PROTOKOL NOTU:
- * Bu, RFC 959'un birebir ayni degil, ondan ilham alan basitlestirilmis bir
- * FTP'dir:
- *   - Kontrol kanali : sabit port FTP_CTRL_PORT (bind edilir, dinlenir)
- *   - Veri kanali    : sabit port FTP_DATA_PORT (sunucu bunu da onceden
- *                       bind edip dinler; istemci LIST/RETR/STOR gonderdikten
- *                       hemen sonra bu porta baglanir)
- * Gercek FTP'deki PASV komutu, sunucunun kendi IP adresini "227 (h1,h2,h3,h4,
- * p1,p2)" seklinde bildirmesini gerektirir. ZeruX userland'inde su an yerel
- * IP'yi okuyacak bir syscall olmadigi icin (kernel'de g_local_ip var ama
- * disari acilmamis) bu bilgiyi PASV ile pazarlik etmek yerine iki tarafi da
- * biz yazdigimizdan sabit bir veri portu kullaniyoruz - islevsel olarak
- * passive mode ile ayni sonucu verir, sadece 227 mesaji yerine "sabit port"
- * anlasmasi var. Istersen ileride kernel'e SYS_GETIFADDR gibi bir syscall
- * eklenip gercek PASV'a gecilebilir.
+ * Kontrol kanali FTP_CTRL_PORT, veri kanali her zaman sabit FTP_DATA_PORT'tur.
+ * Istemci iki yoldan baglanabilir:
+ *   - ZeruX'in ftp.elf'i: LIST/RETR/STOR yollar, "150" gelince veri portuna baglanir
+ *   - Standart istemciler (curl, lftp, Python ftplib): once EPSV (RFC 2428) veya
+ *     PASV yollar; sunucu ayni sabit portu bildirir, istemci hemen baglanir
+ * Aktif kip (PORT/EPRT) yoktur.
  * =============================================================================
  */
 #ifndef _FTP_COMMON_H
@@ -36,8 +28,6 @@
 /* ---- Protokol sabitleri (istemci ve sunucu ayni degerleri kullanmali) ---- */
 #define FTP_CTRL_PORT   2121
 #define FTP_DATA_PORT   2122
-#define FTP_USER        "zerux"
-#define FTP_PASS        "zerux"
 
 /* ---- Byte-order donusumleri (kernel/net/net.c ile birebir ayni mantik) ---- */
 static inline uint16_t ftp_htons(uint16_t hostshort) {
@@ -76,14 +66,6 @@ static inline int ftp_parse_ip(const char *s, uint32_t *out) {
     if (part != 4) return 0;
     *out = val;
     return 1;
-}
-
-/* Basit satir sonu temizleyici: stdin'den gelen '\n'/'\r' karakterlerini siler */
-static inline void ftp_strip_newline(char *s) {
-    int n = strlen(s);
-    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) {
-        s[--n] = '\0';
-    }
 }
 
 /* Bir soketten CRLF (veya sadece LF) ile biten tek bir satir okur.
