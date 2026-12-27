@@ -133,7 +133,7 @@ int remote_cfg(int which) {
 }
 
 int remote_running(int which) {
-    static char tasks[4200];
+    static char tasks[ZX_TASKS_TEXT];
     return read_text("/live/tasks", tasks, sizeof(tasks)) > 0 && strstr(tasks, REMOTE[which].task) != 0;
 }
 

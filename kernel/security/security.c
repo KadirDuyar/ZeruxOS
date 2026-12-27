@@ -36,6 +36,7 @@ static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "telnetd.elf",  ZX_CAP_ALL, 0 },              /* parolayla girilen yönetim oturumu */
     { "systest.elf",  ZX_CAP_ALL, P_SYS },          /* aşağıdaki programları kendi yetkileriyle sınar */
     { "sudo.elf",     ZX_CAP_ALL, P_SUID },         /* yöneticinin parolasını sorar, komutu system olarak çalıştırır */
+    { "conlock.elf",  ZX_CAP_ACCOUNT | ZX_CAP_USERS, P_SYS },    /* seri konsolun parolası */
     { "httpd.elf",    0, P_SYS },
     { "servis.elf",   ZX_CAP_CONTROL, 0 },          /* init'e olay kanalından servis komutu yazar */
     { "taskmgr.elf",  ZX_CAP_PROCESS | ZX_CAP_USERS, 0 },
@@ -147,7 +148,7 @@ uint32_t sec_path_need(const char *path, int write) {
     if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* eski sürümden kalmış düz parola olabilir */
     if (inside(path, PASS_DIR) || (write && same(path, USERS_CFG))) return ZX_CAP_ACCOUNT;
     if (write && cfg && same(cfg, "sound.cfg")) return ZX_CAP_SYSFILES | ZX_CAP_SOUND;
-    if (write && cfg && same(cfg, "hostname.cfg")) return ZX_CAP_SYSFILES | ZX_CAP_USERS;
+    if (write && cfg && (same(cfg, "hostname.cfg") || same(cfg, "console.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_USERS;
     if (write && cfg && same(cfg, "giris.cfg")) return ZX_CAP_ACCOUNT;
     if (write && cfg && (same(cfg, "net.cfg") || same(cfg, "uzak.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_NETWORK;
     if (write && (cfg || inside(path, BIN_DIR))) return ZX_CAP_SYSFILES;
@@ -199,7 +200,7 @@ int sec_data_dir(const char *user, const char *app, char *out, uint32_t max) {
 }
 
 void sec_init(void) {
-    static const char *const DIRS[] = { DATA_DIR, KENV_USERS_DIR, KENV_HOME, KENV_HOME "/desktop", KENV_HOME "/muzik", CFG_DIR, PASS_DIR, VAR_DIR };
+    static const char *const DIRS[] = { DATA_DIR, KENV_USERS_DIR, KENV_HOME, KENV_HOME "/desktop", CFG_DIR, PASS_DIR, VAR_DIR };
     if (!vfs_lookup(DISK_DIR)) return;
     for (uint32_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++)
         if (!vfs_lookup(DIRS[i]) && vfs_mkdir(DIRS[i]) < 0) kwarn("audit", "cannot create %s", DIRS[i]);

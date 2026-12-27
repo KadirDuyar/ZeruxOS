@@ -37,6 +37,7 @@ int          wins_refresh(void);         /* 1 = bir şey değişti */
 int          wins_count(void);
 const win_t *wins_at(int i);             /* açılış sırasıyla: öne gelen pencere yer değiştirmez */
 void         wins_click(int i);          /* arkadakini öne getirir, öndekini küçültür */
+int          wins_over(int32_t x, int32_t y, int32_t w, int32_t h);         /* alana giren normal pencere var mı */
 int          wins_covering(int32_t x, int32_t y);               /* noktayı örten normal pencere var mı */
 
 /* ── bar.c ──────────────────────────────────────────────────────────────── */
@@ -61,6 +62,7 @@ int  dock_cell(int32_t x);               /* dock penceresindeki x -> sıra | -1 
 int  dock_open(int32_t sw, int32_t sh);
 void dock_tick(int wins_changed);
 int  dock_at(int32_t x, int32_t y);      /* ekran noktasındaki uygulama | -1 */
+int  dock_wanted(int covered, int shown, int near, int edge);   /* açık durmalı mı (dock_tick) */
 void dock_target(int app);               /* sürüklenen dosya üstünde: vurgula; -1 = yok */
 void dock_launch(int app, const char *arg);
 zui_surface_t *dock_small(int app);      /* 20x20 simge */
@@ -68,6 +70,8 @@ zui_surface_t *dock_small(int app);      /* 20x20 simge */
 /* ── main.c ─────────────────────────────────────────────────────────────── */
 void shell_error(const char *what);      /* errno'yu pencerede gösterir */
 int  shell_sound(const char *name);      /* sistem sesi (ses.elf); beklemez: pid | -1 */
+int  shell_dragging(void);               /* simge sürükleniyor */
+int  shell_menu_open(void);
 void shell_dock_menu(int app, int32_t x, int32_t y);
 void shell_user_menu(int32_t x, int32_t y);          /* hesap ayarları, oturumu kapat */
 

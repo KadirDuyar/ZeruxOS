@@ -165,7 +165,7 @@ static int key_wait(int timeout_ms) {
 typedef struct {
     char buf[LINE_CAP];
     int  len;
-    int  hidden;        /* parola: yankı yok */
+    int  hidden;        /* parola: '*' yankılanır */
     int  hist_pos;      /* 0 = yeni satır, n = n. önceki komut; -1 = geçmiş kapalı */
 } line_t;
 
@@ -183,7 +183,7 @@ static void line_erase(line_t *l) {
     if (l->len <= 0) return;
     while (l->len > 1 && ((unsigned char)l->buf[l->len - 1] & 0xC0) == 0x80) l->len--;  /* UTF-8 */
     l->len--;
-    if (!l->hidden) echo_str("\b \b");
+    echo_str("\b \b");
 }
 
 static void line_history(line_t *l, int dir) {
@@ -214,7 +214,7 @@ static int line_key(line_t *l, int k) {
         char c[2] = { (char)k, '\0' };
         l->buf[l->len++] = c[0];
         l->buf[l->len] = '\0';
-        if (!l->hidden) echo_str(c);
+        echo_str(l->hidden ? "*" : c);
     }
     return L_MORE;
 }
@@ -258,6 +258,17 @@ static int exec_helper(char **argv) {
     execv(argv[4], (const char **)&argv[5]);
     printf("%s: calistirilamadi: %s\n", argv[5], strerror(errno));
     return 126;
+}
+
+/* ESC[8m ve ESC[28m karşıya gitmez: istemci yıldızları da gizlerdi. Kalan uzunluk */
+static int drop_conceal(char *b, int n) {
+    int o = 0;
+    for (int i = 0; i < n; ) {
+        int k = n - i >= 4 && !strncmp(b + i, "\033[8m", 4) ? 4 : n - i >= 5 && !strncmp(b + i, "\033[28m", 5) ? 5 : 0;
+        if (k) i += k;
+        else b[o++] = b[i++];
+    }
+    return o;
 }
 
 static void run_program(const char *path, char **words, int n) {
@@ -322,7 +333,7 @@ static void run_program(const char *path, char **words, int n) {
         int got = 0;
         if (from_child >= 0 && pf[1].revents) {
             got = (pf[1].revents & POLLIN) ? read(from_child, buf, sizeof(buf)) : 0;
-            if (got > 0) { l.hidden = redir_hidden(buf, got, l.hidden); out_write(buf, got); }
+            if (got > 0) { l.hidden = redir_hidden(buf, got, l.hidden); out_write(buf, drop_conceal(buf, got)); }
             else { close(from_child); from_child = -1; }
         }
         if (exited && got <= 0) break;              /* bitti ve kalan çıktı aktarıldı */
@@ -400,11 +411,10 @@ static int do_login(const char *peer, char *who) {
         if (line_read(&pass, 1, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
         int ok = hesap_remote(user.buf, pass.buf);
         memset(&pass, 0, sizeof(pass));
-        if (ok == 1) { strcpy(who, user.buf); return 1; }        /* hesap adı: en çok 15 harf */
+        if (ok) { strcpy(who, user.buf); return 1; }        /* hesap adı: en çok 15 harf */
         printf("[telnetd] %s: hatali giris (%d/%d)\n", peer, i + 1, LOGIN_TRIES);
         sleep(1000);
-        if (ok < 0) { out_str("Cok fazla hatali deneme; biraz bekleyin.\n"); return 0; }
-        out_str("Hatali giris.\n");
+        out_str("Hatali giris (cok denediyseniz bir dakika bekleyin).\n");
     }
     return 0;
 }

@@ -4,6 +4,9 @@
  * =============================================================================
  * Tık: kapalıysa açar, arkadaysa öne getirir, öndeyse küçültür. Aynı programın birden çok
  * penceresi varsa sırayla gezer. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır.
+ *
+ * Bir pencere yerine girince aşağı kayıp gizlenir; fare ekranın alt kenarına değince geri gelir,
+ * üstünden ayrılınca yine gizlenir. Boş masaüstünde hep görünür.
  */
 #include "shell.h"
 #include "stdio.h"
@@ -16,6 +19,8 @@
 #define ART     48
 #define ART_BIG 58
 #define TIP_H   26
+#define HIDE_MS 350                      /* fare ayrılınca bu kadar bekler */
+#define SLIDE   28                       /* bir adımda kayma (25 ms) */
 #define START_MS 3000                    /* açılan program bu sürede pencere açar; ikinci tık yeni kopya başlatmaz */
 
 const struct dock_app DOCK_APP[DOCK_APPS] = {
@@ -33,7 +38,9 @@ const struct dock_app DOCK_APP[DOCK_APPS] = {
 static zui_window_t   g_dock, g_tip;
 static zui_surface_t *g_art[DOCK_APPS], *g_big[DOCK_APPS], *g_small[DOCK_APPS];
 static int            g_start[DOCK_APPS], g_hover = -1, g_drop = -1;
-static int32_t        g_x, g_y;
+static int32_t        g_x, g_y;          /* g_y: açıkken durduğu yer */
+static int32_t        g_down;            /* kaç piksel aşağı kaymış: 0 açık, DOCK_H gizli */
+static int            g_covered;
 
 int dock_app_of(const char *program) {
     for (int i = 0; i < DOCK_APPS; i++) if (!strcasecmp(DOCK_APP[i].program, program)) return i;
@@ -47,7 +54,7 @@ int dock_cell(int32_t x) {
 
 zui_surface_t *dock_small(int app) { return g_small[app]; }
 
-int dock_at(int32_t x, int32_t y) { return y >= g_y && g_dock.id >= 0 ? dock_cell(x - g_x) : -1; }
+int dock_at(int32_t x, int32_t y) { return y >= g_y && !g_down && g_dock.id >= 0 ? dock_cell(x - g_x) : -1; }
 
 static int windows_of(int app) {
     int n = 0;
@@ -62,7 +69,8 @@ static int starting(int app) { return g_start[app] && uptime_ms() - g_start[app]
 static void draw(void) {
     const zui_theme_t *t = zui_theme_get();
     zui_surface_t *s = &g_dock.surf;
-    wall_copy(s, 0, 0, g_x, g_y, s->w, s->h);
+    if (g_covered) zui_clear(s, t->bg_deep);                 /* arkada pencere varken duvar kağıdı parçası görünmesin */
+    else           wall_copy(s, 0, 0, g_x, g_y, s->w, s->h);
     glass(s, 0, PANEL_Y, s->w, PANEL_H, 16, t->border, 200);
     glass(s, 1, PANEL_Y + 1, s->w - 2, PANEL_H - 2, 15, t->bg_deep, 190);
     for (int i = 0; i < DOCK_APPS; i++) {
@@ -154,6 +162,34 @@ int dock_open(int32_t sw, int32_t sh) {
     return zwin_set_visible(g_dock.id, 1);
 }
 
+int dock_wanted(int covered, int shown, int near, int edge) { return !covered || edge || (shown && near); }
+
+/* Gizleme ve kaydırma. m: fare; dönüş 1 = yeniden çiz */
+static int slide(const struct zx_mouse_state *m) {
+    static int away_ms, look_ms, open = 1;
+    int now = uptime_ms(), dirty = 0;
+    if (now - look_ms >= 100) {
+        int over = wins_over(g_x, g_y, g_dock.surf.w, DOCK_H);
+        look_ms = now;
+        if (over != g_covered) { g_covered = over; dirty = 1; }
+    }
+    int across = m->x >= g_x && m->x < g_x + g_dock.surf.w, free = !m->buttons || shell_dragging();
+    int edge = across && free && m->y >= g_y + DOCK_H - 2;   /* basılı tuşla pencere taşınırken açılmaz */
+    int near = (across && m->y >= g_y) || shell_menu_open();
+    if (dock_wanted(g_covered, open, near, edge)) { open = 1; away_ms = now; }
+    else if (now - away_ms >= HIDE_MS) open = 0;
+
+    int32_t want = open ? 0 : DOCK_H, was = g_down;
+    if (want == was) return dirty;
+    g_down = want > was ? (was + SLIDE < want ? was + SLIDE : want) : (was - SLIDE > want ? was - SLIDE : want);
+    if (g_down == DOCK_H) zwin_set_visible(g_dock.id, 0);
+    else {
+        zwin_set_pos(g_dock.id, g_x, g_y + g_down);
+        if (was == DOCK_H) { draw(); zwin_set_visible(g_dock.id, 1); }
+    }
+    return dirty;
+}
+
 void dock_tick(int dirty) {
     static int was_starting;
     struct zx_event ev;
@@ -164,10 +200,13 @@ void dock_tick(int dirty) {
         if (ev.a == ZX_BTN_LEFT)  { click(app); dirty = 1; }
         if (ev.a == ZX_BTN_RIGHT) { tip_show(-1); shell_dock_menu(app, g_x + ev.x, g_y); }
     }
-    int hover = zwin_get_mouse(&m) == 0 && !m.buttons ? dock_at(m.x, m.y) : g_hover;
+    int mouse = zwin_get_mouse(&m) == 0, hover = g_hover;
+    if (mouse) dirty |= slide(&m);
+    if (g_down) hover = -1;
+    else if (mouse && !m.buttons) hover = dock_at(m.x, m.y);
     if (hover != g_hover) { g_hover = hover; tip_show(hover); dirty = 1; }
     int now = 0;
     for (int i = 0; i < DOCK_APPS; i++) now |= starting(i) << i;
     if (now != was_starting) { was_starting = now; dirty = 1; }
-    if (dirty) draw();
+    if (dirty && g_down < DOCK_H) draw();
 }

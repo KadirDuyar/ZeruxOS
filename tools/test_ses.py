@@ -27,7 +27,7 @@ from test_usb import Machine
 RATE = 48000
 FUZZ_JOBS, FUZZ_ROUNDS = 2, 1000
 TELNETD = "telnetd always /disk/fat0/bin/telnetd.elf 23"
-MP3 = "/disk/fat0/users/system/muzik/ton.mp3"          # 880 Hz, 2 sn, 44100 Hz
+MP3 = "/disk/fat0/users/system/music/ton.mp3"          # 880 Hz, 2 sn, 44100 Hz
 
 
 def wav(path):

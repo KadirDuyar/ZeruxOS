@@ -30,15 +30,18 @@ enum { B_BACK, B_FWD, B_UP, B_REFRESH, B_COUNT };
 enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH, M_EJECT };
 enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_NEWFILE };
 
-static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
+static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX], g_sub[4][ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
 static const struct { const char *label, *path; } PLACE[] = {
     { "Masaüstü",   g_desk },           { "Klasörüm",    g_home },
+    { "Belgeler",   g_sub[0] },         { "İndirilenler", g_sub[1] },
+    { "Müzik",      g_sub[2] },         { "Resimler",    g_sub[3] },
     { "Disk",       "/disk/fat0" },     { "Programlar",  "/disk/fat0/bin" },
     { "Ayarlar",    "/disk/fat0/cfg" }, { "Kayıtlar",    "/disk/fat0/var/log" },
     { "Kök dizin",  "/" },              { "Sistem",      "/live" },
     { "Aygıtlar",   "/wire" },
 };
 #define PLACES ((int)(sizeof(PLACE) / sizeof(PLACE[0])))
+#define PLACE_H 24
 #define USB_MAX 4
 static int  g_usb[USB_MAX], g_usbs;              /* takılı USB belleklerin numaraları; PLACE'in altında listelenir */
 static char g_eject[ZX_PATH_MAX];                /* sağ tıklanan bellek */
@@ -387,19 +390,19 @@ static void draw(void) {
 
     zui_fill_rect(s, 0, BAR_H, SIDE_W, s->h - BAR_H - STATUS_H, t->panel);
     for (int i = 0; i < PLACES; i++) {
-        int32_t y = BAR_H + 8 + i * 28;
+        int32_t y = BAR_H + 8 + i * PLACE_H;
         int here = !strcmp(PLACE[i].path, g_dir);
-        if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, 26, 4, t->raised);
-        zui_draw_text_over(s, 16, y + 5, PLACE[i].label, here ? t->accent_hi : t->text);
+        if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, PLACE_H - 2, 4, t->raised);
+        zui_draw_text_over(s, 16, y + 3, PLACE[i].label, here ? t->accent_hi : t->text);
     }
     for (int i = 0; i < g_usbs; i++) {
         char path[ZX_PATH_MAX], label[24];
-        int32_t y = BAR_H + 8 + (PLACES + i) * 28;
+        int32_t y = BAR_H + 8 + (PLACES + i) * PLACE_H;
         usb_path(g_usb[i], path);
         snprintf(label, sizeof(label), "USB bellek %d", g_usb[i] + 1);
         int here = !strcmp(path, g_dir);
-        if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, 26, 4, t->raised);
-        zui_draw_text_over(s, 16, y + 5, label, here ? t->accent_hi : t->ok);
+        if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, PLACE_H - 2, 4, t->raised);
+        zui_draw_text_over(s, 16, y + 3, label, here ? t->accent_hi : t->ok);
     }
     zui_fill_rect(s, SIDE_W - 1, BAR_H, 1, s->h - BAR_H - STATUS_H, t->border);
 
@@ -462,7 +465,7 @@ static int on_mouse_down(const struct zx_event *ev) {
     static int last_ms, last_sel = -1;
     if (ev->y < BAR_H || ev->y >= g_win.surf.h - STATUS_H) return 0;
     if (ev->x < SIDE_W) {
-        int i = (ev->y - BAR_H - 8) / 28;
+        int i = (ev->y - BAR_H - 8) / PLACE_H;
         if (ev->y < BAR_H + 8 || i >= PLACES + g_usbs) return 0;
         if (i < PLACES) {
             if (ev->a == ZX_BTN_LEFT) go(PLACE[i].path);
@@ -608,6 +611,8 @@ int main(int argc, char **argv) {
 
     path_home("", g_home);
     path_home("desktop", g_desk);
+    static const char *const SUB[] = { "documents", "downloads", "music", "pictures" };
+    for (int i = 0; i < 4; i++) path_home(SUB[i], g_sub[i]);
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);

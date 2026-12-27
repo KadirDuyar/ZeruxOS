@@ -15,7 +15,7 @@ static struct zx_win_info g_info[ZX_WIN_MAX];
 
 /* Pencerenin sahibi hangi program? /live/tasks: "[PCB] PID: 9  Name: aurora.elf  State: ..." */
 static int app_of_pid(int pid) {
-    static char text[4200];
+    static char text[ZX_TASKS_TEXT];
     char want[24];
     int fd = open("/live/tasks", O_RDONLY), n = 0, r;
     if (fd < 0) return -1;
@@ -74,6 +74,14 @@ const win_t *wins_at(int i)   { return &g_win[i]; }
 void wins_click(int i) {
     if (g_win[i].focused) zwin_minimize(g_win[i].id, 1);
     else                  zwin_focus(g_win[i].id);
+}
+
+int wins_over(int32_t x, int32_t y, int32_t w, int32_t h) {
+    for (int i = 0, n = zwin_list(g_info, ZX_WIN_MAX); i < n; i++) {
+        const struct zx_win_info *k = &g_info[i];
+        if (k->layer == ZX_WIN_LAYER_NORMAL && k->visible && k->x < x + w && k->x + k->w > x && k->y < y + h && k->y + k->h > y) return 1;
+    }
+    return 0;
 }
 
 int wins_covering(int32_t x, int32_t y) {

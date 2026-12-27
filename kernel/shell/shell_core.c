@@ -11,6 +11,8 @@
 #include "keyboard.h"
 #include "vga.h"
 #include "libc.h"
+#include "timer.h"
+#include "vfs.h"
 
 #define HISTORY_MAX 10
 static char g_history[HISTORY_MAX][SHELL_MAX_LINE];
@@ -55,6 +57,39 @@ static void shell_prompt(void) {
     serial_printf("zerux:%s# ", g_cwd);
 }
 
+/* ── Kilit ──────────────────────────────────────────────────────────────────
+ * cfg/console.cfg "LOCK=1" ise komutlar system'in parolasını ister. Parolayı conlock.elf sorar;
+ * o çalışmazsa konsol kapalı kalır. */
+#define LOCK_IDLE_MS (10u * 60u * 1000u)
+static int s_open;                       /* bu oturumda parola girildi */
+
+static int lock_wanted(void) {
+    char text[16];
+    int fd = vfs_open("/disk/fat0/cfg/console.cfg", 0);
+    if (fd < 0) return 0;                /* dosya yok: varsayılan kapalı */
+    int n = vfs_read(fd, text, sizeof(text) - 1);
+    vfs_close(fd);
+    text[n > 0 ? n : 0] = '\0';
+    return kstrncmp(text, "LOCK=1", 6) == 0;
+}
+
+/* 1 = şimdi soruldu ve açıldı, 0 = zaten açık */
+static int lock_wait(void) {
+    if (!lock_wanted()) { s_open = 0; return 0; }
+    if (s_open) return 0;
+    char *argv[] = { "conlock", NULL };
+    int code = -1;
+    while (shell_run_elf("/disk/fat0/bin/conlock.elf", 1, argv, &code) < 0 || code != 0) {
+        serial_printf("Konsol kilitli.\n");
+        task_sleep_ms(3000);
+        code = -1;
+    }
+    g_hist_count = 0;
+    g_hist_current = -1;
+    s_open = 1;
+    return 1;
+}
+
 static void shell_task_entry(void) {
     task_sleep_ms(500);
 
@@ -63,7 +98,9 @@ static void shell_task_entry(void) {
 
     s_shell_backend = 1; /* UART Mode by default */
     serial_printf("ZeruX kernel console - 'help' komutlari listeler.\n");
+    lock_wait();
     shell_prompt();
+    uint32_t last = timer_get_uptime_ms();
 
     g_line_pos = 0;
     g_line_buf[0] = '\0';
@@ -79,9 +116,18 @@ static void shell_task_entry(void) {
         }
 
         if (c == 0) {
+            if (s_open && timer_get_uptime_ms() - last > LOCK_IDLE_MS) {
+                s_open = 0;
+                g_line_pos = 0;
+                serial_printf("\n");
+                lock_wait();
+                shell_prompt();
+                last = timer_get_uptime_ms();
+            }
             task_sleep_ms(10);
             continue;
         }
+        last = timer_get_uptime_ms();
 
         /* ANSI Escape Sequence Parser */
         if (g_esc_state == 0) {
@@ -148,7 +194,9 @@ static void shell_task_entry(void) {
             vga_putchar('\n');
             g_line_buf[g_line_pos] = '\0';
 
-            if (g_line_pos > 0) {
+            int lock = !kstrcmp(g_line_buf, "lock");         /* "lock": parola yeniden sorulsun */
+            if (lock) s_open = 0;
+            if (!lock_wait() && !lock && g_line_pos > 0) {   /* kilitliyken yazılmış satır çalışmaz */
                 if (g_hist_count < HISTORY_MAX) {
                     kstrcpy(g_history[g_hist_count++], g_line_buf);
                 } else {
@@ -162,6 +210,7 @@ static void shell_task_entry(void) {
             g_line_pos = 0;
             g_line_buf[0] = '\0';
             shell_prompt();
+            last = timer_get_uptime_ms();
             continue;
         }
 

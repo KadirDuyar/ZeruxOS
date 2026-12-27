@@ -264,7 +264,7 @@ static int check_deps(void) {
 }
 
 static const char *read_tasks(void) {
-    static char text[4200];
+    static char text[ZX_TASKS_TEXT];
     int fd = open("/live/tasks", O_RDONLY), n = 0, r;
     while (fd >= 0 && n < (int)sizeof(text) - 1 && (r = read(fd, text + n, sizeof(text) - 1 - n)) > 0) n += r;
     if (fd >= 0) close(fd);

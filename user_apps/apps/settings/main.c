@@ -22,9 +22,9 @@
 #define BIN_DIR "/disk/fat0/bin/"
 #define NAV_W   150
 #define NAV_H   36
-#define PAGES_N 4
+#define PAGES_N 5
 
-static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS, &PAGE_REMOTE };
+static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS, &PAGE_REMOTE, &PAGE_SECURITY };
 
 static zui_window_t g_win;
 static int          g_page, g_child;

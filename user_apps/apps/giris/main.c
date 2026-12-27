@@ -237,7 +237,7 @@ static int task_of(const char *line, const char *ad) {
  * system hesabında arka plan işlemleri servislerdir: yalnızca pencere sahipleri kapanır. */
 static void close_programs(const char *ad) {
     static struct zx_win_info w[ZX_WIN_MAX];
-    static char tasks[4200];
+    static char tasks[ZX_TASKS_TEXT];
     int me = getpid(), n = zwin_list(w, ZX_WIN_MAX);
     for (int i = 0; i < n; i++) if (w[i].owner_pid > 1 && w[i].owner_pid != me) kill_pid(w[i].owner_pid);
     if (!strcmp(ad, HESAP_SYSTEM)) return;

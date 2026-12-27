@@ -37,7 +37,7 @@ static int field(const char *line, const char *key, char *out, int cap) {
 }
 
 int tasks_refresh(void) {
-    static char buf[4200];
+    static char buf[ZX_TASKS_TEXT];
     if (read_text("/live/tasks", buf, sizeof(buf)) < 0) return -1;
     g_count = 0;
     for (char *p = buf; p && *p && g_count < TM_MAX_TASKS; ) {

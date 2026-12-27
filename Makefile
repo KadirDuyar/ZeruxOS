@@ -66,7 +66,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses user_apps_build
+.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -266,6 +266,13 @@ test-usb: $(DISK_IMAGE)
 test-ahci: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-ahci.img
 	python3 tools/test_ahci.py zerux-ahci.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-konsol — seri konsolun parolası. Çıktı: build/test-konsol*.log
+# =============================================================================
+test-konsol: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-konsol.img
+	python3 tools/test_konsol.py zerux-konsol.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
 
 # =============================================================================
 # make test-ses — ses: kütüphane (bozuk dosyalar dahil), ALC662 modeli, QEMU'dan çıkan ses

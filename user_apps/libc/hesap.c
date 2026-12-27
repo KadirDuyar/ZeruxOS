@@ -14,6 +14,7 @@
 
 #define USERS_CFG "/disk/fat0/cfg/users.cfg"
 #define AUTO_CFG  "/disk/fat0/cfg/giris.cfg"
+#define CONSOLE_CFG "/disk/fat0/cfg/console.cfg"
 #define PASS_DIR  "/disk/fat0/cfg/parola/"
 #define HOME_DIR  "/disk/fat0/users/"
 #define ROUNDS    8192u                  /* i3'te ~20 ms, QEMU'da birkaç yüz ms */
@@ -111,10 +112,13 @@ int hesap_find(const char *ad, hesap_t *out) {
 static void home_path(const char *ad, const char *sub, char *out, int cap) { snprintf(out, cap, HOME_DIR "%s%s", ad, sub); }
 
 static int home_make(const char *ad) {
-    static const char *const SUB[] = { "", "/desktop", "/muzik", "/data" };
-    char path[64];
+    static const char *const SUB[] = { "", "/desktop", "/documents", "/downloads", "/music", "/pictures", "/data" };
+    char path[64], old[64];
     struct stat st;
-    for (int i = 0; i < 4; i++) {
+    home_path(ad, "/muzik", old, sizeof(old));               /* eski sürümün klasörü: adı değişir, içi kalır */
+    home_path(ad, "/music", path, sizeof(path));
+    if (stat(old, &st) == 0 && stat(path, &st) < 0) rename(old, path);
+    for (int i = 0; i < 7; i++) {
         home_path(ad, SUB[i], path, sizeof(path));
         if (stat(path, &st) < 0 && mkdir(path) < 0) return -1;
     }
@@ -254,9 +258,17 @@ int hesap_password(const char *ad, const char *parola) {
     return write_text(path, text, snprintf(text, sizeof(text), "1 %u %s %s\n", ROUNDS, salt_hex, hash_hex));
 }
 
+/* Olmayan hesap da özet hesaplatır: yanıt süresi hangi adların var olduğunu söylemesin */
+static int refuse(const char *parola) {
+    static const uint8_t salt[SALT_LEN];
+    uint8_t out[SHA256_LEN];
+    pbkdf2_sha256(parola, salt, SALT_LEN, ROUNDS, out);
+    return 0;
+}
+
 int hesap_try(const char *ad, const char *parola) {
     hesap_t h;
-    if (hesap_find(ad, &h) < 0) return 0;
+    if (hesap_find(ad, &h) < 0) return refuse(parola);
     int wait = sec_attempt(ad, 0);
     if (wait) return wait < 0 ? 0 : -((wait + 999) / 1000);
     if (!hesap_check(ad, parola)) return 0;
@@ -312,7 +324,9 @@ int hesap_direct(const char *ad) {
 
 int hesap_remote(const char *ad, const char *parola) {
     hesap_t h;
-    return hesap_find(ad, &h) == 0 && hesap_has_password(ad) && hesap_direct(ad) ? hesap_try(ad, parola) : 0;
+    if (hesap_find(ad, &h) < 0 || !hesap_has_password(ad) || !hesap_direct(ad)) return refuse(parola);
+    int r = hesap_try(ad, parola);
+    return r < 0 ? refuse(parola) : r;                       /* "bekleyin" demek de hesabın var olduğunu söylerdi */
 }
 
 int hesap_remote_ready(int admin) {
@@ -337,6 +351,21 @@ int hesap_set_auto(const char *ad) {
     hesap_t h;
     if (ad[0] && hesap_find(ad, &h) < 0) return -1;
     return write_text(AUTO_CFG, text, snprintf(text, sizeof(text), "OTOMATIK=%s\n", ad));
+}
+
+/* ── Seri konsol ────────────────────────────────────────────────────────── */
+
+int console_lock(void) {
+    char text[64];
+    struct stat st;
+    if (stat(CONSOLE_CFG, &st) < 0) return errno == ENOENT ? 0 : -1;
+    return read_text(CONSOLE_CFG, text, sizeof(text)) < 0 ? -1 : !strncmp(text, "LOCK=1", 6);
+}
+
+int console_lock_set(int on) {
+    if (!(sec_caps() & ZX_CAP_USERS)) { errno = EPERM; return -1; }
+    if (on && !hesap_has_password(HESAP_SYSTEM)) { errno = HESAP_ENEED; return -1; }
+    return write_text(CONSOLE_CFG, on ? "LOCK=1\n" : "LOCK=0\n", 7);
 }
 
 /* ── Oturum ─────────────────────────────────────────────────────────────── */

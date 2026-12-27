@@ -1641,6 +1641,31 @@ static void test_net_config(void) {
           c.mask == 0xFFFFFF00 && c.gw == 0xC0A80101 && c.dns == 0x08080404, "net.cfg: sabit adres okunuyor");
 }
 
+/* ── Uzun görev listesi ─────────────────────────────────────────────────── */
+
+#define MANY 70
+static volatile int g_many_stop;
+static void many_thread(void) { while (!g_many_stop) task_sleep_ms(20); }
+
+static void test_tasks_text(void) {
+    int pids[MANY], made = 0, lines = 0, init = 0;
+    char *text = kmalloc(ZX_TASKS_TEXT);
+    if (!text) { check(false, "bellek"); return; }
+    g_many_stop = 0;
+    while (made < MANY && (pids[made] = spawn_thread(many_thread, "kalabalik", NULL)) > 0) made++;
+    int fd = vfs_open("/live/tasks", 0), n = fd < 0 ? 0 : vfs_read(fd, (uint8_t *)text, ZX_TASKS_TEXT - 1);
+    if (fd >= 0) vfs_close(fd);
+    text[n > 0 ? n : 0] = '\0';
+    for (int i = 0; i < n; i++) {
+        if (!kstrncmp(text + i, "Name: kalabalik ", 16)) lines++;
+        if (!kstrncmp(text + i, "Name: console ", 14)) init++;
+    }
+    g_many_stop = 1;
+    for (int i = 0; i < made; i++) wait_child(pids[i], NULL, 3000);
+    kfree(text);
+    check(made == MANY && lines == MANY && init == 1, "/live/tasks 70 ek gorevle de eksiksiz");
+}
+
 static void test_security(void) {
     #define SBIN "/disk/fat0/bin/"
     #define SCFG "/disk/fat0/cfg/"
@@ -1652,7 +1677,8 @@ static void test_security(void) {
           "listede olmayan ya da baska yerdeki program izinsiz");
     check(sec_path_need(SBIN "ls.elf", 1) == ZX_CAP_SYSFILES && !sec_path_need(SBIN "ls.elf", 0) &&
           sec_path_need("/disk/fat0/Cfg", 1) == ZX_CAP_SYSFILES && sec_path_need(SCFG "login.cfg", 0) == ZX_CAP_SECRETS &&
-          sec_path_need(SCFG "LOGIN~1.CFG", 1) == ZX_CAP_SECRETS && sec_path_need(SCFG "boot.cfg", 0) && sec_path_need(SCFG "yeni.cfg", 0) && sec_path_foreign("ali", SCFG "hostname.cfg", 0) == 0 && sec_path_need(SCFG "hostname.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_USERS) && !sec_path_need(SCFG "Theme.cfg", 0) && !sec_path_need("/disk/fat0/cfg", 0),
+          sec_path_need(SCFG "LOGIN~1.CFG", 1) == ZX_CAP_SECRETS && sec_path_need(SCFG "boot.cfg", 0) && sec_path_need(SCFG "yeni.cfg", 0) && sec_path_need(SCFG "console.cfg", 0) &&
+          sec_path_need(SCFG "console.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_USERS) && sec_path_foreign("ali", SCFG "hostname.cfg", 0) == 0 && sec_path_need(SCFG "hostname.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_USERS) && !sec_path_need(SCFG "Theme.cfg", 0) && !sec_path_need("/disk/fat0/cfg", 0),
           "bin ve cfg korunuyor, cfg icinde yalnizca listedekiler okunur");
     check(sec_path_need("/disk/fat0/binary.txt", 1) == ZX_CAP_FILES && sec_path_need("/disk/fat0/cfgx/login.cfg", 1) == ZX_CAP_FILES &&
           !sec_path_need("/disk/fat0/binary.txt", 0) && sec_path_need("/disk/usb0/x", 1) == ZX_CAP_FILES && !sec_path_need("/disk/usb0/x", 0) && !sec_path_need("/diskx/x", 1) && !sec_path_need("/user/x", 1) &&
@@ -1767,6 +1793,7 @@ static const test_group_t g_groups[] = {
     { "adlar",    test_names    },
     { "elf",      test_elf      },
     { "yetki",    test_security },
+    { "gorevler", test_tasks_text },
     { "ag-ayari", test_net_config },
     { "tcp",      test_tcp      },
     { "arp", test_arp },

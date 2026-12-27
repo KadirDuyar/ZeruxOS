@@ -133,6 +133,16 @@ static const char *set_auto(const char *s) {
 static int get_host(char *o) { host_name(o); return 0; }
 static const char *set_host(const char *s) { return host_set(s); }
 
+static int get_console(char *o) {
+    int v = console_lock();
+    strcpy(o, v < 0 ? "?" : v ? "evet" : "hayir");
+    return 0;
+}
+static const char *set_console(const char *s) {
+    int on = !strcmp(s, "evet");
+    return on || !strcmp(s, "hayir") ? why(console_lock_set(on)) : "evet ya da hayir yazin";
+}
+
 /* Yeni ayar: tabloya bir satır */
 static const setting_t SETTINGS[] = {
     { "ses.duzey",   "0-100",          "cfg/sound.cfg", get_volume, set_volume },
@@ -145,6 +155,7 @@ static const setting_t SETTINGS[] = {
     { "uzak.telnet", "evet|hayir",     "cfg/uzak.cfg",  get_telnet, set_telnet },
     { "uzak.ftp",    "evet|hayir",     "cfg/uzak.cfg",  get_ftp,    set_ftp },
     { "makine.ad",   "ad",             "cfg/hostname.cfg", get_host, set_host },
+    { "konsol.parola", "evet|hayir",   "cfg/console.cfg", get_console, set_console },
     { "giris.otomatik", "hesap|-",     "cfg/giris.cfg", get_auto,   set_auto },
 };
 #define COUNT ((int)(sizeof(SETTINGS) / sizeof(SETTINGS[0])))
@@ -253,7 +264,8 @@ static void session_checks(const char *ad) {
     app_check(no_open("/disk/fat0/cfg/parola/system", O_RDONLY) && no_open("/disk/fat0/cfg/parola/system", O_CREAT | O_WRONLY) &&
               no_open(mine, O_RDONLY) && no_open(mine, O_CREAT | O_WRONLY) && refused(unlink(mine)) && refused(hesap_password(ad, "x")) &&
               no_open("/disk/fat0/cfg/parola", O_RDONLY) && no_open("/disk/fat0/cfg/users.cfg", O_WRONLY) && no_open("/disk/fat0/cfg/net.cfg", O_CREAT | O_WRONLY) &&
-              no_open("/disk/fat0/cfg/uzak.cfg", O_CREAT | O_WRONLY) && no_open("/disk/fat0/cfg/giris.cfg", O_CREAT | O_WRONLY),
+              no_open("/disk/fat0/cfg/uzak.cfg", O_CREAT | O_WRONLY) && no_open("/disk/fat0/cfg/giris.cfg", O_CREAT | O_WRONLY) &&
+              no_open("/disk/fat0/cfg/console.cfg", O_CREAT | O_WRONLY) && console_lock_set(0) < 0 && refused(start("/disk/fat0/bin/conlock.elf")),
               "hesap: parola ozetleri (kendisininki de), hesap listesi ve ag ayari kapali");
     app_check(no_open("/disk/fat0/cfg/boot.cfg", O_RDONLY) && no_open("/disk/fat0/cfg/services.cfg", O_RDONLY) && no_open("/live/dmesg", O_RDONLY) &&
               no_open("/disk/fat0/var/log/boot.log", O_RDONLY) && no_open("/disk/fat0/var/a.txt", O_CREAT | O_WRONLY) && no_open("/disk/fat0/bin/ls.elf", O_WRONLY),
@@ -289,14 +301,25 @@ static int child_checks(const char *ad) {
     return g_apptest_fail;
 }
 
+/* Yeni hesabın bütün klasörleri açılmış olmalı; siler */
+static int home_gone(const char *ad) {
+    static const char *const DIRS[] = { "/desktop", "/documents", "/downloads", "/music", "/pictures", "/data", "" };
+    char p[64];
+    int ok = 1;
+    for (int i = 0; i < 7; i++) {
+        snprintf(p, sizeof(p), "/disk/fat0/users/%s%s", ad, DIRS[i]);
+        ok = rmdir(p) == 0 && ok;
+    }
+    return ok;
+}
+
 /* sudo eliyle, system olarak çalışır */
 static int root_checks(void) {
     char me[ZX_USER_MAX];
     app_check(sec_user(me, sizeof(me)) == 0 && !strcmp(me, HESAP_SYSTEM) && !strcmp(getenv("USER"), HESAP_SYSTEM) && !strcmp(getenv("HOME"), "/disk/fat0/users/system") &&
               !strcmp(getenv("PATH"), "/disk/fat0/bin") && !getenv("TUZAK") && (sec_caps() & ZX_CAP_USERS), "sudo: system kimligi, temiz ortam");
     app_check(hesap_add("sinama-c", ROL_KULLANICI) == 0 && hesap_password("sinama-c", "x") == 0 && hesap_remove("sinama-c") == 0 &&
-              rmdir("/disk/fat0/users/sinama-c/desktop") == 0 && rmdir("/disk/fat0/users/sinama-c/muzik") == 0 && rmdir("/disk/fat0/users/sinama-c/data") == 0 &&
-              rmdir("/disk/fat0/users/sinama-c") == 0, "sudo: hesap acar ve siler");
+              home_gone("sinama-c"), "sudo: hesap acar ve siler");
     return g_apptest_fail;
 }
 
@@ -344,6 +367,10 @@ static int self_test(void) {
     int had = hesap_has_password(HESAP_SYSTEM), alone = before == 1, direct = hesap_direct(HESAP_SYSTEM);
     if (!had) app_check(hesap_add("sinama-a", ROL_KULLANICI) < 0 && errno == HESAP_ENEED && hesap_password(HESAP_SYSTEM, "gecici") == 0,
                         "hesap: system parolasizken ikinci hesap acilmaz");
+    int lock = console_lock();
+    ok = !lock && console_lock_set(1) == 0 && console_lock() == 1 && console_lock_set(0) == 0 && console_lock() == 0;
+    app_check(ok, "konsol: kilit varsayilan kapali, acilip kapaniyor");
+    unlink("/disk/fat0/cfg/console.cfg");
     app_check(hesap_add("sinama-a", ROL_KULLANICI) == 0 && hesap_add("sinama-b", ROL_YONETICI) == 0 && hesap_add("sinama-a", ROL_KULLANICI) < 0 &&
               errno == EEXIST && hesap_add("kotu ad", ROL_KULLANICI) < 0 && hesap_add("sinama-c", ROL_SYSTEM) < 0 && hesap_list(list, HESAP_MAX) == before + 2 &&
               hesap_find("sinama-b", &me) == 0 && me.rol == ROL_YONETICI, "hesap: ekleme, ayni ad ve gecersiz ad");
@@ -355,6 +382,11 @@ static int self_test(void) {
               "hesap: system parolasiz kalamaz; parolali yonetici varken dogrudan acilmaz");
     app_check(run_as("sinama-a", "standart") == 0 && hesap_check("sinama-a", "yeni parola"), "hesap: standart hesabin sinirlari");
     app_check(run_as("sinama-b", "yonetici") == 0, "hesap: yonetici yalnizca sudo ile");
+    int t0 = uptime_ms(), t1;
+    hesap_check("sinama-a", "x");
+    t1 = uptime_ms();
+    ok = !hesap_remote("olmayan", "x") && !hesap_remote(HESAP_SYSTEM, "x");
+    app_check(ok && (uptime_ms() - t1) >= (t1 - t0), "hesap: olmayan hesabin reddi de parola hesabi kadar surer");
     ok = 1;
     for (int i = 0; i < 5; i++) ok = hesap_try("sinama-a", "x") == 0 && ok;
     ok = ok && hesap_try("sinama-a", "yeni parola") < 0;
@@ -367,12 +399,7 @@ static int self_test(void) {
     app_check(hesap_set_rol("sinama-a", ROL_YONETICI) == 0 && hesap_find("sinama-a", &me) == 0 && me.rol == ROL_YONETICI && hesap_set_rol(HESAP_SYSTEM, ROL_KULLANICI) < 0 &&
               hesap_remove(HESAP_SYSTEM) < 0, "hesap: tur degisir, system degistirilemez");
     ok = hesap_remove("sinama-a") == 0 && hesap_remove("sinama-b") == 0 && hesap_list(list, HESAP_MAX) == before && !hesap_has_password("sinama-a");
-    static const char *const DIRS[] = { "/desktop", "/muzik", "/data", "" };
-    for (int k = 0; k < 2; k++) for (int i = 0; i < 4; i++) {
-        char p[64];
-        snprintf(p, sizeof(p), "/disk/fat0/users/sinama-%c%s", 'a' + k, DIRS[i]);
-        ok = rmdir(p) == 0 && ok;
-    }
+    ok = home_gone("sinama-a") && home_gone("sinama-b") && ok;
     if (!had) ok = hesap_password(HESAP_SYSTEM, "") == (alone ? 0 : -1) && ok;
     app_check(ok, "hesap: silinince parola da gider, ev klasoru kalir");
 

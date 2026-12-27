@@ -215,7 +215,7 @@ def build():
             sys.exit(f"HATA: MUSIC dosyasi yok: {p}\n      Dosyayi {os.getcwd()} klasorune koyun ya da tam yolunu yazin; muziksiz: make run")
     music = {os.path.basename(p).lower(): open(p, "rb").read() for p in music if p}
     if music:
-        root["users"] = {"system": {"muzik": music}}
+        root["users"] = {"system": {"music": music}}
     for name, src, w, h in PICTURES:
         try:
             root[name] = picture(os.path.join("assets", src), w, h)

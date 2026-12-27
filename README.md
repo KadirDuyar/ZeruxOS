@@ -975,7 +975,7 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 |---|---|
 | `/disk/fat0/users/system/` | oturumdaki kullanıcının klasörü (`$HOME`; kullanıcı adı `$USER` = `system`) |
 | `/disk/fat0/users/system/desktop/` | masaüstünde görünen dosyalar |
-| `/disk/fat0/users/system/muzik/` | Müzik uygulamasının açtığı klasör |
+| `/disk/fat0/users/<ad>/` | `desktop` `documents` `downloads` `music` `pictures` `data`: hesap açılınca oluşur; Müzik uygulaması `music` klasörünü açar |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
 Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `muzik.png`, `ayarlar.png`, `ag.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
@@ -1258,7 +1258,7 @@ struct window {
 5. Tüm pencerelerin on_update callback'leri
 ```
 
-`wm_toggle_maximize` eski geometriyi saklar, üst çubuk ve dock'un ayırdığı yeri (`wm_work_area`) hesaba katar, **content surface'i yeni boyutta yeniden yaratır** ve `on_resize` tetikler.
+`wm_toggle_maximize` eski geometriyi saklar, ekran boyu çubukların ayırdığı yeri (`wm_work_area`: üst çubuk; dock yer ayırmaz, pencere gelince gizlenir) hesaba katar, **content surface'i yeni boyutta yeniden yaratır** ve `on_resize` tetikler.
 
 ### 9.8 Görüntü Çözücüler
 
@@ -1377,6 +1377,7 @@ ayar ses.duzey 40                 cfg/sound.cfg    (yalnızca şimdilik: echo vo
 ayar ag.adres sabit|otomatik      cfg/net.cfg
 ayar uzak.telnet evet|hayir       cfg/uzak.cfg     (uzak.ftp de böyle; açık oturumlar da kapanır)
 ayar makine.ad zerux              cfg/hostname.cfg (istemde görünür)
+ayar konsol.parola evet          cfg/console.cfg: seri konsol system parolasını sorar
 ayar giris.otomatik system|-      cfg/giris.cfg    (açılışta parola sormadan açılacak hesap; yalnızca system değiştirir)
 ayar kullanici                    cfg/users.cfg    (hesaplar)
 ayar kullanici ekle ali [yonetici]
@@ -1388,7 +1389,11 @@ ayar kullanici sil ali            users/ali klasörü yerinde kalır
 Parola unutulursa: seri konsolda (UART) `rm /disk/fat0/cfg/parola/system`, sonra `ayar kullanici parola system`. Seri bağlantı yoksa disk başka bir
 bilgisayara takılıp aynı dosya silinir; ikinci hesap varken parolasız `system` açılmadığı için `cfg/users.cfg` de silinmelidir.
 
-> **Sınırı:** disk şifreli değildir ve seri konsol (UART) parola sormaz. Bilgisayara ya da diske elle ulaşabilen biri hesapları aşabilir.
+Seri konsol (UART) varsayılan olarak parola sormaz. *Ayarlar > Güvenlik* ya da `ayar konsol.parola evet` açınca `system` parolasını ister;
+10 dakika boş kalınca ya da `lock` yazınca yeniden kilitlenir. Bu ayarı yalnızca `system` değiştirir. Konsol kilitliyken yukarıdaki kurtarma yolu
+için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitliyken de görünür.
+
+> **Sınırı:** disk şifreli değildir. Bilgisayara ya da diske elle ulaşabilen biri hesapları aşabilir.
 > FTP servisi diskin kök dizinini açar: parolasını bilen yönetici oraya `sudo` olmadan dosya koyabilir.
 
 ---
@@ -1757,6 +1762,7 @@ make test TEST_MEM=128M   # başka bir bellek miktarıyla
 make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
 make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
 make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
+make test-konsol # seri konsolun parolası
 make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk sektör
 make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
 make test-ses    # ses: kütüphane, bozuk dosyalar, QEMU'dan çıkan sesin ölçümü (hoparlörden ses çıkmaz); başka testlerle aynı anda çalıştırmayın, işlemci yetmezse ses kesilir

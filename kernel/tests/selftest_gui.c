@@ -154,13 +154,14 @@ void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
     wm_work_area(&a0);
     int32_t pop = wm_create_window_ex("menu", 50, 200, 100, 100, bare, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
     int32_t hid = wm_create_window_ex("gizli", 0, sh - 200, sw, 200, bare | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
+    int32_t flt = wm_create_window_ex("dock", 300, sh - 90, 200, 90, bare, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
     wm_work_area(&a1);
-    int32_t dock = wm_create_window_ex("dock", 300, sh - 150, 200, 150, bare, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
+    int32_t dock = wm_create_window_ex("cubuk", 0, sh - 150, sw, 150, bare, ZX_WIN_LAYER_TASKBAR, true, 9996, NULL);
     int32_t app = wm_create_window_ex("app", 40, 100, 200, 120, 0, ZX_WIN_LAYER_NORMAL, true, 9996, NULL);
     wm_work_area(&a2);
-    bool made = pop >= 0 && hid >= 0 && dock >= 0 && app >= 0;
+    bool made = pop >= 0 && flt >= 0 && hid >= 0 && dock >= 0 && app >= 0;
     chk(made && a1.y == a0.y && a1.h == a0.h && a2.y == a0.y && a2.y + a2.h == sh - 150,
-        "calisma alani: yalnizca kenara yapisik gorunur cubuk yer ayirir");
+        "calisma alani: yalnizca ekran boyu, gorunur cubuk yer ayirir; dock ayirmaz");
     bool full = false;
     if (made) {
         window_t *w = wm_get_window(app);
@@ -189,7 +190,7 @@ void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
         cyc = cyc && w->focused && w->visible && w->state == ZX_WIN_STATE_NORMAL;
     }
     chk(cyc, "odak: one getir, kucult, geri getir");
-    int32_t ids[] = { app2, app, dock, hid, pop };
-    for (uint32_t i = 0; i < 5; i++) if (ids[i] >= 0) wm_destroy_window(ids[i]);
+    int32_t ids[] = { app2, app, dock, hid, pop, flt };
+    for (uint32_t i = 0; i < 6; i++) if (ids[i] >= 0) wm_destroy_window(ids[i]);
     irq_restore(fl);
 }

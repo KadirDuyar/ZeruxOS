@@ -7,6 +7,7 @@
  *   ses.c    Ses bölümü
  *   kullanici.c  Kullanıcılar bölümü
  *   uzak.c   Uzak bağlantı bölümü
+ *   guvenlik.c   Güvenlik bölümü
  *   form.c   alt alta metin kutuları
  *
  * Yeni bölüm: kendi dosyasında bir page_t tanımla, main.c'deki PAGES dizisine ekle.
@@ -30,7 +31,7 @@ typedef struct {
     int  (*event)(const struct zx_event *ev);                /* 1 = yeniden çiz */
 } page_t;
 
-extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE;
+extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE, PAGE_SECURITY;
 
 /* Ad solda, değer sağda bir satır; sonraki satırın y'si */
 int32_t row(zui_surface_t *s, int32_t y, const char *name, const char *value);

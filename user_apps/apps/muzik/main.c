@@ -3,7 +3,7 @@
  * File: user_apps/apps/muzik/main.c
  * =============================================================================
  * muzik [dosya]   MP3/WAV çalar, klasördeki öteki parçaları listeler. Dosya verilmezse
- *                 kullanıcının muzik klasörünü, yoksa masaüstünü ve diskin kökünü açar
+ *                 kullanıcının music klasörünü, yoksa masaüstünü ve diskin kökünü açar
  * muzik test      penceresiz denetim (systest çağırır)
  *
  * Klavye: boşluk duraklatır, sol/sağ parçada ileri-geri sarar, yukarı/aşağı ses düzeyi,
@@ -103,13 +103,13 @@ static int open_file(const char *path) {
 }
 
 static void open_default(void) {
-    static const char *const SUB[] = { "muzik", "desktop" };
+    static const char *const SUB[] = { "music", "desktop" };
     for (int i = 0; i < 2; i++) {
         path_home(SUB[i], g_dir);
         if (tracks_load(g_dir) > 0) return;
     }
     strcpy(g_dir, "/disk/fat0");
-    if (tracks_load(g_dir) <= 0) path_home("muzik", g_dir);       /* boş listede dosyanın konacağı yer yazılır */
+    if (tracks_load(g_dir) <= 0) path_home("music", g_dir);       /* boş listede dosyanın konacağı yer yazılır */
 }
 
 /* ── Çizim ──────────────────────────────────────────────────────────────── */

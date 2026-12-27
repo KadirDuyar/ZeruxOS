@@ -412,7 +412,8 @@ void wm_work_area(struct zx_rect *out) {
     for (int i = 0; i < WM_MAX_WINDOWS; i++) {
         const window_t *w = &g_windows[i];
         if (w->id == -1 || !w->visible || w->close_requested || w->layer != ZX_WIN_LAYER_TASKBAR ||
-            !(w->flags & ZX_WIN_FLAG_NO_CHROME) || w->h > sh / 3) continue;
+            !(w->flags & ZX_WIN_FLAG_NO_CHROME) || w->h > sh / 3 ||
+            (screen && w->w < (int32_t)screen->width)) continue;       /* ekran boyu olmayan (dock) yüzer */
         if (w->y <= 0 && w->y + w->h > top)              top = w->y + w->h;
         else if (w->y + w->h >= sh && w->y < bottom)     bottom = w->y;
     }

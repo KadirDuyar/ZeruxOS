@@ -84,9 +84,10 @@ static int itoa_dec(int32_t num, char *str) {
  * /live/tasks Dynamic Generator Callback
  * =============================================================================
  */
+#define TASKS_FULL (ZX_TASKS_TEXT - 100)
 static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
     (void)node;
-    char *text = kmalloc(4096);
+    char *text = kmalloc(ZX_TASKS_TEXT);
     if (!text) return 0;
     int len = 0;
 
@@ -101,27 +102,27 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
         task_t *t = curr;
         do {
             const char *p1 = "[PCB] PID: ";
-            for (int i = 0; p1[i] && len < 4000; i++) text[len++] = p1[i];
-            if (len < 4000) len += itoa_dec(t->pid, text + len);
+            for (int i = 0; p1[i] && len < TASKS_FULL; i++) text[len++] = p1[i];
+            if (len < TASKS_FULL) len += itoa_dec(t->pid, text + len);
 
             const char *p2 = "  Name: ";
-            for (int i = 0; p2[i] && len < 4000; i++) text[len++] = p2[i];
-            for (int i = 0; t->name[i] && len < 4000; i++) text[len++] = t->name[i];
+            for (int i = 0; p2[i] && len < TASKS_FULL; i++) text[len++] = p2[i];
+            for (int i = 0; t->name[i] && len < TASKS_FULL; i++) text[len++] = t->name[i];
 
             const char *p3 = "  State: ";
-            for (int i = 0; p3[i] && len < 4000; i++) text[len++] = p3[i];
+            for (int i = 0; p3[i] && len < TASKS_FULL; i++) text[len++] = p3[i];
             const char *st_names[] = {"READY", "RUNNING", "SLEEPING", "WAITING", "BLOCKED", "ZOMBIE"};
             const char *st = (t->state >= 0 && t->state <= 5) ? st_names[t->state] : "UNKNOWN";
-            for (int i = 0; st[i] && len < 4000; i++) text[len++] = st[i];
+            for (int i = 0; st[i] && len < TASKS_FULL; i++) text[len++] = st[i];
 
             if (t->is_user) {
                 const char *p4 = "  User: ";
-                for (int i = 0; p4[i] && len < 4000; i++) text[len++] = p4[i];
-                for (int i = 0; t->user[i] && len < 4000; i++) text[len++] = t->user[i];
+                for (int i = 0; p4[i] && len < TASKS_FULL; i++) text[len++] = p4[i];
+                for (int i = 0; t->user[i] && len < TASKS_FULL; i++) text[len++] = t->user[i];
             }
-            if (len < 4095) text[len++] = '\n';
+            if (len < ZX_TASKS_TEXT - 1) text[len++] = '\n';
             t = t->next;
-        } while (t != NULL && t != curr && len < 4000);
+        } while (t != NULL && t != curr && len < TASKS_FULL);
     }
     irq_restore(fl);
 

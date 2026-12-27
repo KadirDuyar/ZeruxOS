@@ -63,12 +63,16 @@ enum { SUDO_FAILED = 1, SUDO_WRONG = 3, SUDO_WAIT, SUDO_KEEP };
 int         hesap_direct(const char *ad);
 
 /* Uzaktan giriş (telnetd, ftpd). Parolasız hesap giremez */
-int         hesap_remote(const char *ad, const char *parola);         /* hesap_try gibi */
+int         hesap_remote(const char *ad, const char *parola);         /* 1 | 0: neden girilemediğini söylemez */
 int         hesap_remote_ready(int admin);                   /* girebilecek hesap var mı (admin: yönetici türünde) */
 
 /* cfg/giris.cfg: "OTOMATIK=ad": açılışta parola sorulmadan açılan oturum. Yalnızca system yazar */
 int         hesap_auto(char ad[ZX_USER_MAX]);                /* 0 | -1 yok */
 int         hesap_set_auto(const char *ad);                  /* "" kaldırır. 0 | -1 */
+
+/* cfg/console.cfg: seri konsol (UART) system'in parolasını sorsun mu; varsayılan hayır. Yalnızca system okur ve yazar */
+int         console_lock(void);                              /* 1 | 0 | -1 okunamadı */
+int         console_lock_set(int on);                        /* 0 | -1 (HESAP_ENEED: system'in parolası yok) */
 
 int         hesap_me(hesap_t *out);                          /* oturumun hesabı */
 int         hesap_login(const char *ad);                     /* bu işlemi o hesaba geçirir (kimlik, yetki, HOME, USER). 0 | -1 */

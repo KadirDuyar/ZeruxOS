@@ -132,6 +132,25 @@ static void console_put(char c) {
     vga_putchar(c);
 }
 
+/* Program ESC[8m (gizli yazı) gönderdiyse okuduğu tuşlar hatta '*' olarak yankılanır: terminal bu kodu
+ * bilmese de, çıktı dosyaya kaydedilse de parola görünmez. ESC[28m ya da programın bitmesi kaldırır. */
+static uint32_t g_hidden_pid;
+
+/* Bu iki kod hatta gönderilmez: terminal yıldızları da gizlerdi */
+static void console_write(const char *buf, uint32_t n, uint32_t pid) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (buf[i] == 27 && i + 4 <= n && buf[i + 1] == '[') {
+            if (buf[i + 2] == '8' && buf[i + 3] == 'm') { g_hidden_pid = pid; i += 3; continue; }
+            if (i + 5 <= n && buf[i + 2] == '2' && buf[i + 3] == '8' && buf[i + 4] == 'm') {
+                if (g_hidden_pid == pid) g_hidden_pid = 0;
+                i += 4;
+                continue;
+            }
+        }
+        console_put(buf[i]);
+    }
+}
+
 /* Masaüstü açıkken tuşlar odaktaki pencerenindir: konsol girdisi okuyan arka plandaki
  * bir program başka pencereye yazılanı (ör. parolayı) alamaz. */
 static int console_has_key(void) { return !fb_is_ready() && keyboard_has_char(); }
@@ -140,6 +159,7 @@ static int console_has_key(void) { return !fb_is_ready() && keyboard_has_char();
  * len dolunca döner. Tam tty katmanı Aşama 2'de (kullanıcı shell'i ile) gelecek. */
 static int32_t console_read(char *buf, uint32_t len) {
     uint32_t n = 0;
+    int hidden = g_hidden_pid && g_hidden_pid == task_get_current()->pid;
     while (n < len) {
         char c;
         if (console_has_key())       c = keyboard_getchar();
@@ -151,7 +171,7 @@ static int32_t console_read(char *buf, uint32_t len) {
             continue;
         }
         buf[n++] = c;
-        console_put(c);
+        console_put(hidden && c != '\n' ? '*' : c);
         if (c == '\n') break;
     }
     return (int32_t)n;
@@ -235,7 +255,7 @@ static int32_t sys_write_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     int32_t kfd = curr->fds[arg1];
     if (kfd == TASK_FD_CONSOLE_OUT || kfd == TASK_FD_CONSOLE_ERR) {
         const char *buf = (const char *)arg2;
-        for (uint32_t i = 0; i < arg3; i++) console_put(buf[i]);
+        console_write(buf, arg3, curr->pid);
         return (int32_t)arg3;
     }
     if (kfd < 0) return -ZX_EBADF;

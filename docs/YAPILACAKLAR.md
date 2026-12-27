@@ -1355,9 +1355,34 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [x] ★★★ SUID (yalnızca `sudo.elf`; bit kernel tablosunda, diskte değil), ayrı okuma / yazma / çalıştırma kuralları, USB ve `var` içinden program çalışmaz
 - [x] ★★★ Parola özetleri hesabın kendisine de kapalı; beş yanlıştan sonra artan bekleme (giriş ekranı, telnet, FTP, sudo ortak)
 - [x] ★★ `whoami`, `hostname`, `ls -l`, `ali@zerux:~$` istemi; `ayar makine.ad`; Ayarlar'da *Yönetici olarak*
-- [ ] ★★★ Seri konsol (UART) da parola sorsun; disk şifreleme olmadan elle ulaşan biri hesapları hâlâ aşar
+- [x] ★★★ Seri konsol (UART) da parola sorsun; disk şifreleme olmadan elle ulaşan biri hesapları hâlâ aşar
 - [ ] ★★ FTP oturumu girenin kimliğine geçsin (bugün yönetici diskin kök dizinine `sudo`suz yazabilir)
 - [ ] ★★ Terminalden bağımsız kabuk programı: `sudo -s` pencere açmadan telnette de çalışsın
 - [ ] ★★ `sudo` komut geçmişi ayrı bir denetim dosyasında dursun
 - [ ] ★ Dosya sahibi ve izinleri diskte tutan bir dosya sistemi (FAT32'de yeri yok): dosya başına izin ve `chmod`
 - [ ] ★ Gezgin'de "Yönetici olarak aç" ve özelliklerde sahibi / izinler
+
+## 38. Dış inceleme ve yeni istekler (2026-12-27)
+
+- [x] ★★★ `/live/tasks` 66 görevden sonra kesiliyordu (`init` bile düşüyordu): 32 KB, 70 ek görevle test
+- [x] ★★ Olmayan hesaba yanıt hızlıydı ve bekletme iletisi hesabı ele veriyordu: uzaktan girişte süre ve ileti aynı
+- [x] ★★★ Seri konsol parolası: varsayılan kapalı, yalnızca system açar (Ayarlar > Güvenlik, `ayar konsol.parola`)
+- [x] ★★ Konsolda yazılan parola seri hatta `*` olarak yankılanıyor (kayıt dosyasına düz metin düşüyordu)
+- [x] ★★ Hesap açılınca `desktop documents downloads music pictures data` klasörleri; Gezgin'de kısayolları
+- [x] ★★ Dock pencerenin önünden çekilir, fare alt kenara değince geri gelir; büyütülen pencere ekranın altına kadar iner
+- [ ] ★★★ **Dil birliği ve dil ayarı.** Varsayılan İngilizce, Türkçe seçilebilir
+  - Bütün metinler tek anahtarla `tr("...")` üzerinden; İngilizce metin anahtarın kendisi, Türkçesi `cfg/lang/tr.txt` içinde
+  - `cfg/locale.cfg` (`LANG=en|tr`), Ayarlar > Dil, `LANG` ortam değişkeni; değişince olay kanalından bütün pencereler yenilenir
+  - Sıra: libzui ve Ayarlar, masaüstü ve giriş, komutlar, kernel iletileri (kernel hep İngilizce kalır)
+  - Komut ve ayar adları (`ayar`, `servis`, `ses.duzey`) İngilizce olur, eskileri bir sürüm boyunca çalışır
+  - Test: çevirisi eksik anahtar derlemeyi durdurur; testler metne değil çıkış koduna bakar
+- [ ] ★★★ **Disk şifreleme.** Varsayılan kapalı, yalnızca system, Ayarlar > Güvenlik
+  - Sektör katmanında (FAT32'nin altında) AES-256-XTS; i3-540'ta AES-NI yok, yazılımla hız ölçülmeli
+  - Diskin anahtarı rastgele üretilir, paroladan türetilen anahtarla sarılıp başlıkta iki kopya saklanır; parola değişince disk yeniden yazılmaz
+  - Önkoşul: gerçek rastgelelik kaynağı (bugün yok), disk bağlanmadan önce çalışan parola ekranı, `boot.cfg`'nin şifresiz kalan küçük bir alana taşınması
+  - Var olan diski yerinde şifrelemek elektrik kesilince veri kaybettirebilir: kaldığı yeri yazan, sürdürülebilir çevirme ve kesinti testi
+  - Kurtarma anahtarı: parola unutulursa veri geri gelmez, kullanıcıya açılırken gösterilir
+- [ ] ★★ DHCP kirası: süreyi (seçenek 51) oku, yarısında yenile, bitince adresi bırak
+- [ ] ★★ Kernel boyutu sınırı: 409600 baytın 359040'ı dolu; `boot2.asm` sınırı büyük bir özellikten önce yükseltilmeli
+- [ ] ★★ 64 bit hazırlığı: adres taşıyan `uint32_t` alanlar `uintptr_t` olsun (çok çekirdekli zamanlamadan önce)
+- [ ] ★ Aurora ve `wget` dosyayı kullanıcının `downloads` klasörüne indirsin

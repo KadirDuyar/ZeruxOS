@@ -396,4 +396,7 @@ struct zx_mouse_state {
  *   [esp+8] = char **envp   ("AD=DEĞER", NULL ile biter)
  */
 
+/* /live/tasks metni en çok bu kadardır (yaklaşık 300 görev); okuyan tampon bu boyda olmalı */
+#define ZX_TASKS_TEXT 32768
+
 #endif /* ZERUX_ABI_H */

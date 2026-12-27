@@ -381,6 +381,9 @@ static void menu_blank(int32_t x, int32_t y) {
     menu_open(x, y, g_desk.surf.h);
 }
 
+int shell_dragging(void)  { return g_drag == DRAG_ICONS; }
+int shell_menu_open(void) { return g_pop.id >= 0; }
+
 void shell_dock_menu(int app, int32_t x, int32_t y) {
     int n = 0;
     for (int i = 0; i < wins_count(); i++) n += wins_at(i)->app == app && wins_at(i)->state != ZX_WIN_STATE_MINIMIZED;
@@ -694,6 +697,8 @@ static int self_test(void) {
     }
     app_check(apps && dock_app_of("yok.elf") == -1 && dock_cell(DOCK_PAD - 1) == -1 &&
               dock_cell(DOCK_PAD + DOCK_APPS * DOCK_CELL) == -1, "desktop: dock programlari ve simgeleri diskte");
+    app_check(dock_wanted(0, 0, 0, 0) && !dock_wanted(1, 0, 0, 0) && !dock_wanted(1, 0, 1, 0) && dock_wanted(1, 0, 0, 1) &&
+              dock_wanted(1, 1, 1, 0) && !dock_wanted(1, 1, 0, 0), "desktop: dock pencerenin onunden cekilir, alt kenarda geri gelir");
     app_check(mix(0x000000, 0xFFFFFF, 0) == 0 && mix(0x102030, 0x102030, 128) <= 0x102030 && mix(0, 0xFFFFFF, 255) >= 0xFEFEFE,
               "desktop: renk karisimi tasmaz");
     path_home("desktop", p);

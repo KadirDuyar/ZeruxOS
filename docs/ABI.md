@@ -155,6 +155,10 @@ kullanıcıda klasör `/disk/fat0/users/<kullanıcı>/data/<ad>/` olur.
 
 `ZX_SEC_LOGIN` (ad, kalacak yetkiler) işlemi başka kullanıcıya geçirir; `ZX_CAP_USERS` ister, geri dönüşü yoktur ve system'e yalnızca system ile SUID program geçebilir.
 
+`/live/tasks` metni en çok `ZX_TASKS_TEXT` bayttır; okuyan tampon bu boyda olmalıdır.
+
+Konsolda `ESC[8m` gönderen programın okuduğu tuşlar `ESC[28m` gönderene ya da bitene kadar `*` olarak yankılanır; bu iki kod hatta gönderilmez.
+
 `ZX_SEC_ATTEMPT` (ad, tamam) parola denemelerini sayar: denemeden önce `tamam=0` çağrılır, 0'dan büyükse o kadar ms beklenir; parola doğruysa `tamam=1` sayacı siler.
 
 Denetim açarken yapılır: yetkili bir program, açtığı fd'yi miras bırakarak o dosyaya erişim verebilir.

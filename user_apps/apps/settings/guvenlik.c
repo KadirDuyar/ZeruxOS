@@ -1,0 +1,55 @@
+/* =============================================================================
+ * ZeruX OS — Ayarlar: Güvenlik
+ * File: user_apps/apps/settings/guvenlik.c
+ * =============================================================================
+ * Yalnızca system değiştirir. Terminalde aynısı: "ayar konsol.parola evet".
+ */
+#include "settings.h"
+#include "errno.h"
+#include "hesap.h"
+#include "stdio.h"
+#include "string.h"
+#include "syscall.h"
+
+static zui_button_t g_btn;
+static int          g_lock, g_admin, g_bad;
+static char         g_note[128];
+
+static void init(void) {
+    zui_button_init(&g_btn, 0, PAGE_X + PAGE_W - 90, 81, 90, 30, "", 0);
+    g_note[0] = '\0';
+}
+
+static void refresh(void) {
+    g_admin = (sec_caps() & ZX_CAP_USERS) != 0;
+    g_lock  = console_lock();
+    g_btn.label = g_lock > 0 ? "Kapat" : "Aç";
+    if (g_admin) g_btn.state &= ~ZUI_STATE_DISABLED;
+    else         g_btn.state |= ZUI_STATE_DISABLED;
+}
+
+static void draw(zui_surface_t *s) {
+    const zui_theme_t *t = zui_theme_get();
+    status(s, g_lock > 0 ? t->ok : t->text_dim, g_lock > 0 ? "Seri konsol parola soruyor" : g_lock < 0 ? "Durumu yalnızca system görebilir" : "Seri konsol parola sormuyor");
+    zui_draw_text_over(s, PAGE_X, 88, "Seri konsol (UART)", t->white);
+    zui_draw_text_over(s, PAGE_X + 288, 88, g_lock > 0 ? "açık" : g_lock < 0 ? "-" : "kapalı", g_lock > 0 ? t->ok : t->text_dim);
+    zui_button_draw(s, &g_btn);
+    zui_draw_text_over(s, PAGE_X, 120, "Açıksa system parolasını sorar; 10 dakika boş", t->text_dim);
+    zui_draw_text_over(s, PAGE_X, 140, "kalınca ya da \"lock\" yazınca yeniden kilitlenir.", t->text_dim);
+    zui_draw_text_over(s, PAGE_X, 184, "Disk şifreleme", t->text_dim);
+    zui_draw_text_over(s, PAGE_X + 288, 184, "henüz yok", t->text_dim);
+    note(s, g_note[0] ? g_note : g_admin ? "" : "Yalnızca system değiştirebilir.", g_note[0] ? g_bad ? t->warn : t->ok : t->text_dim);
+}
+
+static int event(const struct zx_event *ev) {
+    int b = zui_button_event(&g_btn, ev);
+    if (b == 1) {
+        g_bad = console_lock_set(g_lock <= 0) < 0;
+        snprintf(g_note, sizeof(g_note), "%s", !g_bad ? g_lock > 0 ? "Kapatıldı." : "Açıldı: konsoldaki sonraki komut parola ister." :
+                 errno == HESAP_ENEED ? "Önce system hesabına parola koyun (Kullanıcılar)." : strerror(errno));
+        refresh();
+    }
+    return b != 0;
+}
+
+const page_t PAGE_SECURITY = { "guvenlik", "Güvenlik", init, refresh, draw, event };
