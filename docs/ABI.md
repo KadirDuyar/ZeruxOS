@@ -159,6 +159,8 @@ kullanıcıda klasör `/disk/fat0/users/<kullanıcı>/data/<ad>/` olur.
 
 Konsolda `ESC[8m` gönderen programın okuduğu tuşlar `ESC[28m` gönderene ya da bitene kadar `*` olarak yankılanır; bu iki kod hatta gönderilmez.
 
+ELF bölümleri `p_flags` izniyle yüklenir: `PF_W` taşımayan bölüm salt okunurdur; oraya yazan program sonlandırılır, tampon olarak verilirse çağrı `EFAULT` döner.
+
 `ZX_SEC_ATTEMPT` (ad, tamam) parola denemelerini sayar: denemeden önce `tamam=0` çağrılır, 0'dan büyükse o kadar ms beklenir; parola doğruysa `tamam=1` sayacı siler.
 
 Denetim açarken yapılır: yetkili bir program, açtığı fd'yi miras bırakarak o dosyaya erişim verebilir.

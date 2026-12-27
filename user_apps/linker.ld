@@ -15,6 +15,9 @@ SECTIONS {
         *(.rodata.*)
     }
 
+    /* Kod ve sabitler salt okunur yüklenir (kernel/task/elf.c): veri yeni sayfada başlar */
+    . = ALIGN(0x1000);
+
     .data : {
         *(.data)
         *(.data.*)

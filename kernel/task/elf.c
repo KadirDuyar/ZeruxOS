@@ -88,6 +88,16 @@ static uint32_t elf_user_page(page_directory_t *pdir, uint32_t virt) {
     return ((pte & need) == need) ? (pte & 0xFFFFF000u) : 0;
 }
 
+/* Sayfaya değen bölümlerden biri yazılabilirse sayfa da yazılabilir; yalnızca kod ve sabit taşıyan sayfa salt okunur */
+static uint32_t segment_flags(const uint8_t *file, const elf32_ehdr_t *eh, uint32_t page) {
+    for (int i = 0; i < eh->e_phnum; i++) {
+        const elf32_phdr_t *ph = (const elf32_phdr_t *)(file + eh->e_phoff + (uint32_t)i * eh->e_phentsize);
+        if (ph->p_type == PT_LOAD && (ph->p_flags & PF_W) && (uint64_t)ph->p_vaddr + ph->p_memsz > page && ph->p_vaddr < page + 4096)
+            return VMM_FLAG_PRESENT | VMM_FLAG_USER | VMM_FLAG_WRITABLE;
+    }
+    return VMM_FLAG_PRESENT | VMM_FLAG_USER;
+}
+
 /* ELF dosyasını yeni bir sayfa dizinine yükler. 0 | -errno.
  * Başarıda *out_pdir sahipliği çağırana geçer. */
 static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
@@ -181,8 +191,7 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
                 dest = (uint8_t*)pmm_alloc_block();
                 if (!dest) { err = -ZX_ENOMEM; break; }
                 for (int k = 0; k < 4096; k++) dest[k] = 0;
-                if (vmm_map_page(pdir, page, (uint32_t)dest,
-                                 VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER) < 0) {
+                if (vmm_map_page(pdir, page, (uint32_t)dest, segment_flags(file_buf, ehdr, page)) < 0) {
                     pmm_free_block(dest);
                     err = -ZX_ENOMEM;
                     break;

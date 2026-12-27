@@ -15,9 +15,6 @@ extern int syscall1(int sys_num, int arg1);
 
 /* Dosya */
 HANDLE CreateFile(LPCSTR filename, DWORD access, DWORD creation_disposition) {
-    /* TODO: access ve creation_disposition mapping. 
-       Su anki SYS_OPEN syscall O_RDONLY (0) gibi linux uyumlu flag bekliyor.
-       Basit bir mappleme yapiyoruz. */
     /* Değerler include/zerux/abi.h ile aynı (ZX_O_*). Dönen HANDLE bir POSIX
      * fd'dir; CloseHandle() kernel'de fd'yi tanıyıp close() gibi kapatır. */
     int flags = 0x0000; /* O_RDONLY */

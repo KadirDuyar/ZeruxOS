@@ -201,6 +201,7 @@ int sec_data_dir(const char *user, const char *app, char *out, uint32_t max) {
 
 void sec_init(void) {
     static const char *const DIRS[] = { DATA_DIR, KENV_USERS_DIR, KENV_HOME, KENV_HOME "/desktop", CFG_DIR, PASS_DIR, VAR_DIR };
+    if (!kstrcmp(boot_cfg_get("security", "enforce"), "log")) kwarn("audit", "security=log: permissions are NOT enforced, for debugging only");
     if (!vfs_lookup(DISK_DIR)) return;
     for (uint32_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++)
         if (!vfs_lookup(DIRS[i]) && vfs_mkdir(DIRS[i]) < 0) kwarn("audit", "cannot create %s", DIRS[i]);

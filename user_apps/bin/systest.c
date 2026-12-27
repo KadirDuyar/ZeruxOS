@@ -176,6 +176,8 @@ static int child_main(const char *mode) {
         volatile int *p = (volatile int *)0x40000000;      /* kernel heap'i */
         return *p;
     }
+    if (!strcmp(mode, "child-code"))  { *(volatile char *)(uint32_t)child_main = 0; return 0; }     /* kendi koduna yazar */
+    if (!strcmp(mode, "child-const")) { *(volatile char *)(uint32_t)"sabit" = 'x'; return 0; }
     if (!strcmp(mode, "child-stack")) return smash_stack();
     if (!strcmp(mode, "child-dial")) {                     /* 8099'a bağlanıp kapatır */
         int s = dial(8099);
@@ -508,6 +510,10 @@ static void test_accept_address(void) {
 
 static void test_processes(void) {
     check(run_self("child-crash") == -1, "islem: kernel bellegini okuyan alt islem oldu, sistem ayakta");
+    int zero = open("/disk/fat0/welcome.txt", O_RDONLY);
+    check(run_self("child-code") == -1 && run_self("child-const") == -1 && read(zero, (void *)(uint32_t)child_main, 4) == -1 && errno == EFAULT,
+          "islem: kod ve sabitler salt okunur, kernel eliyle de yazilamaz");
+    close(zero);
     check(run_self("child-stack") == -1, "islem: yigini tasan alt islem oldu");
 
     /* Isınma: ilk çalıştırmada kalıcı önbellekler (vnode vb.) dolabilir */

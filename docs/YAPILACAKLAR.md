@@ -1386,3 +1386,17 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [ ] ★★ Kernel boyutu sınırı: 409600 baytın 359040'ı dolu; `boot2.asm` sınırı büyük bir özellikten önce yükseltilmeli
 - [ ] ★★ 64 bit hazırlığı: adres taşıyan `uint32_t` alanlar `uintptr_t` olsun (çok çekirdekli zamanlamadan önce)
 - [ ] ★ Aurora ve `wget` dosyayı kullanıcının `downloads` klasörüne indirsin
+
+## 39. Güvenlik incelemesi: bellek ve açık dosyalar (2026-12-27)
+
+- [x] ★★★ Programın kodu ve sabitleri salt okunur (ELF bölüm izinleri); eskiden bütün sayfalar yazılabilirdi
+- [x] ★ `security=log` ile açılışta uyarı: izinler uygulanmıyor
+- [ ] ★★★ Veri, yığın ve heap'ten kod çalıştırılamasın (NX). 32 bit sayfalamada yok: PAE ya da 64 bit geçişiyle birlikte
+- [ ] ★★★ VFS kilitleri: açık dosyanın konumu (`offset`) ve kapanış. Görevler bugün tek çekirdekte çalıştığından çekirdekler arası yarış yok, ama
+  aynı açık dosyayı paylaşan iki işlem sırayı bozabilir; çok çekirdekli zamanlamadan önce bitmeli. Test: iki işlem aynı fd'ye yazar, hiçbir satır kaybolmaz
+- [ ] ★★ Oturum değişince (`sec_login`) açık kalan fd'ler: bugün `sudo` kendisi kapatıyor. Genel kural `O_CLOEXEC`; giriş ekranı ve telnet için test
+- [ ] ★★ Bozuk işaretçi testi: her sistem çağrısına geçersiz, sayfa sınırını aşan ve salt okunur adres (stress rastgele deniyor, tek tek liste yok)
+- [ ] ★★ Aygıt izinleri: uygulama ses, ağ, USB ya da kamera için ilk kullanımda sorar (bir kez / oturum / kalıcı); kararı kernel uygular
+- [ ] ★★ Ölçüm: dosya açma, program başlatma, çizim ve paket süreleri tek komutta (`olcum`); iyileştirme bundan sonra
+- [ ] ★ Program büyük bir tampona tamamı alınmadan, parça parça yüklensin (bugün en çok 4 MB geçici bellek)
+- Gerek görülmeyenler: kullanıcı grupları ve ACL (tek kişilik bilgisayar; FAT32'de yeri de yok, bkz. bölüm 37), `security.c`'yi bölmek
