@@ -1,0 +1,360 @@
+# ZeruX — Firefox planı
+
+> Hedef: Firefox, ZeruX'te kendi kendine çalışsın ve YouTube açsın. Uzak masaüstü yok.
+> Tarih: 2026-12-27. "Ölçüldü" yazan sayılar gerçek Firefox 136 (Ubuntu paketi, x86_64) çalıştırılarak alındı.
+> "Ölçülmedi" yazan yerler tahmindir; ilgili aşamada ölçülmelidir.
+
+---
+
+## 1. Kararlar
+
+1. **Firefox yeniden derlenmez. Hazır Linux x86_64 paketi çalıştırılır.** ZeruX, Linux'un sistem çağrısı
+   arayüzünü sunan ikinci bir kapı açar. glibc, GTK ve Firefox değiştirilmeden kullanılır.
+2. **ZeruX'in kendi ABI'si değişmez.** `int 0x80` ve `include/zerux/abi.h` aynı kalır. Linux programları 64 bitlik
+   `syscall` komutuyla ayrı bir tabloya girer: `kernel/linux/`. Hangi tablonun kullanılacağını ELF yükleyici belirler.
+3. **Linux kaynak kodu kopyalanmaz.** Arayüz man sayfalarından ve `strace` çıktısından yazılır (bölüm 0, Lisans).
+4. **Ekran için hazır X sunucusu kullanılır:** Xvfb ekranını bir dosyaya yazar, küçük bir ZeruX programı onu pencerede gösterir.
+5. **Pale Moon ara sınavdır, hedef Firefox'tur.** İkisi de aynı ortamı kullanır; ek bir çekirdek işi gerekmez.
+
+### Neden derlemek yerine hazır paket?
+
+| | Hazır Linux paketi | ZeruX için derlemek |
+|---|---|---|
+| Çekirdekte gereken | mmap, thread, futex, sinyal, soket... | aynıları |
+| Ek iş | Linux çağrı tablosu, `/proc`'un küçük bir kısmı | C kütüphanesi, C++ ve **Rust** için ZeruX hedefi, Firefox yamaları |
+| Yama boyu | 0 | Haiku'nun Firefox 162 yaması: 254 dosya, 12.700 eklenen satır |
+| Yeni sürüm | paketi değiştir | yamayı her sürüme uyarla |
+| Başka kazanç | Pale Moon ve başka Linux programları da çalışır | yalnızca Firefox |
+| Bedeli | davranış Linux ile birebir aynı olmalı | daha "yerli" bir sonuç |
+
+Yerli derleme sonraya kalabilir. Örnek: `haikuports/www-client/firefox`, `cairo-haiku` arka ucu (`widget/haiku`, 50 dosya).
+
+### Tarayıcı seçimi
+
+| Tarayıcı | Karar | Neden |
+|---|---|---|
+| **Firefox (güncel ESR)** | **asıl hedef** | YouTube, güvenlik yaması, hazır Linux paketi; küçültülmüş ayarlarla aşağıda ölçüldü |
+| **Pale Moon** | **ilk sınav** | tek işlem; ama i3-540'ta AVX olmadığı için resmî paket çalışmaz, SSE2 yapısı gerekir |
+| Ungoogled Chromium | sonra | çok işlemli, kum havuzuna bağlı; ortam hazır olunca denenir |
+| Brave | hayır | Chromium'un üstüne ek katman; Chromium çalışmadan anlamı yok |
+| K-Meleon | hayır | arayüzü Win32; Windows katmanı gerekir |
+
+---
+
+## 2. Firefox sistemden ne istiyor? (ölçüldü)
+
+Deneme sayfası: Türkçe metin, JavaScript, Worker, `fetch`, canvas ve 640x360 VP9 video (20 sn).
+
+| | Olağan ayar | Küçültülmüş ayar (bölüm 6) |
+|---|---|---|
+| İşlem | 10 | 5 |
+| Thread | 216 | 138 |
+| Gerçek bellek (PSS) | 526 MB | 428 MB |
+| Ana işlemin ayırdığı sanal adres | 19 GB | 19 GB |
+| Ana işlemde açık dosya | 108 | 91 |
+| Ana işlemde bellek eşlemesi | 1847 | 1756 |
+| Videoda düşen kare | 0 | 0 |
+
+- **Tek çekirdekte de çalıştı** (0 düşen kare). Çok çekirdekli zamanlayıcı ön koşul değildir. Deneme makinesi i3-540'tan
+  hızlıdır; gerçek kartta kare düşebilir.
+- Firefox klasörü 269 MB, `libxul.so` tek başına 173 MB.
+- Firefox tek işleme indirilemedi: en küçük ayarda bile ayrı içerik işlemleri kaldı. **İşlemler arası soket şarttır.**
+
+### 2.1 ZeruX bugün nerede?
+
+| İstenen | Bugün | Gereken |
+|---|---|---|
+| İşlemci kipi | 32 bit | x86_64 |
+| Sanal adres | program başına 768 MB | 19 GB ayırabilmek (RAM harcamadan) |
+| Kullanılan RAM | ilk 1 GB | 6 GB'ın tamamı |
+| SSE | derlemede kapalı, kayıt `fnsave` | SSE2 + görev başına `FXSAVE` |
+| Program boyu | en çok 4 MB, tamamı belleğe | `mmap` ile sayfa sayfa |
+| Dinamik kitaplık | yok | `PT_INTERP`, `PT_TLS` |
+| Thread | yok | işlem başına 80'e yakın |
+| Açık dosya | program başına 16, sistemde 128 | program başına 1024, sistemde 8192 |
+| Sinyal | yok | var |
+| Yerel soket | yok | `AF_UNIX`, dosya tanıtıcısı aktarma |
+| Disk | 32 MB FAT32 | en az 2 GB, bağlantı ve izin tutan dosya sistemi |
+
+### 2.2 Zorunlu sistem çağrıları
+
+77 çağrı. Bölüm 2.3'tekilerin hepsi aynı anda kapalıyken sayfa ve video çalıştı; geriye bunlar kaldı.
+
+| Alan | Çağrılar |
+|---|---|
+| Bellek | `mmap` `munmap` `mprotect` `madvise` `brk` `memfd_create` |
+| Thread ve işlem | `clone` `execve` `exit` `exit_group` `wait4` `futex` `set_tid_address` `arch_prctl` `gettid` `getpid` `sched_yield` `sched_getaffinity` |
+| Sinyal | `rt_sigaction` `rt_sigprocmask` `rt_sigreturn` `sigaltstack` |
+| Dosya | `openat` `read` `write` `writev` `pread64` `pwrite64` `lseek` `close` `fcntl` `ioctl` `ftruncate` `dup` `dup2` `pipe2` |
+| Dosya bilgisi | `stat` `lstat` `fstat` `newfstatat` `statfs` `fstatfs` `access` `readlink` `getdents64` `getcwd` |
+| Dosya yönetimi | `mkdir` `rmdir` `rename` `unlink` `symlink` `chmod` `fchown` |
+| Soket | `socket` `socketpair` `connect` `bind` `sendmsg` `recvmsg` `sendto` `recvfrom` `getsockopt` `setsockopt` `getsockname` `getpeername` |
+| Bekleme | `poll` `epoll_create` `epoll_ctl` `epoll_wait` |
+| Kimlik ve sistem | `getuid` `geteuid` `getgid` `getegid` `getrandom` `uname` `prlimit64` `clock_gettime` |
+| "Yok" denebilir | `inotify_init` |
+
+Xvfb için ek: `listen` `accept` `getppid` `getpgrp` `fchmod` `link` `msync` `setuid` `setgid` `vfork`.
+
+**Yanıltıcı olanlar:** `memfd_create` ve `madvise` kapatılınca sayfa açıldı ama **video oynamadı**. İkisi de zorunludur.
+
+### 2.3 Başta `-ENOSYS` dönebilecekler (denendi)
+
+`clone3` `rseq` `statx` `eventfd2` `epoll_create1` `inotify_init1` `inotify_add_watch` `prctl` `seccomp` `unshare` `capset`
+`close_range` `set_robust_list` `getrusage` `sysinfo` `fsync` `fallocate` `fadvise64` `readahead` `mincore` `flock` `umask`
+`shmget` `shmat` `shmctl` `setpriority` `getpriority` `sched_setscheduler` `sched_getscheduler` `sched_setaffinity`
+`sched_getparam` `get_mempolicy` `quotactl` `tgkill` `getresuid` `getresgid`
+
+`-ENOSYS` dönmek, başarı uydurmaktan iyidir: glibc ve Firefox eski yola geçer. Gerçek kullanımda önce `fsync` ve `flock`
+eklenmeli (profil veritabanı bozulmasın).
+
+### 2.4 Ayrıntıda takılınacak yerler
+
+- **futex** en sık çağrı: 75 saniyede yaklaşık 180.000. `WAIT_BITSET`, `PRIVATE` ve `CLOCK_REALTIME` seçenekleri şart.
+- **`mmap`:** `MAP_FIXED`, dosyadan özel eşleme ve `MAP_SHARED` yoğun; `MAP_NORESERVE` da kullanılıyor.
+- **JavaScript derleyicisi** sayfa izinlerini `mprotect` ile yazılabilir ↔ çalıştırılabilir değiştirir. NX varken doğru çalışmalı.
+- **Yerel soket:** `SOCK_SEQPACKET` (144 kez) ve `SOCK_STREAM`; açık dosya `SCM_RIGHTS` ile öbür işleme geçer.
+- **`rename` var olan dosyanın üstüne yazmalı.** ZeruX bugün `-EEXIST` döndürüyor. Linux kapısı kendi davranışını izler.
+- **`/proc`:** `self/exe`, `self/maps`, `self/fd`, `self/stat`, `self/statm`, `self/status`, `self/task/N/stat`, `cpuinfo`, `filesystems`, `self/mountinfo`.
+- **`/dev`:** `null`, `urandom`, `shm/`.
+
+---
+
+## 3. Aşamalar
+
+Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez.
+
+### Aşama 0 — Zemin
+- [ ] `boot2.asm` kernel sınırını yükselt (bugün 409.600 bayt); kernel'i LBA ile oku
+- [ ] Kaynak sınırları (YAPILACAKLAR 42): kullanıcı başına program, açık dosya, bellek
+- [ ] Çalışan sürümü etiketle, 64 bit işini ayrı dalda yap
+- **Bitti sayılır:** bugünkü bütün testler geçiyor, sınırı aşan program yalnızca kendisi hata alıyor
+
+### Aşama 1 — 64 bit (YAPILACAKLAR 34)
+- [ ] Adres tutan `uint32_t` → `uintptr_t` (önce 32 bitte, davranış değişmeden)
+- [ ] `arch/x86` ve `arch/x86_64` ayrımı; uzun kip, 4 düzeyli sayfa tablosu, NX, 6 GB RAM
+- [ ] Kernel yüksek adreste; kullanıcıya 47 bitlik alan
+- [ ] `syscall`/`sysret` girişi (`STAR`, `LSTAR`, `SFMASK`), görev başına FS tabanı
+- [ ] SSE açık, görev başına `FXSAVE`/`FXRSTOR`. i3-540'ta AVX yok, `XSAVE` gerekmez
+- [ ] ZeruX programları da 64 bit derlenir; ikinci bir 32 bit uyum katmanı yazılmaz
+- **Bitti sayılır:** bütün testler 64 bitte geçiyor, 6 GB görünüyor, H55'te masaüstü açılıyor
+
+### Aşama 2 — Bellek yöneticisi
+- [ ] İşlem başına bölge listesi: aralık, izin, kaynak (boş / dosya / paylaşımlı)
+- [ ] Sayfa hatasında ayırma; `MAP_NORESERVE` ile büyük boş alan RAM harcamaz
+- [ ] `mmap` `munmap` `mprotect` `madvise` `brk`; bölge bölme ve birleştirme
+- [ ] Dosya sayfa önbelleği: `libxul.so` bir kez okunur, işlemler paylaşır
+- [ ] Yazınca kopyala; `memfd` ve `MAP_SHARED`
+- [ ] Bellek bitince suçlu programı kapatan kural (kernel ve masaüstü ayakta kalır)
+- **Bitti sayılır:** 19 GB ayıran program 1 MB'tan az RAM kullanıyor; 100.000 rastgele `mmap/munmap/mprotect` sonrası sızıntı 0
+
+### Aşama 3 — Thread, futex, sinyal, zaman
+- [ ] Görev ve işlem ayrılır: thread'ler adres alanını, açık dosyaları ve sinyal tablosunu paylaşır
+- [ ] `clone`, `CLONE_SETTLS`, `CLONE_CHILD_CLEARTID`, `set_tid_address`; `fork` ve `vfork`
+- [ ] `futex` bekle/uyandır (bitset, süre sınırı, iki saat türü)
+- [ ] Sinyaller: işleyici çerçevesi, `sigaltstack`, maske, `SIGSEGV`, `SIGCHLD`, `SIGPIPE`
+- [ ] TSC tabanlı saat (bugün 10 ms); kısa beklemeler için uygun zamanlayıcı
+- [ ] VFS kilitleri (YAPILACAKLAR 39): paylaşılan açık dosyada konum ve kapanış
+- **Bitti sayılır:** 200 thread aynı sayacı mutex ile 10 milyon kez doğru artırıyor; 1 saatte kilitlenme yok
+
+### Aşama 4 — Diskte Linux ortamı
+- [ ] **ext2 okuma/yazma** (ayrı bölüm, 2 GB+). FAT32'de bağlantı, izin ve büyük/küçük harf ayrımı yok
+- [ ] Linux programları bu bölümü `/` görür; ZeruX dosyaları görünmez
+- [ ] `rename` üstüne yazma, `ftruncate`, `pread/pwrite`, `fcntl` kilitleri, `fsync`
+- [ ] İmaj aracı: Kali'de `debootstrap` ile küçük bir kök klasör → `mke2fs -d` ile bölüm
+- [ ] Program başına 1024 açık dosya
+- **Bitti sayılır:** Kali'deki `e2fsck` hata bulmuyor; SQLite aç/yaz/kapat testi ve ani kapanma testi geçiyor
+
+### Aşama 5 — Yerel soket ve yardımcı dosyalar
+- [ ] `AF_UNIX`: `STREAM`, `SEQPACKET`, `socketpair`, adlı soket, `SCM_RIGHTS`
+- [ ] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine)
+- [ ] Bölüm 2.4'teki `/proc` ve `/dev` dosyaları
+- [ ] CSPRNG: `getrandom`, `/dev/urandom` (kesme zamanları + TSC; i3-540'ta `RDRAND` yok). **HTTPS bundan önce açılmaz**
+- [ ] TCP hızı: pencere ölçekleme, hızlı yeniden gönderim, 256+ soket, bağlanırken beklememe
+- **Bitti sayılır:** açık dosya öbür işleme geçiyor, gönderen ölünce sızıntı yok; 100 MB indirme özeti doğru
+
+### Aşama 6 — Linux programları (küçükten büyüğe)
+1. [ ] Statik "merhaba" (glibc'siz)
+2. [ ] Statik `busybox`: `ls`, `sh`
+3. [ ] Dinamik glibc programı (`ld-linux-x86-64.so.2`)
+4. [ ] Dinamik `bash`, `python3` (thread ve sinyal için iyi sınav)
+5. [ ] `curl https://...` (DNS, TLS, sertifika)
+- [ ] `strace` benzeri kayıt: eksik çağrı loga adı ve programıyla bir kez yazılır
+- **Bitti sayılır:** Python'un `threading`, `mmap`, `socket`, `subprocess` testleri geçiyor
+
+### Aşama 7 — Ekran
+- [ ] `Xvfb :1 -screen 0 1024x768x24 -fbdir /run/x`: ekran 3,1 MB'lık bir dosyadadır (denendi)
+- [ ] `linuxekran.elf`: dosyayı eşler, değişen yerleri ZeruX penceresine kopyalar
+- [ ] Klavye ve fare: X sunucusuna XTEST ile gönderilir; Türkçe Q düzeni
+- [ ] Pano: ZeruX ↔ X
+- [ ] Yazı tipleri: DejaVu ve Noto kök klasöre konur
+- **Bitti sayılır:** `xterm` ve bir GTK3 örneği kullanılabiliyor
+- Sonra: Xvfb yerine küçük bir Wayland sunucusu; her Linux penceresi ayrı ZeruX penceresi olur
+
+### Aşama 8 — Tarayıcı
+1. [ ] Pale Moon SSE2 yapısı: yerel sayfa (tek işlemli, hata bulmak kolay)
+2. [ ] `firefox --headless --screenshot`: pencere olmadan
+3. [ ] Firefox penceresi, yerel deneme sayfası (metin, JavaScript, Worker, 360p video)
+4. [ ] HTTPS siteleri: Wikipedia, GitHub
+5. [ ] YouTube, önce sessiz ve 360p
+- **Bitti sayılır:** 30 dakika YouTube; çökme yok, bellek sürekli büyümüyor
+
+### Aşama 9 — Ses
+- [ ] **Önce ALC662'den ses gelmeli** (YAPILACAKLAR 45)
+- [ ] PulseAudio + `module-pipe-sink` → ZeruX PCM aygıtı; ek sürücü yazılmaz (ölçülmedi)
+- **Bitti sayılır:** görüntü ve ses arasında 10 dakikada fark edilir kayma yok
+
+### Aşama 10 — Hız ve güvenlik
+- [ ] Çok çekirdekli zamanlayıcı (YAPILACAKLAR 10)
+- [ ] 480p ölçümü. i3-540'ta H.264 VP9'dan hafif olabilir; `media.webm.enabled=false` ile denenir
+- [ ] Firefox'un kum havuzu bölüm 6'da kapalıdır. Kapalı kaldıkça tarayıcı ayrı bir kullanıcıyla çalışır, yalnızca kendi
+      profilini ve `downloads` klasörünü görür, ZeruX'in hiçbir `ZX_CAP_*` yetkisini almaz
+- [ ] Sonra `seccomp` ve kum havuzu açılır. O güne dek banka ve önemli hesap girişi yapılmaz
+
+---
+
+## 4. Sıra ve bağımlılık
+
+```
+0 zemin → 1 64 bit → 2 bellek → 3 thread/futex/sinyal → 5 yerel soket → 6 Linux programları → 7 ekran → 8 tarayıcı
+                         └────→ 4 ext2 kök ───────────────────↑                              9 ses ─┘   └→ 10 hız
+```
+
+En büyük üç iş: **1, 2 ve 3**. Bunlar yalnızca Firefox için değildir; YAPILACAKLAR'da zaten var olan maddelerdir.
+
+---
+
+## 5. Riskler
+
+| Risk | Önlem |
+|---|---|
+| Futex veya sinyalde ince yarış hatası; Firefox ara sıra donar | Aşama 3'te saatlerce süren test; QEMU'da ve Kali'de aynı program karşılaştırılır |
+| Linux davranışından küçük sapma | Aynı program Kali'de `strace`, ZeruX'te çağrı kaydı; iki çıktı `diff` ile karşılaştırılır |
+| i3-540 video için yavaş | 360p hedeflenir; Aşama 8'de ölçülür, sonra çok çekirdek |
+| Yeni Firefox yeni çağrı ister | Tek bir ESR sürümü sabitlenir; yükseltmeden önce Kali'de `strace` ile bakılır |
+| Kernel karmaşıklığı artar | Linux kapısı `kernel/linux/` içinde ayrı durur; `boot.cfg: linux=0` ile kapanır |
+
+---
+
+## 6. Ölçümde kullanılan küçültülmüş ayarlar (`user.js`)
+
+```js
+user_pref("gfx.webrender.software", true);
+user_pref("layers.acceleration.disabled", true);
+user_pref("layers.gpu-process.enabled", false);
+user_pref("webgl.disabled", true);
+user_pref("fission.autostart", false);
+user_pref("dom.ipc.processCount", 1);
+user_pref("dom.ipc.processPrelaunch.enabled", false);
+user_pref("network.process.enabled", false);
+user_pref("extensions.webextensions.remote", false);
+user_pref("security.sandbox.content.level", 0);   // yalnızca deneme için
+```
+
+`media.rdd-process.enabled` ve `media.utility-process.enabled` **kapatılmamalı**: ikisi birden kapalıyken video oynamadı.
+
+## 7. Ölçümün sınırları
+
+- Sayfa yereldi; YouTube ve HTTPS denenmedi. Gerçek sitelerde bellek daha yüksek olur, ek çağrılar çıkabilir.
+- Ses denenmedi. Pale Moon ölçülmedi.
+- Firefox 136 ölçüldü; kullanılacak güncel ESR ile liste yeniden çıkarılmalı.
+- "Zorunlu" listesi bu denemenin sonucudur, her çağrı tek tek sınanmadı.
+
+---
+
+## 8. Kodla karşılaştırma (2026-12-28)
+
+Bölüm 1–7 olduğu gibi bırakıldı; bu bölüm onları ZeruX'un kodunda denetler. Firefox ölçümleri burada yinelenmedi, yalnızca
+ZeruX hakkındaki sözler ve eksik kalan işler incelendi. Kod yazılmadı.
+
+### 8.1 Doğru çıkanlar
+
+| Planın sözü | Kod |
+|---|---|
+| 32 bit, ilk 1 GB RAM, programa yaklaşık 768 MB | `VMM_RAM_LIMIT` 0x40000000, `VMM_USER_BASE` 0x50000000, `USER_HEAP_LIMIT` |
+| Program başına 16, sistemde 128 açık dosya | `TASK_MAX_FDS`, `VFS_MAX_FDS` |
+| Program en çok 4 MB, tamamı belleğe okunur | `ELF_MAX_FILE_SIZE`, `elf_load_image` |
+| SSE yok, x87 durumu `fnsave` ile saklanır | `Makefile`, `fpu.c` |
+| `rename` var olanın üstüne yazmaz | `fat32.c`: `-ZX_EEXIST` |
+| Kernel sınırı 409.600 bayt ve CHS ile okunur | `boot2.asm`; bugün 379.488 bayt, 30 KB kaldı |
+
+Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekten daha az iştir. Aşama 1, 2 ve 3 zaten YAPILACAKLAR'daydı.
+
+### 8.2 Planda olmayanlar
+
+**Aşama 1'e eklenecekler**
+
+- [ ] ★★★ **Kernel yükleyicisi.** Kernel önce 0x10000 adresine okunuyor ve 0x90000'daki yığının altında bitmek zorunda; yani sınır sayıyı
+      büyüterek ancak 512 KB'ye çıkar. 64 bit kod daha büyüktür. Parça parça okuyup her parçayı 1 MB'ın üstüne taşımak gerekir
+- [ ] ★★★ **Sürücüler için alt bellek.** Bugün fiziksel ve sanal adres aynı ve sayfaların hepsi 1 GB'ın altında. 6 GB açılınca EHCI, UHCI, HDA
+      gibi sürücülerin DMA tamponu 4 GB'ın üstüne düşebilir ve disk ya da USB sessizce bozulur. `pmm`'e "4 GB altından ver" seçeneği ve testi
+- [ ] ★★★ **ZeruX ABI'si 64 bitte aynı kalamaz** (karar 2'nin düzeltmesi). `struct zx_msg` (`buf`, `addr`), `zx_win_surface.pixels` ve
+      `zx_grab.pixels` adresi `uint32_t` tutar; argv dizisi de 4 baytlık adreslerdir. Ya bu alanlar 64 bite büyür ya da ZeruX programları ilk 4 GB'ta kalır.
+      Öneri: alanlar şimdiden adres türüyle yazılsın; 32 bitte boyu değişmez, 64 bitte kendiliğinden büyür
+- [ ] ★★ **`cc` derleyicisi** 32 bit makine kodu üretir. 32 bit programlar kalkarsa `gen.c` 64 bite çevrilir, kullanıcının eski `.elf` dosyaları açılmaz
+- [ ] ★★ **İki mimari mi, tek mimari mi?** YAPILACAKLAR 34 "ikisi birden" diyor, bu plan "yalnızca 64 bit". Öneri: 64 bit bütün testlerden
+      geçene kadar ikisi, sonra 32 bit kernel bırakılsın
+
+**Aşama 2 ve 3'e eklenecekler**
+
+- [ ] ★★★ **Bellek yetmezse ne olur, baştan yazılmalı:** ayrılan ama kullanılmayan bellek sayılmaz; gerçek sayfa kalmayınca hangi programın
+      kapanacağı, kernel için ayrılan pay ve takas alanı olmadığı belli olmalı
+- [ ] ★★★ **Büyüyen kullanıcı yığını.** Bugün 32 KB ve sabit; Linux programları 8 MB bekler
+- [ ] ★★ **Sayfa tablosu değişince öteki çekirdekler.** Bugün görevler yalnızca ilk çekirdekte çalışıyor, sorun yok. Aşama 10'da thread'ler
+      dağıtılınca `munmap` ve `mprotect` öteki çekirdeklerin TLB'sini de temizlemeli; bellek kodu buna göre tasarlanmalı
+- [ ] ★★ **Program sonlandırma.** Thread'ler gelince bir işlem ölürken 80 thread'in hepsi çekirdekten güvenle çıkmalı
+
+**Aşama 4'e eklenecekler**
+
+- [ ] ★★★ **Linux bölümü nerede duracak?** ZeruX sistem diski dışındaki disklere hiç yazmaz ve bu kural kalmalı. Seçenek A: USB bellekte ikinci
+      bölüm (kolay ve güvenli, daha yavaş). Seçenek B: SSD'de yalnızca bu iş için ayrılmış, kullanıcının seçtiği bölüm. Önce A
+- [ ] ★★★ **Okuma hızı.** H55'in SATA'sı bugün IDE kipinde ve sürücü PIO kullanıyor: `libxul.so` (173 MB) işlemciyi meşgul ederek okunur.
+      AHCI kipi ya da IDE için DMA gerekir; önce `lsblk` ile ölçüm
+- [ ] ★★ ext2'de ani kapanma koruması yok. SQLite testi yalnızca `fsync` doğruysa anlamlıdır
+
+**Aşama 5 ve 6'ya eklenecekler**
+
+- [ ] ★★★ **`auxv`.** glibc açılışta yığında `AT_PHDR`, `AT_BASE`, `AT_ENTRY`, `AT_PAGESZ`, `AT_RANDOM`, `AT_SECURE` ister; ZeruX yalnızca argc, argv, envp kurar.
+      Eksikse ilk dinamik program açılmaz. `uname` da glibc'nin kabul edeceği bir sürüm döndürmeli
+- [ ] ★★ **Saat çok sık sorulur.** vDSO olmadan her `clock_gettime` bir sistem çağrısıdır; önce böyle, yavaşsa vDSO
+- [ ] ★★★ **Linux programının yetkisi.** ZeruX'ta izin program yoluna bağlı. Linux programları için: hiçbir `ZX_CAP_*` yok, ayrı kullanıcı, yalnızca
+      Linux bölümü ve `downloads`, ağ izni ayrı. Bu, bölüm 39 ve 42'deki ağ ve belge izinleriyle aynı iştir; Aşama 8'den önce bitmeli
+- [ ] ★★ Rastgele sayı: `net_random()` ağ numaraları içindir, anahtar üretmeye uygun değildir
+
+**Aşama 7'ye eklenecek**
+
+- [ ] ★★ Xvfb klavye düzeni için `xkbcomp` programını kabukla başlatır: kök klasörde `/bin/sh` ve `xkb` verileri bulunmalı, `fork`/`exec` yolu çalışmalı
+
+### 8.3 Deneme ortamı (bu gece bakıldı)
+
+| | Durum | Sonuç |
+|---|---|---|
+| KVM | Kali'de `/dev/kvm` yok | QEMU her komutu yazılımla çevirir. Firefox açılır ama hız ölçümü yapılamaz; saatlik testler çok uzar |
+| Disk | 3,0 GB boş | 2 GB'lık Linux bölümü ve kopyaları sığmaz |
+| RAM | 3,9 GB | 6 GB'lık makine denenebilir (ayrılmadan), ama Firefox ile birlikte dar |
+| `strace`, `debootstrap` | kurulu değil | Aşama 4 ve 6'dan önce kurulmalı (izin sorulacak) |
+| `firefox-esr`, `Xvfb`, `mke2fs`, `e2fsck`, `busybox`, 64 bit gcc | var | yeterli |
+
+- [ ] ★★ Aşama 4'ten önce: VMware'de iç içe sanallaştırma açılabiliyor mu (KVM), Kali diski büyütülebiliyor mu?
+- Hız ve video ölçümü yalnızca gerçek H55'te geçerlidir.
+
+### 8.4 Düzeltilen sıra
+
+Firefox'a kadar her durak kendi başına işe yarar; iş yarıda kalsa da ZeruX daha iyi olur.
+
+| Durak | İçerik | Kendi kazancı |
+|---|---|---|
+| **A** | H55 denemesi (SATA, kapatma, ses), kernel yükleyicisi, kaynak sınırları | sağlam zemin; tek program sistemi kilitleyemez |
+| **B** | 32 bitte adres türlerinin temizliği (yaklaşık 330 yer), ABI alanları | davranış değişmez, hata riski düşük |
+| **C** | 64 bit kernel ve programlar, DMA için alt bellek, NX, SSE | 6 GB RAM, veri alanından kod çalışmaz |
+| **D** | bellek yöneticisi, thread, futex, sinyal, saat | ZeruX programları da kullanır |
+| **E** | ext2, yerel soket, CSPRNG, program izinleri | büyük dosya, HTTPS |
+| **F** | Linux kapısı: statik → busybox → glibc → bash → Python → curl | yüzlerce hazır araç |
+| **G** | Xvfb penceresi, xterm, Pale Moon, `firefox --headless` | ilk grafik Linux programı |
+| **H** | Firefox penceresi, HTTPS, YouTube, ses, çok çekirdek | hedef |
+
+C bitmeden Linux kapısına başlanmaz. İlk gerçek sınav F'deki dinamik glibc programıdır: o çalışırsa yolun yönü doğrulanmış olur.
+
+### 8.5 Denetlenmeyenler
+
+- 77 zorunlu çağrı, bellek ve thread sayıları önceki ölçümden alındı; burada yinelenmedi. ESR sürümüyle yeniden ölçülmeli.
+- "Yüzde şu kadarı hazır" gibi bir oran yazılmadı: çağrı sayısı işin büyüklüğünü göstermez.

@@ -1531,3 +1531,19 @@ Bu turda yapılanlar:
 - [ ] ★ Metin Düzenleyici'de "Derle ve çalıştır"; hata satırına gitme
 - [ ] ★ Birden çok kaynak dosya ve `#include "dosya.h"`
 - [ ] ★ Basit en iyileme (sabitler, gereksiz push/pop)
+
+## 49. Büyük hedef: Firefox (2026-12-28)
+
+Hazır Linux x86_64 Firefox paketi ZeruX'ta çalışsın. Ayrıntılı plan, ölçümler ve kodla karşılaştırma: `docs/FIREFOX_PLANI.md`.
+Aşağıdakiler duraklardır; maddelerin kendisi o dosyadadır (bölüm 8.4). Her durak testiyle biter.
+
+- [ ] ★★★ **A.** H55 denemesi, kernel yükleyicisi (512 KB duvarı), kaynak sınırları (bölüm 42)
+- [ ] ★★★ **B.** 32 bitte adres türlerinin temizliği ve ABI'deki adres alanları (bölüm 34, 1. adım)
+- [ ] ★★★ **C.** 64 bit, 6 GB RAM, 4 GB altı DMA belleği, NX, SSE (bölüm 34)
+- [ ] ★★★ **D.** Bellek yöneticisi, thread, futex, sinyal, TSC saati
+- [ ] ★★★ **E.** ext2, yerel soket, CSPRNG, ağ ve belge izinleri (bölüm 39, 42)
+- [ ] ★★ **F.** Linux kapısı (`kernel/linux/`, kapatılabilir): busybox → glibc → bash → Python → curl
+- [ ] ★★ **G.** Xvfb penceresi, xterm, Pale Moon, `firefox --headless`
+- [ ] ★★ **H.** Firefox penceresi, HTTPS, YouTube, ses, çok çekirdek (bölüm 10)
+
+Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapısı ayrı ve kapatılabilirdir, Linux kaynak kodu kopyalanmaz.
