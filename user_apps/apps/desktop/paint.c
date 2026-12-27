@@ -80,7 +80,7 @@ void art_draw(zui_surface_t *s, int32_t x, int32_t y, const icon_t *k) {
         zui_fill_round_rect(s, x + 4, y + 6, 40, 36, 5, t->bg_deep);
         zui_draw_round_rect(s, x + 4, y + 6, 40, 36, 5, t->ok);
         zui_draw_text_over(s, x + 10, y + 15, ">_", t->ok);
-    } else if (path_has_ext(k->name, "png") || path_has_ext(k->name, "bmp")) {
+    } else if (files_is_image(k->name)) {
         zui_fill_round_rect(s, x + 3, y + 7, 42, 34, 3, t->text);
         zui_fill_rect(s, x + 6, y + 10, 36, 28, mix(t->accent, t->bg_deep, 120));
         zui_fill_circle(s, x + 33, y + 17, 3, t->warn);

@@ -2,7 +2,7 @@
  * ZeruX OS — Resim Görüntüleyici
  * File: user_apps/apps/resim/main.c
  * =============================================================================
- * resim [dosya]   PNG/BMP açar; dosya verilmezse diskteki ilk resmi gösterir
+ * resim [dosya]   PNG/JPEG/BMP açar; dosya verilmezse diskteki ilk resmi gösterir
  * resim test      penceresiz denetim (systest çağırır)
  *
  * Klavye: sol/sağ önceki-sonraki resim (yakınlaştırılmış resimde kaydırır),
@@ -12,6 +12,8 @@
 #include "apptest.h"
 #include "dirent.h"
 #include "errno.h"
+#include "files.h"
+#include "jpegtest.h"
 #include "string.h"
 #include "syscall.h"
 #include "sys/stat.h"
@@ -42,11 +44,6 @@ static int  g_drag;
 
 /* ── Klasördeki resimler ────────────────────────────────────────────────── */
 
-static int is_picture(const char *name) {
-    const char *dot = strrchr(name, '.');
-    return dot && (!strcasecmp(dot + 1, "PNG") || !strcasecmp(dot + 1, "BMP"));
-}
-
 static int pic_index(const char *name) {
     for (int i = 0; i < g_pics; i++) if (!strcasecmp(g_pic[i], name)) return i;
     return -1;
@@ -59,7 +56,7 @@ static int pics_load(const char *dir) {
     if (fd < 0) return -1;
     struct dirent *e;
     for (int i = 0; g_pics < MAX_PICS && (e = readdir(fd, i)); i++) {
-        if (!is_picture(e->name)) continue;
+        if (!files_is_image(e->name)) continue;
         int p = g_pics++;
         for (; p > 0 && strcasecmp(g_pic[p - 1], e->name) > 0; p--) strcpy(g_pic[p], g_pic[p - 1]);
         strncpy(g_pic[p], e->name, ZX_NAME_MAX - 1);
@@ -275,8 +272,14 @@ static int self_test(void) {
     if (fd >= 0) close(fd);
     app_check(wrote && open_file(path) < 0 && !g_img && g_pics == 1, "resim: bozuk dosya reddedilir, program ayakta");
     unlink(path);
+    strcpy(strrchr(path, '.'), ".JPG");
+    fd = creat(path);
+    wrote = fd >= 0 && write(fd, g_jpeg_base, JPEG_BASE_LEN) == JPEG_BASE_LEN;
+    if (fd >= 0) close(fd);
+    app_check(wrote && open_file(path) == 0 && g_img && g_img->w == 24 && g_img->h == 16 && !g_alpha, "resim: JPEG dosyasi acildi");
+    unlink(path);
     app_check(open_file(HOME_DIR "/yok.png") < 0 && open_file("logo.png") < 0, "resim: olmayan dosya ve eksik yol reddedilir");
-    return g_apptest_fail != 0;
+    return g_apptest_fail + jpeg_test() != 0;
 }
 
 int main(int argc, char **argv) {

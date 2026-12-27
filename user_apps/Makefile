@@ -13,9 +13,9 @@ LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o li
 NET_LIB = libc/libznet.a
 # Dosya işlemleri (gezgin ve masaüstü)
 FILE_LIB = libc/libfiles.a
-# Arayüz kütüphanesi (tema, widget, PNG/BMP, Türkçe yazı tipi)
+# Arayüz kütüphanesi (tema, widget, PNG/JPEG/BMP, Türkçe yazı tipi)
 UI_LIB  = libzui/libzui.a
-UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o
+UI_OBJS = libzui/zui.o libzui/widget.o libzui/button.o libzui/menu.o libzui/titlebar.o libzui/theme.o libzui/text.o libzui/image.o libzui/jpeg.o libzui/zjpeg.o
 
 # ZXAPI Core Objects
 API_SRCS = $(wildcard api/core/*.c) $(wildcard api/memory/*.c) $(wildcard api/process/*.c) $(wildcard api/ipc/*.c) $(wildcard api/io/*.c) $(wildcard api/gui/*.c) $(wildcard api/network/transport/*.c) $(wildcard api/system/*.c)

@@ -128,7 +128,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Grafik | ✅ | VESA LFB, 3 MB shadow buffer, kirli dikdörtgen |
 | Pencere Yöneticisi | ✅ | 24 pencere, z-order, sürükleme, maximize, kenar çubuklarına yer ayırma |
 | Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
-| PNG / BMP | ✅ | Sıfırdan DEFLATE (inflate) + PNG chunk çözücü |
+| PNG / JPEG / BMP | ✅ | Sıfırdan DEFLATE + PNG; baseline ve progressive JPEG, EXIF yönü. Program tarafında çözülür |
 | USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma. Gerçek kartta henüz denenmedi |
 | Depolama | ✅ | ATA/IDE PIO, IDENTIFY, sektör okuma/yazma |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |

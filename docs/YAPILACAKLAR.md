@@ -714,14 +714,14 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
 
 - [ ] ★★ **Resim görüntüleyici:** ölçekleme, kaydırma, sığdırma. Simgesi hazır (`assets/ResimGörüntüleyici.png`).
 - [ ] ★★ Yumuşak ölçekleme (küçültürken alan ortalaması); bugün en yakın piksel.
-- [ ] ★★ JPEG (baseline) çözücü: MJPEG'in de ön koşulu.
+- [x] ★★ JPEG (baseline) çözücü: MJPEG'in de ön koşulu.
 - [ ] ★ PNG: 1/2/4/16 bit derinlik, Adam7, tRNS. ★ GIF: LZW + kare süreleri.
 
 ### 17.3 Kullanıcı alanına taşıma (Aşama D ile ortak)
 
 - [x] ★★★ `SYS_GUI` pencere açıyor ama çizim ve mesaj çağrıları boş: paylaşılan yüzey, "şu bölge değişti"
       bildirimi ve olay kuyruğu (tuş, tık, boyut, kapat). (50..56 syscall'ları eklendi — Kali doğrulaması bekliyor.)
-- [ ] ★★★ PNG/JPEG çözücüleri kullanıcı alanına: bozuk bir resim en fazla o programı düşürsün.
+- [x] ★★★ PNG/JPEG çözücüleri kullanıcı alanına: bozuk bir resim en fazla o programı düşürsün.
 - [ ] ★★ Compositor kullanıcı alanına; kernel'de framebuffer erişimi ve girdi olayları kalır.
 
 ### 17.4 Animasyon ve video aşamaları
@@ -1156,3 +1156,21 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [ ] ★ exFAT ve NTFS; LUN 0 dışındaki yuvalar (çoklu kart okuyucu); 512 bayt olmayan sektör
 - [ ] ★ Kart okuyucuda kart sonradan takılırsa görülmez, okuyucuyu çıkarıp takmak gerekir
 - [ ] ★ Ayırmadan çekilen bellekte son 1 saniyede yazılanlar kaybolabilir (fsck / günlükleme yok)
+
+---
+
+## 29. JPEG (2026-12-27)
+
+- [x] ★★ `user_apps/libzui/zjpeg.c`: baseline ve progressive JPEG, EXIF yönü (dışarıda yazdırıldı, incelenip uyarlandı)
+- [x] Yalnızca program tarafında: bozuk resim en fazla açan programı etkiler, kernel'e JPEG eklenmedi. (Kernel'de yalnızca açılış logosu
+      için PNG çözücü duruyor)
+- [x] Resim görüntüleyici, gezgin, masaüstü ve Aurora `.jpg` / `.jpeg` açar; `/disk/fat0/wallpaper.jpg` varsa duvar kağıdı odur
+- [x] Büyük fotoğraf boş belleğe göre 1/2, 1/4 ya da 1/8 boyda açılır (64 MB'lık makinede 12 MP → 1000 x 750)
+- [x] Denetim: 260 resim libjpeg ile piksel piksel aynı; 78 000 bozuk dosyada bellek hatası ve sızıntı yok (ASan + UBSan)
+- [x] Kali: `make test` 676/0, `test-usb` 37/37, `test-net` 37/37, `test-lan` 77/77, `test-fault` geçti
+
+**Kalanlar**
+
+- [ ] ★ Görüntüleyici küçültülmüş boyu gösteriyor; dosyadaki gerçek boy da yazılmalı
+- [ ] ★ 12 bit, aritmetik kodlamalı ve kayıpsız JPEG açılmaz; JPEG kaydetme yok
+- [ ] ★★ Hedef makinede PS/2 soketi yok: klavye ve fare USB'dir. USB sürücüsü çalışmazsa `usb=0` ile BIOS öykünmesi denenir

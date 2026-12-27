@@ -204,9 +204,13 @@ int files_free_name(const char *dir, const char *name, char *out) {
 
 static const char EDITOR[] = FILES_APP_DIR "editor.elf";
 
+int files_is_image(const char *name) {
+    return path_has_ext(name, "png") || path_has_ext(name, "jpg") || path_has_ext(name, "jpeg") || path_has_ext(name, "bmp");
+}
+
 const char *files_app(const char *name) {
     if (path_has_ext(name, "html") || path_has_ext(name, "htm")) return FILES_APP_DIR "aurora.elf";
-    if (path_has_ext(name, "png") || path_has_ext(name, "bmp")) return FILES_APP_DIR "resim.elf";
+    if (files_is_image(name)) return FILES_APP_DIR "resim.elf";
     static const char *const TEXT[] = { "txt", "md", "log", "cfg", "ini", "csv", "json", "css", "js", "c", "h", "asm", "s", "py", "rs", "sh" };
     for (unsigned i = 0; i < sizeof(TEXT) / sizeof(TEXT[0]); i++) if (path_has_ext(name, TEXT[i])) return EDITOR;
     return 0;

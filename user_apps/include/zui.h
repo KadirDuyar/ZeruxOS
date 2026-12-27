@@ -88,7 +88,7 @@ void zui_draw_text_over(zui_surface_t *s, int32_t x, int32_t y, const char *utf8
 void zui_draw_text_clipped(zui_surface_t *s, int32_t x, int32_t y, int32_t max_w,
                            const char *utf8, uint32_t fg, int opaque, uint32_t bg);
 
-/* ── Resim (PNG 8-bit ve BMP 24/32-bit, kullanıcı alanı) ────────────────── */
+/* ── Resim (PNG 8-bit, JPEG ve BMP 24/32-bit, kullanıcı alanı) ────────────────── */
 zui_surface_t *zui_image_create(int32_t w, int32_t h);
 void           zui_image_destroy(zui_surface_t *img);
 zui_surface_t *zui_image_shrink(const zui_surface_t *src, int32_t size);  /* size x size kopya */
@@ -96,7 +96,9 @@ zui_surface_t *zui_png_load(const char *path);
 zui_surface_t *zui_png_load_mem(const uint8_t *data, uint32_t len);
 zui_surface_t *zui_bmp_load(const char *path);
 zui_surface_t *zui_bmp_load_mem(const uint8_t *data, uint32_t len);
-zui_surface_t *zui_image_load(const char *path); /* imzaya göre PNG/BMP */
+zui_surface_t *zui_jpeg_load_mem(const uint8_t *data, uint32_t len);      /* bellek azsa küçültülmüş açar */
+zui_surface_t *zui_image_load(const char *path);                          /* imzaya göre PNG/JPEG/BMP */
+zui_surface_t *zui_image_load_mem(const uint8_t *data, uint32_t len);
 void zui_image_draw(zui_surface_t *dst, int32_t x, int32_t y, const zui_surface_t *img);
 void zui_image_draw_scaled(zui_surface_t *dst, int32_t x, int32_t y, int32_t w, int32_t h,
                            const zui_surface_t *img);

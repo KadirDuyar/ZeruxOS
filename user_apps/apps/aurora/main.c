@@ -238,11 +238,6 @@ static void go_link(const dom_node_t *a) {
 
 /* ── Resimler ───────────────────────────────────────────────────────────── */
 
-static zui_surface_t *decode(const char *data, int len) {
-    zui_surface_t *s = zui_png_load_mem((const uint8_t *)data, (uint32_t)len);
-    return s ? s : zui_bmp_load_mem((const uint8_t *)data, (uint32_t)len);
-}
-
 /* Sıradaki resmi yükler ya da indirmeye başlar. 1 = yerleşim değişti */
 static int next_image(void) {
     int changed = 0;
@@ -289,7 +284,7 @@ static int work(void) {
         const char *body = fetch_body(&len);
         g_job = JOB_NONE;
         if (job == JOB_IMAGE) {
-            if (!e && st >= 200 && st < 300) g_img_node->img = decode(body, len);
+            if (!e && st >= 200 && st < 300) g_img_node->img = zui_image_load_mem((const uint8_t *)body, (uint32_t)len);
             if (g_img_node->img) relayout();
         } else if (st >= 300) {
             char why[64];

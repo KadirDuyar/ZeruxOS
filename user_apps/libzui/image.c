@@ -2,7 +2,7 @@
  * ZeruX OS — libzui Resim Yükleyici (DEFLATE + PNG 8-bit + BMP 24/32-bit)
  * File: user_apps/libzui/image.c
  * =============================================================================
- * Kullanıcı alanında çalışır: bozuk bir PNG/BMP yalnızca o programı etkiler.
+ * Kullanıcı alanında çalışır: bozuk bir resim yalnızca o programı etkiler.
  */
 #include "zui.h"
 #include "stdlib.h"
@@ -465,15 +465,18 @@ zui_surface_t *zui_bmp_load(const char *path) {
     return s;
 }
 
+zui_surface_t *zui_image_load_mem(const uint8_t *data, uint32_t len) {
+    if (!data || len < 8) return 0;
+    if (data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') return zui_png_load_mem(data, len);
+    if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)                 return zui_jpeg_load_mem(data, len);
+    if (data[0] == 'B' && data[1] == 'M')                                      return zui_bmp_load_mem(data, len);
+    return 0;
+}
+
 zui_surface_t *zui_image_load(const char *path) {
     uint32_t len = 0;
     uint8_t *buf = read_entire_file(path, &len);
-    if (!buf) return 0;
-    zui_surface_t *s = 0;
-    if (len >= 8 && buf[0] == 0x89 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G')
-        s = zui_png_load_mem(buf, len);
-    else if (len >= 2 && buf[0] == 'B' && buf[1] == 'M')
-        s = zui_bmp_load_mem(buf, len);
+    zui_surface_t *s = zui_image_load_mem(buf, len);
     free(buf);
     return s;
 }
