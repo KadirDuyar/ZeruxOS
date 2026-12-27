@@ -161,41 +161,45 @@ int ata_read_sectors(uint32_t lba, uint32_t count, uint8_t *buf) {
     return 0;
 }
 
-/* =============================================================================
- * ata_write_sector() — LBA Adresine 1 Sektör (512 Bayt) Yaz
- * =============================================================================
- */
-int ata_write_sector(uint32_t lba, const uint8_t *buf) {
-    if (!buf || !ata_range_ok(lba, 1)) return -1;
-
+/* 1..256 ardışık sektör. Diskin önbelleği ata_flush ile boşaltılır. */
+int ata_write_sectors(uint32_t lba, uint32_t count, const uint8_t *buf) {
+    if (!buf || !ata_range_ok(lba, count)) return -1;
     if (ata_wait_bsy() != 0) return -1;
 
     outb(ATA_PRIMARY_DRIVE_HEAD, 0xE0 | ((lba >> 24) & 0x0F));
-    outb(ATA_PRIMARY_SEC_COUNT, 1);
+    outb(ATA_PRIMARY_SEC_COUNT, (uint8_t)count);              /* 256 -> 0 */
     outb(ATA_PRIMARY_LBA_LO,  (uint8_t)(lba & 0xFF));
     outb(ATA_PRIMARY_LBA_MID, (uint8_t)((lba >> 8) & 0xFF));
     outb(ATA_PRIMARY_LBA_HI,  (uint8_t)((lba >> 16) & 0xFF));
-
-    /* Send WRITE SECTORS Command (0x30) */
     outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_WRITE_SECTORS);
-    ata_delay();
 
-    if (ata_wait_bsy() != 0) return -1;
-    if (ata_wait_drq() != 0) return -1;
-
-    /* Write 256 words (512 bytes) to Data Port (0x1F0) */
-    const uint16_t *ptr = (const uint16_t*)buf;
-    uint32_t fl = irq_save();
-    for (int i = 0; i < 256; i++) {
-        outw(ATA_PRIMARY_DATA, ptr[i]);
+    for (uint32_t s = 0; s < count; s++) {
+        ata_delay();
+        if (ata_wait_bsy() != 0 || ata_wait_drq() != 0) {
+            kerr("ata", "write LBA %u: timeout or error", lba + s);
+            return -1;
+        }
+        const void *src = buf + s * 512;
+        uint32_t n = 256;
+        __asm__ volatile ("rep outsw" : "+S"(src), "+c"(n) : "d"(ATA_PRIMARY_DATA) : "memory");
     }
-    irq_restore(fl);          /* çağıranın kesme durumunu koru */
-
-    ata_delay();
-    if (ata_finish(lba) != 0) return -1;
-
-    /* Cache Flush (0xE7) */
-    outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_CACHE_FLUSH);
     ata_delay();
     return ata_finish(lba);
+}
+
+static int ata_flush(void) {
+    if (ata_wait_bsy() != 0) return -1;
+    outb(ATA_PRIMARY_COMMAND_STAT, ATA_CMD_CACHE_FLUSH);
+    ata_delay();
+    return ata_finish(0);
+}
+
+static int blk_ata_read(blk_dev_t *d, uint32_t lba, uint32_t n, uint8_t *buf)        { (void)d; return ata_read_sectors(lba, n, buf); }
+static int blk_ata_write(blk_dev_t *d, uint32_t lba, uint32_t n, const uint8_t *buf) { (void)d; return ata_write_sectors(lba, n, buf); }
+static int blk_ata_flush(blk_dev_t *d)                                               { (void)d; return ata_flush(); }
+
+blk_dev_t *ata_blk(void) {
+    static blk_dev_t dev = { .name = "ata0", .read = blk_ata_read, .write = blk_ata_write, .flush = blk_ata_flush };
+    dev.sectors = g_ata_sectors;
+    return g_ata_sectors ? &dev : NULL;
 }

@@ -10,6 +10,7 @@
 #include "ports.h"
 #include "rtc.h"
 #include "klog.h"
+#include "fat32.h"
 #include "keyboard.h"
 #include "kheap.h"
 #include "task.h"
@@ -123,6 +124,7 @@ int cmd_reboot(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
     cmd_printf(out, max, "\n[SYSTEM] Rebooting via 8042 Keyboard Controller...\n");
     fw_config_wait();
+    fat32_sync_all();
     outb(0x64, 0xFE);
     while (1) { /* Wait for CPU reset */ }
     return 0;
@@ -133,6 +135,7 @@ int cmd_reboot(int argc, char **argv, char *out, uint32_t max) {
 void system_poweroff(void) {
     fw_config_wait();
     klog_flush_to_disk();
+    fat32_sync_all();
     outw(0x604, 0x2000);  /* QEMU */
     outw(0xB004, 0x2000); /* Bochs / eski QEMU */
     outw(0x4004, 0x3400); /* VirtualBox */

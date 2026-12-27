@@ -42,7 +42,7 @@ için **yalnızca** bu dosya düzenlenir.
 | 7 | waitpid | pid | çıkış kodu / -1 |
 | 8 | open | path, flags | fd |
 | 9 | read | fd, buf, len | bayt, 0 = EOF |
-| 10 | close | fd | 0 |
+| 10 | close | fd | 0 / `-EIO` (son yazılanlar diske geçmedi) |
 | 11 | readdir | fd, index, `struct zx_dirent*` | 1 / 0 (son) |
 | 12 | pipe | `int fds[2]` | 0 |
 | 13 | sbrk | increment | eski brk |
@@ -177,7 +177,7 @@ yeni çağrılar 50–57 numaralı yuvaları kullanır.
 | Çizim ve framebuffer | `kernel/drivers/{surface,gfx2d,framebuffer,vbe}.c` | **Kullanılacak + küçük ek** | `gfx_surface_t`, `gfx_blit`, `vbe_flush_rect` ve imleç kaydet/geri yükle aynen kalır; paylaşılan yüzeyler için sayfa hizalı fiziksel çerçeve (`pmm_alloc_block`) desteği eklenir. |
 | Paylaşılan bellek koruması | `kernel/mm/vmm.c` | **Küçük ek (`0x200` biti)** | `vmm_free_dir()` ve `syscall.c`'deki `user_pages_unmap()` yazılıma ayrılmış `0x200` (`VMM_FLAG_SHARED`) bitli PTE'leri serbest bırakmadan atlar; çerçeveleri `wm_destroy_window()` tek bir kez serbest bırakır. |
 | Klavye girdisi | `kernel/drivers/keyboard.c` | **Genişletilecek** | `keyboard_getchar()` korunur; yanında tuş kodu, Ctrl/Shift/Caps ve `0xE0` genişletilmiş tuşları taşıyan ayrı bir olay halkası eklenir. |
-| Fare girdisi | `kernel/drivers/{mouse,usb_hid_mouse}.c` | **Genişletilecek** | Mevcut `mouse_x/y` ve düğme durumları korunur; `wm_update()` düğme geçişlerinden `DOWN/UP/MOVE` olayları üretir; 4 baytlık USB HID raporundan tekerlek (`wheel`) okunur. |
+| Fare girdisi | `kernel/drivers/{mouse,usb_hid}.c` | **Genişletilecek** | Mevcut `mouse_x/y` ve düğme durumları korunur; `wm_update()` düğme geçişlerinden `DOWN/UP/MOVE` olayları üretir; 4 baytlık USB HID raporundan tekerlek (`wheel`) okunur. |
 | Eski `SYS_GUI` (29) | `kernel/arch/syscall.c`, `user_apps/api/gui/zx_gui.c` | **Korunacak** | Mevcut `abitest`/`systest` uyumluluğu bozulmaz; yeni arayüz 50–56 çağrılarıyla gelir. |
 | Masaüstü ve gömülü uygulamalar | `kernel/gui/{desktop_ui,*_app}.c` | **Taşındı, silindi** (`user_apps/apps/`) | Adım 4–8'de kullanıcı alanı ELF'lerine taşınır ve kernel'deki kopyaları silinir. |
 
@@ -207,6 +207,7 @@ ile haritalar. Süreç ölürse veya çökerse `vmm_free_dir()` paylaşılan çe
 | 57 | `ZX_SYS_RENAME` | `oldpath`, `newpath`; hedef varsa `-EEXIST`, başka disk `-EXDEV` | 0 / `-errno` |
 | 58 | `ZX_SYS_KILL` | `pid`; kendi çocuğu değilse `ZX_CAP_PROCESS` ister | 0 / `-ESRCH` / `-EPERM` |
 | 59 | `ZX_SYS_SEC` | `ZX_SEC_GET` ya da `ZX_SEC_DROP`, bırakılacak `ZX_CAP_*` | kalan yetkiler / `-errno` |
+| 60 | `ZX_SYS_UMOUNT` | `path` (`/disk/usb0`); `ZX_CAP_FILES` ister | 0 / `-EBUSY` (açık dosya var) / `-errno` |
 
 Yeni güvenlik işlemleri yeni numara almaz, `ZX_SYS_SEC`'e alt komut olarak eklenir.
 

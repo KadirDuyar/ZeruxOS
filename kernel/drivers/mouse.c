@@ -49,7 +49,19 @@ static inline uint8_t mouse_read(void) {
     return inb(0x60);
 }
 
-extern bool g_usb_mouse_active;
+/* Hareket ve düğmeler (PS/2 ve USB fare ortak). dy aşağı doğru artar; kesmeden çağrılır */
+void mouse_apply(int32_t dx, int32_t dy, uint8_t buttons, int32_t wheel) {
+    mouse_left_btn   = (buttons & 0x01) != 0;
+    mouse_right_btn  = (buttons & 0x02) != 0;
+    mouse_middle_btn = (buttons & 0x04) != 0;
+    mouse_wheel_delta += wheel;
+    mouse_x += dx;
+    mouse_y += dy;
+    if (mouse_x < 0) mouse_x = 0;
+    if (mouse_y < 0) mouse_y = 0;
+    if (mouse_x >= (int32_t)g_vbe_width)  mouse_x = (int32_t)g_vbe_width - 1;
+    if (mouse_y >= (int32_t)g_vbe_height) mouse_y = (int32_t)g_vbe_height - 1;
+}
 
 static void mouse_callback(registers_t *regs) {
     (void)regs;
@@ -58,10 +70,6 @@ static void mouse_callback(registers_t *regs) {
     if (!(status & 1)) return; /* No data in buffer */
 
     uint8_t byte = inb(0x60);
-    
-    if (g_usb_mouse_active) {
-        return; /* Drop PS/2 bytes if USB mouse is attached */
-    }
 
     switch (mouse_cycle) {
         case 0:
@@ -87,18 +95,7 @@ static void mouse_callback(registers_t *regs) {
             if (mouse_packet[0] & 0x10) dx |= 0xFFFFFF00;
             if (mouse_packet[0] & 0x20) dy |= 0xFFFFFF00;
 
-            mouse_left_btn   = (mouse_packet[0] & 0x01) != 0;
-            mouse_right_btn  = (mouse_packet[0] & 0x02) != 0;
-            mouse_middle_btn = (mouse_packet[0] & 0x04) != 0;
-
-            mouse_x += dx;
-            mouse_y -= dy; /* PS/2 Y is positive upwards, screen is downwards */
-
-            /* Clamp to screen boundaries */
-            if (mouse_x < 0) mouse_x = 0;
-            if (mouse_y < 0) mouse_y = 0;
-            if (mouse_x >= (int32_t)g_vbe_width)  mouse_x = (int32_t)g_vbe_width - 1;
-            if (mouse_y >= (int32_t)g_vbe_height) mouse_y = (int32_t)g_vbe_height - 1;
+            mouse_apply(dx, -dy, mouse_packet[0], 0);      /* PS/2 Y ekseni yukarı doğru artar */
             break;
     }
 }

@@ -44,6 +44,9 @@ void keyboard_feed(uint8_t scancode);
 /* Num Lock ve Caps Lock ışıklarını sürücünün durumuna getirir */
 void keyboard_sync_leds(void);
 
+/* USB klavye için: bit0 Num Lock, bit1 Caps Lock (HID ışık raporu) */
+uint8_t keyboard_leds(void);
+
 /* Panic ekranı için: kesmesiz, bekleyerek */
 void keyboard_set_leds(bool num_lock, bool caps_lock, bool scroll_lock);
 

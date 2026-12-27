@@ -17,6 +17,7 @@
 #define CFG_DIR "/disk/fat0/cfg"
 #define DATA_DIR "/disk/fat0/data"
 #define DISK_DIR "/disk/fat0"
+#define DISKS_DIR "/disk"                /* USB bellekler: /disk/usbN */
 
 /* İzni olan programlar. Burada adı olmayan programın hiçbir yetkisi yoktur. */
 static const struct { const char *name; uint32_t caps; } g_programs[] = {
@@ -35,6 +36,7 @@ static const struct { const char *name; uint32_t caps; } g_programs[] = {
     /* Bunlar yalnızca terminal ve telnetten çalışınca geçerli olur */
     { "cat.elf",      ZX_CAP_SECRETS | ZX_CAP_FILES },
     { "ls.elf",       ZX_CAP_FILES },
+    { "cp.elf",       ZX_CAP_FILES },
     { "wget.elf",     ZX_CAP_FILES },
     { "ftp.elf",      ZX_CAP_FILES },
 };
@@ -80,7 +82,7 @@ uint32_t sec_path_need(const char *path, int write) {
     const char *cfg = inside(path, CFG_DIR);
     if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* LOGIN~1.CFG takma adı dahil */
     if (write && (cfg || inside(path, BIN_DIR))) return ZX_CAP_SYSFILES;
-    if (inside(path, DATA_DIR) || (write && inside(path, DISK_DIR))) return ZX_CAP_FILES;
+    if (inside(path, DATA_DIR) || (write && inside(path, DISKS_DIR))) return ZX_CAP_FILES;
     return 0;
 }
 

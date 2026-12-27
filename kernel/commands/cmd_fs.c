@@ -7,6 +7,9 @@
 #include "kenv.h"
 #include "shell_cmd.h"
 #include "vfs.h"
+#include "blk.h"
+#include "fat32.h"
+#include "usb.h"
 #include "zerux/abi.h"
 #include "pci.h"
 #include "elf.h"
@@ -32,6 +35,7 @@ static const char *err_text(int err) {
         case ZX_EISDIR:       return "is a directory";
         case ZX_ENOTEMPTY:    return "directory not empty";
         case ZX_ENOSPC:       return "no space left";
+        case ZX_EBUSY:        return "in use";
         case ZX_EROFS:        return "not supported here (use /disk/fat0 or /user)";
         case ZX_ENAMETOOLONG: return "name too long (max 127 bytes)";
         case ZX_EINVAL:       return "invalid name";
@@ -230,6 +234,42 @@ int cmd_edit(int argc, char **argv, char *out, uint32_t max) {
         return -1;
     }
     cmd_printf(out, max, "\n[EDIT] '%s' saved (%u bytes).\n", name, edit_pos);
+    return 0;
+}
+
+/* Bağlı diskler */
+int cmd_mount(int argc, char **argv, char *out, uint32_t max) {
+    (void)argc; (void)argv;
+    char path[16];
+    blk_dev_t dev;
+    for (uint32_t i = 0; fat32_volume(i, path, sizeof(path), &dev) >= 0; i++)
+        if (path[0]) cmd_printf(out, max, "  %s  %u MB FAT32 (disk %s, %u MB)\n", path, fat32_size_mb(path), dev.name, dev.sectors / 2048);
+    return 0;
+}
+
+int cmd_umount(int argc, char **argv, char *out, uint32_t max) {
+    if (argc < 2) { cmd_printf(out, max, "Usage: umount /disk/usb0\n"); return -1; }
+    char path[256];
+    resolve_path(argv[1], path, sizeof(path));
+    int r = fat32_unmount(path);
+    if (r < 0) { cmd_printf(out, max, "umount: '%s': %s\n", path, r == -ZX_EINVAL ? "not a mounted disk" : err_text(r)); return -1; }
+    cmd_printf(out, max, "umount: '%s' can be removed\n", path);
+    return 0;
+}
+
+int cmd_lsusb(int argc, char **argv, char *out, uint32_t max) {
+    (void)argc; (void)argv;
+    usb_device_t d;
+    int r, n = 0;
+    for (uint32_t i = 0; (r = usb_device_info(i, &d)) >= 0; i++) {
+        if (!r) continue;
+        const char *drv = "no driver";
+        for (int k = 0; k < USB_MAX_IFACES; k++) if (d.bind[k].drv) { drv = d.bind[k].drv->name; break; }
+        cmd_printf(out, max, "  %s device %u  %s %u  %x:%x  %s  %s\n", d.hc->name, d.address, d.parent ? "hub port" : "port", d.port,
+                   d.vendor, d.product, usb_speed_name(d.speed), drv);
+        n++;
+    }
+    if (!n) cmd_printf(out, max, "  no USB devices\n");
     return 0;
 }
 

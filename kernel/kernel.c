@@ -48,7 +48,6 @@
 #include "userfs.h"
 #include "shell.h"
 #include "usb.h"
-#include "uhci.h"
 #include "pci.h"
 #include "net.h"
 #include "vbe.h"
@@ -101,13 +100,14 @@ static void desktop_thread(void) {
     }
 }
 
-/* Diske yazan arka plan işleri: değişen güvenlik duvarı kuralları (en geç 1 sn sonra) ve
+/* Diske yazan arka plan işleri: programların biriken yazmaları (saniyede bir), değişen güvenlik duvarı kuralları (en geç 1 sn sonra) ve
  * 5 saniyede bir dmesg halkası (/disk/fat0/var/log/boot.log) */
 static void klogd_thread(void) {
     for (uint32_t n = 1;; n++) {
         task_sleep_ms(1000);
         fw_config_poll();
         if (n % 5 == 0) klog_flush_to_disk();
+        fat32_sync_all();
     }
 }
 
@@ -130,7 +130,7 @@ static void print_boot_summary(void) {
     uint32_t heap_mb  = kheap_get_total_size() >> 20;
     uint32_t heap_use = kheap_get_used_size() >> 10;
     uint32_t disk_mb  = ata_get_sector_count() / 2048;
-    uint32_t fat_mb   = fat32_total_bytes() >> 20;
+    uint32_t fat_mb   = fat32_size_mb("/disk/fat0");
     uint32_t ms       = timer_get_uptime_ms();
 
     uint8_t mac[6];
@@ -214,8 +214,6 @@ void kernel_main(boot_info_t *boot_info) {
     extern void wm_init(void);
     wm_init();
     mouse_init();
-    usb_init();
-    uhci_init();
 
     /* 4. Dosya sistemleri */
     vfs_init();
@@ -223,7 +221,8 @@ void kernel_main(boot_info_t *boot_info) {
     userfs_init();
     devfs_init();
     procfs_init();
-    fat32_init();
+    blk_dev_t *disk = ata_blk();
+    if (!disk || fat32_mount("/disk/fat0", disk) < 0) kerr("fat32", "no FAT32 volume on the ATA disk");
 
     /* Açılış yapılandırması: /disk/fat0/cfg/boot.cfg (yoksa varsayılanlar) */
     boot_cfg_load();
@@ -263,6 +262,7 @@ void kernel_main(boot_info_t *boot_info) {
     print_boot_summary();
 
     kthread_create(klogd_thread, "klogd");
+    usb_init();                   /* aygıt belleğini haritalar: ilk kullanıcı görevinden önce olmalı */
     shell_init();
     start_user_init();
 

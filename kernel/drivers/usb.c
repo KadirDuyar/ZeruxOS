@@ -1,223 +1,308 @@
 /* =============================================================================
- * ZeruX OS — Generic USB Core Implementation
+ * ZeruX OS — USB çekirdeği: cihaz ağacı, tanıma, takma/çıkarma
  * File: kernel/drivers/usb.c
  * =============================================================================
- *
- * Bu dosya HİÇBİR donanım register'ına dokunmaz. Sadece USB 2.0 Spec'in
- * "Chapter 9: USB Device Framework" bölümünde tanımlı standart enumeration
- * sırasını, HCD soyutlaması (usb_hcd_ops_t) üzerinden yürütür.
- *
- * Enumeration akışı (bkz. usb_enumerate_device):
- *   1) Adres 0'da 8 baytlık kısmi GET_DESCRIPTOR(DEVICE) -> gerçek EP0
- *      max paket boyutunu öğren.
- *   2) SET_ADDRESS ile cihaza kalıcı bir adres ata.
- *   3) Yeni adresten tam (18 bayt) GET_DESCRIPTOR(DEVICE).
- *   4) GET_DESCRIPTOR(CONFIGURATION) — önce 9 baytlık header (wTotalLength
- *      öğrenmek için), sonra tam boy.
- *   5) Config açıklayıcısını ayrıştırıp bInterfaceClass == HID olan ilk
- *      interface + onun interrupt-IN endpoint'ini bul.
- *   6) SET_CONFIGURATION.
- *   7) HID sınıfına özel SET_PROTOCOL(Boot Protocol) — Report Descriptor
- *      ayrıştırma karmaşıklığından kaçınmak için bilinçli bir tasarım
- *      kararı: neredeyse tüm USB fareler Boot Protocol'ü destekler ve bu
- *      protokolde rapor formatı sabittir (bkz. usb_hid_mouse.c).
- *   8) Bulunan interrupt-IN endpoint'i usb_hid_mouse_attach()'e devret.
- * ============================================================================= */
-
-#include "klog.h"
+ * Donanım yazmacına dokunmaz. Kurallar için bkz. usb.h.
+ */
 #include "usb.h"
-#include "serial.h"
-#include <stddef.h>
+#include "boot_cfg.h"
+#include "cpu.h"
+#include "klog.h"
+#include "ports.h"
+#include "scheduler.h"
+#include "task.h"
+#include "timer.h"
 
-/* usb_hid_mouse.c bu fonksiyonu sağlar; burada sadece ileri bildirim var,
- * böylece usb.c bir HID sürücüsüne sıkı sıkıya bağlı olmaz. */
-extern void usb_hid_mouse_attach(usb_device_t *dev,
-                                  const usb_interface_descriptor_t *iface,
-                                  const usb_endpoint_descriptor_t *ep);
+static usb_hc_t     g_hc[USB_MAX_HCS];
+static uint32_t     g_hcs;
+static usb_device_t g_dev[USB_MAX_DEVICES];
 
-#define USB_MAX_DEVICES 4
-static usb_device_t g_devices[USB_MAX_DEVICES];
-static uint32_t     g_device_count = 0;
-static uint8_t      g_next_address = 1; /* 0 = "henüz adreslenmemiş" için ayrılmış */
+static const usb_driver_t *const g_drivers[] = { &g_usb_hub_driver, &g_usb_hid_driver, &g_usb_msc_driver };
 
-static void usb_memzero(void *p, uint32_t n) {
-    uint8_t *b = (uint8_t*)p;
-    for (uint32_t i = 0; i < n; i++) b[i] = 0;
+static void zero(void *p, uint32_t n) { for (uint32_t i = 0; i < n; i++) ((uint8_t *)p)[i] = 0; }
+
+const char *usb_speed_name(usb_speed_t s) { return s == USB_HIGH ? "480 Mb/s" : s == USB_FULL ? "12 Mb/s" : "1.5 Mb/s"; }
+
+/* ── Aktarım ────────────────────────────────────────────────────────────── */
+
+int usb_wait(int (*done)(void *), void *ctx, const usb_device_t *dev, uint32_t ms) {
+    uint32_t fl = irq_save(), start = timer_get_uptime_ms();
+    int r = 0;
+    /* Sistem çağrıları kesmeler kapalı çalışır; burada kapalı kalsaydı saat ilerlemez, yanıt
+     * vermeyen aygıtın süresi hiç dolmazdı. Çağıran için uyumaktan farkı yoktur. */
+    cpu_sti();
+    for (int spin = 0; !done(ctx); spin++) {
+        uint32_t t = timer_get_uptime_ms() - start;
+        if (dev && dev->gone) { r = USB_GONE; break; }
+        if (t > ms) { r = USB_TIMEOUT; break; }
+        /* Aktarımların çoğu 1 ms'den kısa sürer: işlemciyi hemen bırakmak 10 ms'lik bir dilim kaybettirirdi */
+        if (spin < 1000) inb(0x80);              /* boş port: yaklaşık 1 us */
+        else if (t < 30) schedule();
+        else             task_sleep_ms(10);
+    }
+    irq_restore(fl);
+    return r;
+}
+
+static void hc_lock(usb_hc_t *hc) {
+    for (;;) {
+        uint32_t fl = irq_save();
+        int free = !hc->owner;
+        if (free) hc->owner = task_get_current();
+        irq_restore(fl);
+        if (free) return;
+        task_sleep_ms(10);
+    }
+}
+
+static void hc_unlock(usb_hc_t *hc) { hc->owner = NULL; }
+
+/* Yarıda kalan aktarım, bir sonrakinin başında denetleyiciden sökülür */
+void usb_release_locks_of(task_t *t) {
+    for (uint32_t i = 0; t && i < g_hcs; i++) if (g_hc[i].owner == t) g_hc[i].owner = NULL;
+}
+
+int usb_control(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *data, uint16_t len) {
+    usb_setup_packet_t s = { type, req, value, index, len };
+    if (dev->gone) return USB_GONE;
+    hc_lock(dev->hc);
+    int r = dev->hc->ops->control(dev->hc, dev, &s, data, 1000);
+    hc_unlock(dev->hc);
+    return r;
+}
+
+int usb_bulk(usb_device_t *dev, usb_ep_t *ep, void *data, uint32_t len, uint32_t ms) {
+    if (dev->gone) return USB_GONE;
+    if (len > dev->hc->max_bulk) return USB_ERR;
+    hc_lock(dev->hc);
+    int r = dev->hc->ops->bulk(dev->hc, dev, ep, data, len, ms);
+    hc_unlock(dev->hc);
+    return r;
+}
+
+int usb_clear_halt(usb_device_t *dev, usb_ep_t *ep) {
+    int r = usb_control(dev, USB_RT_DIR_OUT | USB_RT_RECIP_EP, USB_REQ_CLEAR_FEATURE, 0, ep->addr, NULL, 0);
+    if (r >= 0) ep->toggle = 0;
+    return r;
+}
+
+int usb_intr_open(usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *ctx) {
+    return dev->hc->ops->intr_open(dev->hc, dev, ep, fn, ctx);
+}
+
+/* ── Tanımlayıcılar ─────────────────────────────────────────────────────── */
+
+int usb_parse_config(const uint8_t *buf, uint32_t len, usb_iface_t *out, int max) {
+    usb_iface_t *cur = NULL;
+    int n = 0;
+    for (uint32_t at = 0; at + 2 <= len; at += buf[at]) {
+        uint32_t l = buf[at];
+        if (l < 2 || l > len - at) break;
+        if (buf[at + 1] == USB_DESC_INTERFACE) {
+            const usb_interface_descriptor_t *d = (const usb_interface_descriptor_t *)(buf + at);
+            cur = NULL;                                  /* başka ayarın uçları öncekine eklenmesin */
+            if (l < sizeof(*d) || d->bAlternateSetting || n >= max) continue;
+            cur = &out[n++];
+            zero(cur, sizeof(*cur));
+            cur->number = d->bInterfaceNumber;
+            cur->cls    = d->bInterfaceClass;
+            cur->sub    = d->bInterfaceSubClass;
+            cur->proto  = d->bInterfaceProtocol;
+        } else if (buf[at + 1] == USB_DESC_ENDPOINT && cur && cur->neps < USB_MAX_EPS) {
+            const usb_endpoint_descriptor_t *d = (const usb_endpoint_descriptor_t *)(buf + at);
+            uint16_t mps = l < sizeof(*d) ? 0 : d->wMaxPacketSize & 0x7FF;
+            if (!mps || mps > 1024 || !(d->bEndpointAddress & 0x0F)) continue;
+            usb_ep_t *e = &cur->ep[cur->neps++];
+            e->addr = d->bEndpointAddress & 0x8F;
+            e->type = d->bmAttributes & USB_EP_ATTR_TYPE_MASK;
+            e->mps  = mps;
+        }
+    }
+    return n;
+}
+
+static int get_descriptor(usb_device_t *dev, uint8_t type, void *buf, uint16_t len) {
+    return usb_control(dev, USB_RT_DIR_IN, USB_REQ_GET_DESCRIPTOR, (uint16_t)(type << 8), 0, buf, len);
+}
+
+/* ── Cihaz ağacı ────────────────────────────────────────────────────────── */
+
+static usb_device_t *child_of(const usb_hc_t *hc, const usb_device_t *parent, uint8_t port) {
+    for (int i = 0; i < USB_MAX_DEVICES; i++)
+        if (g_dev[i].used && g_dev[i].hc == hc && g_dev[i].parent == parent && g_dev[i].port == port) return &g_dev[i];
+    return NULL;
+}
+
+static void mark_gone(usb_device_t *dev) {
+    dev->gone = 1;                                       /* bekleyen aktarımlar hemen bırakır */
+    for (int i = 0; i < USB_MAX_DEVICES; i++) if (g_dev[i].used && g_dev[i].parent == dev) mark_gone(&g_dev[i]);
+}
+
+/* Derinlik en çok USB_MAX_DEPTH */
+static void remove_device(usb_device_t *dev) {
+    for (int i = 0; i < USB_MAX_DEVICES; i++) if (g_dev[i].used && g_dev[i].parent == dev) remove_device(&g_dev[i]);
+    dev->hc->ops->intr_close(dev->hc, dev);              /* önce geri çağrılar dursun */
+    for (int i = 0; i < USB_MAX_IFACES; i++) if (dev->bind[i].drv) dev->bind[i].drv->detach(dev->bind[i].state);
+    if (dev->address) {
+        dev->hc->addr_used[dev->address / 32] &= ~(1u << (dev->address % 32));
+        kinfo("usb", "%s: device %u removed", dev->hc->name, dev->address);
+    }
+    dev->used = 0;
+}
+
+static int assign_address(usb_device_t *dev) {
+    uint8_t a = 1;
+    while (a < 128 && (dev->hc->addr_used[a / 32] & (1u << (a % 32)))) a++;
+    if (a == 128) return -1;
+    if (usb_control(dev, USB_RT_DIR_OUT, USB_REQ_SET_ADDRESS, a, 0, NULL, 0) < 0) return -1;
+    task_sleep_ms(10);                                   /* USB 2.0 9.2.6.3: adresi alması için 2 ms */
+    dev->address = a;
+    dev->hc->addr_used[a / 32] |= 1u << (a % 32);
+    return 0;
+}
+
+/* Sıfırlanmış porttaki cihazı tanır ve sürücülerine verir: 0 | -1 */
+static int identify(usb_device_t *dev) {
+    static uint8_t cfg[1024];                            /* yalnızca usbd kullanır */
+    static usb_iface_t iface[USB_MAX_IFACES];
+    usb_device_descriptor_t dd;
+    usb_config_descriptor_t *head = (usb_config_descriptor_t *)cfg;
+
+    if (get_descriptor(dev, USB_DESC_DEVICE, &dd, 8) < 8) return -1;     /* paket boyutunu öğrenmek için */
+    uint8_t m = dd.bMaxPacketSize0;
+    if (m != 8 && m != 16 && m != 32 && m != 64) return -1;
+    dev->mps0 = m;
+    if (assign_address(dev) < 0 || get_descriptor(dev, USB_DESC_DEVICE, &dd, sizeof(dd)) < (int)sizeof(dd)) return -1;
+    dev->vendor  = dd.idVendor;
+    dev->product = dd.idProduct;
+    dev->cls     = dd.bDeviceClass;
+
+    if (get_descriptor(dev, USB_DESC_CONFIGURATION, cfg, sizeof(*head)) < (int)sizeof(*head)) return -1;
+    uint16_t total = head->wTotalLength > sizeof(cfg) ? sizeof(cfg) : head->wTotalLength;
+    if (total < sizeof(*head)) return -1;
+    int got = get_descriptor(dev, USB_DESC_CONFIGURATION, cfg, total);
+    if (got < (int)sizeof(*head)) return -1;
+    int n = usb_parse_config(cfg, (uint32_t)got, iface, USB_MAX_IFACES);
+    if (usb_control(dev, USB_RT_DIR_OUT, USB_REQ_SET_CONFIGURATION, head->bConfigurationValue, 0, NULL, 0) < 0) return -1;
+    if (n && !dev->cls) dev->cls = iface[0].cls;
+
+    char where[8] = "port";
+    if (dev->parent) { where[0] = 'h'; where[1] = 'u'; where[2] = 'b'; where[3] = '\0'; }
+    kinfo("usb", "%s: device %u on %s %u: %x:%x class %x, %s", dev->hc->name, dev->address, where, dev->port,
+          dev->vendor, dev->product, dev->cls, usb_speed_name(dev->speed));
+
+    int bound = 0;
+    for (int i = 0; i < n && !dev->gone; i++) {
+        for (uint32_t k = 0; k < sizeof(g_drivers) / sizeof(g_drivers[0]) && !dev->bind[i].drv; k++) {
+            dev->bind[i].state = g_drivers[k]->attach(dev, &iface[i]);
+            if (dev->bind[i].state) { dev->bind[i].drv = g_drivers[k]; bound++; }
+        }
+    }
+    if (!bound) kdbg("usb", "%s: no driver for device %u", dev->hc->name, dev->address);
+    return 0;
+}
+
+static usb_device_t *new_device(usb_hc_t *hc, usb_device_t *parent, uint8_t port, usb_speed_t speed) {
+    usb_device_t *dev = NULL;
+    for (int i = 0; i < USB_MAX_DEVICES && !dev; i++) if (!g_dev[i].used) dev = &g_dev[i];
+    if (!dev) { kwarn("usb", "too many devices (%u)", (uint32_t)USB_MAX_DEVICES); return NULL; }
+    zero(dev, sizeof(*dev));
+    dev->hc     = hc;
+    dev->parent = parent;
+    dev->port   = port;
+    dev->speed  = speed;
+    dev->mps0   = speed == USB_HIGH ? 64 : 8;
+    dev->depth  = parent ? parent->depth + 1 : 0;
+    if (parent && speed != USB_HIGH) {
+        int direct   = parent->speed == USB_HIGH;
+        dev->tt_hub  = direct ? parent->address : parent->tt_hub;
+        dev->tt_port = direct ? port : parent->tt_port;
+    }
+    dev->used = 1;
+    return dev;
+}
+
+static int port_connected(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int *changed) {
+    return parent ? usb_hub_connected(parent, port, changed) : hc->ops->port_connected(hc, port, changed);
+}
+
+void usb_port_update(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int connected, int changed, uint32_t *failed) {
+    usb_device_t *dev = child_of(hc, parent, port);
+    if (dev && (!connected || changed)) {                /* çekildi ya da hızla değiştirildi */
+        mark_gone(dev);
+        remove_device(dev);
+        dev = NULL;
+    }
+    if (!connected || changed) *failed &= ~(1u << port);
+    if (!connected || dev || (*failed & (1u << port))) return;
+
+    for (int tries = 0; tries < 3; tries++) {
+        usb_speed_t speed;
+        int again;
+        task_sleep_ms(100);                              /* temas otursun (USB 2.0 7.1.7.3) */
+        if (port_connected(hc, parent, port, &again) != 1) return;
+        if ((parent ? usb_hub_reset(parent, port, &speed) : hc->ops->port_reset(hc, port, &speed)) < 0) continue;
+        if (!(dev = new_device(hc, parent, port, speed))) break;
+        if (identify(dev) == 0) return;
+        mark_gone(dev);
+        remove_device(dev);
+    }
+    if (port_connected(hc, parent, port, &changed) != 1) return;         /* başka denetleyiciye devredildi ya da çekildi */
+    *failed |= 1u << port;                               /* takılıp çıkarılana kadar yeniden deneme */
+    kwarn("usb", "%s: device on %s %u does not respond", hc->name, parent ? "hub port" : "port", port);
+}
+
+int usb_device_info(uint32_t index, usb_device_t *out) {
+    if (index >= USB_MAX_DEVICES) return -1;
+    uint32_t fl = irq_save();
+    *out = g_dev[index];
+    irq_restore(fl);
+    return out->used && out->address ? 1 : 0;
+}
+
+/* ── usbd ───────────────────────────────────────────────────────────────── */
+
+static void usbd_thread(void) {
+    for (uint32_t i = 0; i < g_hcs; i++) {
+        if (g_hc[i].ops->start(&g_hc[i]) < 0) { kerr("usb", "%s: controller did not start", g_hc[i].name); continue; }
+        g_hc[i].running = 1;
+        kinfo("usb", "%s: %u ports", g_hc[i].name, g_hc[i].ports);
+    }
+    for (;;) {
+        for (uint32_t i = 0; i < g_hcs; i++) {
+            for (uint8_t p = 1; g_hc[i].running && p <= g_hc[i].ports; p++) {
+                int changed = 0, on = g_hc[i].ops->port_connected(&g_hc[i], p, &changed);
+                usb_port_update(&g_hc[i], NULL, p, on, changed, &g_hc[i].failed);
+            }
+        }
+        usb_hub_service();
+        usb_hid_service();
+        task_sleep_ms(100);
+    }
+}
+
+usb_hc_t *usb_add_hc(const usb_hc_ops_t *ops, void *priv, const char *kind) {
+    if (g_hcs >= USB_MAX_HCS) return NULL;
+    usb_hc_t *hc = &g_hc[g_hcs];
+    hc->ops  = ops;
+    hc->priv = priv;
+    int o = 0;
+    for (; kind[o] && o < 6; o++) hc->name[o] = kind[o];
+    hc->name[o] = (char)('0' + g_hcs++);
+    return hc;
 }
 
 void usb_init(void) {
-    g_device_count = 0;
-    g_next_address = 1;
-    kdbg("usb", "Generic USB core initialized.");
+    if (!boot_cfg_int("usb", 1)) { kinfo("usb", "disabled in boot.cfg"); return; }
+    /* Önce USB 2.0: portlar ona bağlanır, yavaş cihazları eşlikçi UHCI'ye kendisi devreder */
+    const pci_device_t *p;
+    for (uint32_t i = 0; (p = pci_get(i)) != NULL; i++) if (p->class_id == 0x0C && p->subclass_id == 0x03 && p->prog_if == 0x20) ehci_probe(p);
+    for (uint32_t i = 0; (p = pci_get(i)) != NULL; i++) if (p->class_id == 0x0C && p->subclass_id == 0x03 && p->prog_if == 0x00) uhci_probe(p);
+    if (!g_hcs) { kinfo("usb", "no supported controller"); return; }
+    if (!kthread_create(usbd_thread, "usbd")) kerr("usb", "cannot start usbd");
 }
 
-/* Küçük yardımcı: standart bir GET_DESCRIPTOR kontrol transferi kurar. */
-static int usb_get_descriptor(usb_device_t *dev, uint8_t type, uint8_t index,
-                               void *buf, uint16_t len) {
-    usb_setup_packet_t setup;
-    setup.bmRequestType = USB_RT_DIR_IN | USB_RT_TYPE_STANDARD | USB_RT_RECIP_DEVICE;
-    setup.bRequest      = USB_REQ_GET_DESCRIPTOR;
-    setup.wValue        = (uint16_t)((type << 8) | index);
-    setup.wIndex        = 0;
-    setup.wLength       = len;
-    return dev->hcd_ops->control_transfer(dev, &setup, buf);
-}
-
-static int usb_set_address(usb_device_t *dev, uint8_t addr) {
-    usb_setup_packet_t setup;
-    setup.bmRequestType = USB_RT_DIR_OUT | USB_RT_TYPE_STANDARD | USB_RT_RECIP_DEVICE;
-    setup.bRequest      = USB_REQ_SET_ADDRESS;
-    setup.wValue        = addr;
-    setup.wIndex        = 0;
-    setup.wLength       = 0;
-    return dev->hcd_ops->control_transfer(dev, &setup, NULL);
-}
-
-static int usb_set_configuration(usb_device_t *dev, uint8_t cfg_value) {
-    usb_setup_packet_t setup;
-    setup.bmRequestType = USB_RT_DIR_OUT | USB_RT_TYPE_STANDARD | USB_RT_RECIP_DEVICE;
-    setup.bRequest      = USB_REQ_SET_CONFIGURATION;
-    setup.wValue        = cfg_value;
-    setup.wIndex        = 0;
-    setup.wLength       = 0;
-    return dev->hcd_ops->control_transfer(dev, &setup, NULL);
-}
-
-static int usb_hid_set_boot_protocol(usb_device_t *dev, uint8_t iface_num) {
-    usb_setup_packet_t setup;
-    setup.bmRequestType = USB_RT_DIR_OUT | USB_RT_TYPE_CLASS | USB_RT_RECIP_IFACE;
-    setup.bRequest      = HID_REQ_SET_PROTOCOL;
-    setup.wValue        = HID_PROTOCOL_BOOT;
-    setup.wIndex        = iface_num;
-    setup.wLength       = 0;
-    return dev->hcd_ops->control_transfer(dev, &setup, NULL);
-}
-
-#define HID_REQ_SET_IDLE 0x0A
-
-static int usb_hid_set_idle(usb_device_t *dev, uint8_t iface_num, uint8_t duration, uint8_t report_id) {
-    usb_setup_packet_t setup;
-    setup.bmRequestType = USB_RT_DIR_OUT | USB_RT_TYPE_CLASS | USB_RT_RECIP_IFACE;
-    setup.bRequest      = HID_REQ_SET_IDLE;
-    setup.wValue        = (duration << 8) | report_id;
-    setup.wIndex        = iface_num;
-    setup.wLength       = 0;
-    return dev->hcd_ops->control_transfer(dev, &setup, NULL);
-}
-
-void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_speed) {
-    if (g_device_count >= USB_MAX_DEVICES) {
-        kwarn("usb", "Device table full, ignoring new device.");
-        return;
-    }
-
-    usb_device_t *dev = &g_devices[g_device_count];
-    usb_memzero(dev, sizeof(*dev));
-    dev->address          = 0; /* default pipe */
-    dev->max_packet_size0 = 8; /* ilk temas için USB spec'in garantili min. değeri */
-    dev->low_speed        = low_speed;
-    dev->hcd_data          = hcd_data;
-    dev->hcd_ops           = ops;
-
-    /* --- 1) Kısmi (8 bayt) device descriptor: gerçek EP0 max paket boyutu için --- */
-    usb_device_descriptor_t dd;
-    usb_memzero(&dd, sizeof(dd));
-    if (usb_get_descriptor(dev, USB_DESC_DEVICE, 0, &dd, 8) < 8) {
-        kwarn("usb", "Initial GET_DESCRIPTOR(DEVICE,8) failed.");
-        return;
-    }
-    if (dd.bMaxPacketSize0 == 8 || dd.bMaxPacketSize0 == 16 ||
-        dd.bMaxPacketSize0 == 32 || dd.bMaxPacketSize0 == 64) {
-        dev->max_packet_size0 = dd.bMaxPacketSize0;
-    }
-
-    /* --- 2) SET_ADDRESS --- */
-    uint8_t new_addr = g_next_address++;
-    if (usb_set_address(dev, new_addr) < 0) {
-        kwarn("usb", "SET_ADDRESS failed.");
-        return;
-    }
-    dev->address = new_addr;
-
-    /* --- 3) Tam device descriptor (18 bayt) --- */
-    if (usb_get_descriptor(dev, USB_DESC_DEVICE, 0, &dd, sizeof(dd)) < (int)sizeof(dd)) {
-        kwarn("usb", "Full GET_DESCRIPTOR(DEVICE) failed.");
-        return;
-    }
-    kdbg("usb", "Device addr=%d VID=%x PID=%x class=%x",
-                  dev->address, dd.idVendor, dd.idProduct, dd.bDeviceClass);
-
-    /* --- 4) Configuration descriptor: önce 9 baytlık header --- */
-    usb_config_descriptor_t cfg_hdr;
-    if (usb_get_descriptor(dev, USB_DESC_CONFIGURATION, 0, &cfg_hdr, sizeof(cfg_hdr)) < (int)sizeof(cfg_hdr)) {
-        kwarn("usb", "GET_DESCRIPTOR(CONFIG header) failed.");
-        return;
-    }
-
-    uint16_t total_len = cfg_hdr.wTotalLength;
-    if (total_len > USB_MAX_CONFIG_DESC_LEN) total_len = USB_MAX_CONFIG_DESC_LEN;
-
-    static uint8_t cfg_buf[USB_MAX_CONFIG_DESC_LEN];
-    usb_memzero(cfg_buf, sizeof(cfg_buf));
-    if (usb_get_descriptor(dev, USB_DESC_CONFIGURATION, 0, cfg_buf, total_len) < (int)total_len) {
-        kwarn("usb", "GET_DESCRIPTOR(CONFIG full) failed.");
-        return;
-    }
-
-    /* --- 5) Config buffer'ı gez: interface + endpoint descriptor'larını bul --- */
-    const usb_interface_descriptor_t *hid_iface = NULL;
-    const usb_endpoint_descriptor_t  *int_in_ep  = NULL;
-
-    uint32_t off = sizeof(usb_config_descriptor_t);
-    const usb_interface_descriptor_t *cur_iface = NULL;
-
-    while (off + 2 <= total_len) {
-        uint8_t len  = cfg_buf[off];
-        uint8_t type = cfg_buf[off + 1];
-        if (len == 0) break; /* bozuk descriptor, sonsuz döngüden kaçın */
-
-        if (type == USB_DESC_INTERFACE && off + sizeof(usb_interface_descriptor_t) <= total_len) {
-            cur_iface = (const usb_interface_descriptor_t*)&cfg_buf[off];
-            if (cur_iface->bInterfaceClass == USB_CLASS_HID && 
-                cur_iface->bInterfaceSubClass == 1 /* Boot Interface */ &&
-                cur_iface->bInterfaceProtocol == 2 /* Mouse */ && 
-                hid_iface == NULL) {
-                hid_iface = cur_iface;
-            }
-        } else if (type == USB_DESC_ENDPOINT && off + sizeof(usb_endpoint_descriptor_t) <= total_len) {
-            const usb_endpoint_descriptor_t *ep = (const usb_endpoint_descriptor_t*)&cfg_buf[off];
-            /* Şu an ayrıştırdığımız interface, bizim seçtiğimiz HID interface ise
-             * ve bu bir Interrupt IN endpoint'i ise, kullan. */
-            if (cur_iface == hid_iface && hid_iface != NULL &&
-                (ep->bEndpointAddress & 0x80) &&
-                (ep->bmAttributes & USB_EP_ATTR_TYPE_MASK) == USB_EP_ATTR_INTERRUPT &&
-                int_in_ep == NULL) {
-                int_in_ep = ep;
-            }
-        }
-        off += len;
-    }
-
-    if (hid_iface == NULL || int_in_ep == NULL) {
-        kdbg("usb", "No HID interrupt-IN endpoint found (not a boot-protocol HID device?).");
-        return;
-    }
-
-    /* --- 6) SET_CONFIGURATION --- */
-    if (usb_set_configuration(dev, cfg_hdr.bConfigurationValue) < 0) {
-        kwarn("usb", "SET_CONFIGURATION failed.");
-        return;
-    }
-
-    /* --- 7) Boot Protocol iste ve Set Idle(0) ile sürekli dinle --- */
-    usb_hid_set_idle(dev, hid_iface->bInterfaceNumber, 0, 0);
-    usb_hid_set_boot_protocol(dev, hid_iface->bInterfaceNumber);
-
-    kdbg("usb", "HID device ready: iface=%d ep=0x%x maxpkt=%d interval=%d",
-                  hid_iface->bInterfaceNumber, int_in_ep->bEndpointAddress,
-                  int_in_ep->wMaxPacketSize, int_in_ep->bInterval);
-
-    /* --- 8) Sınıf sürücüsüne (HID mouse) devret --- */
-    g_device_count++;
-    usb_hid_mouse_attach(dev, hid_iface, int_in_ep);
+void usb_poll(void) {
+    for (uint32_t i = 0; i < g_hcs; i++) if (g_hc[i].running) g_hc[i].ops->poll(&g_hc[i]);
+    usb_hid_tick();
 }

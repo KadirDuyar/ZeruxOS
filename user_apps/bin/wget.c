@@ -15,6 +15,8 @@
 typedef struct {
     char path[PATH_MAX];
     int  fd;                     /* -1 = henüz açılmadı */
+    int  used;                   /* buf'ta bekleyen bayt: USB bellekler küçük parçaları çok yavaş yazar */
+    char buf[32768];
 } out_t;
 
 /* Diskte kullanılamayan karakterler '_' olur; yolun yalnızca son parçası */
@@ -29,10 +31,26 @@ static int open_out(out_t *o) {
     return o->fd < 0 ? -1 : 0;
 }
 
+static int flush(out_t *o) {
+    int n = o->used;
+    o->used = 0;
+    return n ? net_write_all(o->fd, o->buf, n) : 0;
+}
+
 static int save(void *arg, const char *data, int len) {
     out_t *o = (out_t *)arg;
     if (open_out(o) < 0) return -1;
-    return net_write_all(o->fd, data, len);
+    if (o->fd == STDOUT) return net_write_all(o->fd, data, len);
+    while (len > 0) {
+        int n = (int)sizeof(o->buf) - o->used;
+        if (n > len) n = len;
+        memcpy(o->buf + o->used, data, n);
+        o->used += n;
+        data += n;
+        len -= n;
+        if (o->used == (int)sizeof(o->buf) && flush(o) < 0) return -1;
+    }
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -68,7 +86,10 @@ int main(int argc, char **argv) {
     int e = errno, good = r == 0 && info.status >= 200 && info.status < 300;
     if (good && open_out(&out) < 0) { good = 0; r = -1; e = errno; }      /* boş gövde: boş dosya */
     if (!to_screen && out.fd >= 0) {
-        close(out.fd);
+        int bad = good && flush(&out) < 0;
+        if (bad) e = errno;
+        if (close(out.fd) < 0 && good && !bad) { bad = 1; e = errno; }           /* son yazma diske inemedi */
+        if (bad) { good = 0; r = -1; }
         if (!good) unlink(out.path);
     }
     if (good) {

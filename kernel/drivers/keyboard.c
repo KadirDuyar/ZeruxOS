@@ -243,6 +243,8 @@ bool keyboard_set_layout(const char *name) {
 
 const char *keyboard_layout(void) { return layout_tr ? "trq" : "us"; }
 
+uint8_t keyboard_leds(void) { return (uint8_t)((num_lock_active ? 1 : 0) | (caps_lock_active ? 2 : 0)); }
+
 void keyboard_sync_leds(void) {
     uint32_t fl = irq_save();
     leds_update();

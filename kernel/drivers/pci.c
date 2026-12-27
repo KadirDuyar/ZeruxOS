@@ -177,17 +177,7 @@ pci_device_t* pci_find_device(uint16_t vendor_id, uint16_t device_id) {
     return 0; /* NULL */
 }
 
-pci_device_t* pci_find_device_by_class(uint8_t class_id, uint8_t subclass_id, uint8_t prog_if) {
-    for (uint32_t i = 0; i < g_pci_device_count; i++) {
-        if (g_pci_devices[i].class_id    == class_id    &&
-            g_pci_devices[i].subclass_id == subclass_id &&
-            g_pci_devices[i].prog_if     == prog_if) {
-            return &g_pci_devices[i];
-        }
-    }
-    return 0; /* NULL */
-}
-
+const pci_device_t *pci_get(uint32_t index) { return index < g_pci_device_count ? &g_pci_devices[index] : 0; }
 
 void pci_dump_devices(void) {
     serial_printf("--- System PCI Devices ---\n");

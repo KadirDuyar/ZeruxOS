@@ -106,7 +106,7 @@ static int copy_file(const char *from, const char *to) {
     }
     free(buf);
     close(in);
-    close(out);
+    if (close(out) < 0 && r == 0) { err = errno; r = -1; }       /* son yazma diske inemedi */
     if (r < 0) { unlink(to); errno = err; }              /* yarım dosya bırakma */
     return r;
 }

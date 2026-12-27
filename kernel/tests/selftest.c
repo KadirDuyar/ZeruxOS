@@ -33,6 +33,8 @@
 #include "vfs.h"
 #include "ata.h"
 #include "fat32.h"
+#include "blk.h"
+#include "usb.h"
 #include "pipe.h"
 #include "sync.h"
 #include "elf.h"
@@ -507,11 +509,231 @@ static void test_disk(void) {
         irq_restore(fl);
         check(ok, "8 sektor tek komutla, tek tek okunanla ayni");
         note("sonraki 3 'beyond the disk' satiri bilerek uretiliyor");
-        check(ata_read_sector(total, one) < 0 && ata_read_sectors(total - 4, 8, many) < 0 && ata_write_sector(0xFFFFFFFFu, one) < 0,
+        check(ata_read_sector(total, one) < 0 && ata_read_sectors(total - 4, 8, many) < 0 && ata_write_sectors(0xFFFFFFFFu, 1, one) < 0,
               "disk disina cikan istek reddedilir");
     }
     if (one) kfree(one);
     if (many) kfree(many);
+}
+
+/* ── Bellekteki disk: bölüm tablosu, bağlama, çıkarma ───────────────────── */
+
+#define RAM_SECTORS 520u
+typedef struct { uint8_t *d; uint32_t writes, flushes, reads; } ramdisk_t;
+
+static int ram_read(blk_dev_t *b, uint32_t lba, uint32_t n, uint8_t *buf) {
+    ramdisk_t *r = (ramdisk_t *)b->priv;
+    const uint8_t *s = r->d + lba * 512;
+    r->reads++;
+    for (uint32_t i = 0; i < n * 512; i++) buf[i] = s[i];
+    return 0;
+}
+static int ram_write(blk_dev_t *b, uint32_t lba, uint32_t n, const uint8_t *buf) {
+    ramdisk_t *r = (ramdisk_t *)b->priv;
+    for (uint32_t i = 0; i < n * 512; i++) r->d[lba * 512 + i] = buf[i];
+    r->writes++;
+    return 0;
+}
+static int ram_flush(blk_dev_t *b) { ((ramdisk_t *)b->priv)->flushes++; return 0; }
+
+static void put_le(uint8_t *p, uint32_t v, int n) { for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (i * 8)); }
+
+static void put_part(uint8_t *d, int i, uint8_t type, uint32_t start, uint32_t count) {
+    uint8_t *e = d + 446 + i * 16;
+    e[4] = type;
+    put_le(e + 8, start, 4);
+    put_le(e + 12, count, 4);
+}
+
+/* 8. sektörde 512 sektörlük FAT32: 2 ayrılmış, 2 x 4 FAT, 1 sektörlük cluster'lar. Boş alan çöp doludur. */
+static void ram_format(uint8_t *d) {
+    static const char OEM[] = "FAT32   ";
+    for (uint32_t i = 0; i < RAM_SECTORS * 512; i++) d[i] = i < 18 * 512 ? 0 : 0xAA;
+    for (uint32_t i = 18 * 512; i < 19 * 512; i++) d[i] = 0;                 /* kök dizin */
+    put_part(d, 0, 0x0C, 8, 512);
+    d[510] = 0x55; d[511] = 0xAA;
+    uint8_t *b = d + 8 * 512;
+    b[0] = 0xEB; b[2] = 0x90;
+    put_le(b + 11, 512, 2);
+    b[13] = 1; b[14] = 2; b[16] = 2;
+    put_le(b + 32, 512, 4);
+    put_le(b + 36, 4, 4);
+    put_le(b + 44, 2, 4);
+    b[48] = 1;
+    for (int i = 0; i < 8; i++) b[82 + i] = (uint8_t)OEM[i];
+    b[510] = 0x55; b[511] = 0xAA;
+    put_le(b + 512, 0x41615252, 4);
+    put_le(b + 512 + 484, 0x61417272, 4);
+    put_le(b + 512 + 488, 7, 4);
+    for (int k = 0; k < 2; k++) {
+        put_le(d + (10 + k * 4) * 512, 0x0FFFFFF8, 4);
+        put_le(d + (10 + k * 4) * 512 + 4, 0x0FFFFFFF, 4);
+        put_le(d + (10 + k * 4) * 512 + 8, 0x0FFFFFFF, 4);
+    }
+}
+
+static void test_blk(void) {
+    ramdisk_t ram = { kmalloc(RAM_SECTORS * 512), 0, 0, 0 };
+    blk_dev_t dev = { .name = "ram", .sectors = RAM_SECTORS, .read = ram_read, .write = ram_write, .flush = ram_flush, .priv = &ram };
+    uint8_t *data = kmalloc(60000), *back = kmalloc(60000);
+    blk_part_t p[BLK_MAX_PART];
+    if (!check(ram.d && data && back, "bellek diski")) goto out;
+
+    ram_format(ram.d);
+    put_part(ram.d, 1, 0x0C, 500, 100);                  /* diskin dışına taşıyor */
+    put_part(ram.d, 2, 0x83, 0xFFFFFFF0u, 0x20);         /* toplama taşması */
+    put_part(ram.d, 3, 0x07, 100, 0);
+    check(blk_partitions(&dev, p, BLK_MAX_PART) == 1 && p[0].start == 8 && p[0].sectors == 512, "MBR: gecerli bolum bulundu, taranlar atlandi");
+    check(blk_read(&dev, RAM_SECTORS - 1, 2, back) < 0 && blk_read(&dev, 0xFFFFFFFFu, 2, back) < 0 && blk_read(&dev, 0, 0, back) < 0 &&
+          blk_write(&dev, RAM_SECTORS, 1, back) < 0 && !ram.writes, "disk disina istek aygita ulasmaz");
+
+    for (uint32_t i = 0; i < 4 * 512; i++) ram.d[i] = 0;
+    put_part(ram.d, 0, 0xEE, 1, 0xFFFFFFFFu);
+    ram.d[510] = 0x55; ram.d[511] = 0xAA;
+    for (int i = 0; i < 8; i++) ram.d[512 + i] = (uint8_t)"EFI PART"[i];
+    put_le(ram.d + 512 + 72, 2, 4); put_le(ram.d + 512 + 80, 128, 4); put_le(ram.d + 512 + 84, 128, 4);
+    uint8_t *e = ram.d + 1024;
+    e[0] = 1; put_le(e + 32, 40, 4); put_le(e + 40, 99, 4);                                     /* geçerli */
+    e[128] = 1; put_le(e + 128 + 32, 300, 4); put_le(e + 128 + 40, 200, 4);                     /* ters */
+    e[256] = 1; put_le(e + 256 + 32, 10, 4); put_le(e + 256 + 36, 1, 4); put_le(e + 256 + 40, 20, 4);   /* 2 TB ötesi */
+    e[512] = 1; put_le(e + 512 + 32, 200, 4); put_le(e + 512 + 40, 209, 4);                     /* ikinci sektörde */
+    check(blk_partitions(&dev, p, BLK_MAX_PART) == 2 && p[0].start == 40 && p[0].sectors == 60 && p[1].start == 200 && p[1].sectors == 10,
+          "GPT: gecerli bolumler bulundu, bozuklar atlandi");
+    put_le(ram.d + 512 + 84, 3, 4);
+    check(blk_partitions(&dev, p, BLK_MAX_PART) == 0 && fat32_mount("/disk/ktest", &dev) == -ZX_EINVAL, "GPT: bozuk baslik reddedilir");
+
+    ram_format(ram.d);
+    ram.writes = 0;
+    if (!check(fat32_mount("/disk/ktest", &dev) == 0 && fat32_size_mb("/disk/fat0") > 0 && !ram.writes, "ikinci FAT32 birimi baglandi, bagliyken yazilmadi")) goto out;
+    for (uint32_t i = 0; i < 60000; i++) data[i] = pattern(i);
+    int32_t fd = -1;
+    bool ok = vfs_create("/disk/ktest/a.bin") == 0 && (fd = vfs_open("/disk/ktest/a.bin", 0)) >= 0;
+    ram.writes = 0;
+    ok = ok && vfs_write(fd, data, 60000) == 60000;
+    ok = ok && vfs_lseek(fd, 0, 0) == 0;
+    for (uint32_t i = 0; i < 60000 && ok; i += 100) ok = vfs_write(fd, data + i, 100) == 100;
+    check(ok && ram.writes <= 150, "60 KB tek seferde ve 100'er bayt: az sayida komut");
+    check(fat32_unmount("/disk/ktest") == -ZX_EBUSY, "acik dosya varken cikarilamaz");
+    check(vfs_sync(fd) == 0, "sync");
+    vfs_close(fd);
+    check(bytes_eq(ram.d + 10 * 512, ram.d + 14 * 512, 2048) && ram.flushes && ram.d[8 * 512 + 512 + 488] == 0xFF, "FAT kopyalari esit, FSInfo sifirlandi");
+
+    /* Dosya sonunun ötesine yazınca arada eski veri (0xAA) görünmemeli */
+    ok = vfs_create("/disk/ktest/b.bin") == 0 && (fd = vfs_open("/disk/ktest/b.bin", 0)) >= 0;
+    ok = ok && vfs_write(fd, data, 10) == 10 && vfs_lseek(fd, 3000, 0) == 3000 && vfs_write(fd, data, 10) == 10 && vfs_lseek(fd, 0, 0) == 0 &&
+         vfs_read(fd, back, 4000) == 3010 && bytes_eq(back, data, 10) && bytes_eq(back + 3000, data, 10);
+    for (uint32_t i = 10; i < 3000 && ok; i++) ok = back[i] == 0;
+    if (fd >= 0) vfs_close(fd);
+    check(ok, "dosyadaki bosluk sifir okunur");
+    check(vfs_rename("/disk/ktest/b.bin", "/disk/fat0/ktest-b.bin") == -ZX_EXDEV, "baska diske tasima EXDEV");
+
+    /* Yer bitince hata; yazılan kısım bozulmaz */
+    ok = vfs_create("/disk/ktest/dolu.bin") == 0 && (fd = vfs_open("/disk/ktest/dolu.bin", 0)) >= 0;
+    int32_t r = 0;
+    for (int i = 0; i < 6 && ok && (r = vfs_write(fd, data, 60000)) == 60000; i++) { }
+    ok = ok && r >= 0 && r < 60000 && vfs_write(fd, data, 512) == -ZX_ENOSPC;
+    if (fd >= 0) vfs_close(fd);
+    check(ok && vfs_unlink("/disk/ktest/dolu.bin") == 0, "disk dolunca ENOSPC, dosya silinince yer acilir");
+
+    ok = fat32_unmount("/disk/ktest") == 0 && !vfs_lookup("/disk/ktest") && fat32_mount("/disk/ktest", &dev) == 0;
+    fd = vfs_open("/disk/ktest/a.bin", 0);
+    check(ok && fd >= 0 && vfs_read(fd, back, 60000) == 60000 && bytes_eq(back, data, 60000), "cikarilip takilinca veri ayni");
+
+    /* Bellek açık dosya varken çekilirse */
+    dev.gone = 1;
+    ram.writes = 0;
+    ok = vfs_write(fd, data, 100) < 0;
+    fat32_unmount_dev(&dev);
+    ok = ok && !vfs_lookup("/disk/ktest") && vfs_lseek(fd, 0, 0) == 0 && vfs_read(fd, back, 10) == -ZX_EIO && vfs_write(fd, data, 10) == -ZX_EIO;
+    vfs_close(fd);
+    check(ok && !ram.writes, "cekilen bellekteki acik dosya EIO verir");
+    dev.gone = 0;
+    ok = fat32_mount("/disk/ktest", &dev) == 0 && vfs_lookup("/disk/ktest/a.bin");
+    check(ok, "yeniden takilinca calisir");
+
+    /* Klasörü gezgin gibi listele: her dosya için bir readdir, bir adla arama */
+    char path[] = "/disk/ktest/cok/d000.txt";
+    ok = vfs_mkdir("/disk/ktest/cok") == 0;
+    for (int i = 0; i < 300 && ok; i++) {
+        path[17] = (char)('0' + i / 100); path[18] = (char)('0' + i / 10 % 10); path[19] = (char)('0' + i % 10);
+        ok = vfs_create(path) == 0;
+    }
+    vfs_node_t *dir = vfs_lookup("/disk/ktest/cok");
+    struct dirent *de;
+    uint32_t n = 0;
+    int32_t dfd = vfs_open("/disk/ktest/cok", 0);       /* açık klasörün düğümü önbellekten atılmaz */
+    ram.reads = 0;
+    for (uint32_t i = 0; ok && dir && (de = dir->ops->readdir(dir, i)) != NULL; i++) {
+        if (de->name[0] == '.') continue;
+        path[17] = de->name[1]; path[18] = de->name[2]; path[19] = de->name[3];
+        ok = vfs_lookup(path) != NULL;
+        n++;
+    }
+    vfs_close(dfd);
+    check(ok && n == 300 && ram.reads < 1500, "300 dosyali klasor: sure dosya sayisiyla orantili");
+    path[17] = path[18] = path[19] = '0';
+    ok = ok && vfs_unlink(path) == 0 && !vfs_lookup(path);
+    path[19] = '1';
+    check(ok && vfs_lookup(path) && !vfs_lookup("/disk/ktest/cok/yok.txt"), "silinen bulunmaz, komsusu bulunur");
+    check(fat32_unmount("/disk/ktest") == 0, "kalabalik bellek cikarildi");
+    check(fat32_unmount("/disk/fat0") == -ZX_EBUSY && fat32_unmount("/yok") == -ZX_EINVAL, "sistem diski cikarilamaz");
+
+    /* Rastgele bozulmuş birimler: bağlanabilir ya da reddedilir, ama kernel ayakta kalmalı */
+    uint32_t seed = 12345;
+    for (int i = 0; i < 200; i++) {
+        ram_format(ram.d);
+        for (int k = 0; k < 6; k++) { seed = seed * 1103515245u + 12345u; ram.d[8 * 512 + (seed >> 8) % (11 * 512)] = (uint8_t)(seed >> 20); }
+        if (fat32_mount("/disk/ktest", &dev) < 0) continue;
+        if ((fd = vfs_open("/disk/ktest", 0)) >= 0) { for (uint32_t k = 0; k < 20 && vfs_readdir(fd, k); k++) { } vfs_close(fd); }
+        vfs_create("/disk/ktest/x");
+        fat32_unmount("/disk/ktest");
+    }
+    check(!vfs_lookup("/disk/ktest"), "200 bozuk birim: kernel ayakta");
+out:
+    if (ram.d) kfree(ram.d);
+    if (data)  kfree(data);
+    if (back)  kfree(back);
+}
+
+/* ── USB: tanımlayıcılar ve klavye raporu ───────────────────────────────── */
+
+static uint8_t g_fed[32];
+static uint32_t g_fed_n;
+static void feed_log(uint8_t sc) { if (g_fed_n < sizeof(g_fed)) g_fed[g_fed_n++] = sc; }
+
+static bool kbd_gives(const uint8_t old[8], const uint8_t now[8], const uint8_t *want, uint32_t n) {
+    g_fed_n = 0;
+    usb_kbd_diff(old, now, feed_log);
+    return g_fed_n == n && bytes_eq(g_fed, want, n);
+}
+
+static void test_usb(void) {
+    static const uint8_t STICK[] = { 9, 2, 32, 0, 1, 1, 0, 0x80, 50,  9, 4, 0, 0, 2, 8, 6, 0x50, 0,
+                                     7, 5, 0x81, 2, 0, 2, 0,  7, 5, 0x02, 2, 0, 2, 0 };
+    usb_iface_t f[USB_MAX_IFACES];
+    check(usb_parse_config(STICK, sizeof(STICK), f, USB_MAX_IFACES) == 1 && f[0].cls == 8 && f[0].proto == 0x50 && f[0].neps == 2 &&
+          f[0].ep[0].addr == 0x81 && f[0].ep[0].mps == 512 && f[0].ep[1].addr == 2, "tanimlayici: USB bellek");
+    static const uint8_t ZERO[] = { 9, 2, 32, 0, 1, 1, 0, 0x80, 50, 0, 4, 0, 0 }, CUT[] = { 9, 4, 0, 0, 1, 3, 1, 1, 0, 7, 5, 0x81 };
+    static const uint8_t ALT[] = { 9, 4, 0, 1, 1, 8, 6, 0x50, 0, 7, 5, 0x81, 2, 0, 2, 0 }, NOIF[] = { 7, 5, 0x81, 2, 0, 2, 0 };
+    static const uint8_t BADMPS[] = { 9, 4, 0, 0, 2, 3, 1, 1, 0, 7, 5, 0x81, 3, 0, 0, 1, 7, 5, 0x80, 3, 8, 0, 1 };
+    check(usb_parse_config(ZERO, sizeof(ZERO), f, USB_MAX_IFACES) == 0 && usb_parse_config(ALT, sizeof(ALT), f, USB_MAX_IFACES) == 0 &&
+          usb_parse_config(NOIF, sizeof(NOIF), f, USB_MAX_IFACES) == 0 && usb_parse_config(CUT, sizeof(CUT), f, USB_MAX_IFACES) == 1 && !f[0].neps &&
+          usb_parse_config(BADMPS, sizeof(BADMPS), f, USB_MAX_IFACES) == 1 && !f[0].neps, "tanimlayici: sifir uzunluk, kesik kayit, gecersiz uc");
+    uint8_t junk[128];
+    uint32_t seed = 99;
+    bool ok = true;
+    for (int i = 0; i < 2000 && ok; i++) {
+        for (uint32_t k = 0; k < sizeof(junk); k++) { seed = seed * 1103515245u + 12345u; junk[k] = (seed >> 16) & (k % 3 ? 0xFF : 0x0F); }
+        int n = usb_parse_config(junk, sizeof(junk), f, USB_MAX_IFACES);
+        ok = n >= 0 && n <= USB_MAX_IFACES;
+        for (int k = 0; k < n && ok; k++) ok = f[k].neps <= USB_MAX_EPS;
+    }
+    check(ok, "tanimlayici: 2000 rastgele veri");
+
+    static const uint8_t NONE[8], A[8] = { 0, 0, 4 }, AB[8] = { 2, 0, 5, 4 }, UP[8] = { 0, 0, 0x52 }, ALTGR[8] = { 0x40, 0, 0x14 };
+    static const uint8_t W1[] = { 0x1E }, W2[] = { 0x2A, 0x30 }, W3[] = { 0xB0, 0x9E, 0xAA }, W4[] = { 0xE0, 0x48 }, W5[] = { 0xE0, 0x38, 0x10 };
+    check(kbd_gives(NONE, A, W1, 1) && kbd_gives(A, AB, W2, 2) && kbd_gives(AB, NONE, W3, 3) && kbd_gives(A, A, W1, 0) &&
+          kbd_gives(NONE, UP, W4, 2) && kbd_gives(NONE, ALTGR, W5, 3), "klavye raporu -> scancode");
 }
 
 static void test_fat32(void) {
@@ -1335,7 +1557,7 @@ static void test_security(void) {
           sec_path_need("/disk/fat0/Cfg", 1) == ZX_CAP_SYSFILES && sec_path_need(SCFG "login.cfg", 0) == ZX_CAP_SECRETS &&
           sec_path_need(SCFG "LOGIN~1.CFG", 1) == ZX_CAP_SECRETS && !sec_path_need(SCFG "boot.cfg", 0), "bin ve cfg korunuyor");
     check(sec_path_need("/disk/fat0/binary.txt", 1) == ZX_CAP_FILES && sec_path_need("/disk/fat0/cfgx/login.cfg", 1) == ZX_CAP_FILES &&
-          !sec_path_need("/disk/fat0/binary.txt", 0) && !sec_path_need("/disk/fat01/x", 1) && !sec_path_need("/user/x", 1) &&
+          !sec_path_need("/disk/fat0/binary.txt", 0) && sec_path_need("/disk/usb0/x", 1) == ZX_CAP_FILES && !sec_path_need("/disk/usb0/x", 0) && !sec_path_need("/diskx/x", 1) && !sec_path_need("/user/x", 1) &&
           !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diskte okuma serbest, yazma izinli");
     check(sec_path_need("/live/ctl", 0) && sec_path_need("/live/pcap", 0) == ZX_CAP_MONITOR &&
           sec_path_need("/wire/kbd", 1) == ZX_CAP_MONITOR, "kontrol, paket ve klavye aygitlari korunuyor");
@@ -1377,6 +1599,8 @@ static const test_group_t g_groups[] = {
     { "vfs",      test_vfs      },
     { "pipe",     test_pipe     },
     { "disk",     test_disk     },
+    { "blok",     test_blk      },
+    { "usb",      test_usb      },
     { "fat32",    test_fat32    },
     { "adlar",    test_names    },
     { "elf",      test_elf      },

@@ -45,7 +45,8 @@ ALL_OBJS := \
 	$(BUILD_DIR)/isr_asm.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/acpi.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/smp_asm.o $(BUILD_DIR)/pci.o $(BUILD_DIR)/rtc.o \
 	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
-	$(BUILD_DIR)/usb.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/usb_hid_mouse.o \
+	$(BUILD_DIR)/blk.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
+	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
 	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
 	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/irq_asm.o $(BUILD_DIR)/timer.o \
@@ -62,7 +63,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: all clean run run-disk run-tap test test-mem test-net test-lan test-fault user_apps_build
+.PHONY: all clean run run-usb run-disk run-tap test test-mem test-net test-lan test-fault test-usb user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -127,24 +128,47 @@ $(BUILD_DIR):
 # Her "make run" loglarını logs/<tarih_saat>/ klasörüne yazar (tools/run_logged.py)
 LOG_DIR ?= logs
 
-QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 -drive format=raw,file=$(DISK_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
+# QEMU zerux.img'nin kopyasını açar: sistem çalışırken yapılan "make" açık diski bozamaz
+RUN_IMAGE = zerux-run.img
+RUN_COPY  = cp -f $(DISK_IMAGE) $(RUN_IMAGE).yeni && mv -f $(RUN_IMAGE).yeni $(RUN_IMAGE)
+
+QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
 	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1
 
 # QEMU'nun kendi NAT ağı: ek kurulum ve root yetkisi gerekmez
 run: $(DISK_IMAGE)
+	@$(RUN_COPY)
 	$(QEMU_RUN) -netdev user,id=n1,hostfwd=tcp:127.0.0.1:$(TELNET_PORT)-:23
 
 # Diski yeniden oluşturmadan açar: önceki "make run"da değişen dosya ve ayarlar durur
 run-disk:
-	@test -f $(DISK_IMAGE) || { echo "$(DISK_IMAGE) yok: once 'make run'"; exit 1; }
+	@test -f $(RUN_IMAGE) || { echo "$(RUN_IMAGE) yok: once 'make run'"; exit 1; }
 	$(QEMU_RUN) -netdev user,id=n1,hostfwd=tcp:127.0.0.1:$(TELNET_PORT)-:23
+
+# Takılı bir sanal USB bellekle (usb.img) açar. Bellek dosyası silinmez: içindekiler sonraki açılışta durur.
+# Çalışırken QEMU penceresinde View -> compatmonitor0:
+#   device_del bellek                                                belleği çeker
+#   device_add usb-storage,bus=ehci.0,drive=usbdisk,id=bellek        geri takar
+USB_IMAGE = usb.img
+QEMU_USB  = -device ich9-usb-ehci1,id=ehci,multifunction=on,addr=1d.7 \
+	-device ich9-usb-uhci1,masterbus=ehci.0,firstport=0,multifunction=on,addr=1d.0 \
+	-device ich9-usb-uhci2,masterbus=ehci.0,firstport=2,multifunction=on,addr=1d.1 \
+	-device ich9-usb-uhci3,masterbus=ehci.0,firstport=4,multifunction=on,addr=1d.2 \
+	-blockdev driver=raw,node-name=usbdisk,file.driver=file,file.filename=$(USB_IMAGE) \
+	-device usb-storage,bus=ehci.0,drive=usbdisk,id=bellek
+$(USB_IMAGE):
+	python3 tools/test_usb.py --bellek $@
+run-usb: $(DISK_IMAGE) $(USB_IMAGE)
+	@$(RUN_COPY)
+	$(QEMU_RUN) -netdev user,id=n1,hostfwd=tcp:127.0.0.1:$(TELNET_PORT)-:23 $(QEMU_USB)
 
 # Köprü ağı: önce tap0 arayüzünü sizin oluşturmanız gerekir
 run-tap: $(DISK_IMAGE)
+	@$(RUN_COPY)
 	$(QEMU_RUN) -netdev tap,id=n1,ifname=tap0,script=no,downscript=no
 
 clean:
-	rm -rf $(BUILD_DIR) $(DISK_IMAGE) zerux-test.img zerux-net.img zerux-lan.img
+	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img
 	$(MAKE) -C user_apps clean
 
 # =============================================================================
@@ -207,6 +231,16 @@ test-net: $(DISK_IMAGE)
 test-lan: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-lan.img
 	python3 tools/test_lan.py zerux-lan.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-usb — USB bellek, klavye, fare ve hub (QEMU EHCI + UHCI)
+# =============================================================================
+# sfdisk, mkfs.fat ve fsck.fat gerekir (dosfstools). Çıktı: build/test-usb*.log
+# Tek yarısı: make test-usb USB=ehci  (ya da uhci)
+USB ?=
+test-usb: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-usb.img
+	python3 tools/test_usb.py zerux-usb.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM) $(USB)
 
 # =============================================================================
 # make test-fault — dayaniklilik (hata enjeksiyonu) ve verim olcumu

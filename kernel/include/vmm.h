@@ -41,6 +41,7 @@ typedef struct {
 /* Public API Bildirimleri */
 void             vmm_init(const boot_info_t *boot_info);
 page_directory_t* vmm_get_kernel_page_directory(void);
+volatile void*    vmm_map_mmio(uint32_t phys, uint32_t size);
 
 /* Framebuffer için sayfa bayrağı: PAT varsa write-combining, yoksa 0 */
 uint32_t vmm_write_combining_flag(void);

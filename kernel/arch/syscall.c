@@ -19,6 +19,7 @@
 #include "task.h"
 #include "scheduler.h"
 #include "vfs.h"
+#include "fat32.h"
 #include "pipe.h"
 #include "keyboard.h"
 #include "socket.h"
@@ -257,9 +258,11 @@ static int32_t sys_close_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
-    if (curr->fds[arg1] >= 0) vfs_close(curr->fds[arg1]);
+    int kfd = curr->fds[arg1], r = 0;
+    if (kfd >= 0 && (vfs_fd_flags(kfd) & ZX_O_ACCMODE) != ZX_O_RDONLY) r = vfs_sync(kfd);
+    if (kfd >= 0) vfs_close(kfd);
     curr->fds[arg1] = TASK_FD_FREE;
-    return 0;
+    return r;                      /* hata olsa da fd kapanmıştır */
 }
 
 /* SYS_PIPE (9): fds[2] */
@@ -893,6 +896,15 @@ static int32_t sys_mkdir_handler(uint32_t a1, uint32_t a2, uint32_t a3)  { (void
 static int32_t sys_unlink_handler(uint32_t a1, uint32_t a2, uint32_t a3) { (void)a2; (void)a3; return sys_path_op(a1, 1); }
 static int32_t sys_rmdir_handler(uint32_t a1, uint32_t a2, uint32_t a3)  { (void)a2; (void)a3; return sys_path_op(a1, 2); }
 
+/* SYS_UMOUNT (60): (yol) */
+static int32_t sys_umount_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+    (void)a2; (void)a3;
+    char path[ZX_PATH_MAX];
+    int r = user_path_resolve(task_get_current(), (const char *)a1, path);
+    if (r == 0) r = sec_check(ZX_CAP_FILES, path);
+    return r < 0 ? r : fat32_unmount(path);
+}
+
 /* SYS_RENAME (57): (oldpath, newpath) */
 static int32_t sys_rename_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     (void)a3;
@@ -1080,6 +1092,7 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_UNLINK]  = sys_unlink_handler;
     syscall_table[ZX_SYS_RMDIR]   = sys_rmdir_handler;
     syscall_table[ZX_SYS_RENAME]  = sys_rename_handler;
+    syscall_table[ZX_SYS_UMOUNT]  = sys_umount_handler;
     syscall_table[ZX_SYS_KILL]    = sys_kill_handler;
     syscall_table[ZX_SYS_SEC]     = sys_sec_handler;
     syscall_table[ZX_SYS_GETPPID] = sys_getppid_handler;

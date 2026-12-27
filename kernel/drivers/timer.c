@@ -14,7 +14,6 @@
 #include "ports.h"
 #include "serial.h"
 #include "cpu.h"
-#include "uhci.h"
 
 static volatile uint32_t g_timer_ticks   = 0;
 static uint32_t          g_timer_freq_hz = KERNEL_HERTZ;

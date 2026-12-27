@@ -9,6 +9,7 @@
  *   loglevel=debug        err | warn | info | debug
  *   keyboard=trq          trq (Türkçe Q, varsayılan) | us
  *   security=enforce      enforce (izinsiz isteği reddet, varsayılan) | log (yalnızca loga yaz)
+ *   usb=0                 USB denetleyicilerine dokunma: klavye/fareyi BIOS PS/2 gibi göstermeyi sürdürür
  *   init=/disk/fat0/...   ilk kullanıcı alanı programı
  * =============================================================================
  */

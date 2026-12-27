@@ -18,7 +18,7 @@
 #include "timer.h"
 #include "serial.h"
 #include "cpu.h"
-#include "uhci.h"
+#include "usb.h"
 #include "fpu.h"
 
 static volatile uint32_t g_schedule_count    = 0;
@@ -157,7 +157,7 @@ static void scheduler_timer_callback(registers_t *regs) {
     (void)regs;
 
     timer_increment_tick();
-    uhci_poll();             /* USB fare (UHCI yoksa etkisiz) */
+    usb_poll();              /* klavye, fare ve hub bildirimleri */
 
     if (!g_scheduler_enabled) return;
 

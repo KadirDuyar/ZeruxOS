@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "blk.h"
 
 #define ATA_SECTOR_SIZE 512
 
@@ -39,7 +40,8 @@
 void ata_init(void);
 int  ata_read_sector(uint32_t lba, uint8_t *buf);
 int ata_read_sectors(uint32_t lba, uint32_t count, uint8_t *buf);   /* 1..256 */
-int  ata_write_sector(uint32_t lba, const uint8_t *buf);
+int  ata_write_sectors(uint32_t lba, uint32_t count, const uint8_t *buf);
+blk_dev_t *ata_blk(void);              /* blok katmanı için; disk yoksa NULL */
 uint32_t ata_get_sector_count(void);   /* 0 = disk yok */
 
 #endif /* ATA_H */

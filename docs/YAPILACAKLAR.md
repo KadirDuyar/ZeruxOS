@@ -373,14 +373,14 @@ hub (2) sonra. xHCI en büyük iş (tek başına 1–5 toplamı kadar sürebilir
 
 - [ ] **0.** QEMU'ya `piix3-usb-uhci` + `usb-mouse` ekle, mevcut mouse'u doğrula; gerçek
       donanımda `pci_dump_devices` ile denetleyicileri listele.
-- [ ] **1.** USB core refaktörü: cihaz başına durum, birden çok interrupt endpoint,
+- [x] **1.** USB core refaktörü: cihaz başına durum, birden çok interrupt endpoint,
       enumeration'ı ayrı kernel thread'ine/iş kuyruğuna taşı (IRQ0 bağlamında olmamalı),
       root hub port-change ile hotplug, `bInterval`, config descriptor sınırını kaldır.
-- [ ] **2.** Hub sınıfı (0x09): port power, reset, status change, derinlik 1–2.
-- [ ] **3.** UHCI bulk transfer: endpoint başına data toggle, stall/halt temizleme, timeout.
-- [ ] **4.** Mass Storage (0x08/0x06/0x50, BOT + SCSI): Get Max LUN, CBW/CSW, INQUIRY,
+- [x] **2.** Hub sınıfı (0x09): port power, reset, status change, derinlik 1–2.
+- [x] **3.** UHCI bulk transfer: endpoint başına data toggle, stall/halt temizleme, timeout.
+- [x] **4.** Mass Storage (0x08/0x06/0x50, BOT + SCSI): Get Max LUN, CBW/CSW, INQUIRY,
       TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10), WRITE(10), reset recovery.
-- [ ] **5.** Block device katmanı: ATA ve USB aynı arayüz, sektör önbelleği, MBR/GPT tarama,
+- [x] **5.** Block device katmanı: ATA ve USB aynı arayüz, sektör önbelleği, MBR/GPT tarama,
       FAT32'yi volume başına örnek yap (şu an `ata_read_sector` + sabit LBA 2048 + tek `g_bpb`),
       VFS'e unmount + cihaz çıkarılma. Hedef: `/disk/usb0` altında `ls`, `cat`.
 - [ ] **6.** EHCI, sonra xHCI; BIOS legacy USB devri (UHCI `LEGSUP`, EHCI/xHCI handoff).
@@ -501,7 +501,7 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
 ### Dosya sistemi ve depolama
 - [ ] ★★★ **Eksik dosya işlemleri:** `rename`, `truncate/ftruncate`, `fsync`; dosya zaman
       damgaları; `mount/umount` syscall'ı.
-- [ ] ★★★ **Block device katmanı + bölüm tablosu** (şu an sabit LBA 2048) — USB planı aşama 5 ile ortak.
+- [x] ★★★ **Block device katmanı + bölüm tablosu** (şu an sabit LBA 2048) — USB planı aşama 5 ile ortak.
 - [ ] ★★ **DMA + kesmeye dayalı disk G/Ç:** ATA şu an PIO + meşgul bekleme.
 - [ ] ★★ Çökme tutarlılığı (journaling veya en azından fsck), uzun dosya adı (LFN).
 - [ ] ★ Sembolik/sert bağlantılar, dosya kilitleme, FAT dışında yerli bir dosya sistemi.
@@ -562,7 +562,7 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
       → WebSocket terminali kaldırıldı (2.2).
 - [ ] `/live/ctl` aynı anda tek komut çalıştırır (basit kilit); yetki yok.
 - [x] Kernel stack'lerinde koruma sayfası yok.
-- [ ] FAT32: her FAT girdisi için sektör okunuyor (önbellek yok) — USB'de yavaş olur.
+- [x] FAT32: her FAT girdisi için sektör okunuyor (önbellek yok) — USB'de yavaş olur.
 - [ ] `kernel/implementation_plan.md` boş/bozuk kodlamalı — silinebilir; plan bu dosyada.
 - [ ] `/live/ctl` komutu sürerken yerel konsolun `g_cwd`'si geçici olarak değişir (paylaşılan değişken).
 - [ ] `/live/ctl` çıktısı 16 KB ile sınırlı; telnet'te `dmesg` uzun loglarda kesilir.
@@ -597,7 +597,7 @@ Bugünkü kernel ile açılabilmesi için beklenen koşullar; hiçbiri donanımd
       128 MB sınırı kalkar, 32 bitte ~3 GB kullanılabilir.
       → 128 MB sınırı bundan bağımsız kalktı (1 GB, 2.6). Geriye 1 GB'ın üstü kaldı; acil değil,
       sıradaki iş blok katmanı ve AHCI.
-- [ ] ★★★ **Blok aygıt katmanı + MBR/GPT bölüm tablosu** (USB planı 5. adım ile ortak). Sabit LBA 2048 kalkar.
+- [x] ★★★ **Blok aygıt katmanı + MBR/GPT bölüm tablosu** (USB planı 5. adım ile ortak). Sabit LBA 2048 kalkar.
 - [ ] ★★★ **AHCI sürücüsü:** PCI sınıf 01/06, HBA portları, komut listesi, DMA okuma/yazma.
 - [ ] ★★ **ACPI (küçük):** RSDP → RSDT/XSDT → FADT, DSDT içinden `_S5` ile gerçek kapatma, FADT reset
       yazmacı, MADT (SMP için). Tablolar RAM'in sonundadır; önce higher-half/kmap gerekir.
@@ -1124,7 +1124,35 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 **Kalanlar**
 
-- [ ] ★★ Diske yazmak yavaş: QEMU'da 1 MB yazmak 10,5 s, okumak 0,7 s. `fat32.c` her sektörü önce okuyor, tek tek yazıyor ve
+- [x] ★★ Diske yazmak yavaş: QEMU'da 1 MB yazmak 10,5 s, okumak 0,7 s. `fat32.c` her sektörü önce okuyor, tek tek yazıyor ve
       `ata_write_sector` her sektörden sonra disk önbelleğini boşaltıyor. Çözüm: tam sektörde okumayı atlamak, bitişik sektörleri tek
       komutla yazmak, önbelleği işlem sonunda bir kez boşaltmak (kayıt sırası bozulmadan)
 - [ ] ★ Düzenleyicide bul-değiştir ve satır kaydırma (uzun satırı alta bölme) yok
+
+---
+
+## 28. USB (2026-12-27)
+
+- [x] ★★★ USB çekirdeği yeniden yazıldı: cihaz ağacı, tanıma ayrı görevde, takma/çıkarma, hub (iç içe 5)
+- [x] ★★★ EHCI (USB 2.0) + UHCI (USB 1.1), BIOS'tan devralma, yavaş aygıtı eşlikçiye bırakma, split aktarım
+- [x] ★★★ Blok katmanı (`blk.c`): ATA ve USB aynı arayüz, MBR / GPT / bölümsüz; FAT32 aynı anda 4 birim
+- [x] ★★ USB bellek `/disk/usbN`; `lsusb`, `mount`, `umount`, `cp`; gezginde "USB bellek" ve "Güvenle çıkar"
+- [x] ★★ USB klavye (tekrar, ışıklar, Türkçe Q) ve fare (tekerlek)
+- [x] ★★ FAT32 yazması hızlandı: QEMU'da USB 2.0 belleğe 3 MB indirme 120 saniyeden uzun sürerken 5,7 saniye
+- [x] Bulunan hata: kopyalarken bellek çekilince sistem donuyordu. Beklerken kesmeler kapalı kaldığı için saat ilerlemiyor,
+      süre hiç dolmuyordu. `usb_wait` artık kesmeleri açıyor; test her seferinde bunu dener
+- [x] `boot.cfg`: `usb=0` USB'yi bütünüyle kapatır
+- [x] `make run-usb`: sanal USB bellekle açar; QEMU ekranından çekilip takılabilir
+- [x] Bulunan hata: kalabalık klasör sistemi donduruyordu (her `readdir` ve `stat` klasörü baştan okuyordu). 1500 dosya 60 saniyeden
+      uzun sürerken 0,3 saniye; uzun aramalar artık diğer görevlere sıra veriyor
+- [x] Kali: `make test` 671/0, `test-usb` 37/37, `test-net` 37/37, `test-lan` 77/77, `test-fault` geçti
+- [x] QEMU açıkken yapılan `make` açık diski değiştirip klasörleri bozuyordu: `make run*` artık diskin kopyasını açar
+
+**Kalanlar**
+
+- [ ] ★★★ **Gerçek H55 kartta dene:** `lsusb` iki EHCI ve arkalarındaki hub'ları göstermeli; hub arkasında bellek, klavye, fare.
+      Split aktarım QEMU'da taklit edilemediği için bu yol hiç çalıştırılmadı. O zamana dek PS/2 klavye takılı kalsın
+- [ ] ★★ USB 3 (xHCI): H55'te yok, yeni kartlar için gerekir
+- [ ] ★ exFAT ve NTFS; LUN 0 dışındaki yuvalar (çoklu kart okuyucu); 512 bayt olmayan sektör
+- [ ] ★ Kart okuyucuda kart sonradan takılırsa görülmez, okuyucuyu çıkarıp takmak gerekir
+- [ ] ★ Ayırmadan çekilen bellekte son 1 saniyede yazılanlar kaybolabilir (fsck / günlükleme yok)

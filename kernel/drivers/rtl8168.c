@@ -164,12 +164,7 @@ static volatile uint8_t *map_mmio_bar(pci_device_t *pdev) {
         if (phys == 0) continue;
 
         /* Map 2 pages (8 KB) — comfortably covers every offset we use (<= 0xEC) */
-        page_directory_t *pdir = vmm_get_kernel_page_directory();
-        for (uint32_t off = 0; off < 2 * VMM_PAGE_SIZE; off += VMM_PAGE_SIZE) {
-            vmm_map_page(pdir, phys + off, phys + off,
-                         VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_CACHE_DISABLE);
-            vmm_flush_tlb_entry(phys + off);
-        }
+        if (!vmm_map_mmio(phys, 2 * VMM_PAGE_SIZE)) continue;
 
         kdbg("nic", "MMIO BAR%d mapped at phys 0x%x", i + 1, phys);
         return (volatile uint8_t *)phys;

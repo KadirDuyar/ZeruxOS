@@ -84,6 +84,9 @@ int cmd_mkdir(int argc, char **argv, char *out, uint32_t max);
 int cmd_touch(int argc, char **argv, char *out, uint32_t max);
 int cmd_rm(int argc, char **argv, char *out, uint32_t max);
 int cmd_edit(int argc, char **argv, char *out, uint32_t max);
+int cmd_mount(int argc, char **argv, char *out, uint32_t max);
+int cmd_umount(int argc, char **argv, char *out, uint32_t max);
+int cmd_lsusb(int argc, char **argv, char *out, uint32_t max);
 int cmd_lspci(int argc, char **argv, char *out, uint32_t max);
 int cmd_run(int argc, char **argv, char *out, uint32_t max);
 

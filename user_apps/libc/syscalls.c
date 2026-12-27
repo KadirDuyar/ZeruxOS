@@ -63,6 +63,7 @@ int dup2(int oldfd, int newfd)                { return sc_ret(syscall2(SYS_DUP2,
 int pipe(int fds[2])                          { return sc_ret(syscall1(SYS_PIPE, (int)fds)); }
 int unlink(const char *path)                  { return sc_ret(syscall1(SYS_UNLINK, (int)path)); }
 int mkdir(const char *path)                   { return sc_ret(syscall1(SYS_MKDIR, (int)path)); }
+int umount(const char *path)                  { return sc_ret(syscall1(ZX_SYS_UMOUNT, (int)path)); }
 int rmdir(const char *path)                   { return sc_ret(syscall1(SYS_RMDIR, (int)path)); }
 int rename(const char *from, const char *to)  { return sc_ret(syscall2(ZX_SYS_RENAME, (int)from, (int)to)); }
 int kill_pid(int pid)                         { return sc_ret(syscall1(ZX_SYS_KILL, pid)); }

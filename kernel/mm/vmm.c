@@ -203,6 +203,17 @@ int vmm_unmap_page(page_directory_t *pdir, uint32_t virt_addr) {
     return 0;
 }
 
+/* Aygıt belleğini aynı adrese, önbelleksiz haritalar. Kullanıcı görevleri kernel tablolarını
+ * açılırken kopyalar: yalnızca açılışta çağrılmalı. NULL = bellek yok */
+volatile void *vmm_map_mmio(uint32_t phys, uint32_t size) {
+    page_directory_t *pdir = vmm_get_kernel_page_directory();
+    for (uint32_t p = phys & ~0xFFFu, end = phys + size - 1; p <= end; p += VMM_PAGE_SIZE) {
+        if (vmm_map_page(pdir, p, p, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_CACHE_DISABLE) != 0) return NULL;
+        vmm_flush_tlb_entry(p);
+    }
+    return (volatile void *)phys;
+}
+
 /* =============================================================================
  * vmm_get_physical_address() — Sanal Adresin Karşılığı Olan Fiziki Adresi Döner
  * =============================================================================

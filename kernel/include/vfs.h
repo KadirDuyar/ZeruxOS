@@ -52,6 +52,7 @@ typedef struct {
     int      (*unlink)(struct vfs_node *dir, const char *name);
     int      (*rmdir)(struct vfs_node *dir, const char *name);
     int      (*truncate)(struct vfs_node *node);           /* dosyayı 0 bayta indirir */
+    int              (*sync)(struct vfs_node *node);        /* biriken yazmaları diske indir */
     int      (*rename)(struct vfs_node *odir, const char *oname, struct vfs_node *ndir, const char *nname);
 } vfs_node_ops_t;
 
@@ -69,6 +70,7 @@ typedef struct vfs_node {
 /* Public VFS API Bildirimleri */
 void        vfs_init(void);
 int         vfs_register_mount(const char *path, vfs_node_t *root_node);
+void        vfs_unregister_mount(const vfs_node_t *root_node);
 vfs_node_t* vfs_lookup(const char *path);
 int32_t     vfs_alloc_fd(vfs_node_t *node, uint32_t flags);
 vfs_node_t* vfs_get_node(int32_t fd);
@@ -76,6 +78,7 @@ int32_t     vfs_open(const char *path, uint32_t flags);
 int32_t vfs_read(int32_t fd, void *buffer, uint32_t size);
 int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size);
 int32_t vfs_close(int32_t fd);
+int     vfs_sync(int32_t fd);              /* son sahibiyse yazılanları diske indirir: 0 | -errno */
 
 struct pollfd;
 struct timeval;

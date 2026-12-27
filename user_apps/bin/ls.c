@@ -35,9 +35,10 @@ int main(int argc, char **argv) {
         for (int i = 0; ent->name[i] && o < PATH_MAX - 1; i++) full[o++] = ent->name[i];
         full[o] = '\0';
 
-        if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
+        int ok = stat(full, &st) == 0;
+        if (ok && S_ISDIR(st.st_mode)) {
             printf("  %s/\n", ent->name);
-        } else if (stat(full, &st) == 0) {
+        } else if (ok) {
             printf("  %s  (%u)\n", ent->name, st.st_size);
         } else {
             printf("  %s\n", ent->name);

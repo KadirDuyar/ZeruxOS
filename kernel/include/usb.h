@@ -1,13 +1,19 @@
 /* =============================================================================
- * ZeruX OS — Generic USB Core (Host-Controller-Independent) Header
+ * ZeruX OS — USB çekirdeği
  * File: kernel/include/usb.h
  * =============================================================================
  *
- * Bu katman, USB'nin donanımdan bağımsız kısmını temsil eder: standart
- * descriptor yapıları, setup paketi formatı, ve bir "Host Controller Driver"
- * (HCD) soyutlaması. UHCI (bu proje), ileride EHCI/OHCI eklenirse onlar da
- * bu arayüzü (usb_hcd_ops_t) implemente ederek aynı enumeration/HID
- * mantığını paylaşabilir — donanıma özel kod SADECE uhci.c'de yaşar.
+ *   sınıf sürücüleri   usb_hub.c · usb_hid.c (klavye, fare) · usb_msc.c (bellek)
+ *   çekirdek           usb.c: cihaz ağacı, tanıma, takma/çıkarma ("usbd" görevi)
+ *   denetleyiciler     ehci.c (USB 2.0) · uhci.c (USB 1.1)
+ *
+ * Kurallar:
+ *   - Tanıma, takma ve çıkarma yalnızca usbd görevinde yapılır.
+ *   - Kontrol ve bulk aktarımı görev bağlamında, bekleyerek yapılır; denetleyici başına
+ *     bir kilit vardır. Veri denetleyicinin kalıcı DMA tamponundan geçer: donanıma hiçbir
+ *     zaman yığın, heap ya da kullanıcı adresi verilmez.
+ *   - Interrupt aktarımı zamanlayıcı kesmesinde (10 ms) yoklanır; geri çağrı kesmede çalışır.
+ *   - Cihazdan gelen her şey (tanımlayıcılar, uzunluklar) güvenilmez veridir.
  * =============================================================================
  */
 
@@ -16,6 +22,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "pci.h"
 
 /* =============================================================================
  * USB Setup Packet (Control Transfer, 8 byte)
@@ -36,6 +43,7 @@ typedef struct __attribute__((packed)) {
 #define USB_RT_RECIP_DEVICE  0x00
 #define USB_RT_RECIP_IFACE   0x01
 #define USB_RT_RECIP_EP      0x02
+#define USB_RT_RECIP_OTHER   0x03                /* hub portu */
 
 /* Standart bRequest kodları (USB 2.0 Spec Table 9-4) */
 #define USB_REQ_GET_STATUS        0x00
@@ -58,10 +66,15 @@ typedef struct __attribute__((packed)) {
 #define USB_DESC_INTERFACE        0x04
 #define USB_DESC_ENDPOINT         0x05
 
+#define USB_DESC_HUB              0x29
+
 #define USB_CLASS_HID             0x03
+#define USB_CLASS_STORAGE         0x08
+#define USB_CLASS_HUB             0x09
 
 /* Endpoint bmAttributes alt sınıfları */
 #define USB_EP_ATTR_TYPE_MASK     0x03
+#define USB_EP_ATTR_BULK          0x02
 #define USB_EP_ATTR_INTERRUPT     0x03
 
 /* =============================================================================
@@ -116,52 +129,124 @@ typedef struct __attribute__((packed)) {
     uint8_t  bInterval;
 } usb_endpoint_descriptor_t;
 
-/* En fazla kaç config-descriptor baytı okuyacağımız (basit sabit sınır,
- * tipik bir HID mouse config+interface+endpoint seti için fazlasıyla yeterli) */
-#define USB_MAX_CONFIG_DESC_LEN 128
+/* ── Cihaz ve uç nokta ──────────────────────────────────────────────────── */
 
-/* =============================================================================
- * Host Controller Driver (HCD) Soyutlaması
- * =============================================================================
- * UHCI (uhci.c) bu vtable'ı doldurup usb_register_hcd() ile kaydeder.
- * Generic katman (usb.c), donanıma dokunmadan sadece bu fonksiyonları çağırır.
- */
-struct usb_device;
+typedef enum { USB_FULL = 0, USB_LOW = 1, USB_HIGH = 2 } usb_speed_t;     /* EHCI EPS alanıyla aynı */
+
+/* Aktarım sonucu: >= 0 bayt, yoksa */
+#define USB_ERR      (-1)                /* cihaz yanıt vermiyor ya da veri bozuk */
+#define USB_STALL    (-2)                /* cihaz isteği reddetti */
+#define USB_TIMEOUT  (-3)
+#define USB_GONE     (-4)                /* cihaz çıkarıldı */
+
+#define USB_MAX_DEVICES 24
+#define USB_MAX_IFACES  6
+#define USB_MAX_EPS     4
+#define USB_MAX_PORTS   15
+#define USB_MAX_DEPTH   5                /* USB 2.0: kök ile cihaz arasında en çok 5 hub */
 
 typedef struct {
-    /* Bir kontrol transferini eksiksiz gerçekleştirir (setup+data+status
-     * evrelerinin hepsi bu çağrı dönene kadar tamamlanmış olmalı).
-     * data==NULL ise data evresi yoktur (örn. SET_ADDRESS).
-     * Dönüş: >=0 aktarılan bayt sayısı, <0 hata. */
-    int (*control_transfer)(struct usb_device *dev, const usb_setup_packet_t *setup, void *data);
+    uint8_t  addr;                       /* bit7: IN, bit3..0: numara */
+    uint8_t  type;                       /* USB_EP_ATTR_* */
+    uint8_t  toggle;                     /* sıradaki DATA0/DATA1 (yalnızca bulk) */
+    uint16_t mps;                        /* en büyük paket */
+} usb_ep_t;
 
-    /* Belirtilen interrupt-IN endpoint'i periyodik olarak dinlemeye başlar.
-     * Her tamamlanan aktarımda callback(dev, data, len) çağrılır.
-     * Dönüş: 0 başarı, <0 hata. */
-    int (*setup_interrupt_in)(struct usb_device *dev, uint8_t endpoint,
-                               uint16_t max_packet_size, uint8_t interval,
-                               void (*callback)(struct usb_device *dev, const uint8_t *data, uint32_t len));
-} usb_hcd_ops_t;
+typedef struct {
+    uint8_t  number, cls, sub, proto, neps;
+    usb_ep_t ep[USB_MAX_EPS];
+} usb_iface_t;
+
+struct usb_hc;
+struct usb_device;
+
+/* Sınıf sürücüsü. attach: arayüzü sahiplenir; NULL = benim değil ya da çalışmadı.
+ * detach: cihaz artık yok (dev->gone kurulmuş); dönünce dev bir daha kullanılmaz. */
+typedef struct {
+    const char *name;
+    void     *(*attach)(struct usb_device *dev, const usb_iface_t *iface);
+    void      (*detach)(void *state);
+} usb_driver_t;
 
 typedef struct usb_device {
-    uint8_t  address;           /* Atanmış USB adresi (enumeration bitene kadar 0) */
-    uint8_t  max_packet_size0;  /* EP0 için maksimum paket boyutu (8/16/32/64) */
-    bool     low_speed;
-    void    *hcd_data;          /* HCD'ye özel durum (örn. UHCI queue head pointer'ı) */
-    const usb_hcd_ops_t *hcd_ops;
+    uint8_t            used, address, port, depth;
+    volatile uint8_t   gone;
+    usb_speed_t        speed;
+    uint16_t           mps0;
+    uint8_t            tt_hub, tt_port;  /* yavaş cihaz hızlı hub'ın arkasındaysa çeviriyi yapan hub */
+    uint16_t           vendor, product;
+    uint8_t            cls;
+    struct usb_hc     *hc;
+    struct usb_device *parent;           /* NULL: denetleyicinin kendi portu */
+    struct { const usb_driver_t *drv; void *state; } bind[USB_MAX_IFACES];
 } usb_device_t;
 
-/* =============================================================================
- * Genel USB API
- * ============================================================================= */
+/* ── Denetleyici ────────────────────────────────────────────────────────── */
 
-/* USB alt sistemini başlatır (device tablosunu sıfırlar). uhci_init()'ten
- * ÖNCE bir kere çağrılmalıdır. */
-void usb_init(void);
+typedef void (*usb_intr_fn)(void *ctx, const uint8_t *data, uint32_t len);
 
-/* Bir HCD (örn. UHCI) yeni bir cihaz keşfedip portu resetlediğinde çağırır.
- * Bu fonksiyon tüm enumeration state machine'ini (GET_DESCRIPTOR, SET_ADDRESS,
- * config okuma, sınıf sürücüsüne devretme) yürütür. */
-void usb_enumerate_device(const usb_hcd_ops_t *ops, void *hcd_data, bool low_speed);
+typedef struct {
+    int  (*start)(struct usb_hc *hc);    /* BIOS'tan devral, sıfırla, çalıştır: 0 | -1 */
+    int  (*control)(struct usb_hc *hc, usb_device_t *dev, const usb_setup_packet_t *setup, void *data, uint32_t ms);
+    int  (*bulk)(struct usb_hc *hc, usb_device_t *dev, usb_ep_t *ep, void *data, uint32_t len, uint32_t ms);
+    int  (*intr_open)(struct usb_hc *hc, usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *ctx);
+    void (*intr_close)(struct usb_hc *hc, const usb_device_t *dev);      /* cihazın bütün uçları */
+    void (*poll)(struct usb_hc *hc);     /* zamanlayıcı kesmesi */
+    int  (*port_connected)(struct usb_hc *hc, uint8_t port, int *changed);
+    int  (*port_reset)(struct usb_hc *hc, uint8_t port, usb_speed_t *speed);
+} usb_hc_ops_t;
+
+typedef struct usb_hc {
+    const usb_hc_ops_t *ops;
+    void              *priv;
+    char               name[8];
+    uint8_t            ports;
+    volatile uint8_t   running;
+    uint32_t           max_bulk;         /* bir bulk çağrısında en çok bayt */
+    uint32_t           failed;           /* tanınamayan cihazın durduğu portlar (bit) */
+    uint32_t           addr_used[4];     /* 1..127 */
+    struct task * volatile owner;        /* aktarım kilidi */
+} usb_hc_t;
+
+#define USB_MAX_HCS 6
+
+/* Sürücüler açılışta denetleyiciyi bulup kaydeder: yalnızca bellek ve MMIO haritası */
+usb_hc_t *usb_add_hc(const usb_hc_ops_t *ops, void *priv, const char *kind);
+void      ehci_probe(const pci_device_t *pci);
+void      uhci_probe(const pci_device_t *pci);
+
+/* ── API ────────────────────────────────────────────────────────────────── */
+
+void usb_init(void);                     /* denetleyicileri bul, usbd'yi başlat */
+void usb_poll(void);                     /* zamanlayıcı kesmesi */
+void usb_release_locks_of(struct task *t);
+int  usb_device_info(uint32_t index, usb_device_t *out);     /* lsusb: 1 | 0 (boş yuva) | -1 (bitti) */
+const char *usb_speed_name(usb_speed_t s);
+
+/* Bekleyerek aktarım (usb.c kilidi alır) */
+int  usb_control(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *data, uint16_t len);
+int  usb_bulk(usb_device_t *dev, usb_ep_t *ep, void *data, uint32_t len, uint32_t ms);
+int  usb_clear_halt(usb_device_t *dev, usb_ep_t *ep);
+int  usb_intr_open(usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *ctx);
+
+/* done(ctx) != 0 olana kadar bekler: 0 | USB_TIMEOUT | USB_GONE. Önce sırasını vererek, 30 ms sonra uyuyarak */
+int  usb_wait(int (*done)(void *ctx), void *ctx, const usb_device_t *dev, uint32_t ms);
+
+/* Kök port ve hub portu ortak: bağlantı durumuna göre cihazı tanır ya da kaldırır */
+void usb_port_update(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int connected, int changed, uint32_t *failed);
+
+/* Yapılandırma tanımlayıcısını denetleyerek ayrıştırır (yalnızca ayar 0). Arayüz sayısı */
+int  usb_parse_config(const uint8_t *buf, uint32_t len, usb_iface_t *out, int max);
+
+/* Sınıf sürücüleri */
+extern const usb_driver_t g_usb_hub_driver, g_usb_hid_driver, g_usb_msc_driver;
+void usb_hub_service(void);              /* usbd: port değişiklikleri */
+int  usb_hub_connected(usb_device_t *hub, uint8_t port, int *changed);
+int  usb_hub_reset(usb_device_t *hub, uint8_t port, usb_speed_t *speed);
+void usb_hid_service(void);              /* usbd: klavye ışıkları */
+void usb_hid_tick(void);                 /* kesme: basılı tutulan tuşun yinelenmesi */
+
+/* HID klavye raporu (8 bayt) -> set 1 scancode'ları; öncekiyle fark kadar feed çağrılır */
+void usb_kbd_diff(const uint8_t old[8], const uint8_t now[8], void (*feed)(uint8_t sc));
 
 #endif /* USB_H */

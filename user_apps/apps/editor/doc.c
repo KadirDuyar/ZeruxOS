@@ -331,7 +331,7 @@ static int write_all(const char *path) {
         if (!r && i < g_lines - 1) r = put(fd, "\r\n", 2);
     }
     int e = errno;
-    close(fd);
+    if (close(fd) < 0 && !r) return -1;                  /* son yazma diske inemedi */
     errno = e;
     return r;
 }

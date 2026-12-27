@@ -143,6 +143,9 @@ static const shell_command_t g_commands[] = {
     { "rm",          cmd_rm,          "Delete file or directory" },
     { "edit",        cmd_edit,        "Simple in-terminal text editor" },
     { "ls-pci",      cmd_lspci,       "Dump discovered PCI devices" },
+    { "lsusb",       cmd_lsusb,       "List USB devices" },
+    { "mount",       cmd_mount,       "List mounted disks" },
+    { "umount",      cmd_umount,      "Detach a USB stick before removing it (umount /disk/usb0)" },
     { "run",         cmd_run,         "Execute user ELF binary (e.g. run /disk/fat0/bin/hello.elf)" },
 
     /* Network Commands */

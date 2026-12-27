@@ -129,7 +129,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Pencere Yöneticisi | ✅ | 24 pencere, z-order, sürükleme, maximize, kenar çubuklarına yer ayırma |
 | Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
 | PNG / BMP | ✅ | Sıfırdan DEFLATE (inflate) + PNG chunk çözücü |
-| USB | ✅ | UHCI, HID Boot Protocol mouse, PS/2 çakışma çözümü |
+| USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma. Gerçek kartta henüz denenmedi |
 | Depolama | ✅ | ATA/IDE PIO, IDENTIFY, sektör okuma/yazma |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |
 | FTP | ✅ | Ring 3 istemci + sunucu |
@@ -262,14 +262,14 @@ Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
  9. scheduler_init() → syscall_init()
 10. pci_init() → ata_init()
 11. vbe_init() → fb_init() → gui_init() → wm_init()
-12. mouse_init() → usb_init() → uhci_init()
+12. mouse_init()
 13. vfs_init() → rootfs → userfs → devfs → procfs → fat32
 14. rtl8168_init() ?: rtl8139_init() → fw_init() → net/udp/tcp/dhcp/dns
 15. net_load_config() (DHCP veya statik IP)
 16. cpu_sti()                              ← kesmeler burada açılır
 17. boot.png açılış logosu (2 sn)
 18. boot.cfg içinde test=1 ise selftest thread'i başlar (make test)
-19. shell_init()
+19. klogd → usb_init() (tanıma ayrı görevde sürer) → shell_init()
 20. init.elf → servisler (telnetd)
 21. ═══ IDLE LOOP ═══
       her 3 tick : wm_update() → compositor_compose() → vbe_refresh_screen()
@@ -945,6 +945,11 @@ Unix'ten kasten farklı isimlendirme kullanılır:
   bilgisi NTRes bitlerinde durur; uzunların yanında 8.3 takma adı olur (`INDEX~1.HTM`). Windows ve Linux aynı adları görür
 - Arama **büyük/küçük harf duyarsızdır** (ASCII); ad yazıldığı harflerle saklanır
 - 256 düğümlük vnode önbelleği (anahtar: üst dizin + ad)
+- **Birden çok birim:** en çok 4 (`/disk/fat0`, `/disk/usb0`...); her birimin kilidi ve önbelleği ayrıdır. Diske `blk.c` üzerinden
+  ulaşılır: ATA ve USB aynı arayüz, MBR / GPT / bölümsüz disk
+- **Geciktirilmiş yazma:** FAT ve dizin girdisi dosya kapanınca, en geç 1 saniyede bir ve `umount`/kapatma sırasında yazılır.
+  Sıra: veri → FAT → dizin girdisi. Yazma hatası `close()`'tan `EIO` olarak döner
+- **Kalabalık klasör:** aramalar kaldıkları yerden sürer; 1500 dosyalı klasör 0,3 saniyede listelenir
 
 ### 7.4 `mkfat32.py` — İmaj Üretici
 
@@ -1314,7 +1319,8 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 | **PIT Timer** | `timer.c` | 100 Hz (10 ms). Zamanlayıcı IRQ0'ı devraldığı için tick artırımını `timer_increment_tick()` yapar |
 | **PS/2 Klavye** | `keyboard.c` | IRQ1, Türkçe Q (varsayılan) ve ABD düzeni, AltGr, sayı takımı, Num/Caps Lock ışıkları. `boot.cfg`: `keyboard=trq\|us`, komut: `keymap` |
 | **PS/2 Mouse** | `mouse.c` | IRQ12, `mouse_x/mouse_y/mouse_left_btn` globalleri |
-| **USB / UHCI** | `usb.c` · `uhci.c` · `usb_hid_mouse.c` | Aşağıda ayrıntılı |
+| **USB** | `usb.c` · `ehci.c` · `uhci.c` · `usb_hub.c` · `usb_msc.c` · `usb_hid.c` | Aşağıda ayrıntılı |
+| **Blok katmanı** | `blk.c` | ATA ve USB için ortak okuma/yazma/boşaltma, MBR ve GPT bölüm tablosu |
 | **ATA/IDE** | `ata.c` | PIO modu, IDENTIFY (0xEC), BSY/DRQ timeout'lu bekleme, floating bus tespiti (0xFF) |
 | **PCI** | `pci.c` | `0xCF8`/`0xCFC` konfigürasyon alanı, 32 cihaz tablosu, sınıf bazlı arama |
 | **RTC** | `rtc.c` | CMOS'tan gerçek tarih/saat, taskbar saatini besler |
@@ -1324,141 +1330,23 @@ okunur ama kaydedilemez (`ZX_CAP_SYSFILES` yetkisi yoktur).
 
 ### 10.1 USB Yığını
 
-**İki katmanlı tasarım** — jenerik USB çekirdeği + HCD sürücüsü. Aralarındaki sözleşme:
-
-```c
-typedef struct {
-    int (*control_transfer)(usb_device_t*, const usb_setup_packet_t*, void *data);
-    int (*setup_interrupt_in)(usb_device_t*, uint8_t endpoint,
-                              uint16_t max_packet_size, uint8_t interval,
-                              void (*cb)(usb_device_t*, const uint8_t*, uint32_t));
-} usb_hcd_ops_t;
+```
+usb_hub.c   usb_msc.c → blk.c → fat32.c   usb_hid.c → keyboard / mouse      sınıf sürücüleri
+                      usb.c                                                 cihaz ağacı, tanıma, takma/çıkarma
+              ehci.c          uhci.c                                        denetleyiciler
 ```
 
-İleride OHCI/EHCI eklenirse `usb.c` hiç değişmez.
+- **EHCI (USB 2.0):** 480 Mb/s. Doğrudan takılan yavaş aygıt eşlikçi UHCI'ye bırakılır; hızlı hub'ın arkasındaki yavaş aygıta
+  (H55'te klavye ve fare) split aktarımla ulaşılır
+- **UHCI (USB 1.1):** 12 ve 1,5 Mb/s
+- **Hub:** iç içe en çok 5; takma ve çıkarma çalışırken algılanır
+- **Bellek:** ilk FAT32 bölümü `/disk/usb0`, `usb1`... olarak bağlanır. Çıkarmadan önce `umount /disk/usb0` ya da gezginde
+  sağ tık → *Güvenle çıkar*. Ayırmadan çekilirse açık dosyalar `EIO` alır, sistem çalışmayı sürdürür; son yazılanlar kaybolabilir
+- **Klavye ve fare:** boot protokolü. Tuşlar PS/2 klavyeyle aynı yoldan geçer: Türkçe Q, kısayollar ve ışıklar aynıdır
+- Kesme kullanılmaz; aktarımın bitişi yoklanır, uzun sürerse görev uyur
 
-#### UHCI Controller Başlatma
-
-```
- 1. PCI'de sınıf koduna göre ara: (0x0C Serial Bus, 0x03 USB, 0x00 UHCI)
- 2. I/O base = BAR4 & 0xFFFFFFFC
- 3. PCI Command register bit 2 = Bus Mastering AÇ
- 4. Global Reset (USBCMD.GRESET) → bekle → temizle
- 5. Host Controller Reset (USBCMD.HCRESET) → bit temizlenene kadar bekle
- 6. Frame List: pmm_alloc_block() → 4 KB = 1024 × 32-bit, sayfa hizalı
- 7. Schedule: her frame girdisi → INT_QH → CONTROL_QH → TERMINATE
- 8. FRNUM=0, FRBASEADD=frame_list, SOFMOD=0x40 (1 ms frame)
- 9. USBINTR = 0        ← HC kesmeleri KAPALI, polling modeli
-10. USBCMD = RS | CF | MAXP64
-11. Root hub portlarını tara: PORTSC1 (0x10), PORTSC2 (0x12)
-```
-
-**Veri yapıları** (16 bayt hizalı, hepsi BSS'te — heap kullanılmaz):
-
-```c
-typedef struct { uint32_t link, element; uint32_t reserved[2]; } uhci_qh_t;
-
-typedef struct {
-    uint32_t link, cs, token, buffer;    /* HC'nin gördüğü 4 DWORD */
-    uint32_t sw_pending;                 /* ---- yazılım alanları ---- */
-    void (*sw_callback)(usb_device_t*, const uint8_t*, uint32_t);
-    usb_device_t *sw_dev;
-    uint32_t sw_reserved;
-} uhci_td_t;
-
-static uhci_qh_t g_int_qh, g_control_qh;
-static uhci_td_t g_mouse_td;            /* kalıcı interrupt TD */
-static uhci_td_t g_scratch_td[24];      /* control transfer havuzu */
-```
-
-`phys_of(p)` yalnızca `(uint32_t)p` döndürür — kernel belleği identity-mapped.
-
-**Control Transfer (3 evreli, USB spec'e uygun):**
-
-```
-SETUP : PID=SETUP, EP0, DATA0, 8 bayt
-DATA  : PID=IN/OUT, max_packet_size0 parçaları, toggle DATA0↔DATA1 alternasyonu
-        TD'ler birbirine DEPTH_FIRST bayrağıyla bağlanır
-STATUS: PID = ters yön, DATA1, sıfır uzunluk, IOC | SPD
-```
-
-Zincir `g_control_qh.element`'e takılır, QH.element `TERMINATE` olana kadar bloklayıcı polling yapılır (yalnızca enumeration sırasında).
-
-#### Enumeration Akışı
-
-| # | Adım | Detay |
-|---:|---|---|
-| 1 | Kısmi device descriptor | `GET_DESCRIPTOR(DEVICE, 8)` — gerçek `bMaxPacketSize0` öğrenilir (8/16/32/64) |
-| 2 | `SET_ADDRESS` | `g_next_address++` (1'den başlar; 0 rezerve) |
-| 3 | Tam device descriptor | 18 bayt; VID/PID/class loglanır |
-| 4 | Config descriptor header | 9 bayt → `wTotalLength` |
-| 5 | Tam config descriptor | Tavan `USB_MAX_CONFIG_DESC_LEN 128` |
-| 6 | Descriptor yürüyüşü | `bLength`/`bDescriptorType` ile gezilir; `bLength==0` → sonsuz döngü koruması |
-| 7 | `SET_CONFIGURATION` | `bConfigurationValue` ile |
-| 8 | HID kurulumu + devir | `SET_IDLE(0,0)` → `SET_PROTOCOL(BOOT)` → `usb_hid_mouse_attach()` |
-
-**Interface seçim kriteri:**
-
-```c
-bInterfaceClass    == 0x03   /* HID */
-bInterfaceSubClass == 1      /* Boot Interface */
-bInterfaceProtocol == 2      /* Mouse */
-```
-
-**Endpoint kriteri:** doğru interface'e ait + IN yönü (`bEndpointAddress & 0x80`) + Interrupt tipi (`bmAttributes & 0x03 == 0x03`).
-
-#### Port Reset Prosedürü
-
-```
-1. PORTSC oku → CONNECT_STATUS yoksa çık
-2. PORTSC = RESET → ~50 ms bekle (USB 2.0 §7.1.7.5)
-3. PORTSC = 0 → kısa bekleme
-4. Cihaz hâlâ bağlı mı kontrol et
-5. LOW_SPEED bitini oku
-6. PORTSC = ENABLE   ← bazı denetleyiciler otomatik enable etmiyor
-7. Change bitlerini temizle (write-1-to-clear)
-8. usb_enumerate_device(...)
-```
-
-#### Interrupt-IN Polling
-
-`uhci_poll()` — `timer.c` içinden IRQ0 callback'inde, ~10 ms'de bir:
-
-```
-1. USBSTS oku; sıfır değilse geri yaz (W1C)
-2. HALTED biti varsa → FATAL log + USBCMD yeniden yaz (kurtarma denemesi)
-3. TD hâlâ ACTIVE ise → çık
-4. Token'dan toggle/addr/endpoint/maxlen geri çıkar
-5. Hata yoksa:
-      toggle ^= 1                 ← SADECE başarılı transferde çevrilir
-      actlen hesapla, sw_callback(dev, buffer, actlen)
-   Hata varsa: log bas, toggle DEĞİŞTİRME
-6. TD'yi yeni toggle ile yeniden kur, ACTIVE yap, QH'ye tak
-```
-
-Data toggle'ın yalnızca başarılı transferde çevrilmesi USB spec'in doğru davranışıdır — kaçırılan paketlerde senkronizasyon bozulmaz.
-
-#### HID Boot Protocol Mouse Raporu
-
-```c
-data[0] = buton bitmask (bit0=Sol, bit1=Sağ, bit2=Orta)
-data[1] = dx (int8_t)
-data[2] = dy (int8_t)
-
-mouse_x += dx;
-mouse_y -= dy;      /* PS/2 ile aynı eksen kuralı: Y ters çevrilir */
-/* [0, width-1] × [0, height-1] aralığına clamp */
-```
-
-#### PS/2 ↔ USB Çakışma Çözümü
-
-```c
-/* mouse.c — PS/2 IRQ12 handler */
-uint8_t byte = inb(0x60);       /* bayt YİNE DE okunur — 8042 tamponu dolmasın */
-if (g_usb_mouse_active) return; /* ama işlenmez */
-```
-
-USB mouse bağlandığı anda `usb_hid_mouse_attach()` bayrağı `true` yapar.
+`lsusb` aygıtları, `mount` bağlı diskleri gösterir. Sorun çıkarsa `cfg/boot.cfg` içine `usb=0` yazmak USB'yi bütünüyle kapatır;
+klavye ve fareyi o zaman BIOS'un PS/2 öykünmesi sürdürür ("Legacy USB" açık olmalı).
 
 ---
 
@@ -1522,6 +1410,10 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `touch` | `touch <dosya>` | Boş dosya |
 | `rm` | `rm <dosya>` | Dosya/dizin siler |
 | `edit` | `edit <dosya>` | Terminal içi metin editörü *(interaktif — telnet'te çalışmaz)* |
+| `cp` | `cp <kaynak> <hedef>` | Dosya kopyalar (program: `cp.elf`) |
+| `mount` | `mount` | Bağlı diskler |
+| `umount` | `umount /disk/usb0` | USB belleği güvenle ayırır; açık dosya varsa reddeder |
+| `lsusb` | `lsusb` | USB aygıtları: denetleyici, port, hız, sürücü |
 | `ls-pci` | `ls-pci` | PCI cihaz dökümü |
 | `run` | `run <yol>` | `run /disk/fat0/bin/hello.elf` |
 
@@ -1759,6 +1651,7 @@ make test TEST_MEM=128M   # başka bir bellek miktarıyla
 make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
 make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
 make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
+make test-usb    # QEMU'da USB 2.0 ve 1.1: bellek, hub, klavye, fare, takma/çıkarma; USB=ehci ya da USB=uhci tek yarısı
 make test-net    # bu bilgisayardan ZeruX'a telnet ve FTP ile bağlanır (çıktı: build/test-net.log)
 make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, kesmede hata...) ve verimi ölçer; FAULT=3 tek senaryo
 ```
@@ -1771,6 +1664,7 @@ make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, k
 | `sectest` (`user_apps/bin/sectest.c`) | Yetkisiz programın reddedildiği; `systest` başlatır |
 | `test-net` (`tools/test_net.py`) | Telnet ve FTP, dışarıdan ve standart istemciyle; web yönetiminin kapalı olduğu |
 | `test-lan` (`tools/test_lan.py`) | NAT olmadan aynı Ethernet üzerinde DHCP, ARP, HTTP, FTP, telnet, DNS ve güvenlik duvarı; `dnsmasq`, `curl`, `nmap` ister |
+| `test-usb` (`tools/test_usb.py`) | USB bellek (yazma, geri okuma, kopyalama sürerken çekme), hub, eşlikçiye devir, klavye, fare |
 
 İlk üçü çalışan sistemde konsol komutu olarak da kullanılabilir.
 
@@ -1813,6 +1707,7 @@ ASFLAGS = -f bin
 ```bash
 # Kullanıcı modu ağ (SLIRP NAT) — en kolay yol
 make run              # bellek: make run MEM=128M
+make run-usb          # sanal USB bellek (usb.img) takılı açar; içindekiler sonraki açılışta durur
 make run-disk         # diski yeniden oluşturmaz: önceki çalışmada değişen dosya ve ayarlar durur
 
 # TAP arayüzü ile (köprülü ağ, root gerektirir)
@@ -1841,6 +1736,20 @@ make run-tap
 | `hatalar.log` | Özet: panic, oops, çöken program, hata ve uyarılar; adresler fonksiyon adına çevrilmiş. QEMU kapanınca yazılır |
 | `zerux.log` | Kernel'in bütün çıktısı (debug dahil). Çalışırken izlemek için: `tail -f logs/son/zerux.log` |
 | `qemu.log` | CPU sıfırlamaları (triple fault) ve hatalı aygıt erişimleri |
+
+### Sanal USB Bellek
+
+`make run-usb` 64 MB'lık boş bir FAT32 belleği (`usb.img`) takılı açar; ZeruX onu `/disk/usb0` olarak bağlar. Çalışırken çekip
+takmak için QEMU penceresinde *View → compatmonitor0*:
+
+```
+device_del bellek
+device_add usb-storage,bus=ehci.0,drive=usbdisk,id=bellek
+```
+
+QEMU kapalıyken belleğe Kali'den dosya koymak için: `sudo mount -o loop usb.img /mnt`, iş bitince `sudo umount /mnt`.
+
+`make run*` hedefleri `zerux.img`'yi değil kopyasını (`zerux-run.img`) açar: sistem çalışırken yapılan `make` açık diski bozmaz.
 
 ### İlk Adımlar
 
@@ -1900,7 +1809,8 @@ zerux/
 │   │                           firewall
 │   ├── drivers/                vbe · framebuffer · surface · gfx2d · dirty_rect
 │   │                           png · inflate · bmp · font8x16.h
-│   │                           ata · pci · rtl8139 · rtl8168 · usb · uhci · usb_hid_mouse
+│   │                           blk · ata · pci · rtl8139 · rtl8168
+│   │                           usb · ehci · uhci · usb_hub · usb_msc · usb_hid
 │   │                           keyboard · mouse · timer · rtc · serial · klog
 │   ├── gui/                    window · compositor
 │   ├── shell/                  shell_core · shell_parser · shell_dispatch
@@ -1919,7 +1829,7 @@ zerux/
 │   ├── libzui/                 arayüz kütüphanesi → libzui.a
 │   ├── apps/                   desktop · explorer · aurora · terminal · taskmgr · firewall ... (çok dosyalı)
 │   └── bin/                    hello · merhaba · ls · cat · echo · clear
-│                               testapp · ftp · ftpd · httpd · telnetd · init · wget · host
+│                               cp · testapp · ftp · ftpd · httpd · telnetd · init · wget · host
 ├── web/                        index.html (Aurora test sayfası) · eski web masaüstü kaynakları (imaja konmaz)
 ├── config/                     theme.cfg (imajda /CFG)
 ├── tools/mkfat32.py            FAT32 imaj üretici + otomatik ELF keşfi
@@ -1977,9 +1887,8 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 
 ### USB
 
-- **Tek cihaz destekleniyor** (tek kalıcı `g_mouse_td`), cihaz tablosu 4 slot
-- `bInterval` yok sayılıyor — her frame'de (1 ms) poll ediliyor
-- Control transfer bloklayıcı polling ile yapılıyor (yalnızca enumeration sırasında)
+- Yalnızca QEMU'da sınandı; hızlı hub arkasındaki yavaş aygıtlar (split aktarım) QEMU'da taklit edilemez, gerçek kart ister
+- USB 3 (xHCI) yok; bellekte exFAT ve NTFS okunmaz, yalnızca ilk FAT32 bölümü ve ilk yuva (LUN 0), 512 baytlık sektör
 
 ### FTP ve Shell
 
@@ -2005,7 +1914,8 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 - [ ] TLS/HTTPS katmanı (`ZX_SOCKET_TLS` zaten rezerve)
 - [ ] `ZX_PROTOCOL` çerçevesi üzerine MQTT/SMTP eklentileri
 - [ ] Shell: arka plan işleri (`&`), boru hattı (`|`) operatörleri
-- [ ] USB: çoklu cihaz, klavye HID sınıf sürücüsü
+- [x] USB: çoklu cihaz, hub, bellek, klavye
+- [ ] USB 3 (xHCI)
 - [ ] APIC/IOAPIC (8259A yerine)
 - [ ] SSH (telnet yerine)
 

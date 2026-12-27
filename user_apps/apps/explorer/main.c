@@ -27,7 +27,7 @@
 #define HIST_MAX 32
 
 enum { B_BACK, B_FWD, B_UP, B_REFRESH, B_COUNT };
-enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH };
+enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH, M_EJECT };
 enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_NEWFILE };
 
 static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
@@ -39,6 +39,9 @@ static const struct { const char *label, *path; } PLACE[] = {
     { "Aygıtlar",   "/wire" },
 };
 #define PLACES ((int)(sizeof(PLACE) / sizeof(PLACE[0])))
+#define USB_MAX 4
+static int  g_usb[USB_MAX], g_usbs;              /* takılı USB belleklerin numaraları; PLACE'in altında listelenir */
+static char g_eject[ZX_PATH_MAX];                /* sağ tıklanan bellek */
 
 static zui_window_t  g_win;
 static zui_button_t  g_btn[B_COUNT], g_ok, g_cancel;
@@ -130,6 +133,46 @@ static void open_selected(void) {
     }
     if (view_open(path) < 0) set_error(f->name);
     else snprintf(g_status, sizeof(g_status), "%s   (Esc: listeye dön)", f->name);
+}
+
+/* ── USB bellekler ──────────────────────────────────────────────────────── */
+
+static void usb_path(int n, char *out) { snprintf(out, ZX_PATH_MAX, "/disk/usb%d", n); }
+
+/* Takılıp çıkarılanları listeye yansıtır; değişiklik varsa 1 */
+static int usb_sync(void) {
+    int now[USB_MAX], n = 0;
+    char path[ZX_PATH_MAX];
+    struct stat st;
+    for (int i = 0; i < USB_MAX; i++) {
+        usb_path(i, path);
+        if (stat(path, &st) == 0) now[n++] = i;
+    }
+    if (n == g_usbs && !memcmp(now, g_usb, n * sizeof(now[0]))) return 0;
+    memcpy(g_usb, now, sizeof(now));
+    g_usbs = n;
+    if (stat(g_dir, &st) < 0) {                  /* gösterilen klasör çıkarılan bellekteydi */
+        go(g_home);
+        strcpy(g_status, "USB bellek çıkarıldı.");
+    }
+    return 1;
+}
+
+static void usb_eject(void) {
+    char was[ZX_PATH_MAX];
+    int n = strlen(g_eject), here = !strncmp(g_dir, g_eject, n) && (!g_dir[n] || g_dir[n] == '/');
+    strcpy(was, g_dir);
+    if (here) go(g_home);                        /* program orada çalışıyor görünmesin */
+    if (umount(g_eject) < 0) {
+        int e = errno;
+        if (here) go(was);
+        errno = e;
+        if (e == EBUSY) strcpy(g_status, "Bellek kullanımda: üzerindeki açık dosyaları kapatın.");
+        else            set_error(g_eject);
+        return;
+    }
+    usb_sync();
+    strcpy(g_status, "USB belleği çıkarabilirsiniz.");
 }
 
 /* ── Pano ───────────────────────────────────────────────────────────────── */
@@ -278,6 +321,7 @@ static void command(int id) {
         case M_PROPS:   dialog_open(DLG_PROPS); break;
         case M_NEWDIR:  dialog_open(DLG_NEWDIR); break;
         case M_NEWFILE: dialog_open(DLG_NEWFILE); break;
+        case M_EJECT:   usb_eject(); break;
         case M_REFRESH: g_status[0] = '\0'; reload(0); break;
         default: break;
     }
@@ -348,6 +392,15 @@ static void draw(void) {
         if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, 26, 4, t->raised);
         zui_draw_text_over(s, 16, y + 5, PLACE[i].label, here ? t->accent_hi : t->text);
     }
+    for (int i = 0; i < g_usbs; i++) {
+        char path[ZX_PATH_MAX], label[24];
+        int32_t y = BAR_H + 8 + (PLACES + i) * 28;
+        usb_path(g_usb[i], path);
+        snprintf(label, sizeof(label), "USB bellek %d", g_usb[i] + 1);
+        int here = !strcmp(path, g_dir);
+        if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, 26, 4, t->raised);
+        zui_draw_text_over(s, 16, y + 5, label, here ? t->accent_hi : t->ok);
+    }
     zui_fill_rect(s, SIDE_W - 1, BAR_H, 1, s->h - BAR_H - STATUS_H, t->border);
 
     if (view_active()) view_draw(s, LIST_X, BAR_H, s->w - LIST_X, s->h - BAR_H - STATUS_H);
@@ -410,8 +463,19 @@ static int on_mouse_down(const struct zx_event *ev) {
     if (ev->y < BAR_H || ev->y >= g_win.surf.h - STATUS_H) return 0;
     if (ev->x < SIDE_W) {
         int i = (ev->y - BAR_H - 8) / 28;
-        if (ev->a == ZX_BTN_LEFT && ev->y >= BAR_H + 8 && i < PLACES) { go(PLACE[i].path); return 1; }
-        return 0;
+        if (ev->y < BAR_H + 8 || i >= PLACES + g_usbs) return 0;
+        if (i < PLACES) {
+            if (ev->a == ZX_BTN_LEFT) go(PLACE[i].path);
+            return 1;
+        }
+        usb_path(g_usb[i - PLACES], g_eject);
+        if (ev->a == ZX_BTN_LEFT) go(g_eject);
+        if (ev->a == ZX_BTN_RIGHT) {
+            zui_menu_init(&g_menu);
+            zui_menu_add(&g_menu, M_EJECT, "Güvenle çıkar", 0);
+            zui_menu_show(&g_menu, ev->x, ev->y, g_win.surf.w, g_win.surf.h);
+        }
+        return 1;
     }
     if (view_active() || ev->y < LIST_Y) return 0;
     int i = g_scroll + (ev->y - LIST_Y) / ROW_H;
@@ -546,11 +610,11 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
-    if (zui_win_open(&g_win, "Dosya Gezgini", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 680, 440, 0, ZX_WIN_LAYER_NORMAL) < 0) {
+    if (zui_win_open(&g_win, "Dosya Gezgini", ZX_WIN_POS_AUTO, ZX_WIN_POS_AUTO, 680, 460, 0, ZX_WIN_LAYER_NORMAL) < 0) {
         printf("explorer: pencere acilamadi: %s\n", strerror(errno));
         return 1;
     }
-    zwin_set_min_size(g_win.id, 480, 330);
+    zwin_set_min_size(g_win.id, 480, 440);
     struct stat st;
     if (argc > 1 && stat(argv[1], &st) == 0 && !S_ISDIR(st.st_mode)) {      /* dosya: klasöründe seç ve göster */
         char dir[ZX_PATH_MAX];
@@ -564,6 +628,7 @@ int main(int argc, char **argv) {
         if (!g_hist_n) go("/disk/fat0");
     }
     if (!g_hist_n) go("/");
+    usb_sync();
     draw();
 
     for (;;) {
@@ -575,6 +640,7 @@ int main(int argc, char **argv) {
             if (ev.type == ZX_EV_CLOSE) { zui_win_close(&g_win); return 0; }
             dirty |= on_event(&ev);
         }
+        dirty |= usb_sync();
         if (dirty) draw();
     }
     zui_win_close(&g_win);

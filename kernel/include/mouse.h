@@ -25,5 +25,6 @@ extern volatile int32_t mouse_wheel_delta;
 
 /* Public API */
 void mouse_init(void);
+void mouse_apply(int32_t dx, int32_t dy, uint8_t buttons, int32_t wheel);
 
 #endif /* MOUSE_H */

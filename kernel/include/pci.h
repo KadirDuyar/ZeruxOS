@@ -37,7 +37,7 @@ void pci_init(void);
 uint32_t pci_config_read32(uint8_t bus, uint8_t device, uint8_t func, uint8_t offset);
 void pci_config_write32(uint8_t bus, uint8_t device, uint8_t func, uint8_t offset, uint32_t value);
 pci_device_t* pci_find_device(uint16_t vendor_id, uint16_t device_id);
-pci_device_t* pci_find_device_by_class(uint8_t class_id, uint8_t subclass_id, uint8_t prog_if);
+const pci_device_t *pci_get(uint32_t index);      /* sırayla bütün aygıtlar; bitince NULL */
 
 
 void pci_dump_devices(void);

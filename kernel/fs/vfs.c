@@ -92,15 +92,26 @@ void vfs_init(void) {
  * =============================================================================
  */
 int vfs_register_mount(const char *path, vfs_node_t *root_node) {
-    if (!path || !root_node || g_mount_count >= MAX_MOUNTS) return -1;
+    uint32_t fl = irq_save();                /* USB bellek çalışırken de takılabilir */
+    if (!path || !root_node || g_mount_count >= MAX_MOUNTS) { irq_restore(fl); return -1; }
 
     kstrncpy(g_mounts[g_mount_count].path, path, VFS_MAX_PATH_LEN);
     g_mounts[g_mount_count].root_node = root_node;
     g_mount_count++;
+    irq_restore(fl);
 
     kdbg("vfs", "Registered mount point '%s' -> Root Node '%s' (%p)",
                   path, root_node->name, root_node);
     return 0;
+}
+
+void vfs_unregister_mount(const vfs_node_t *root_node) {
+    uint32_t fl = irq_save();
+    for (uint32_t i = 0; i < g_mount_count; i++) {
+        if (g_mounts[i].root_node != root_node) continue;
+        for (g_mount_count--; i < g_mount_count; i++) g_mounts[i] = g_mounts[i + 1];
+    }
+    irq_restore(fl);
 }
 
 vfs_node_t* vfs_get_mount_info(uint32_t index, const char **out_path) {
@@ -117,8 +128,9 @@ vfs_node_t* vfs_lookup(const char *path) {
     if (!path || path[0] != '/') return NULL;
 
     /* 1. En uzun eşleşen mount noktasını bul */
-    int best_match = -1;
+    vfs_node_t *curr = NULL;
     size_t best_len = 0;
+    uint32_t fl = irq_save();                /* tablo tararken değişmesin */
 
     for (uint32_t i = 0; i < g_mount_count; i++) {
         size_t mlen = kstrlen(g_mounts[i].path);
@@ -127,14 +139,13 @@ vfs_node_t* vfs_lookup(const char *path) {
             (mlen == 1 || path[mlen] == '\0' || path[mlen] == '/')) {
             if (mlen > best_len) {
                 best_len = mlen;
-                best_match = i;
+                curr = g_mounts[i].root_node;
             }
         }
     }
 
-    if (best_match == -1) return NULL;
-
-    vfs_node_t *curr = g_mounts[best_match].root_node;
+    irq_restore(fl);
+    if (!curr) return NULL;
     const char *rel_path = path + best_len;
     if (*rel_path == '/') rel_path++;
     if (*rel_path == '\0') return curr;
@@ -256,6 +267,13 @@ static int32_t vfs_close_nl(int32_t fd) {
     g_fd_table[fd].used   = 0;
     g_fd_table[fd].refs   = 0;
     return 0;
+}
+
+int vfs_sync(int32_t fd) {
+    if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -ZX_EBADF;
+    vfs_node_t *node = g_fd_table[fd].node;
+    if (g_fd_table[fd].refs > 1 || !node || !node->ops || !node->ops->sync) return 0;
+    return node->ops->sync(node);
 }
 
 int32_t vfs_close(int32_t fd) {
