@@ -25,7 +25,7 @@ için **yalnızca** bu dosya düzenlenir.
 | `spawn` / `spawnve` | posix_spawn benzeri: yeni işlem, ebeveyn devam eder. **fd'ler (referans sayılarak), cwd ve verilen envp miras alınır.** `envp == NULL` → ebeveynin başlangıç ortamı. |
 | `execve` | Çağıran işlemin görüntüsünü değiştirir; pid, ebeveyn, fd'ler ve cwd korunur. Hata durumunda eski görüntü dokunulmadan kalır. |
 | Çıkış | `exit` anında tüm fd'ler kapanır (pipe yazarı bitince okuyucu EOF alır); zombi `waitpid` ile toplanır. |
-| Ortam değişkenleri | Tamamen libc'de (`environ`, `getenv`, `setenv`, `unsetenv`). Kernel yalnızca spawn/exec'te envp'yi taşır. Kernel'in kendi başlattığı işlemler sistem ortamını (`kenv`: PATH, HOME, TMPDIR, USER, TERM, OS) alır. |
+| Ortam değişkenleri | Tamamen libc'de (`environ`, `getenv`, `setenv`, `unsetenv`). Kernel yalnızca spawn/exec'te envp'yi taşır. Kernel'in kendi başlattığı işlemler sistem ortamını (`kenv`: PATH, HOME, TMPDIR, USER, TERM, OS) alır. Tek kullanıcı `system`: `HOME=/disk/fat0/users/system`, masaüstü `$HOME/desktop`. |
 | Yollar | Göreli yollar işlemin cwd'sine göre çözülür; `.`, `..` ve `//` normalize edilir. |
 | PATH araması | Kernel'de **yok** (Linux'taki gibi). `spawnvp`/`execvp` libc'de `$PATH`'i tarar; `<ad>.elf` de denenir. |
 

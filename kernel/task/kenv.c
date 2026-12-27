@@ -62,9 +62,9 @@ static void ke_ensure(void) {
     g_kenv_ready = 1;
     /* Varsayılan sistem ortamı (Linux: /etc/environment + login) */
     ke_set_raw("PATH",   "/disk/fat0/bin");
-    ke_set_raw("HOME",   "/disk/fat0");
+    ke_set_raw("HOME",   KENV_HOME);
     ke_set_raw("TMPDIR", "/disk/fat0/var");
-    ke_set_raw("USER",   "root");
+    ke_set_raw("USER",   KENV_USER);
     ke_set_raw("TERM",   "zerux");
     ke_set_raw("OS",     "ZeruX");
 }

@@ -1089,3 +1089,25 @@ curl, ftplib, telnet, nmap ve ping doğrudan ZeruX'un adresine bağlanır. `sudo
 - [ ] ★ Çöp kutusu: silinen dosya geri alınamıyor
 - [ ] ★ Dock'a program ekleme / çıkarma ve sıra değiştirme (bugün liste programın içinde)
 - [ ] ★ Gerçek H55 anakartta fare ve klavye ile denenmeli
+
+---
+
+## 26. Oturumdaki kullanıcı: system (2026-12-27)
+
+**Karar (kullanıcı):** şimdilik tek kullanıcı `system`; masaüstü onun klasörüdür. 22.2'deki "insan sistem kimliğiyle oturum açmaz"
+hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
+
+```
+/disk/fat0/
+  bin/  cfg/  var/          sistem
+  data/<program>/           programa özel
+  users/system/             $HOME
+  users/system/desktop/     masaüstü
+```
+
+- [x] `USER=system`, `HOME=/disk/fat0/users/system` (tek yerde: `kernel/include/kenv.h`); klasörler açılışta oluşturulur
+- [x] Masaüstü ve gezgin yolu `$HOME`'dan bulur; gezgin kullanıcının klasöründe açılır; `cd` tek başına oraya gider
+- [x] Yazmak `ZX_CAP_FILES` ister: Aurora gibi programlar kullanıcının dosyalarını okuyabilir, değiştiremez
+- [x] Kali: `make test` 628/0, `test-net` 37/37, `test-lan` 77/77, `test-fault` 8/8, heap artışı 0
+- [ ] ★★ İkinci hesap: `users/<ad>` oluşturma, giriş ekranı, başkasının klasörünü okumaya da kapatma (18.5 adım 4)
+- [ ] ★ Telnet ve FTP parolasındaki kullanıcı adı (`cfg/login.cfg`) ile `system` aynı hesap olmalı

@@ -365,7 +365,8 @@ static int run_line(const char *line) {
         return 1;
     }
     if (!strcmp(w[0], "cd")) {
-        if (chdir(n > 1 ? w[1] : "/") < 0) { out_str("cd: "); out_str(strerror(errno)); out_str("\n"); }
+        const char *home = getenv("HOME");
+        if (chdir(n > 1 ? w[1] : home ? home : "/") < 0) { out_str("cd: "); out_str(strerror(errno)); out_str("\n"); }
         return 1;
     }
     if (!strcmp(w[0], "edit") || !strcmp(w[0], "selftest")) {

@@ -37,6 +37,7 @@
 #include "sync.h"
 #include "elf.h"
 #include "security.h"
+#include "kenv.h"
 #include "net.h"
 #include "tcp.h"
 #include "dns.h"
@@ -1338,6 +1339,10 @@ static void test_security(void) {
           !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diskte okuma serbest, yazma izinli");
     check(sec_path_need("/live/ctl", 0) && sec_path_need("/live/pcap", 0) == ZX_CAP_MONITOR &&
           sec_path_need("/wire/kbd", 1) == ZX_CAP_MONITOR, "kontrol, paket ve klavye aygitlari korunuyor");
+    const char *home = kenv_get("HOME"), *user = kenv_get("USER");
+    check(home && user && !kstrcmp(home, KENV_HOME) && !kstrcmp(user, KENV_USER) && vfs_lookup(KENV_HOME "/desktop") &&
+          sec_path_need(KENV_HOME "/a.txt", 1) == ZX_CAP_FILES && !sec_path_need(KENV_HOME "/a.txt", 0),
+          "kullanici: system, klasoru ve masaustu acilista hazir");
     const char *au = SBIN "aurora.elf";
     char dir[40];
     check(sec_path_need("/disk/fat0/data", 0) == ZX_CAP_FILES && sec_path_need("/disk/fat0/DATA/aurora/x", 0) == ZX_CAP_FILES,

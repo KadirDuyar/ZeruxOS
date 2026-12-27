@@ -2,7 +2,7 @@
  * ZeruX OS — Masaüstü
  * File: user_apps/apps/desktop/main.c
  * =============================================================================
- * Masaüstü penceresi: /disk/fat0/desktop içindekiler simge olarak görünür.
+ * Masaüstü penceresi: kullanıcının desktop klasöründekiler ($HOME/desktop) simge olarak görünür.
  *   Fare:   tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan seçer, simge sürüklenir
  *           (boşluğa: yer değiştirir, klasöre: içine taşır, dock'a: o programla açar)
  *   Tuşlar: oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc
@@ -18,7 +18,6 @@
 #include "string.h"
 #include "sys/stat.h"
 
-#define DESK_DIR  "/disk/fat0/desktop"
 #define abs(v)    ((v) < 0 ? -(v) : (v))
 #define DRAG_MIN  5                      /* bu kadar piksel oynamadan sürükleme sayılmaz */
 #define DBL_MS    450
@@ -37,6 +36,7 @@ static int           g_new_x, g_new_y;                                   /* yeni
 static int           g_drag, g_sx, g_sy, g_mx, g_my, g_keep;
 static zui_textbox_t g_input;
 static zui_button_t  g_ok, g_cancel;
+static char          g_dir[ZX_PATH_MAX];                                 /* $HOME/desktop */
 static char          g_cfg[ZX_PATH_MAX], g_msg[ZX_PATH_MAX + 64], g_target[ZX_NAME_MAX];
 
 /* ── Çizim ──────────────────────────────────────────────────────────────── */
@@ -172,7 +172,7 @@ static void dialog_open(int kind) {
     g_kind = kind;
     if (kind == DLG_RENAME) strcpy(g_target, icons_at(g_cur)->name);
     if (kind == DLG_NEWDIR || kind == DLG_NEWFILE) {
-        if (files_free_name(DESK_DIR, kind == DLG_NEWDIR ? "Yeni klasör" : "yeni.txt", name) < 0) name[0] = '\0';
+        if (files_free_name(g_dir, kind == DLG_NEWDIR ? "Yeni klasör" : "yeni.txt", name) < 0) name[0] = '\0';
         zui_textbox_set(&g_input, path_name(name));
     } else if (kind == DLG_RENAME) {
         zui_textbox_set(&g_input, g_target);
@@ -195,7 +195,7 @@ static void save(void) { if (g_cfg[0]) icons_save(g_cfg); }
 static void sync(void) {
     char cur[ZX_NAME_MAX] = "";
     if (g_cur >= 0) strcpy(cur, icons_at(g_cur)->name);
-    if (!icons_sync(DESK_DIR)) return;
+    if (!icons_sync(g_dir)) return;
     g_cur = cur[0] ? icons_index(cur) : -1;
     save();
     paint_all();
@@ -270,9 +270,9 @@ static void dialog_accept(void) {
     }
     if (kind > DLG_RENAME) return;
     if (!g_input.text[0] || strchr(g_input.text, '/')) { errno = EINVAL; shell_error("Ad"); return; }
-    if (kind == DLG_RENAME) r = rename_icon(DESK_DIR, g_target, g_input.text);
+    if (kind == DLG_RENAME) r = rename_icon(g_dir, g_target, g_input.text);
     else {
-        r = path_join(DESK_DIR, g_input.text, path);
+        r = path_join(g_dir, g_input.text, path);
         if (r == 0) r = kind == DLG_NEWDIR ? mkdir(path) : files_create(path);
     }
     if (r < 0) { shell_error(g_input.text); return; }
@@ -383,7 +383,7 @@ static void command(int id) {
         case M_COPY:    if (copy_selected(0) < 0) shell_error("Pano"); break;
         case M_CUT:     if (copy_selected(1) < 0) shell_error("Pano"); break;
         case M_PASTE:
-            if (files_paste(DESK_DIR, last) < 0) shell_error("Yapıştırılamadı");
+            if (files_paste(g_dir, last) < 0) shell_error("Yapıştırılamadı");
             sync();
             break;
         case M_RENAME:  if (g_cur >= 0 && !icons_at(g_cur)->is_disk && icons_selected() == 1) dialog_open(DLG_RENAME); break;
@@ -657,6 +657,10 @@ static int self_test(void) {
               dock_cell(DOCK_PAD + DOCK_APPS * DOCK_CELL) == -1, "desktop: dock programlari ve simgeleri diskte");
     app_check(mix(0x000000, 0xFFFFFF, 0) == 0 && mix(0x102030, 0x102030, 128) <= 0x102030 && mix(0, 0xFFFFFF, 255) >= 0xFEFEFE,
               "desktop: renk karisimi tasmaz");
+    path_home("desktop", p);
+    int home = !strncmp(p, "/disk/fat0/users/", 17) && !strcmp(path_name(p), "desktop") && there(p);
+    path_home("", p);
+    app_check(home && there(p) && !strcmp(path_name(p), getenv("USER") ? getenv("USER") : ""), "desktop: klasor oturumdaki kullanicinindir");
     files_remove(T);
 #undef IN
     return g_apptest_fail != 0;
@@ -682,11 +686,12 @@ int main(int argc, char **argv) {
         printf("desktop: masaustu acilamadi: %s\n", strerror(errno));
         return 1;
     }
-    mkdir(DESK_DIR);
+    path_home("desktop", g_dir);
+    mkdir(g_dir);
     if (sec_data_dir(g_cfg, sizeof(g_cfg) - 16) == 0) { strcat(g_cfg, "/icons.cfg"); icons_load(g_cfg); }
     else g_cfg[0] = '\0';
     icons_layout(8, BAR_H + 8, (sw - 16) / IC_W, (sh - BAR_H - DOCK_H - 8) / IC_H);
-    icons_sync(DESK_DIR);
+    icons_sync(g_dir);
     wins_refresh();
     if (bar_open(sw) < 0 || dock_open(sw, sh) < 0) {
         printf("desktop: cubuklar acilamadi: %s\n", strerror(errno));

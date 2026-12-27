@@ -958,6 +958,14 @@ Sektör  544–1055   FAT2           (512 sektör)
 Sektör 1056+       Veri alanı     (cluster 2 = kök dizin)
 ```
 
+Açılışta kernel eksik olan şu klasörleri oluşturur:
+
+| Klasör | İçerik |
+|---|---|
+| `/disk/fat0/users/system/` | oturumdaki kullanıcının klasörü (`$HOME`; kullanıcı adı `$USER` = `system`) |
+| `/disk/fat0/users/system/desktop/` | masaüstünde görünen dosyalar |
+| `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
+
 Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `resim.png`, `ag.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
@@ -1268,7 +1276,7 @@ yeniden açılır, açık pencereler etkilenmez.
   (Dosyalar, Aurora, Resimler).
 - **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, ağ simgesi, saat, yeniden başlat, kapat.
   Son ikisi 3 sn içinde ikinci bir tık ister.
-- **Simgeler:** `/disk/fat0/desktop` klasörünün içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
+- **Simgeler:** kullanıcının `desktop` klasörünün (`/disk/fat0/users/system/desktop`) içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
   seçer, çift tık açar. Sürüklenen simgeler ızgaraya oturur; klasörün üstüne bırakılırsa içine taşınır (aynı ad varsa ezmez).
   Yerler `/disk/fat0/data/desktop/icons.cfg` dosyasındadır.
 - **Sağ tık:** yeni klasör, yeni metin dosyası, yapıştır, sırala; simgede aç, kopyala, kes, yeniden adlandır, sil, özellikler.

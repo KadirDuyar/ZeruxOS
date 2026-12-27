@@ -4,6 +4,7 @@
  * =============================================================================
  */
 #include "security.h"
+#include "kenv.h"
 #include "boot_cfg.h"
 #include "cpu.h"
 #include "klog.h"
@@ -111,8 +112,10 @@ int sec_data_dir(const char *app, char *out, uint32_t max) {
 }
 
 void sec_init(void) {
-    if (vfs_lookup(DISK_DIR) && !vfs_lookup(DATA_DIR) && vfs_mkdir(DATA_DIR) < 0)
-        kwarn("audit", "cannot create " DATA_DIR ": programs cannot store data");
+    static const char *const DIRS[] = { DATA_DIR, KENV_USERS_DIR, KENV_HOME, KENV_HOME "/desktop" };
+    if (!vfs_lookup(DISK_DIR)) return;
+    for (uint32_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++)
+        if (!vfs_lookup(DIRS[i]) && vfs_mkdir(DIRS[i]) < 0) kwarn("audit", "cannot create %s", DIRS[i]);
 }
 
 void sec_set_identity(task_t *t, const char *path, const task_t *launcher) {

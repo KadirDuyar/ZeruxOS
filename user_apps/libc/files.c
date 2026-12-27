@@ -111,6 +111,14 @@ static int copy_file(const char *from, const char *to) {
     return r;
 }
 
+void path_home(const char *sub, char *out) {
+    const char *home = getenv("HOME");
+    char base[ZX_PATH_MAX];
+    if (!home || home[0] != '/' || strlen(home) >= ZX_PATH_MAX) home = "/disk/fat0/users/system";
+    strcpy(base, home);
+    if (!sub[0] || path_join(base, sub, out) < 0) strcpy(out, base);
+}
+
 int files_create(const char *path) {
     int fd = open(path, O_CREAT | O_EXCL | O_WRONLY);
     if (fd < 0) return -1;

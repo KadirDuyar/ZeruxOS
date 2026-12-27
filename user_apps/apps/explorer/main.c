@@ -25,14 +25,14 @@
 #define LIST_Y   (BAR_H + HEAD_H)
 #define DBL_MS   500
 #define HIST_MAX 32
-#define HOME_DIR "/disk/fat0"
 
 enum { B_BACK, B_FWD, B_UP, B_REFRESH, B_COUNT };
 enum { M_OPEN = 1, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH };
 enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_NEWFILE };
 
+static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
 static const struct { const char *label, *path; } PLACE[] = {
-    { "Masaüstü",   "/disk/fat0/desktop" },
+    { "Masaüstü",   g_desk },           { "Klasörüm",    g_home },
     { "Disk",       "/disk/fat0" },     { "Programlar",  "/disk/fat0/bin" },
     { "Ayarlar",    "/disk/fat0/cfg" }, { "Kayıtlar",    "/disk/fat0/var/log" },
     { "Kök dizin",  "/" },              { "Sistem",      "/live" },
@@ -535,6 +535,8 @@ int main(int argc, char **argv) {
     zui_button_init(&g_cancel, 0, 0, 0, 88, 28, "Vazgeç", 0);
     zui_menu_init(&g_menu);
 
+    path_home("", g_home);
+    path_home("desktop", g_desk);
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
@@ -542,7 +544,7 @@ int main(int argc, char **argv) {
         printf("explorer: pencere acilamadi: %s\n", strerror(errno));
         return 1;
     }
-    zwin_set_min_size(g_win.id, 480, 280);
+    zwin_set_min_size(g_win.id, 480, 330);
     struct stat st;
     if (argc > 1 && stat(argv[1], &st) == 0 && !S_ISDIR(st.st_mode)) {      /* dosya: klasöründe seç ve göster */
         char dir[ZX_PATH_MAX];
@@ -552,7 +554,8 @@ int main(int argc, char **argv) {
         show_selected();
         if (view_open(argv[1]) == 0) snprintf(g_status, sizeof(g_status), "%s   (Esc: listeye dön)", path_name(argv[1]));
     } else {
-        go(argc > 1 ? argv[1] : HOME_DIR);
+        go(argc > 1 ? argv[1] : g_home);
+        if (!g_hist_n) go("/disk/fat0");
     }
     if (!g_hist_n) go("/");
     draw();

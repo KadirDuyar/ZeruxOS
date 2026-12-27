@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "kenv.h"
 #include "shell_cmd.h"
 #include "vfs.h"
 #include "zerux/abi.h"
@@ -63,11 +64,11 @@ int cmd_pwd(int argc, char **argv, char *out, uint32_t max) {
 
 int cmd_cd(int argc, char **argv, char *out, uint32_t max) {
     char resolved[256];
-    resolve_path((argc > 1) ? argv[1] : "/", resolved, sizeof(resolved));
+    resolve_path((argc > 1) ? argv[1] : kenv_get("HOME") ? kenv_get("HOME") : "/", resolved, sizeof(resolved));
 
     vfs_node_t *node = vfs_lookup(resolved);
     if (!node || vfs_node_type(node) != VFS_DIRECTORY) {
-        cmd_printf(out, max, "cd: '%s': %s\n", argv[1], node ? "not a directory" : "no such directory");
+        cmd_printf(out, max, "cd: '%s': %s\n", resolved, node ? "not a directory" : "no such directory");
         return -1;
     }
     for (size_t i = 0; i < sizeof(g_cwd); i++) g_cwd[i] = resolved[i];

@@ -29,6 +29,9 @@ void path_parent(const char *path, char *out);
 const char *path_name(const char *path);
 int  path_has_ext(const char *name, const char *ext);             /* büyük/küçük harf ayırmaz */
 
+/* Oturumdaki kullanıcının klasörü ($HOME) ve içindeki sub ("" = kendisi). out: ZX_PATH_MAX */
+void path_home(const char *sub, char *out);
+
 int files_create(const char *path);                      /* boş dosya; varsa EEXIST */
 int files_copy(const char *from, const char *to);        /* klasörse içindekilerle */
 int files_remove(const char *path);                      /* klasörse içindekilerle */
