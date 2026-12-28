@@ -45,22 +45,23 @@ static void add(line_t *l, const char *s) {
     l->s[l->n] = '\0';
 }
 
-static void add_hex(line_t *l, const char *name, uint32_t v) {
-    char h[11] = "0x";
-    for (int i = 0; i < 8; i++) h[2 + i] = "0123456789abcdef"[v >> (28 - 4 * i) & 0xF];
-    h[10] = '\0';
+static void add_hex(line_t *l, const char *name, uintptr_t v) {
+    char h[2 * sizeof(v) + 3] = "0x";
+    int n = 2 * sizeof(v);
+    for (int i = 0; i < n; i++) h[2 + i] = "0123456789abcdef"[v >> (4 * (n - 1 - i)) & 0xF];
+    h[2 + n] = '\0';
     add(l, name);
     add(l, h);
 }
 
-static void screen(const char *reason, const registers_t *regs, const task_t *t, uint32_t cr2, int reboot) {
+static void screen(const char *reason, const registers_t *regs, const task_t *t, uintptr_t cr2, int reboot) {
     const char *const *text = TEXT[g_vbe_enabled ? g_tr : 0];            /* VGA metin yazı tipinde ş, ğ, ı yok */
     line_t why = { .n = 0 }, task = { .n = 0 }, where = { .n = 0 };
     add(&why, text[T_ERROR]);
     add(&why, reason);
     if (t) { add(&task, text[T_TASK]); add(&task, t->name); }
     if (regs) {
-        add_hex(&where, "EIP ", regs->eip);
+        add_hex(&where, ARCH_IP_NAME " ", regs_ip(regs));
         add_hex(&where, "   ERR ", regs->err_code);
         if (regs->int_no == 14) add_hex(&where, "   CR2 ", cr2);
     }
@@ -98,7 +99,7 @@ static void leds(uint8_t v) {
 
 static uint8_t rtc_second(void) { outb(0x70, 0x80); return inb(0x71); }
 
-void panic_show(const char *reason, const registers_t *regs, const task_t *t, uint32_t cr2) {
+void panic_show(const char *reason, const registers_t *regs, const task_t *t, uintptr_t cr2) {
     int left = boot_cfg_int("panic_reboot", 0), reboot = left > 0;
     screen(reason, regs, t, cr2, reboot);
 

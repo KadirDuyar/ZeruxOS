@@ -50,7 +50,7 @@ static const uint8_t *window_map(uint32_t phys, uint32_t len) {
         if (vmm_map_page(vmm_get_kernel_page_directory(), WIN_BASE + i * VMM_PAGE_SIZE,
                          (phys & ~0xFFFu) + i * VMM_PAGE_SIZE, VMM_FLAG_PRESENT) < 0) return NULL;
     }
-    return (const uint8_t *)(WIN_BASE + off);
+    return (const uint8_t *)(uintptr_t)(WIN_BASE + off);
 }
 
 static void window_unmap(void) {
@@ -70,7 +70,7 @@ static const sdt_header_t *table_map(uint32_t phys, const char *sig) {
 
 static uint32_t rsdp_scan(uint32_t from, uint32_t to) {
     for (uint32_t a = from; a + sizeof(rsdp_t) <= to; a += 16) {
-        const rsdp_t *r = (const rsdp_t *)a;
+        const rsdp_t *r = (const rsdp_t *)(uintptr_t)a;
         if (same(r->signature, "RSD PTR ", 8) && sum_ok((const uint8_t *)r, sizeof(*r))) return r->rsdt;
     }
     return 0;
@@ -78,7 +78,7 @@ static uint32_t rsdp_scan(uint32_t from, uint32_t to) {
 
 static uint32_t find_rsdt(void) {
     volatile uint32_t bda = 0x40Eu;                           /* EBDA'nın segmenti */
-    uint32_t ebda = (uint32_t)*(const volatile uint16_t *)bda << 4, rsdt = 0;
+    uint32_t ebda = (uint32_t)*(const volatile uint16_t *)(uintptr_t)bda << 4, rsdt = 0;
     if (ebda >= 0x80000u && ebda < 0xA0000u) rsdt = rsdp_scan(ebda, ebda + 1024);
     return rsdt ? rsdt : rsdp_scan(0xE0000u, 0x100000u);
 }

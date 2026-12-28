@@ -18,7 +18,7 @@
 
 #define VFS_MAX_PATH_LEN  256
 #define VFS_MAX_NAME_LEN  128
-#define VFS_MAX_FDS       128
+#define VFS_MAX_FDS       256
 
 /* VFS Node Tipleri */
 #define VFS_FILE        0x01

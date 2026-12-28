@@ -1,6 +1,6 @@
 ; =============================================================================
 ; ZeruX OS — Low-Level Assembly IRQ Stubs
-; File: kernel/arch/irq_asm.asm
+; File: kernel/arch/x86/irq_asm.asm
 ; =============================================================================
 ;
 ; Bu dosya donanım kesmeleri (IRQ 0..15) için düşük seviyeli assembly giriş

@@ -114,7 +114,7 @@ static void desktop_thread(void) {
 static void start_user_init(void) {
     const char *path = boot_cfg_get("init", "/disk/fat0/bin/init.elf");
     const char *argv[] = { "init", NULL };
-    int pid = elf32_spawn_detached(path, argv);
+    int pid = elf_spawn_detached(path, argv);
     if (pid < 0) kwarn("init", "cannot start %s (errno %d): no services", path, -pid);
 }
 
@@ -170,8 +170,8 @@ void kernel_main(boot_info_t *boot_info) {
 
     klog_init();
     serial_init();
-    serial_printf("\nZeruX %s (built %s %s) - IA-32 kernel %u KB\n",
-                  ZERUX_VERSION, __DATE__, __TIME__,
+    serial_printf("\nZeruX %s (built %s %s) - %s kernel %u KB\n",
+                  ZERUX_VERSION, __DATE__, __TIME__, ARCH_NAME,
                   (uint32_t)(_kernel_end - _kernel_start) / 1024);
 
     /* 1. CPU tabloları ve bellek */
@@ -181,7 +181,7 @@ void kernel_main(boot_info_t *boot_info) {
     vmm_init(boot_info);
     kheap_init(boot_info);
     vmm_protect_kernel();
-    tss_init_double_fault((uint32_t)vmm_get_kernel_page_directory());
+    tss_init_double_fault((uintptr_t)vmm_get_kernel_page_directory());
 
     /* 2. Görevler, kesmeler, zamanlayıcı, syscall */
     task_init();

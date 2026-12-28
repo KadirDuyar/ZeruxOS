@@ -118,7 +118,6 @@ typedef struct {
 
 static uint32_t rd(const ehci_t *e, uint32_t reg)             { return e->op[reg / 4]; }
 static void     wr(const ehci_t *e, uint32_t reg, uint32_t v) { e->op[reg / 4] = v; }
-static uint32_t phys(volatile const void *p)                  { return (uint32_t)(uintptr_t)p; }   /* pmm sayfaları birebir haritalıdır */
 static void     barrier(void)                                 { __asm__ volatile ("" : : : "memory"); }
 
 /* reg'in mask bitleri want olana kadar bekle */
@@ -149,7 +148,7 @@ static int advanced(void *ctx) { return (rd((ehci_t *)ctx, STS) & STS_ADVANCED) 
 
 /* Biten aktarımın ardından hemen çağrılır: onay, bir sonraki aktarıma kadar kendiliğinden gelir */
 static void unlink_start(ehci_t *e) {
-    e->mem->head.link = phys(&e->mem->head) | T_QH;
+    e->mem->head.link = dma_addr(&e->mem->head) | T_QH;
     barrier();
     wr(e, STS, STS_ADVANCED);
     wr(e, CMD, rd(e, CMD) | CMD_DOORBELL);
@@ -191,13 +190,13 @@ static int run(usb_hc_t *hc, usb_device_t *dev, int n, int first, int last, uint
     ehci_mem_t *m = e->mem;
     run_t r = { e, n, bulk_in, 0 };
     m->work.current = 0;
-    m->work.next    = phys(&m->qtd[0]);
+    m->work.next    = dma_addr(&m->qtd[0]);
     m->work.alt     = T_END;
     m->work.token   = toggle;
-    m->work.link    = phys(&m->head) | T_QH;
+    m->work.link    = dma_addr(&m->head) | T_QH;
     barrier();
     e->linked = 1;
-    m->head.link = phys(&m->work) | T_QH;
+    m->head.link = dma_addr(&m->work) | T_QH;
 
     int w = usb_wait(run_done, &r, dev, ms);
     if (w < 0) return unlink_work(hc) < 0 ? USB_ERR : w;
@@ -222,8 +221,8 @@ static int ehci_control(usb_hc_t *hc, usb_device_t *dev, const usb_setup_packet_
     for (int i = 0; i < 8; i++) m->setup[i] = ((const uint8_t *)setup)[i];
     for (uint32_t i = 0; !in && i < len; i++) e->bounce[i] = ((const uint8_t *)data)[i];
 
-    qtd_fill(&m->qtd[n++], phys(&m->qtd[1]), T_END, Q_SETUP, phys(m->setup), 8);
-    if (len) { qtd_fill(&m->qtd[1], phys(&m->qtd[2]), T_END, Q_TOGGLE | (in ? Q_IN : Q_OUT), phys(e->bounce), len); n++; }
+    qtd_fill(&m->qtd[n++], dma_addr(&m->qtd[1]), T_END, Q_SETUP, dma_addr(m->setup), 8);
+    if (len) { qtd_fill(&m->qtd[1], dma_addr(&m->qtd[2]), T_END, Q_TOGGLE | (in ? Q_IN : Q_OUT), dma_addr(e->bounce), len); n++; }
     qtd_fill(&m->qtd[n++], T_END, T_END, Q_TOGGLE | (in && len ? Q_OUT : Q_IN), 0, 0);
 
     /* DTC: sıra biti qTD'den alınır. C: yavaş cihazın kontrol ucu (3.6) */
@@ -243,7 +242,7 @@ static int ehci_bulk(usb_hc_t *hc, usb_device_t *dev, usb_ep_t *ep, void *data, 
     for (uint32_t at = 0; !n || at < len; n++) {
         uint32_t now = len - at > PER_QTD ? PER_QTD : len - at;
         at += now;
-        qtd_fill(&m->qtd[n], at < len ? phys(&m->qtd[n + 1]) : T_END, phys(&m->stop), in ? Q_IN : Q_OUT, phys(e->bounce) + at - now, now);
+        qtd_fill(&m->qtd[n], at < len ? dma_addr(&m->qtd[n + 1]) : T_END, dma_addr(&m->stop), in ? Q_IN : Q_OUT, dma_addr(e->bounce) + at - now, now);
     }
     qh_fill(&m->work, dev, ep->addr, ep->mps, dev->speed == USB_HIGH ? 4u << 28 : 0, 0);
     int r = run(hc, dev, n, 0, n - 1, len, in, ep->toggle ? Q_TOGGLE : 0, ms);
@@ -267,11 +266,11 @@ static int ehci_intr_open(usb_hc_t *hc, usb_device_t *dev, const usb_ep_t *ep, u
     uint32_t cap = dev->speed == USB_HIGH ? 1u << (s % 8) : 1u << (s % 4) | 0x1C00u << (s % 4);
     qh_fill(&sm->qh, dev, ep->addr, ep->mps, 0, cap);
     sm->qh.current = 0;
-    sm->qh.next    = phys(&sm->q[0]);
+    sm->qh.next    = dma_addr(&sm->q[0]);
     sm->qh.alt     = T_END;
     sm->qh.token   = 0;
-    qtd_fill(&sm->q[0], phys(&sm->q[1]), T_END, Q_IN, phys(sm->buf), len);
-    sm->q[1].next  = phys(&sm->q[0]);
+    qtd_fill(&sm->q[0], dma_addr(&sm->q[1]), T_END, Q_IN, dma_addr(sm->buf), len);
+    sm->q[1].next  = dma_addr(&sm->q[0]);
     sm->q[1].alt   = T_END;
     sm->q[1].token = 0;
 
@@ -282,7 +281,7 @@ static int ehci_intr_open(usb_hc_t *hc, usb_device_t *dev, const usb_ep_t *ep, u
     e->slot[s].cur = e->slot[s].errors = 0;
     sm->qh.link = m->slot[0].qh.link;
     barrier();
-    m->slot[0].qh.link = phys(&sm->qh) | T_QH;
+    m->slot[0].qh.link = dma_addr(&sm->qh) | T_QH;
     e->slot[s].live = 1;
     return 0;
 }
@@ -292,7 +291,7 @@ static void ehci_intr_close(usb_hc_t *hc, const usb_device_t *dev) {
     ehci_mem_t *m = e->mem;
     for (int s = 1; s < SLOTS; s++) {
         if (e->slot[s].dev != dev) continue;
-        uint32_t fl = irq_save(), me = phys(&m->slot[s].qh) | T_QH;
+        uint32_t fl = irq_save(), me = dma_addr(&m->slot[s].qh) | T_QH;
         e->slot[s].live = 0;
         for (int i = 0; i < SLOTS; i++) if (m->slot[i].qh.link == me) m->slot[i].qh.link = m->slot[s].qh.link;
         irq_restore(fl);
@@ -317,9 +316,9 @@ static void ehci_poll(usb_hc_t *hc) {
             e->slot[s].live = 0;         /* yanıt vermiyor; çekildiyse usbd birazdan kaldırır */
             continue;
         }
-        qtd_fill(&sm->q[other], phys(&sm->q[other ^ 1]), T_END, Q_IN, phys(sm->buf), e->slot[s].len);
+        qtd_fill(&sm->q[other], dma_addr(&sm->q[other ^ 1]), T_END, Q_IN, dma_addr(sm->buf), e->slot[s].len);
         if (t & Q_HALTED) {              /* duran QH'ye denetleyici dokunmaz: sıra biti korunarak açılır */
-            sm->qh.next  = phys(&sm->q[other]);
+            sm->qh.next  = dma_addr(&sm->q[other]);
             barrier();
             sm->qh.token = sm->qh.token & Q_TOGGLE;
         }
@@ -390,7 +389,7 @@ static int ehci_start(usb_hc_t *hc) {
     wr(e, CMD, CMD_RESET);
     if (wait_reg(e, CMD, CMD_RESET, 0, 500) < 0) return -1;
 
-    m->head.link  = phys(&m->head) | T_QH;
+    m->head.link  = dma_addr(&m->head) | T_QH;
     m->head.ep    = 1u << 15 | USB_HIGH << 12;             /* H: listenin başı */
     m->head.cap   = 1u << 30;
     m->head.next  = m->head.alt = T_END;
@@ -402,12 +401,12 @@ static int ehci_start(usb_hc_t *hc) {
     m->slot[0].qh.cap   = 1u << 30 | 1;
     m->slot[0].qh.next  = m->slot[0].qh.alt = T_END;
     m->slot[0].qh.token = Q_HALTED;
-    for (int i = 0; i < 1024; i++) e->frames[i] = phys(&m->slot[0].qh) | T_QH;
+    for (int i = 0; i < 1024; i++) e->frames[i] = dma_addr(&m->slot[0].qh) | T_QH;
 
     if (e->hcc & 1) wr(e, SEGMENT, 0);
     wr(e, INTR, 0);
-    wr(e, PERIODIC, phys(e->frames));
-    wr(e, ASYNC, phys(&m->head));
+    wr(e, PERIODIC, dma_addr(e->frames));
+    wr(e, ASYNC, dma_addr(&m->head));
     wr(e, CMD, 8u << 16 | CMD_ASYNC | CMD_PERIODIC | CMD_RUN);
     wr(e, CONFIGFLAG, 1);                                  /* bütün portlar bize */
     if (wait_reg(e, STS, STS_HALTED, 0, 100) < 0) return -1;
@@ -428,9 +427,9 @@ void ehci_probe(const pci_device_t *pci) {
     if (s_count == USB_MAX_HCS || (pci->bar0 & 1) || !(pci->bar0 & ~0xFu)) return;
     ehci_t *e = &s_ehci[s_count];
     volatile uint8_t *cap = (volatile uint8_t *)vmm_map_mmio(pci->bar0 & ~0xFu, 0x100);
-    e->mem    = (ehci_mem_t *)pmm_alloc_block();
-    e->frames = (uint32_t *)pmm_alloc_block();
-    e->bounce = (uint8_t *)pmm_alloc_blocks(BOUNCE / 4096);
+    e->mem    = (ehci_mem_t *)pmm_alloc_dma(1);
+    e->frames = (uint32_t *)pmm_alloc_dma(1);
+    e->bounce = (uint8_t *)pmm_alloc_dma(BOUNCE / 4096);
     if (!cap || !e->mem || !e->frames || !e->bounce) { kerr("usb", "ehci: out of memory"); return; }
     for (int i = 0; i < 1024; i++) ((uint32_t *)e->mem)[i] = 0;
     pci_config_write32(pci->bus, pci->device, pci->function, 0x04,

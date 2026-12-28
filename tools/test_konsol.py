@@ -25,7 +25,7 @@ class Console:
         path = os.path.join(build, "konsol.sock")
         if os.path.exists(path):
             os.unlink(path)
-        self.qemu = subprocess.Popen(["qemu-system-i386", "-drive", f"format=raw,file={image}", "-m", mem, "-no-reboot", "-display", "none",
+        self.qemu = subprocess.Popen([os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-no-reboot", "-display", "none",
                                       "-serial", f"unix:{path},server"], stdin=subprocess.DEVNULL)
         self.sock = socket.socket(socket.AF_UNIX)
         for _ in range(100):

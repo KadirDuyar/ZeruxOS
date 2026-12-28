@@ -57,7 +57,7 @@ void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
         window_t *w = wm_get_window(id);
         bool map_ok = false, resize_ok = false, dead_ok = false;
         if (w) {
-            uint32_t phys = vmm_get_physical_address(vmm_get_kernel_page_directory(), (uint32_t)w->content->pixels);
+            uintptr_t phys = vmm_get_physical_address(vmm_get_kernel_page_directory(), (uintptr_t)w->content->pixels);
             uint32_t fl_u = VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_SHARED;
             map_ok = true;
             for (uint32_t o = 0; o < w->content->byte_size; o += VMM_PAGE_SIZE)

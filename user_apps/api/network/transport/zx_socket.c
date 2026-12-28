@@ -7,8 +7,8 @@
 #define SYS_SOCKET  14
 #define SYS_CONNECT 18
 
-extern int syscall3(int sys_num, int arg1, int arg2, int arg3);
-extern int syscall1(int sys_num, int arg1);
+extern intptr_t syscall3(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3);
+extern intptr_t syscall1(intptr_t sys_num, intptr_t arg1);
 
 static WORD host_to_net_short(WORD v) { return (WORD)((v >> 8) | (v << 8)); }
 
@@ -55,20 +55,20 @@ BOOL SocketConnect(HANDLE socket, LPCSTR ip, WORD port) {
     if (parse_ip(ip, &addr.sin_addr) < 0) { SetLastError(ZX_ERROR_INVALID_PARAMETER); return FALSE; }
     for (int i = 0; i < 8; i++) addr.sin_zero[i] = 0;
     
-    int res = syscall3(SYS_CONNECT, (uint32_t)socket, (uint32_t)&addr, 16);
+    int res = syscall3(SYS_CONNECT, (uint32_t)socket, (uintptr_t)&addr, 16);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;
 }
 
 BOOL SocketSend(HANDLE socket, const void* data, DWORD size, DWORD* bytes_sent) {
-    int res = syscall3(SYS_WRITE, (uint32_t)socket, (uint32_t)data, size);
+    int res = syscall3(SYS_WRITE, (uint32_t)socket, (uintptr_t)data, size);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     if (bytes_sent) *bytes_sent = (DWORD)res;
     return TRUE;
 }
 
 BOOL SocketRecv(HANDLE socket, void* buffer, DWORD size, DWORD* bytes_received) {
-    int res = syscall3(SYS_READ, (uint32_t)socket, (uint32_t)buffer, size);
+    int res = syscall3(SYS_READ, (uint32_t)socket, (uintptr_t)buffer, size);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     if (bytes_received) *bytes_received = (DWORD)res;
     return TRUE;

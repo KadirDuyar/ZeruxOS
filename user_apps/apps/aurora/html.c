@@ -10,7 +10,7 @@
 #include "stdlib.h"
 #include "string.h"
 
-#define STACK_MAX 40                  /* yerleşim bu derinlikte özyineler: yığın 32 KB */
+#define STACK_MAX 40                  /* yerleşim bu derinlikte özyineler */
 #define NODES_MAX 20000
 #define DIM_MAX   2000
 

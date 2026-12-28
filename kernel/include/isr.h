@@ -35,25 +35,8 @@
 #ifndef ISR_H
 #define ISR_H
 
-#include <stdint.h>
-
-/* =============================================================================
- * registers_t Struct — Stack Frame Layout
- * =============================================================================
- * Assembly stub (`isr_common_stub`) tarafından stack'e push edilen tüm
- * register'ların sırasına birebir uyan C veri yapısı.
- *
- * Stack Büyüme Yönü: Yüksek adresten düşük adrese doğru (aşağıya doğru).
- * C struct sıralaması: İlk eleman en düşük adresteki elemandır (en son push edilen).
- */
-typedef struct {
-    uint32_t ds;                                     /* Data segment selector (en son push edilen) */
-    uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax; /* `pusha` ile saklanan Genel Amaçlı Register'lar */
-    uint32_t int_no;                                 /* Interrupt vektör numarası (0..31) */
-    uint32_t err_code;                               /* Donanım veya stub tarafından push edilen Error Code */
-    uint32_t eip, cs, eflags;                        /* CPU tarafından otomatik push edilen değerler */
-    uint32_t useresp, ss;                            /* Ring 3 -> Ring 0 geçişinde CPU tarafından push edilir */
-} registers_t;
+#include "arch.h"      /* registers_t */
+#include "task.h"
 
 /* =============================================================================
  * Public ISR API Bildirimleri
@@ -65,6 +48,9 @@ void isr_init(void);
 
 /* Assembly stub'lar tarafından çağrılan ana C dispatcher */
 void isr_handler(registers_t *regs);
+
+/* UART'a yazılan hata raporu */
+void isr_report(const char *kind, const char *reason, const registers_t *regs, const task_t *t);
 
 /*
  * Birleşik Kernel Panic Handler:

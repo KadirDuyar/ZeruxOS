@@ -1,6 +1,6 @@
 # ZeruX OS
 
-**Sıfırdan yazılmış, 32-bit x86 korumalı mod işletim sistemi.**
+**Sıfırdan yazılmış x86 işletim sistemi: aynı kaynaktan 32 bit ve 64 bit.**
 Kendi bootloader'ı, bellek yöneticisi, önleyici zamanlayıcısı, TCP/IP yığını, pencere yöneticisi ve web tarayıcısı ile birlikte.
 
 ![Dil](https://img.shields.io/badge/dil-C%20%2B%20Assembly-blue)
@@ -139,7 +139,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | FTP | ✅ | Ring 3 istemci + sunucu |
 | SMP / Çok çekirdek | ❌ | Planlanmadı |
 | TLS / HTTPS | ❌ | Yol haritasında |
-| 64-bit (x86_64) | ❌ | Planlanmadı |
+| 64-bit (x86_64) | 🔶 | `make ARCH=x86_64`; QEMU'da açılıyor, gerçek donanımda denenmedi, 64 GB'a kadar RAM, `cc` yok |
 
 ---
 
@@ -215,7 +215,7 @@ Sonda `0xAA55` imzası. Disk okuma hatasında INT 10h ile `'E'` basılıp `hlt` 
 
 **2. E820 bellek haritası** — `INT 15h, EAX=0xE820, EDX='SMAP'` ile 24 baytlık kayıtlar `0x9800`'e yazılır (en fazla 64). Başarılıysa magic `0x5A455255` ("ZERU"), kayıt sayısı ve pointer `0x7E00`'a konur.
 
-**3. Kernel yükleme** — `INT 13h AH=08h` ile disk geometrisi (SectorsPerTrack, Heads) okunur, ardından CHS döngüsüyle **800 sektör (400 KB)** `0x1000:0000` = fiziksel `0x10000` adresine alınır. Her sektörde ES `0x20` segment ilerletilir, CHS manuel artırılır (sektör → head → cylinder).
+**3. A20 ve kernel yükleme** — A20 açılır (BIOS, olmazsa port `0x92`) ve denetlenir. `INT 13h AH=08h` ile disk geometrisi okunur; kernel CHS ile, iz sonuna kadar en çok 64 sektörlük parçalarla `0x10000` adresine okunur. Her parça hemen 1 MB'ın üstündeki yerine taşınır (ES'nin sınırı 4 GB yapılarak), böylece kernel boyu 1 MB'ın altındaki boş bellekle sınırlı değildir. Okunacak sektör sayısını Makefile `kernel.bin`'in boyundan verir. Çoklu okumayı beceremeyen BIOS'ta tek sektöre düşülür.
 
 **4. VESA/VBE kurulumu** — `AX=0x4F00` ile VBE2 info block `0x9200`'e alınır. `VideoModePtr`'dan mod listesi dolaşılır, her mod için `AX=0x4F01` ile ModeInfoBlock `0x9400`'e çekilir. Fallback zinciri:
 
@@ -225,11 +225,9 @@ Sonda `0xAA55` imzası. Disk okuma hatasında INT 10h ile `'E'` basılıp `hlt` 
 
 Mod filtresi: `attribute & 0x0091 == 0x0091` (desteklenen + grafik + LFB). Bulunan modun `phys_base (0x9428)`, `pitch (0x9410)`, `width (0x9412)`, `height (0x9414)`, `bpp (0x9419)` alanları `boot_info_t`'ye (`0x7E0C`–`0x7E20`) kopyalanır. Sonra `AX=0x4F02, BX=mode|0x4000` (LFB biti) ile mod ayarlanır.
 
-**5. A20 hattı** — Fast A20: port `0x92`, bit 1.
+**5. Protected Mode** — Ekran artık grafik modda olduğundan mesajlar **doğrudan COM1'e (`0x3F8`)** basılır. Geçici 3 girdili GDT (Null / Code 0x08 / Data 0x10, base=0, limit=4 GB, 4 KB granularity) `lgdt` ile yüklenir, `CR0.PE=1`, `jmp 0x08:init_pm`.
 
-**6. Protected Mode** — Ekran artık grafik modda olduğundan mesajlar **doğrudan COM1'e (`0x3F8`)** basılır. Geçici 3 girdili GDT (Null / Code 0x08 / Data 0x10, base=0, limit=4 GB, 4 KB granularity) `lgdt` ile yüklenir, `CR0.PE=1`, `jmp 0x08:init_pm`.
-
-**7. 32-bit geçiş** — Segmentler `0x10`, `ESP=0x90000`, `rep movsd` ile kernel `0x10000 → 0x100000` (1 MB) taşınır, stack'e `0x7E00` (boot_info pointer) push edilip `jmp 0x08:0x100000`.
+**6. 32-bit geçiş** — Segmentler `0x10`, `ESP=0x90000`, stack'e `0x7E00` (boot_info pointer) push edilip `jmp 0x08:0x100000`.
 
 ### Stage 3 — Çekirdek (`kernel/linker.ld`)
 
@@ -248,8 +246,8 @@ ENTRY(kernel_main)
 ```
 Sektör 0        boot.bin            (MBR, 512 B)
 Sektör 1–4      boot2.bin           (Stage 2)
-Sektör 5+       kernel.bin          (ham binary, maks 400 KB)
-Sektör 512+     fat32_partition.img (32 MB FAT32 birimi)
+Sektör 5+       kernel.bin          (ham binary, en çok 1021 KB)
+Sektör 2048+    fat32_partition.img (32 MB FAT32 birimi)
 ```
 
 ### Tam Açılış Sırası (`kernel_main`)
@@ -360,8 +358,8 @@ typedef struct heap_header {
 | `… 0x3FFFFFFF` | RAM'in birebir haritası (en fazla 1 GB; üstü kullanılmaz) |
 | `0x40000000` | Kernel heap (32 MB) |
 | `0x50000000` | Kullanıcı ELF yükleme adresi, ardından program heap'i |
-| `0x7FDF0000` | Kullanıcı heap üst sınırı |
-| `0x7FEF8000 – 0x7FF00000` | Kullanıcı stack'i (32 KB, her işlemin kendi sayfa dizininde) |
+| `0x78000000` | Kullanıcı heap üst sınırı; üstü pencere yüzeyleri |
+| `0x7F700000 – 0x7FF00000` | Kullanıcı stack'i (en çok 8 MB, dokundukça gelir; her işlemin kendi sayfa dizininde) |
 | `0x80000000 +` | Aygıt belleği: framebuffer, PCI BAR (identity map) |
 
 ---
@@ -1428,7 +1426,7 @@ için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitl
 
 - İlk hatada durur ve satırını yazar: `hello.c:12: error: ';' expected`. Hatalı kaynaktan program dosyası oluşmaz.
 - Üretilen programın **hiçbir yetkisi yoktur**: dosyaları okur ama diske yazamaz, ağ ve hesap ayarlarına dokunamaz.
-- Yığın 32 KB'dır: büyük dizileri işlevin dışında tanımlayın. `free` bir şey yapmaz; bellek program bitince geri verilir.
+- Bir işlevin yerel değişkenleri en çok 16 KB olabilir: büyük dizileri işlevin dışında tanımlayın. `free` bir şey yapmaz; bellek program bitince geri verilir.
 - `float` 32 bittir (yaklaşık 7 basamak). Kod en iyilenmez.
 - `cc test` kendi testlerini çalıştırır.
 
@@ -1485,7 +1483,7 @@ play · music →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)     
 - Program geç kalırsa eski ses yinelenmez, kısa bir sessizlik duyulur
 - Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `sound` satırı; istemiyorsanız `never`), kapanış, hata
 - Genel ses düzeyi sürücüde uygulanır, bütün programları etkiler ve `cfg/sound.cfg` içinde saklanır. Değiştirmek `ZX_CAP_SOUND` ister
-- `sound` bulunan çıkışları gösterir, `sound 50`, `sound mute`, `sound unmute` düzeyi değiştirir, `sound all` kartın bütün parçalarını döker. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
+- `sound` bulunan çıkışları gösterir, `sound 50`, `sound mute`, `sound unmute` düzeyi değiştirir, `sound all` kartın bütün parçalarını döker. Aynı döküm açılışta ve ses çalarken kendiliğinden `var/log/sound.log` dosyasına yazılır; dosya, disk başka bir bilgisayara takılınca oradan okunabilir. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
 
 ---
 
@@ -1796,6 +1794,7 @@ Diskte yalnızca parolanın tuzlu özeti durur. Eski sürümden kalan `cfg/login
 Çekirdek, açılışta kademeli olarak **kendini test eder** — seri porta PASS/FAIL raporu basar.
 
 ```bash
+make check64     # ortak kod 64 bite uygun mu (derlemez, yalnızca denetler; make test bunu da yapar)
 make test        # ekransız QEMU; başarısızsa make hata koduyla biter (tam çıktı: build/test.log)
 make test TEST_MEM=128M   # başka bir bellek miktarıyla
 make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
@@ -1838,7 +1837,7 @@ make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, k
 sudo apt install gcc-multilib nasm qemu-system-x86 python3 make
 ```
 
-`gcc` (32-bit destekli), `ld`, `objcopy`, `nasm`, `python3`, `qemu-system-i386`.
+`gcc` (32-bit destekli), `ld`, `objcopy`, `nasm`, `python3`, `qemu-system-i386` (64 bit için `qemu-system-x86_64`).
 
 ### Derleme
 
@@ -1850,6 +1849,10 @@ make clean
 make all
 # → zerux.img
 ```
+
+64 bit için aynı hedefler `ARCH=x86_64` ile çalışır: `make ARCH=x86_64 run`, `make ARCH=x86_64 test`. Mimari değişince
+nesne dosyaları kendiliğinden yeniden derlenir. Mimariye özel kod `kernel/arch/x86/` ve `kernel/arch/x86_64/` klasörlerindedir;
+ortak kod onlarla yalnızca `arch.h`, `gdt.h`, `idt.h`, `tss.h` ve `vmm.h` üzerinden konuşur.
 
 **Derleme bayrakları:**
 

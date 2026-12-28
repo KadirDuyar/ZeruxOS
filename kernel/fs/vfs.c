@@ -20,6 +20,7 @@
 #include "timer.h"
 #include "zerux/abi.h"
 #include "cpu.h"
+#include "security.h"
 #include <stdbool.h>
 
 #define MAX_MOUNTS 8
@@ -32,13 +33,14 @@ typedef struct {
 static vfs_mount_t g_mounts[MAX_MOUNTS];
 static uint32_t    g_mount_count = 0;
 
-/* Global Çekirdek File Descriptor Tablosu (0..15) */
+/* Bütün sistemin açık dosyaları */
 typedef struct {
     vfs_node_t *node;
     uint32_t    offset;
     uint32_t    flags;
     int         used;
     uint32_t    refs;    /* dup / miras referans sayısı; 0 olunca node kapanır */
+    char        owner[ZX_USER_MAX];      /* açan kullanıcı (sec_quota_take) */
 } fd_entry_t;
 
 static fd_entry_t g_fd_table[VFS_MAX_FDS];
@@ -191,6 +193,7 @@ static int32_t vfs_alloc_fd_nl(vfs_node_t *node, uint32_t flags) {
     }
 
     if (fd == -1) return -1;
+    if (!sec_quota_take(g_fd_table[fd].owner, g_fd_table[0].owner, sizeof(fd_entry_t), VFS_MAX_FDS, SEC_USER_FILES, SEC_ALL_FILES)) return -1;
 
     g_fd_table[fd].node   = node;
     g_fd_table[fd].offset = 0;
@@ -269,6 +272,7 @@ static int32_t vfs_close_nl(int32_t fd) {
     g_fd_table[fd].offset = 0;
     g_fd_table[fd].used   = 0;
     g_fd_table[fd].refs   = 0;
+    g_fd_table[fd].owner[0] = '\0';
     return 0;
 }
 

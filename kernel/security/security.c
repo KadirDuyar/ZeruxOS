@@ -226,6 +226,26 @@ void sec_set_identity(task_t *t, const char *path, const task_t *launcher) {
     if (launcher != t) copy_text(t->user, sizeof(t->user), launcher && launcher->is_user ? launcher->user : KENV_USER);
 }
 
+const char *sec_quota_user(void) {
+    const task_t *t = task_get_current();
+    return t && t->is_user && kstrcmp(t->user, KENV_USER) ? t->user : "";
+}
+
+int sec_quota_take(char owner[ZX_USER_MAX], const char *first, uint32_t stride, uint32_t n, uint32_t mine, uint32_t all) {
+    const char *me = sec_quota_user();
+    if (*me) {
+        uint32_t own = 0, total = 0;
+        for (uint32_t i = 0; i < n; i++, first += stride) {
+            if (!*first) continue;
+            total++;
+            if (!kstrcmp(first, me)) own++;
+        }
+        if (own >= mine || total >= all) return 0;
+    }
+    copy_text(owner, ZX_USER_MAX, me);
+    return 1;
+}
+
 int sec_has(uint32_t need) {
     const task_t *t = task_get_current();
     return !t || !t->is_user || (t->caps & need) != 0;

@@ -25,8 +25,8 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 LEVEL = re.compile(r"\[ *\d+\.\d{3}\] ([EW]) ")
 FAULT = re.compile(r"\*\*\* (KERNEL PANIC|kernel oops|process fault):")
 TASK = re.compile(r"task\s*: pid=\d+ '([^']*)' \((user|kernel)")
-ADDR = re.compile(r"0x[0-9a-f]{8}")
-FAULT_MAX_LINES = 14
+ADDR = re.compile(r"0x[0-9a-f]{8,16}")
+FAULT_MAX_LINES = 18
 
 
 def symbol(elf, addr):
@@ -64,7 +64,7 @@ def analyze(text, qemu_text="", resolve=symbol):
                 elf = f"user_apps/bin/{os.path.splitext(task.group(1))[0].lower()}.elf"
             for row in block:
                 faults.append(row)
-                if re.match(r"\s+(eip|stack)\s*:", row):
+                if re.match(r"\s+(ip|stack)\s*:", row):
                     names = [(a, resolve(elf, a)) for a in ADDR.findall(row)]
                     faults += [f"             {a} = {n}" for a, n in names if n]
             faults.append("")

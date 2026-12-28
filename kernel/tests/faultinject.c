@@ -122,13 +122,14 @@ static void oom_heap(void) {
 }
 
 static void oom_frames(void) {
-    uint32_t *list = NULL, *p, n = 0;
-    while ((p = pmm_alloc_block()) != NULL) { *p = (uint32_t)list; list = p; n++; }
+    void **list = NULL, **p;
+    uint32_t n = 0;
+    while ((p = pmm_alloc_block()) != NULL) { *p = list; list = p; n++; }
     int32_t fd = vfs_open("/disk/fat0/bin/hello.elf", 0);
     if (fd >= 0) vfs_close(fd);
     int pid = child(quick, "oomf", NULL);
     task_sleep_ms(300);
-    while (list) { uint32_t *nx = (uint32_t *)*list; pmm_free_block(list); list = nx; }
+    while (list) { void **nx = *list; pmm_free_block(list); list = nx; }
     int32_t st;
     if (pid > 0) reap(pid, &st, 2000);
     serial_printf("INJECT not: %u sayfa tuketilip geri verildi\n", n);
@@ -189,7 +190,7 @@ static void perf(const char *tag) {
 
 static int run_stress(const char *seed, const char *count) {
     const char *av[] = { "stress", seed, count, NULL };
-    return elf32_spawn("/disk/fat0/bin/stress.elf", av, NULL, 0);
+    return elf_spawn("/disk/fat0/bin/stress.elf", av, NULL, 0);
 }
 
 static void perf_io(void) {

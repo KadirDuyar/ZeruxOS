@@ -269,6 +269,6 @@ void bar_tick(int dirty) {
         if (g_snd.volume == was.volume && g_snd.mute == was.mute) bar_save_sound();       /* bir saniyedir oynanmıyor */
     }
     uint16_t t[7];
-    if (syscall2(ZX_SYS_TIME, 1, (int)t) == 0 && t[5] != g_time[5]) { memcpy(g_time, t, sizeof(t)); dirty = 1; }
+    if (syscall2(ZX_SYS_TIME, 1, (intptr_t)t) == 0 && t[5] != g_time[5]) { memcpy(g_time, t, sizeof(t)); dirty = 1; }
     if (dirty) draw();
 }

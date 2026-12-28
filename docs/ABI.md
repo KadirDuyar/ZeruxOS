@@ -20,8 +20,8 @@ için **yalnızca** bu dosya düzenlenir.
 | Konu | Davranış |
 |---|---|
 | Başlangıç yığını | `[esp]=argc`, `[esp+4]=argv`, `[esp+8]=envp` (ikisi de NULL ile biter). crt0 `environ = envp` yapar ve `main(argc, argv, envp)` çağırır. |
-| Yükleme adresi | `0x50000000` (`user_apps/linker.ld`); program ve heap'i `0x7FDF0000`'a kadar büyüyebilir (~766 MB). |
-| User stack | 32 KB, `0x7FEF8000..0x7FF00000`; altı map'lenmemiş koruma alanı (taşma = page fault). |
+| Yükleme adresi | `0x50000000` (`user_apps/linker.ld`); program ve heap'i `0x78000000`'a kadar büyüyebilir (640 MB). |
+| User stack | En çok 8 MB, `0x7F700000..0x7FF00000`; ilk 32 KB baştan ayrılır, altı dokundukça gelir. Onun altı map'lenmemiş koruma alanı (taşma = program biter). 64 bitte aynı düzen `0x80C0000000`'ın hemen altındadır. |
 | `spawn` / `spawnve` | posix_spawn benzeri: yeni işlem, ebeveyn devam eder. **fd'ler (referans sayılarak), cwd ve verilen envp miras alınır.** `envp == NULL` → ebeveynin başlangıç ortamı. |
 | `execve` | Çağıran işlemin görüntüsünü değiştirir; pid, ebeveyn, fd'ler ve cwd korunur. Hata durumunda eski görüntü dokunulmadan kalır. |
 | Çıkış | `exit` anında tüm fd'ler kapanır (pipe yazarı bitince okuyucu EOF alır); zombi `waitpid` ile toplanır. |

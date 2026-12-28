@@ -80,7 +80,7 @@ static inline int ksprintf(char *buf, const char *fmt, ...) {
     }
     *ptr = '\0';
     va_end(args);
-    return ptr - buf;
+    return (int)(ptr - buf);
 }
 
 #endif

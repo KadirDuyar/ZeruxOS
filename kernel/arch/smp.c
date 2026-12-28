@@ -9,6 +9,7 @@
 #include "smp.h"
 #include "tss.h"
 #include "acpi.h"
+#include "arch.h"
 #include "boot_cfg.h"
 #include "cpu.h"
 #include "gdt.h"
@@ -20,7 +21,6 @@
 #include "vmm.h"
 #include <stddef.h>
 
-#define AP_TRAMP_PHYS   0x6000u          /* smp_asm.asm: AP_BASE; SIPI vektörü = adres >> 12 */
 #define AP_STACK_SIZE   8192u
 
 #define LAPIC_ID        0x020u
@@ -43,7 +43,6 @@
 #define VEC_SPURIOUS    0xFFu
 #define MSR_APIC_BASE   0x1Bu
 
-extern uint8_t ap_tramp_start[], ap_tramp_params[], ap_tramp_end[];
 extern void smp_ipi_stub(void);
 extern void smp_spurious_stub(void);
 
@@ -86,8 +85,8 @@ static int lapic_map(void) {
     if (!(d & (1u << 9)) || !(d & (1u << 5))) return -1;                /* APIC ve MSR */
     __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(MSR_APIC_BASE));
     if (!(lo & (1u << 11)) || (lo & (1u << 10)) || hi) return -1;       /* kapalı, x2APIC ya da 4 GB üstü */
-    uint32_t phys = lo & 0xFFFFF000u;
-    if (phys < VMM_USER_END) return -1;                                 /* birebir haritası çakışırdı */
+    uintptr_t phys = lo & 0xFFFFF000u;
+    if (phys < ARCH_MMIO_MIN) return -1;                                /* birebir haritası çakışırdı */
     if (vmm_map_page(vmm_get_kernel_page_directory(), phys, phys,
                      VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_CACHE_DISABLE) < 0) return -1;
     g_lapic = (volatile uint8_t *)phys;
@@ -178,17 +177,7 @@ static int start_cpu(int i) {
     uint8_t *stack = kmalloc(AP_STACK_SIZE);
     if (!stack) return -1;
 
-    uint32_t *param = (uint32_t *)(AP_TRAMP_PHYS + (uint32_t)(ap_tramp_params - ap_tramp_start));
-    uint32_t cr4;
-    __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
-    param[0] = (uint32_t)vmm_get_kernel_page_directory();
-    param[1] = cr4;
-    param[2] = cpu_read_cr0();
-    param[3] = ((uint32_t)stack + AP_STACK_SIZE) & ~15u;
-    param[4] = (uint32_t)smp_ap_main;
-    __sync_synchronize();
-
-    uint32_t sipi = ICR_STARTUP | (AP_TRAMP_PHYS >> 12);
+    uint32_t sipi = ICR_STARTUP | arch_ap_prepare((uintptr_t)stack + AP_STACK_SIZE, smp_ap_main);
     if (send_ipi(g_cpu[i].apic_id, ICR_INIT) == 0) {
         delay_ms(10);
         send_ipi(g_cpu[i].apic_id, sipi);
@@ -211,8 +200,8 @@ void smp_init(void) {
     if (!boot_cfg_int("smp", 1)) { kinfo("smp", "%d CPUs found, others stay off (smp=0)", n); return; }
     if (lapic_map() < 0) { kwarn("smp", "%d CPUs found but the local APIC is not usable", n); return; }
 
-    idt_set_gate(VEC_IPI, (uint32_t)smp_ipi_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
-    idt_set_gate(VEC_SPURIOUS, (uint32_t)smp_spurious_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
+    idt_set_gate(VEC_IPI, (uintptr_t)smp_ipi_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
+    idt_set_gate(VEC_SPURIOUS, (uintptr_t)smp_spurious_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
     lapic_enable_bsp();
 
     g_cpu[0].apic_id = (uint8_t)(lapic_read(LAPIC_ID) >> 24);
@@ -221,9 +210,6 @@ void smp_init(void) {
     for (int i = 0; i < n && count < SMP_MAX_CPUS; i++)
         if (ids[i] != g_cpu[0].apic_id) g_cpu[count++].apic_id = ids[i];
     g_cpu_count = count;
-
-    volatile uint8_t *dst = (volatile uint8_t *)AP_TRAMP_PHYS;
-    for (uint32_t i = 0; i < (uint32_t)(ap_tramp_end - ap_tramp_start); i++) dst[i] = ap_tramp_start[i];
 
     for (int i = 1; i < count; i++)
         if (start_cpu(i) < 0) kwarn("smp", "CPU %d (APIC %u) did not start", i, g_cpu[i].apic_id);

@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Task State Segment (TSS) Driver Implementasyonu
- * File: kernel/arch/tss.c
+ * File: kernel/arch/x86/tss.c
  * =============================================================================
  *
  * TSS, x86 mimarisinde User Mode (Ring 3) -> Kernel Mode (Ring 0) kesme ve
@@ -52,7 +52,7 @@ void tss_init(uint16_t kernel_ss, uint32_t kernel_esp) {
  * Her görev değişiminde (context switch) çağrılarak TSS.esp0 güncellenir.
  * Böylece Ring 3'te çalışan görev bir kesme aldığında CPU bu stack'e zıplar.
  */
-void tss_set_kernel_stack(uint32_t esp0) {
+void tss_set_kernel_stack(uintptr_t esp0) {
     g_tss.esp0 = esp0;
 }
 
@@ -80,7 +80,7 @@ extern void double_fault_entry(void);        /* isr_asm.asm */
 
 tss_entry_t *tss_get_main(void) { return &g_tss; }
 
-void tss_init_double_fault(uint32_t cr3) {
+void tss_init_double_fault(uintptr_t cr3) {
     g_df_tss.cr3    = cr3;
     g_df_tss.eip    = (uint32_t)double_fault_entry;
     g_df_tss.eflags = 0x2;

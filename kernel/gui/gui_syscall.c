@@ -37,19 +37,19 @@
 #include "timer.h"
 #include "cpu.h"
 
-static int u_ok_r(task_t *t, uint32_t addr, uint32_t len) {
+static int u_ok_r(task_t *t, uintptr_t addr, uint32_t len) {
     return t && vmm_user_range_ok(t->page_directory, addr, len, 0);
 }
 
-static int u_ok_w(task_t *t, uint32_t addr, uint32_t len) {
+static int u_ok_w(task_t *t, uintptr_t addr, uint32_t len) {
     return t && vmm_user_range_ok(t->page_directory, addr, len, 1);
 }
 
 static int copy_user_str(task_t *t, const char *ustr, char *dst, uint32_t max_len) {
     if (!t || !ustr || !dst || max_len == 0) return -ZX_EFAULT;
     for (uint32_t i = 0; i < max_len; i++) {
-        if (i == 0 || (((uint32_t)ustr + i) & 0xFFFu) == 0) {
-            if (!u_ok_r(t, (uint32_t)(ustr + i), 1)) return -ZX_EFAULT;
+        if (i == 0 || (((uintptr_t)ustr + i) & 0xFFFu) == 0) {
+            if (!u_ok_r(t, (uintptr_t)(ustr + i), 1)) return -ZX_EFAULT;
         }
         char c = ustr[i];
         dst[i] = c;
@@ -104,15 +104,17 @@ static void gui_user_win_release(void *ptr) {
     irq_restore(fl);
 }
 
-static uint32_t find_free_gui_va(task_t *curr, uint32_t byte_size) {
+_Static_assert(USER_GUI_END <= USER_HEAP_LIMIT, "pencereler yigina degmemeli");
+
+static uintptr_t find_free_gui_va(task_t *curr, uint32_t byte_size) {
     if (byte_size == 0 || (byte_size & 0xFFFu) != 0) return 0;
     if (byte_size > USER_GUI_END - USER_GUI_BASE) return 0;
 
     page_directory_t *pdir = curr->page_directory;
-    uint32_t limit = USER_GUI_END - byte_size;
-    for (uint32_t cand = USER_GUI_BASE; cand <= limit; ) {
+    uintptr_t limit = USER_GUI_END - byte_size;
+    for (uintptr_t cand = USER_GUI_BASE; cand <= limit; ) {
         bool busy = false;
-        uint32_t next = cand;
+        uintptr_t next = cand;
         for (uint32_t off = 0; off < byte_size; off += VMM_PAGE_SIZE) {
             if (vmm_user_range_ok(pdir, cand + off, 1, 0)) {
                 busy = true;
@@ -128,7 +130,7 @@ static uint32_t find_free_gui_va(task_t *curr, uint32_t byte_size) {
 }
 
 /* 50: ZX_SYS_WIN_CREATE (const struct zx_win_create *req) -> win_id | -errno */
-int32_t sys_win_create_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_create_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
@@ -178,7 +180,7 @@ int32_t sys_win_create_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* 51: ZX_SYS_WIN_DESTROY (win_id) -> 0 | -errno */
-int32_t sys_win_destroy_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_destroy_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
@@ -200,7 +202,7 @@ int32_t sys_win_destroy_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* 52: ZX_SYS_WIN_MAP (win_id, struct zx_win_surface *out) -> 0 | -errno */
-int32_t sys_win_map_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_map_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
@@ -221,10 +223,10 @@ int32_t sys_win_map_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     uint32_t width = surf->width;
     uint32_t height = surf->height;
     uint32_t pitch = surf->pitch;
-    uint32_t kva = (uint32_t)(uintptr_t)surf->pixels;
+    uintptr_t kva = (uintptr_t)surf->pixels;
 
     if (w->mapped_va != 0 && w->mapped_surf == surf) {
-        uint32_t existing = w->mapped_va;
+        uintptr_t existing = w->mapped_va;
         irq_restore(fl);
         struct zx_win_surface *out = (struct zx_win_surface *)arg2;
         out->pixels    = existing;
@@ -240,7 +242,7 @@ int32_t sys_win_map_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
         return -ZX_EINVAL;
     }
 
-    uint32_t user_va = find_free_gui_va(curr, byte_size);
+    uintptr_t user_va = find_free_gui_va(curr, byte_size);
     if (user_va == 0) {
         irq_restore(fl);
         return -ZX_ENOMEM;
@@ -250,10 +252,10 @@ int32_t sys_win_map_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     page_directory_t *updir = curr->page_directory;
     uint32_t mapped = 0;
     for (; mapped < byte_size; mapped += VMM_PAGE_SIZE) {
-        uint32_t phys = vmm_get_physical_address(kpdir, kva + mapped);
+        uintptr_t phys = vmm_get_physical_address(kpdir, kva + mapped);
         if (phys == 0 ||
             vmm_map_page(updir, user_va + mapped, phys,
-                         VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_SHARED) != 0) {
+                         VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_SHARED | VMM_FLAG_NOEXEC) != 0) {
             for (uint32_t back = 0; back < mapped; back += VMM_PAGE_SIZE) {
                 vmm_unmap_page(updir, user_va + back);
             }
@@ -279,7 +281,7 @@ int32_t sys_win_map_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* 53: ZX_SYS_WIN_DAMAGE (win_id, const struct zx_rect *rect) -> 0 | -errno */
-int32_t sys_win_damage_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_damage_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
@@ -299,7 +301,7 @@ int32_t sys_win_damage_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* 54: ZX_SYS_WIN_EVENT (win_id, struct zx_event *ev, timeout_ms) -> 1 | 0 | -errno */
-int32_t sys_win_event_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_event_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
     if (!u_ok_w(curr, arg2, sizeof(struct zx_event))) return -ZX_EFAULT;
@@ -326,12 +328,12 @@ int32_t sys_win_event_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* 55: ZX_SYS_WIN_SET (win_id, cmd, arg) -> 0 | -errno */
-int32_t sys_win_set_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_set_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
 
     int32_t win_id = (int32_t)arg1;
-    uint32_t cmd = arg2;
+    uint32_t cmd = (uint32_t)arg2;
     if (win_id < 0 || win_id >= WM_MAX_WINDOWS) return -ZX_EINVAL;
     window_t *w = wm_get_window(win_id);
     if (!w || w->close_requested) return -ZX_ENOENT;
@@ -353,7 +355,7 @@ int32_t sys_win_set_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     }
     if (cmd == ZX_WIN_SET_STATE) {
         if (arg3 > ZX_WIN_STATE_MAXIMIZED) return -ZX_EINVAL;
-        wm_set_state(win_id, arg3);
+        wm_set_state(win_id, (uint32_t)arg3);
         return 0;
     }
 
@@ -408,7 +410,7 @@ int32_t sys_win_set_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
                 int r = sec_check(ZX_CAP_UI_SYSTEM, "window layer");
                 if (r < 0) return r;
             }
-            wm_set_layer(win_id, arg3);
+            wm_set_layer(win_id, (uint32_t)arg3);
             return 0;
         default:
             return -ZX_EINVAL;
@@ -416,12 +418,12 @@ int32_t sys_win_set_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* 56: ZX_SYS_WIN_GET (win_id, cmd, arg) -> değer | -errno */
-int32_t sys_win_get_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+intptr_t sys_win_get_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZX_EPERM;
 
     int32_t win_id = (int32_t)arg1;
-    uint32_t cmd = arg2;
+    uint32_t cmd = (uint32_t)arg2;
 
     switch (cmd) {
         case ZX_WIN_GET_SCREEN: {

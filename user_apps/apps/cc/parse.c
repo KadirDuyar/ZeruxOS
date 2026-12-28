@@ -7,7 +7,7 @@
 #define FIX_MAX   8192
 #define PARAM_MAX 8
 #define CASE_MAX  256
-#define NEST_MAX  40                 /* iç içe geçme sınırı: derleyicinin kendi yığını 32 KB */
+#define NEST_MAX  40                 /* iç içe geçme sınırı: derleyicinin kendi özyinelemesi */
 
 enum { S_LOCAL, S_GLOBAL, S_FUNC };
 typedef struct { char name[NAME_MAX]; int kind, type, val; } sym_t;     /* val: ebp'ye uzaklık | adres | işlev sırası */

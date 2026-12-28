@@ -158,15 +158,15 @@ void rtl8139_init(void) {
     kinfo("nic", "RTL8139 io 0x%x irq %u, MAC %s", rtl_io_base, rtl_irq, mac_str);
 
     /* Allocate RX Buffer (needs to be 8K + 16 bytes = approx 3 pages) */
-    rx_buffer = (uint8_t*)pmm_alloc_blocks(3);
+    rx_buffer = (uint8_t*)pmm_alloc_dma(3);
     if (!rx_buffer) {
         kerr("nic", "Could not allocate RX Buffer!");
         return;
     }
-    outl(rtl_io_base + RTL8139_RX_BUF, (uint32_t)rx_buffer);
+    outl(rtl_io_base + RTL8139_RX_BUF, dma_addr(rx_buffer));
 
     /* Allocate TX Buffers (4 buffers, each 2K bytes) -> 2 pages total */
-    uint8_t *tx_mem = (uint8_t*)pmm_alloc_blocks(2);
+    uint8_t *tx_mem = (uint8_t*)pmm_alloc_dma(2);
     for (int i = 0; i < 4; i++) {
         tx_buffers[i] = tx_mem + (i * 2048);
     }
@@ -238,7 +238,7 @@ bool rtl8139_send_packet(const void *data, uint32_t len) {
     }
 
     /* Write TX physical address */
-    outl(rtl_io_base + RTL8139_TX_ADDR0 + (slot * 4), (uint32_t)dst);
+    outl(rtl_io_base + RTL8139_TX_ADDR0 + (slot * 4), dma_addr(dst));
 
     /* Write length to trigger transmission */
     outl(rtl_io_base + RTL8139_TX_STATUS0 + (slot * 4), len);

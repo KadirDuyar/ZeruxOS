@@ -259,7 +259,7 @@ int icons_label(const char *name, char a[48], char b[48]) {
     a[rest - name] = '\0';
     if (*rest == ' ') rest++;
     int left = zui_utf8_count(rest, strlen(rest)), fit = left > IC_LINE ? IC_LINE - 2 : left;
-    int bytes = zui_utf8_skip(rest, fit) - rest;
+    int bytes = (int)(zui_utf8_skip(rest, fit) - rest);
     memcpy(b, rest, bytes);
     strcpy(b + bytes, left > IC_LINE ? ".." : "");
     return 2;

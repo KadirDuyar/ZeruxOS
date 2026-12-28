@@ -1,19 +1,19 @@
 ; =============================================================================
 ; ZeruX OS — Low-Level Assembly Syscall Gate (int 0x80)
-; File: kernel/arch/syscall_asm.asm
+; File: kernel/arch/x86/syscall_asm.asm
 ; =============================================================================
 ;
 ; Ring 3 (User Mode) uygulamaları `int 0x80` fırlattığında IDT Gate 0x80 (128)
 ; bu stub'a zıplar.
 ;
-; registers_t layout (isr.h) şu sırayla stack'te:
+; registers_t (arch.h) şu sırayla stack'te:
 ;   gs, fs, es, ds  (4 push)   ← registers_t başlangıcı (en düşük adres)
 ;   edi,esi,ebp,esp,ebx,edx,ecx,eax  (pusha)
 ;   int_no, err_code  (bizim push'larımız)
 ;   eip, cs, eflags   (CPU auto)
 ;   useresp, ss       (CPU auto, ring3 geçişte)
 ;
-; DİKKAT: registers_t içindeki alan sırası (isr.h):
+; DİKKAT: registers_t içindeki alan sırası (arch.h):
 ;   ds, edi, esi, ebp, esp, ebx, edx, ecx, eax, int_no, err_code, eip, cs, eflags, useresp, ss
 ; Bu yapı SADECE 1 segment alanı (ds) içerdiğinden, burada da yalnızca ds push ediyoruz.
 ; =============================================================================
@@ -43,9 +43,6 @@ syscall_stub:
     push esp                    ; `registers_t *regs` parametresini stack'e koy
     call syscall_handler_c      ; C Syscall Handler'ı çağır
     add esp, 4                  ; Parametreyi temizle
-
-    ; Dönen değeri (EAX) sakla — popa EAX'i ezer, önce koy
-    mov [esp + 32], eax         ; pusha'daki EAX slotunu güncelle (offset: ds=0, edi=4..eax=32)
 
     pop ds                      ; DS'i geri yükle (ES/FS/GS zaten kernel data)
     ; ES, FS, GS'i de user data selector'a geri döndür

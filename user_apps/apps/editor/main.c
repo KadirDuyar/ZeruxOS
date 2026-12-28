@@ -145,7 +145,7 @@ static void update_title(void) {
         const char *q = p;
         zui_utf8_next(&q);
         if (q - title >= ZX_WIN_TITLE_MAX) break;
-        n = q - title;
+        n = (int)(q - title);
         p = q;
     }
     memcpy(cut, title, (size_t)n);

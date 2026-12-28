@@ -72,7 +72,7 @@ typedef struct {
 static drive_t  g_drive[MAX_DRIVES];
 static uint32_t g_drives;
 
-static void copy(void *d, const void *s, uint32_t n) { __asm__ volatile ("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); }
+static void copy(void *d, const void *s, uintptr_t n) { __asm__ volatile ("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); }
 
 /* (yazmaç & maske) == değer olana dek bekler; 0 | -1 (süre doldu) */
 static int wait_reg(const volatile uint32_t *r, uint32_t mask, uint32_t value, uint32_t ms) {
@@ -126,7 +126,7 @@ static int issue(drive_t *d, uint8_t cmd, uint32_t lba, uint32_t count, uint32_t
     f[8]  = ext ? (uint8_t)(lba >> 24) : 0;
     f[12] = (uint8_t)count;              /* 28 bitte 256 -> 0 */
     f[13] = ext ? (uint8_t)(count >> 8) : 0;
-    m->table.addr  = cmd == ATA_IDENTIFY ? (uint32_t)m->id : (uint32_t)d->buf;
+    m->table.addr  = cmd == ATA_IDENTIFY ? dma_addr(m->id) : dma_addr(d->buf);
     m->table.bytes = bytes - 1;
     m->head[0].done = 0;
     m->head[0].info = 5u | (write && bytes ? 1u << 6 : 0) | (bytes ? 1u << 16 : 0);
@@ -221,15 +221,15 @@ static void port_init(volatile uint32_t *r, uint32_t port, int spin_up) {
     if (g_drives == MAX_DRIVES) { kwarn("ahci", "port %u ignored: too many disks", port); return; }
 
     drive_t *d = &g_drive[g_drives];
-    if (!d->mem) d->mem = pmm_alloc_block();         /* disk çıkmazsa sonraki porta kalır */
-    if (!d->buf) d->buf = pmm_alloc_blocks(BUF_PAGES);
+    if (!d->mem) d->mem = pmm_alloc_dma(1);         /* disk çıkmazsa sonraki porta kalır */
+    if (!d->buf) d->buf = pmm_alloc_dma(BUF_PAGES);
     if (!d->mem || !d->buf) { kerr("ahci", "out of memory"); return; }
     for (int i = 0; i < 1024; i++) ((volatile uint32_t *)d->mem)[i] = 0;
-    d->mem->head[0].table = (uint32_t)&d->mem->table;
+    d->mem->head[0].table = dma_addr(&d->mem->table);
     d->r = r;
-    r[CLB]  = (uint32_t)d->mem;
+    r[CLB]  = dma_addr(d->mem);
     r[CLBU] = 0;
-    r[FB]   = (uint32_t)d->mem->received;
+    r[FB]   = dma_addr(d->mem->received);
     r[FBU]  = 0;
     r[SERR] = r[SERR];
     r[CMD] |= CMD_FRE;

@@ -8,10 +8,10 @@
 #define SYS_WRITE   1
 #define SYS_DEVICE_EXT 28 /* Extended Device IOCTL syscall */
 
-extern int syscall4(int sys_num, int arg1, int arg2, int arg3, int arg4);
-extern int syscall3(int sys_num, int arg1, int arg2, int arg3);
-extern int syscall2(int sys_num, int arg1, int arg2);
-extern int syscall1(int sys_num, int arg1);
+extern intptr_t syscall4(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3, intptr_t arg4);
+extern intptr_t syscall3(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3);
+extern intptr_t syscall2(intptr_t sys_num, intptr_t arg1, intptr_t arg2);
+extern intptr_t syscall1(intptr_t sys_num, intptr_t arg1);
 
 /* Dosya */
 HANDLE CreateFile(LPCSTR filename, DWORD access, DWORD creation_disposition) {
@@ -25,20 +25,20 @@ HANDLE CreateFile(LPCSTR filename, DWORD access, DWORD creation_disposition) {
         flags |= 0x0100 | 0x0200; /* O_CREAT | O_EXCL */
     }
 
-    int res = syscall2(SYS_OPEN, (uint32_t)filename, flags);
+    int res = syscall2(SYS_OPEN, (uintptr_t)filename, flags);
     if (res < 0) { SetLastError((DWORD)(-res)); return NULL_HANDLE; }
     return (HANDLE)res;
 }
 
 BOOL ReadFile(HANDLE file, void* buffer, DWORD bytes_to_read, DWORD* bytes_read_out) {
-    int res = syscall3(SYS_READ, (uint32_t)file, (uint32_t)buffer, bytes_to_read);
+    int res = syscall3(SYS_READ, (uint32_t)file, (uintptr_t)buffer, bytes_to_read);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     if (bytes_read_out) *bytes_read_out = (DWORD)res;
     return TRUE;
 }
 
 BOOL WriteFile(HANDLE file, const void* buffer, DWORD bytes_to_write, DWORD* bytes_written_out) {
-    int res = syscall3(SYS_WRITE, (uint32_t)file, (uint32_t)buffer, bytes_to_write);
+    int res = syscall3(SYS_WRITE, (uint32_t)file, (uintptr_t)buffer, bytes_to_write);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     if (bytes_written_out) *bytes_written_out = (DWORD)res;
     return TRUE;
@@ -52,7 +52,7 @@ DWORD SetFilePointer(HANDLE file, LONG distance, DWORD move_method) {
 }
 
 BOOL DeleteFile(LPCSTR filename) {
-    int res = syscall1(43 /* ZX_SYS_UNLINK */, (uint32_t)filename);
+    int res = syscall1(43 /* ZX_SYS_UNLINK */, (uintptr_t)filename);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;
 }
@@ -65,8 +65,8 @@ HANDLE OpenDevice(LPCSTR device_name) {
 
 BOOL DeviceIoControl(HANDLE device, DWORD control_code, void* in_buffer, DWORD in_size, void* out_buffer, DWORD out_size, DWORD* bytes_returned) {
     /* Kernel'e struct pointer atilacak, 3 arguman yetmedigi icin user space'te struct paketlenir */
-    uint32_t args[4] = { (uint32_t)in_buffer, in_size, (uint32_t)out_buffer, out_size };
-    int res = syscall3(SYS_DEVICE_EXT, (uint32_t)device, control_code, (uint32_t)&args);
+    uintptr_t args[4] = { (uintptr_t)in_buffer, in_size, (uintptr_t)out_buffer, out_size };
+    int res = syscall3(SYS_DEVICE_EXT, (uint32_t)device, control_code, (uintptr_t)&args);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     if (bytes_returned) *bytes_returned = (DWORD)res;
     return TRUE;

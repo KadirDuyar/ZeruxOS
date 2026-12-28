@@ -51,7 +51,7 @@ int cmd_version(int argc, char **argv, char *out, uint32_t max) {
         vfs_close(fd);
         if (bytes > 0) cmd_printf(out, max, "[VERSION] %s\n", buf);
     } else {
-        cmd_printf(out, max, "ZeruX " ZERUX_VERSION " (IA-32)\n");
+        cmd_printf(out, max, "ZeruX " ZERUX_VERSION " (" ARCH_NAME ")\n");
     }
     return 0;
 }

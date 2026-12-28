@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Interrupt Descriptor Table (IDT) Implementasyonu
- * File: kernel/arch/idt.c
+ * File: kernel/arch/x86/idt.c
  * =============================================================================
  *
  * Bu dosya 256 elemanlı IDT tablosunu bellekte tahsis eder, kapıları doldurur
@@ -37,7 +37,7 @@ static idtr_t     idtr;
  *    sel   : Segment Selector (0x08 = Kernel Code Segment)
  *    flags : Gate erişim bayrakları (örn: IDT_FLAGS_KERNEL_INT)
  */
-void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags) {
+void idt_set_gate(uint8_t num, uintptr_t base, uint16_t sel, uint8_t flags) {
     idt[num].low_offset  = (uint16_t)(base & 0xFFFF);
     idt[num].selector    = sel;
     idt[num].always0     = 0;

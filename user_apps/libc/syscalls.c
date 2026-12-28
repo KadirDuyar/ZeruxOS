@@ -13,93 +13,93 @@
 
 int errno = 0;
 
-int syscall0(int eax) {
-    int ret;
+intptr_t syscall0(intptr_t eax) {
+    intptr_t ret;
     __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax) : "memory");
     return ret;
 }
 
-int syscall1(int eax, int ebx) {
-    int ret;
+intptr_t syscall1(intptr_t eax, intptr_t ebx) {
+    intptr_t ret;
     __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx) : "memory");
     return ret;
 }
 
-int syscall2(int eax, int ebx, int ecx) {
-    int ret;
+intptr_t syscall2(intptr_t eax, intptr_t ebx, intptr_t ecx) {
+    intptr_t ret;
     __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx) : "memory");
     return ret;
 }
 
-int syscall3(int eax, int ebx, int ecx, int edx) {
-    int ret;
+intptr_t syscall3(intptr_t eax, intptr_t ebx, intptr_t ecx, intptr_t edx) {
+    intptr_t ret;
     __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx), "d"(edx) : "memory");
     return ret;
 }
 
-int syscall4(int eax, int ebx, int ecx, int edx, int esi) {
-    int ret;
+intptr_t syscall4(intptr_t eax, intptr_t ebx, intptr_t ecx, intptr_t edx, intptr_t esi) {
+    intptr_t ret;
     __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(eax), "b"(ebx), "c"(ecx), "d"(edx), "S"(esi) : "memory");
     return ret;
 }
 
 /* Negatif dönüşü errno'ya çevir. Kernel'in eski "-1" dönüşleri EPERM olarak görünür. */
-static int sc_ret(int r) {
+static int sc_ret(intptr_t r) {
     if (r < 0) {
-        errno = -r;
+        errno = (int)-r;
         return -1;
     }
-    return r;
+    return (int)r;
 }
 
 /* ── Dosya G/Ç ─────────────────────────────────────────────────────────── */
-int write(int fd, const void *buf, int count) { return sc_ret(syscall3(SYS_WRITE, fd, (int)buf, count)); }
-int read(int fd, void *buf, int count)        { return sc_ret(syscall3(SYS_READ, fd, (int)buf, count)); }
-int open(const char *path, int flags)         { return sc_ret(syscall2(SYS_OPEN, (int)path, flags)); }
+int write(int fd, const void *buf, int count) { return sc_ret(syscall3(SYS_WRITE, fd, (intptr_t)buf, count)); }
+int read(int fd, void *buf, int count)        { return sc_ret(syscall3(SYS_READ, fd, (intptr_t)buf, count)); }
+int open(const char *path, int flags)         { return sc_ret(syscall2(SYS_OPEN, (intptr_t)path, flags)); }
 int close(int fd)                             { return sc_ret(syscall1(SYS_CLOSE, fd)); }
 int creat(const char *path)                   { return open(path, O_CREAT | O_WRONLY | O_TRUNC); }
 int lseek(int fd, int offset, int whence)     { return sc_ret(syscall3(SYS_LSEEK, fd, offset, whence)); }
 int dup(int fd)                               { return sc_ret(syscall1(SYS_DUP, fd)); }
 int dup2(int oldfd, int newfd)                { return sc_ret(syscall2(SYS_DUP2, oldfd, newfd)); }
-int pipe(int fds[2])                          { return sc_ret(syscall1(SYS_PIPE, (int)fds)); }
-int unlink(const char *path)                  { return sc_ret(syscall1(SYS_UNLINK, (int)path)); }
-int mkdir(const char *path)                   { return sc_ret(syscall1(SYS_MKDIR, (int)path)); }
+int pipe(int fds[2])                          { return sc_ret(syscall1(SYS_PIPE, (intptr_t)fds)); }
+int unlink(const char *path)                  { return sc_ret(syscall1(SYS_UNLINK, (intptr_t)path)); }
+int mkdir(const char *path)                   { return sc_ret(syscall1(SYS_MKDIR, (intptr_t)path)); }
 int pcm_open(void)                            { return sc_ret(syscall0(ZX_SYS_PCM_OPEN)); }
 int event_open(int history)                   { return sc_ret(syscall1(ZX_SYS_EVENT_OPEN, history)); }
-int umount(const char *path)                  { return sc_ret(syscall1(ZX_SYS_UMOUNT, (int)path)); }
-int rmdir(const char *path)                   { return sc_ret(syscall1(SYS_RMDIR, (int)path)); }
-int rename(const char *from, const char *to)  { return sc_ret(syscall2(ZX_SYS_RENAME, (int)from, (int)to)); }
+int umount(const char *path)                  { return sc_ret(syscall1(ZX_SYS_UMOUNT, (intptr_t)path)); }
+int rmdir(const char *path)                   { return sc_ret(syscall1(SYS_RMDIR, (intptr_t)path)); }
+int rename(const char *from, const char *to)  { return sc_ret(syscall2(ZX_SYS_RENAME, (intptr_t)from, (intptr_t)to)); }
 int kill_pid(int pid)                         { return sc_ret(syscall1(ZX_SYS_KILL, pid)); }
 int sec_caps(void)                            { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_GET, 0)); }
 int sec_data_dir(char *out, int size) {
-    int r = sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, (int)out, size));
+    int r = sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, (intptr_t)out, size));
     if (r < 0) return -1;
     return mkdir(out) == 0 || errno == EEXIST ? 0 : -1;
 }
-int sec_user(char *out, int size)             { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_USER, (int)out, size)) < 0 ? -1 : 0; }
-int sec_login(const char *user, int keep)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_LOGIN, (int)user, keep)); }
-int sec_client(const char *user)              { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_CLIENT, (int)user)); }
-int sec_attempt(const char *user, int ok)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_ATTEMPT, (int)user, ok)); }
-int sec_owner(const char *path, char out[ZX_USER_MAX]) { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_OWNER, (int)path, (int)out)); }
+int sec_user(char *out, int size)             { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_USER, (intptr_t)out, size)) < 0 ? -1 : 0; }
+int sec_login(const char *user, int keep)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_LOGIN, (intptr_t)user, keep)); }
+int sec_client(const char *user)              { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_CLIENT, (intptr_t)user)); }
+int sec_attempt(const char *user, int ok)     { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_ATTEMPT, (intptr_t)user, ok)); }
+int sec_owner(const char *path, char out[ZX_USER_MAX]) { return sc_ret(syscall3(ZX_SYS_SEC, ZX_SEC_OWNER, (intptr_t)path, (intptr_t)out)); }
 int sec_drop(int caps)                        { return sc_ret(syscall2(ZX_SYS_SEC, ZX_SEC_DROP, caps)); }
-int chdir(const char *path)                   { return sc_ret(syscall1(SYS_CHDIR, (int)path)); }
-int stat(const char *path, struct stat *st)   { return sc_ret(syscall2(SYS_STAT, (int)path, (int)st)); }
-int fstat(int fd, struct stat *st)            { return sc_ret(syscall2(SYS_FSTAT, fd, (int)st)); }
+int chdir(const char *path)                   { return sc_ret(syscall1(SYS_CHDIR, (intptr_t)path)); }
+int stat(const char *path, struct stat *st)   { return sc_ret(syscall2(SYS_STAT, (intptr_t)path, (intptr_t)st)); }
+int fstat(int fd, struct stat *st)            { return sc_ret(syscall2(SYS_FSTAT, fd, (intptr_t)st)); }
 
 char *getcwd(char *buf, int size) {
-    if (sc_ret(syscall2(SYS_GETCWD, (int)buf, size)) < 0) return 0;
+    if (sc_ret(syscall2(SYS_GETCWD, (intptr_t)buf, size)) < 0) return 0;
     return buf;
 }
 
 struct dirent *readdir(int fd, int index) {
     static struct dirent ent;
-    int r = syscall3(SYS_READDIR, fd, index, (int)&ent);
+    int r = syscall3(SYS_READDIR, fd, index, (intptr_t)&ent);
     if (r < 0) { errno = -r; return 0; }
     return (r == 1) ? &ent : 0;
 }
 
 int creat_fat0(const char *path) {
-    return sc_ret(syscall1(SYS_CREAT, (int)path)) < 0 ? -1 : 0;
+    return sc_ret(syscall1(SYS_CREAT, (intptr_t)path)) < 0 ? -1 : 0;
 }
 
 /* ── İşlemler ──────────────────────────────────────────────────────────── */
@@ -117,17 +117,17 @@ void exit(int status) {
 int waitpid(int pid) { return syscall1(SYS_WAITPID, pid); }
 
 /* POSIX wait(): herhangi bir çocuğu bekler, pid döndürür, çıkış kodu *status'a */
-int wait(int *status)                 { return sc_ret(syscall3(SYS_WAIT, -1, (int)status, 0)); }
-int wait_pid(int pid, int *status)    { return sc_ret(syscall3(SYS_WAIT, pid, (int)status, 0)); }
-int wait_nohang(int pid, int *status) { return sc_ret(syscall3(SYS_WAIT, pid, (int)status, ZX_WNOHANG)); }
+int wait(int *status)                 { return sc_ret(syscall3(SYS_WAIT, -1, (intptr_t)status, 0)); }
+int wait_pid(int pid, int *status)    { return sc_ret(syscall3(SYS_WAIT, pid, (intptr_t)status, 0)); }
+int wait_nohang(int pid, int *status) { return sc_ret(syscall3(SYS_WAIT, pid, (intptr_t)status, ZX_WNOHANG)); }
 
 #include <poll.h>
 int poll(struct pollfd *fds, unsigned int nfds, int timeout_ms) {
-    return sc_ret(syscall3(SYS_POLL, (int)fds, (int)nfds, timeout_ms));
+    return sc_ret(syscall3(SYS_POLL, (intptr_t)fds, (int)nfds, timeout_ms));
 }
 
 int spawnve(const char *path, const char **argv, char *const *envp) {
-    return sc_ret(syscall3(SYS_SPAWNVE, (int)path, (int)argv, (int)envp));
+    return sc_ret(syscall3(SYS_SPAWNVE, (intptr_t)path, (intptr_t)argv, (intptr_t)envp));
 }
 
 int spawn(const char *path, const char **argv) {
@@ -135,7 +135,7 @@ int spawn(const char *path, const char **argv) {
 }
 
 int execve(const char *path, const char **argv, char *const *envp) {
-    return sc_ret(syscall3(SYS_EXECVE, (int)path, (int)argv, (int)envp));
+    return sc_ret(syscall3(SYS_EXECVE, (intptr_t)path, (intptr_t)argv, (intptr_t)envp));
 }
 
 int execv(const char *path, const char **argv) {
@@ -205,7 +205,7 @@ int socket(int domain, int type, int protocol) {
 }
 
 int bind(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
-    return sc_ret(syscall3(SYS_BIND, sockfd, (int)addr, (int)addrlen));
+    return sc_ret(syscall3(SYS_BIND, sockfd, (intptr_t)addr, (int)addrlen));
 }
 
 int listen(int sockfd, int backlog) {
@@ -213,23 +213,23 @@ int listen(int sockfd, int backlog) {
 }
 
 int accept(int sockfd, struct sockaddr *addr, unsigned int *addrlen) {
-    return sc_ret(syscall3(SYS_ACCEPT, sockfd, (int)addr, (int)addrlen));
+    return sc_ret(syscall3(SYS_ACCEPT, sockfd, (intptr_t)addr, (intptr_t)addrlen));
 }
 
 int connect(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
-    return sc_ret(syscall3(SYS_CONNECT, sockfd, (int)addr, (int)addrlen));
+    return sc_ret(syscall3(SYS_CONNECT, sockfd, (intptr_t)addr, (int)addrlen));
 }
 
 int sendto(int sockfd, const void *buf, int len, int flags, const struct sockaddr_in *to, unsigned int tolen) {
     if (len < 0 || (to && tolen < sizeof(*to))) { errno = EINVAL; return -1; }
-    struct zx_msg m = { (uint32_t)buf, (uint32_t)len, (uint32_t)flags, to ? to->sin_addr : 0, to ? to->sin_port : 0, 0 };
-    return sc_ret(syscall2(SYS_SENDTO, sockfd, (int)&m));
+    struct zx_msg m = { (uintptr_t)buf, (uint32_t)len, (uint32_t)flags, to ? to->sin_addr : 0, to ? to->sin_port : 0, 0 };
+    return sc_ret(syscall2(SYS_SENDTO, sockfd, (intptr_t)&m));
 }
 
 int recvfrom(int sockfd, void *buf, int len, int flags, struct sockaddr_in *from, unsigned int *fromlen) {
     if (len < 0) { errno = EINVAL; return -1; }
-    struct zx_msg m = { (uint32_t)buf, (uint32_t)len, (uint32_t)flags, 0, 0, 0 };
-    int r = sc_ret(syscall2(SYS_RECVFROM, sockfd, (int)&m));
+    struct zx_msg m = { (uintptr_t)buf, (uint32_t)len, (uint32_t)flags, 0, 0, 0 };
+    int r = sc_ret(syscall2(SYS_RECVFROM, sockfd, (intptr_t)&m));
     if (r >= 0 && from) {
         memset(from, 0, sizeof(*from));
         from->sin_family = AF_INET;

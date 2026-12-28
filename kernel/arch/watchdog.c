@@ -79,7 +79,7 @@ int watchdog_start(void) {
     g_limit = (uint32_t)sec * CHECKS_PER_SEC;
     g_boss  = rd(LAPIC_ID) >> 24;                            /* görevler yalnızca ilk çekirdekte çalışır */
     g_reset = boot_cfg_int("panic_reboot", 0) > 0;
-    idt_set_gate(VEC_WATCHDOG, (uint32_t)watchdog_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
+    idt_set_gate(VEC_WATCHDOG, (uintptr_t)watchdog_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
     if (smp_call(1, guard_setup, NULL) < 0 || smp_wait(1, 2000) < 0 || !g_on) {
         kwarn("wdog", "APIC timer is not usable, lockups are not detected");
         return -1;

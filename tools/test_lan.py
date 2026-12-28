@@ -350,7 +350,7 @@ def main():
         serial, debug = (path[k].replace(".log", f"{n}.log" if n > 1 else ".log") for k in ("serial", "debug"))
         serials.append(serial)
         q = subprocess.Popen([
-            "qemu-system-i386", "-drive", f"format=raw,file={image}", "-m", mem, "-smp", "4", "-no-reboot", "-display", "none",
+            os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-smp", "4", "-no-reboot", "-display", "none",
             "-monitor", "none", "-device", "VGA,vgamem_mb=16", "-serial", f"file:{serial}", "-debugcon", f"file:{debug}",
             "-netdev", "tap,id=n1,ifname=tap0,script=no,downscript=no", "-device", f"rtl8139,netdev=n1,mac={MAC}"],
             stdin=subprocess.DEVNULL)

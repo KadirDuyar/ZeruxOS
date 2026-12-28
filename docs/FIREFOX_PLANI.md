@@ -99,6 +99,8 @@ Xvfb için ek: `listen` `accept` `getppid` `getpgrp` `fchmod` `link` `msync` `se
 
 ### 2.3 Başta `-ENOSYS` dönebilecekler (denendi)
 
+> **ESR 153 ile düzeltildi (bölüm 9):** `epoll_create1`, `eventfd2` ve `fsync` artık bu listede değil, zorunludur.
+
 `clone3` `rseq` `statx` `eventfd2` `epoll_create1` `inotify_init1` `inotify_add_watch` `prctl` `seccomp` `unshare` `capset`
 `close_range` `set_robust_list` `getrusage` `sysinfo` `fsync` `fallocate` `fadvise64` `readahead` `mincore` `flock` `umask`
 `shmget` `shmat` `shmctl` `setpriority` `getpriority` `sched_setscheduler` `sched_getscheduler` `sched_setaffinity`
@@ -271,7 +273,7 @@ ZeruX hakkındaki sözler ve eksik kalan işler incelendi. Kod yazılmadı.
 | Planın sözü | Kod |
 |---|---|
 | 32 bit, ilk 1 GB RAM, programa yaklaşık 768 MB | `VMM_RAM_LIMIT` 0x40000000, `VMM_USER_BASE` 0x50000000, `USER_HEAP_LIMIT` |
-| Program başına 16, sistemde 128 açık dosya | `TASK_MAX_FDS`, `VFS_MAX_FDS` |
+| Program başına 16, sistemde 256 açık dosya | `TASK_MAX_FDS`, `VFS_MAX_FDS` |
 | Program en çok 4 MB, tamamı belleğe okunur | `ELF_MAX_FILE_SIZE`, `elf_load_image` |
 | SSE yok, x87 durumu `fnsave` ile saklanır | `Makefile`, `fpu.c` |
 | `rename` var olanın üstüne yazmaz | `fat32.c`: `-ZX_EEXIST` |
@@ -298,7 +300,9 @@ Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekt
 
 - [ ] ★★★ **Bellek yetmezse ne olur, baştan yazılmalı:** ayrılan ama kullanılmayan bellek sayılmaz; gerçek sayfa kalmayınca hangi programın
       kapanacağı, kernel için ayrılan pay ve takas alanı olmadığı belli olmalı
-- [ ] ★★★ **Büyüyen kullanıcı yığını.** Bugün 32 KB ve sabit; Linux programları 8 MB bekler
+      _(2026-12-28: bugünkü kural daha sıkı: ayrılan ama dokunulmayan bellek de sayılır, RAM'i aşan istek baştan reddedilir. Yalnızca yığın
+      sayılmaz. Firefox'un `PROT_NONE` ayırmaları sayılmamalı; gevşetme gerekip gerekmediği o zaman ölçülür)_
+- [x] ★★★ **Büyüyen kullanıcı yığını.** Bugün 32 KB ve sabit; Linux programları 8 MB bekler _(2026-12-28: 8 MB'a kadar dokundukça gelir, iki mimaride)_
 - [ ] ★★ **Sayfa tablosu değişince öteki çekirdekler.** Bugün görevler yalnızca ilk çekirdekte çalışıyor, sorun yok. Aşama 10'da thread'ler
       dağıtılınca `munmap` ve `mprotect` öteki çekirdeklerin TLB'sini de temizlemeli; bellek kodu buna göre tasarlanmalı
 - [ ] ★★ **Program sonlandırma.** Thread'ler gelince bir işlem ölürken 80 thread'in hepsi çekirdekten güvenle çıkmalı
@@ -356,5 +360,102 @@ C bitmeden Linux kapısına başlanmaz. İlk gerçek sınav F'deki dinamik glibc
 
 ### 8.5 Denetlenmeyenler
 
-- 77 zorunlu çağrı, bellek ve thread sayıları önceki ölçümden alındı; burada yinelenmedi. ESR sürümüyle yeniden ölçülmeli.
+- 77 zorunlu çağrı, bellek ve thread sayıları önceki ölçümden alındı; burada yinelenmedi. ESR sürümüyle yeniden ölçülmeli. _(yapıldı: bölüm 9)_
 - "Yüzde şu kadarı hazır" gibi bir oran yazılmadı: çağrı sayısı işin büyüklüğünü göstermez.
+
+---
+
+## 9. ESR 153 ile yeniden ölçüm (2026-12-28)
+
+Kali'deki `firefox-esr` 153.8.0, geçici profil ve Xvfb ile izlendi. Araç: `tools/linux/trace.c` (`ptrace` ile yazıldı) ve `firefox.py`.
+Deneme sayfası: Türkçe metin, Worker, WebAssembly, `localStorage`, IndexedDB, WebM video ve ses.
+Bir çağrının gerekip gerekmediği, o çağrıya `-ENOSYS` döndürülüp sayfa yeniden açılarak denendi.
+
+### 9.1 Sonuç
+
+- Küçük ayarda **139 ayrı çağrı** kullanıldı. **63 çağrı birlikte kapatılınca** (61'i kullanılanlardan) bütün sayfa testleri yine geçti: 3/3 deneme.
+- O çalışmada geriye **79 çağrı** kaldı; ZeruX'un Linux kapısının ilk hedefi budur. Tek tek kapatılmadılar, içlerinde gereksiz olanlar bulunabilir.
+- ZeruX'ta bunların yaklaşık üçte birinin **benzeri** var (dosya, soket, `poll`, zaman). Hiçbiri Linux düzeninde değildir; numara, yapı ve hata kodu çevrilmelidir.
+
+| Alan | Gerekli 79 çağrı (parantezde bir çalışmadaki sayı) | ZeruX'ta |
+|---|---|---|
+| Bellek | `mmap` (3346) `munmap` `mprotect` (5148) `madvise` (971) `brk` `memfd_create` (133) | yalnız `sbrk` |
+| Thread | `futex` (113.517) `clone` (168) `exit` `gettid` `set_tid_address` `arch_prctl` `sched_yield` (7067) `sched_getaffinity` | `yield` |
+| İşlem | `execve` `exit_group` `wait4` `getpid` `prlimit64` | var, sınır sorgusu yok |
+| Sinyal | `rt_sigaction` `rt_sigprocmask` `rt_sigreturn` `sigaltstack` | yok |
+| Dosya | `openat` `read` `write` `writev` `pread64` `pwrite64` `lseek` `close` `fcntl` `ioctl` `ftruncate` `dup` `dup2` `pipe2` `fsync` (299) | `writev`, `pread`, `pwrite`, `fcntl`, `ftruncate`, `fsync` yok |
+| Dosya bilgisi | `newfstatat` `fstat` `statfs` `fstatfs` `access` `faccessat` `readlink` `getdents64` `getcwd` | `stat`, `fstat`, `readdir`, `getcwd` |
+| Dosya yönetimi | `mkdir` `rmdir` `rename` `unlink` `symlink` `chmod` | `symlink`, `chmod` yok |
+| Soket | `socket` `socketpair` `connect` `bind` `sendmsg` (7119) `recvmsg` (30.894) `sendto` `recvfrom` `getsockopt` `setsockopt` `getsockname` `getpeername` | yalnız TCP ve UDP; yerel soket yok |
+| Bekleme | `poll` (24.804) `ppoll` `epoll_create1` `epoll_ctl` `epoll_wait` (7751) `eventfd2` `inotify_init` | `poll` |
+| Kimlik, sistem | `getuid` `geteuid` `getgid` `getegid` `getrandom` (884) `uname` `clock_gettime` | kısmen |
+
+`chdir` kullanıldı ama kapatılarak denenmedi.
+
+### 9.2 Eski listeye göre değişenler
+
+| Çağrı | Yeni bilgi |
+|---|---|
+| `epoll_create1` | **Zorunlu.** Kapalıyken Firefox açılışta çöküyor (Rust `async-io`); eski `epoll_create` hiç kullanılmadı |
+| `fsync` | **Zorunlu.** Kapalıyken sayfa açılıyor ama `localStorage` ve IndexedDB çalışmıyor |
+| `eventfd2` | Kapalıyken ses başlamadı (1 deneme) |
+| `ppoll` | Kapalıyken GLib "poll failed" diyor, ses ve video testleri bitmedi |
+| `stat` `lstat` `fchown` `epoll_create` | Bu sürümde hiç görülmedi; eski programlar için sonra eklenir |
+| `semget` `semtimedop` `semctl` `shm*` | Yalnız ALSA'nın karıştırıcısı istiyor. Sade ses çıkışı seçilince gerekmedi |
+| `mount` `pivot_root` `chroot` `unshare` `seccomp` | Korumalı alan (`bwrap`) içindir; kapalıyken sayfa çalıştı |
+
+Yalnız `epoll_pwait` kapatıldığında 4 denemenin 3'ünde video testi süresinde bitmedi, ama öbür çağrılarla birlikte kapatıldığında 4/4 geçti. Nedeni bulunmadı.
+
+### 9.3 Parametrelerden çıkan istekler
+
+- [ ] ★★★ **`fork` şart.** İşlemlerin çoğu `execve` olmadan, `forkserver` içinden `clone` ile çoğalıyor. ZeruX'ta yalnızca `spawn` var;
+      yazılınca kopyalanan bellek (copy-on-write) gerekir (Aşama 2 ve 3)
+- [ ] ★★★ **futex:** `WAIT`, `WAKE`, `WAIT_BITSET` ve `CLOCK_REALTIME`. 12 çağrı `PRIVATE` değildi: işlemler arası da çalışmalı
+- [ ] ★★★ **Zaman aşımı kesin olmalı:** 27.056 futex beklemesi `ETIMEDOUT` ile bitti
+- [ ] ★★★ **`mmap`:** sabit adrese dosya eşleme, `MAP_SHARED`, 16 GB'lık boş ayırma (`PROT_NONE`). 9 istek hem yazılır hem çalıştırılırdı (`prot=7`)
+- [ ] ★★★ **`mprotect`:** yazılır ↔ çalıştırılır geçişi 2368'er kez
+- [ ] ★★ **`madvise`:** `DONTNEED`, `FREE`, `NOHUGEPAGE`, `DONTDUMP`, `WILLNEED`, `GUARD_INSTALL` (102, yeni glibc'nin thread yığını koruması)
+- [ ] ★★★ **Yerel soket:** `STREAM` ve `SEQPACKET`; `SCM_RIGHTS` 87 kez. X11 bağlantısı `@/tmp/.X11-unix/X…` soyut adresinden
+- [ ] ★★ **`memfd_create`:** mühür (`F_ADD_SEALS`) isteniyor
+- [ ] ★★ **Dosya kilidi:** `F_SETLK` 281 kez (SQLite)
+- [ ] ★★ **epoll:** kenar tetikleme (`EPOLLET`) ve `EPOLLONESHOT`
+- [ ] ★★ **Netlink soketi** 44 kez açıldı (ağ kartı listesi). Kapatılarak denenmedi
+- [ ] ★★ **Saat:** yalnız 7 `clock_gettime` görüldü, çünkü Linux saati vDSO ile çağrısız verir. ZeruX'ta vDSO olmazsa gerçek sayı çok yüksek olur
+
+### 9.4 Hazırlanacak ortam
+
+- **`/proc`:** `self/exe` `self/maps` `self/fd` `self/mountinfo` `self/stat` `self/statm` `self/status` `self/cmdline` `self/cgroup` `self/smaps`
+  `self/task/N/stat` `cpuinfo` `meminfo` `filesystems` `pressure/memory`
+- **`/dev`:** `null` `urandom` `shm/`. **`/sys`:** PCI aygıtlarının `class`, `vendor`, `device` dosyaları, işlemci bilgisi
+- **`/etc`:** `ld.so.cache` `nsswitch.conf` `hosts` `host.conf` `resolv.conf` `passwd` `localtime` `os-release` `fonts/`
+- **Dosyalar:** Firefox klasörü 293 MB. Açılan 189 kitaplığın toplamı 591 MB (Firefox'unkiler dahil); 200 MB'ı ekran kartı içindir
+  (`libLLVM` 151 MB, `libgallium` 51 MB). ZeruX'ta 3B hızlandırma olmayacağı için bunlarsız açılış denenmeli
+- **Bulunmasa da olan:** `nscd`, PulseAudio. D-Bus sistem soketine bağlandı, yokluğu denenmedi
+
+### 9.5 Bellek ve thread
+
+| | Olağan | Küçük ayar |
+|---|---|---|
+| İşlem (yardımcılar dahil) | 12 | 7 |
+| Thread | 207 | 129 |
+| Gerçek bellek (PSS) | 560 MB | 560 MB |
+| Ana işlemde açık dosya | 143 | 127 |
+
+Tek anlık ölçümdür ve bölüm 2 ile aynı sayfa değildir; iki tablo doğrudan karşılaştırılmamalı.
+
+### 9.6 Yazım sırası
+
+1. Statik program: `write` `exit_group` `brk` `mmap` `arch_prctl` `uname`
+2. Dinamik glibc: dosyadan `mmap`, `mprotect`, `openat` `pread64` `newfstatat`, `getrandom`, `prlimit64`, `/proc/self/exe`
+3. Thread: `clone` `futex` `set_tid_address` `madvise`, sinyaller
+4. İşlem: `fork`, `execve`, `wait4`, `pipe2`
+5. Olay ve soket: `epoll_*` `eventfd2` `ppoll` `socketpair` `sendmsg`/`recvmsg` ve `SCM_RIGHTS`, `memfd_create`
+6. Firefox: geriye kalanlar, `/proc`, `/sys`, `fsync` ve dosya kilidi
+
+Her adımda aynı program Kali'de `trace` ile, ZeruX'ta kernel kaydıyla izlenir; iki liste karşılaştırılır. Bu işlerin hepsi 64 bit kernelden sonra başlar.
+
+### 9.7 Ölçümün sınırları
+
+- Sayfa yereldi; HTTPS, YouTube, klavye ve fare denenmedi
+- Tekli kapatmaların çoğu bir kez denendi. Sonuç "bu sayfa için yeter" demektir, "her site için yeter" değil
+- Debian paketi ölçüldü; Mozilla'nın kendi paketi farklı kitaplıklar isteyebilir

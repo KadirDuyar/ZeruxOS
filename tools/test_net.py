@@ -534,7 +534,7 @@ def test_log(rep, serial_text, debug_text):
 
     sample = ("[    1.000] I net    tamam\r\n[    2.000] W mem    az yer\r\n[    3.000] W mem    az yer\r\n"
               "\r\n[t=4000 ms] *** kernel oops: Page Fault ***\r\n  task   : pid=7 'desktop' (kernel)\r\n"
-              "  eip    : 0x00101234  cs=0x8\r\n[    5.000] E ata    okuma\r\n")
+              "  ip     : 0x00101234  cs=0x8\r\n[    5.000] E ata    okuma\r\n")
     out, n = run_logged.analyze(sample, "Triple fault\n", lambda elf, addr: f"{elf}:{addr}")
     text = "\n".join(out)
     rep.check((n["oops"], n["uyari"], n["hata"], n["triple"], n["panic"]) == (1, 2, 1, 1, 0),
@@ -557,7 +557,7 @@ def main():
     serial = os.path.join(build, "test-net-serial.log")
     debug = os.path.join(build, "test-net-debug.log")
     qemu = subprocess.Popen([
-        "qemu-system-i386", "-drive", f"format=raw,file={image}", "-m", mem, "-no-reboot",
+        os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-no-reboot",
         "-display", "none", "-monitor", "none", "-device", "VGA,vgamem_mb=16",
         "-serial", f"file:{serial}", "-debugcon", f"file:{debug}", "-netdev", f"user,id=n1{fwd}", "-device", "rtl8139,netdev=n1"],
         stdin=subprocess.DEVNULL)

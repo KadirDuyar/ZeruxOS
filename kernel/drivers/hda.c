@@ -105,14 +105,14 @@ static void delay_us(uint32_t us) { while (us--) io_wait(); }
 
 #define WAIT_FOR(cond, us) ({ uint32_t n_ = (us); while (!(cond) && n_) { io_wait(); n_--; } (cond); })
 
-/* DMA belleği: ardışık, 1 GB altında, sıfırlanmış ve önbelleksiz. Önbelleksiz olması
+/* DMA belleği: ardışık, sıfırlanmış ve önbelleksiz. Önbelleksiz olması
  * PCH'nin önbelleği izlemediği (no-snoop) ayarda da doğru veri okumasını sağlar. */
 static void *dma_alloc(uint32_t bytes) {
     uint32_t pages = (bytes + VMM_PAGE_SIZE - 1) / VMM_PAGE_SIZE;
-    uint8_t *mem = pmm_alloc_blocks(pages);
+    uint8_t *mem = pmm_alloc_dma(pages);
     if (!mem) return NULL;
     __asm__ volatile ("wbinvd" ::: "memory");
-    if (!vmm_map_mmio((uint32_t)mem, pages * VMM_PAGE_SIZE)) return NULL;
+    if (!vmm_map_mmio((uintptr_t)mem, pages * VMM_PAGE_SIZE)) return NULL;
     for (uint32_t i = 0; i < pages * VMM_PAGE_SIZE / 4; i++) ((volatile uint32_t *)mem)[i] = 0;
     return mem;
 }
@@ -177,9 +177,9 @@ static void rings_start(void) {
     WAIT_FOR(!(r8(R_CORBCTL) & 2) && !(r8(R_RIRBCTL) & 2), 1000);
     g_corb_n = ring_size(R_CORBSIZE);
     g_rirb_n = ring_size(R_RIRBSIZE);
-    w32(R_CORBLBASE, (uint32_t)g_corb);
+    w32(R_CORBLBASE, dma_addr(g_corb));
     w32(R_CORBUBASE, 0);
-    w32(R_RIRBLBASE, (uint32_t)g_rirb);
+    w32(R_RIRBLBASE, dma_addr(g_rirb));
     w32(R_RIRBUBASE, 0);
     w16(R_CORBWP, 0);
     w16(R_CORBRP, 0x8000);                     /* okuma işaretçisini sıfırla (iki adımlı) */
@@ -220,7 +220,7 @@ static void dma_start(void) {
     w32(sd(SD_CBL), RING_BYTES);
     w16(sd(SD_LVI), PERIODS - 1);
     w16(sd(SD_FMT), HDA_FMT_48K_S16_STEREO);
-    w32(sd(SD_BDPL), (uint32_t)g_bdl);
+    w32(sd(SD_BDPL), dma_addr(g_bdl));
     w32(sd(SD_BDPU), 0);
     w8(sd(SD_STS), SDSTS_ALL);
     if (g_use_irq) w32(R_INTCTL, (1u << 31) | (1u << g_sd));
@@ -483,9 +483,9 @@ int hda_init(void) {
     g_ring = dma_alloc(RING_BYTES);
     if (!g_ring) { kerr("hda", "out of memory"); return -1; }
     for (uint32_t i = 0; i < PERIODS; i++)
-        g_bdl[i] = (bdl_t){ (uint32_t)g_ring + i * (RING_BYTES / PERIODS), 0, RING_BYTES / PERIODS, 1 };
+        g_bdl[i] = (bdl_t){ dma_addr(g_ring) + i * (RING_BYTES / PERIODS), 0, RING_BYTES / PERIODS, 1 };
     w32(R_DPUBASE, 0);
-    w32(R_DPLBASE, (uint32_t)g_pos | 1);
+    w32(R_DPLBASE, dma_addr(g_pos) | 1);
     hda_codec_setup(&g_codec, TAG);
 
     g_use_irq = dev->interrupt_line > 0 && dev->interrupt_line < 16;

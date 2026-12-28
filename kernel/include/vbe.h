@@ -34,13 +34,13 @@
 
 /* Memory operations for fast VRAM/Shadow buffer copying */
 static inline void vbe_stosl(void *dst, uint32_t val, uint32_t count) {
-    uint32_t d0, d1;
-    asm volatile("cld; rep stosl" : "=&D"(d0), "=&c"(d1) : "0"(dst), "a"(val), "1"(count) : "memory");
+    uintptr_t d0, d1;
+    asm volatile("cld; rep stosl" : "=&D"(d0), "=&c"(d1) : "0"(dst), "a"(val), "1"((uintptr_t)count) : "memory");
 }
 
 static inline void vbe_movsl(void *dst, const void *src, uint32_t count) {
-    uint32_t d0, d1, d2;
-    asm volatile("cld; rep movsl" : "=&D"(d0), "=&S"(d1), "=&c"(d2) : "0"(dst), "1"(src), "2"(count) : "memory");
+    uintptr_t d0, d1, d2;
+    asm volatile("cld; rep movsl" : "=&D"(d0), "=&S"(d1), "=&c"(d2) : "0"(dst), "1"(src), "2"((uintptr_t)count) : "memory");
 }
 
 void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp);

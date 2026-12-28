@@ -152,8 +152,8 @@ static int32_t proc_meminfo_read(vfs_node_t *node, uint32_t offset, uint32_t siz
     uint32_t total_blocks = pmm_get_total_blocks();
     uint32_t free_blocks = pmm_get_free_blocks();
     
-    uint32_t total_kb = (total_blocks * PMM_PAGE_SIZE) / 1024;
-    uint32_t free_kb = (free_blocks * PMM_PAGE_SIZE) / 1024;
+    uint32_t total_kb = total_blocks * (PMM_PAGE_SIZE / 1024);
+    uint32_t free_kb = free_blocks * (PMM_PAGE_SIZE / 1024);
     
     uint32_t kheap_used = kheap_get_used_size();
     
@@ -180,6 +180,11 @@ static int32_t proc_meminfo_read(vfs_node_t *node, uint32_t offset, uint32_t siz
     const char *p_mb_free = " MB Free)\n";
     for (int i = 0; p_mb_free[i]; i++) text[len++] = p_mb_free[i];
     
+    const char *p_owed = " Reserved Pages : ";          /* programa söz verildi, henüz dokunulmadı */
+    for (int i = 0; p_owed[i]; i++) text[len++] = p_owed[i];
+    len += itoa_dec(vmm_lazy_pages(), text + len);
+    text[len++] = '\n';
+
     const char *p_kheap = " KHEAP Used     : ";
     for (int i = 0; p_kheap[i]; i++) text[len++] = p_kheap[i];
     len += itoa_dec(kheap_used, text + len);
@@ -213,7 +218,7 @@ static int32_t proc_slice(const char *text, uint32_t len, uint32_t offset, uint3
 
 static int32_t proc_version_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
     (void)node;
-    const char *ver = "ZeruX " ZERUX_VERSION " (IA-32, built " __DATE__ " " __TIME__ ")\n";
+    const char *ver = "ZeruX " ZERUX_VERSION " (" ARCH_NAME ", built " __DATE__ " " __TIME__ ")\n";
     return proc_slice(ver, (uint32_t)kstrlen(ver), offset, size, buffer);
 }
 

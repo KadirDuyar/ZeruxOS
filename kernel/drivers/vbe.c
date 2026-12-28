@@ -72,7 +72,7 @@ void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp) {
                   phys_base, size_bytes);
 
     /* 3. Map framebuffer into virtual memory (Page by Page) */
-    g_vbe_buffer = (uint32_t *)phys_base; /* Physical == Virtual for now due to Identity Mapping */
+    g_vbe_buffer = (uint32_t *)(uintptr_t)phys_base; /* Physical == Virtual for now due to Identity Mapping */
     
     /* Ensure pages are mapped */
     uint32_t num_pages = (size_bytes + 4095) / 4096;

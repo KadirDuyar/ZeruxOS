@@ -93,10 +93,10 @@ struct sockaddr_in {
 };
 
 /* ── Ham syscall girişleri ─────────────────────────────────────────────── */
-int syscall0(int eax);
-int syscall1(int eax, int ebx);
-int syscall2(int eax, int ebx, int ecx);
-int syscall3(int eax, int ebx, int ecx, int edx);
+intptr_t syscall0(intptr_t num);
+intptr_t syscall1(intptr_t num, intptr_t a);
+intptr_t syscall2(intptr_t num, intptr_t a, intptr_t b);
+intptr_t syscall3(intptr_t num, intptr_t a, intptr_t b, intptr_t c);
 
 /* ── errno (POSIX): hata durumunda sarmalayıcılar -1 döner ve errno'yu ayarlar */
 extern int errno;

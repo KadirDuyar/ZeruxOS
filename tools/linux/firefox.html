@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>deneme</title><h1>Türkçe ığüşöç</h1><canvas id=c width=320 height=180></canvas><video id=v muted controls></video><input id=i>
+<script>
+const say=(k,v)=>fetch('/sonuc?'+k+'='+encodeURIComponent(v)).catch(()=>{});
+const run=async(k,f)=>{try{say(k,await Promise.race([f(),new Promise((_,r)=>setTimeout(()=>r('zaman asimi'),25000))]))}catch(e){say(k,'HATA '+e)}};
+say('acildi',document.body.innerText.includes('ığüşöç'));
+const c=document.getElementById('c'),g=c.getContext('2d');let n=0;setInterval(()=>{g.fillStyle='hsl('+(n+=7)%360+',80%,50%)';g.fillRect(n%300,20,60,90)},33);
+run('worker',()=>new Promise(r=>{const w=new Worker(URL.createObjectURL(new Blob(['let s=0;for(let i=0;i<3e6;i++)s+=i;postMessage(s)'])));w.onmessage=e=>r(e.data)}));
+run('wasm',async()=>{const m=await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]));return m.instance.exports.f()});
+run('depo',async()=>{localStorage.x='1';return localStorage.x});
+run('indexeddb',()=>new Promise((r,j)=>{const q=indexedDB.open('d',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>{const t=q.result.transaction('s','readwrite');t.objectStore('s').put('v','k');t.oncomplete=()=>r('ok');t.onerror=j};q.onerror=j}));
+run('video',async()=>{const rec=new MediaRecorder(c.captureStream(30),{mimeType:'video/webm'}),b=[];rec.ondataavailable=e=>b.push(e.data);const end=new Promise(r=>rec.onstop=r);rec.start();await new Promise(r=>setTimeout(r,4000));rec.stop();await end;const v=document.getElementById('v');v.src=URL.createObjectURL(new Blob(b,{type:'video/webm'}));await v.play();await new Promise(r=>setTimeout(r,2500));return v.currentTime>0.5?'oynadi '+v.currentTime.toFixed(1):'HATA durdu '+v.currentTime});
+run('ses',async()=>{const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.start();await a.resume();await new Promise(r=>setTimeout(r,800));return a.state+' '+a.currentTime.toFixed(1)});
+</script>

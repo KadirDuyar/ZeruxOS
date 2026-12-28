@@ -130,6 +130,12 @@ def test_commands(rep, m, out, work):
     other.send(f"play {MP3} 100\r\n")
     other.expect("Hz", 10)
     time.sleep(0.5)
+    for _ in range(4):                                                   # klogd saniyede bir bakar
+        log = t.command("cat /disk/fat0/var/log/sound.log")
+        if "=== playing" in log:
+            break
+        time.sleep(0.5)
+    rep.check(re.search(r"=== playing.*dma: running", log, re.S), "komut: ses calarken kartin dokumu sound.log'a yazildi", log[-300:])
     pid = re.search(r"PID: (\d+)\s+Name: play\.elf\s+State: (?!ZOMBIE)", t.command("cat /live/tasks"))
     if rep.check(pid is not None, "komut: calan program gorev listesinde"):
         t.command(f"kill {pid.group(1)}")

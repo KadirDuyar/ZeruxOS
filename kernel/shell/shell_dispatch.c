@@ -61,7 +61,7 @@ int shell_run_elf(const char *path, int argc, char **argv, int *exit_code) {
     for (int i = 0; i < argc; i++) vec[i] = argv[i];
     vec[argc] = NULL;
 
-    int pid = elf32_spawn(path, vec, NULL, 0);
+    int pid = elf_spawn(path, vec, NULL, 0);
     if (pid < 0) return pid;
     int code = task_waitpid(pid);
     if (exit_code) *exit_code = code;

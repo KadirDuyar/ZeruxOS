@@ -1,6 +1,6 @@
 ; =============================================================================
 ; ZeruX OS — Diğer çekirdeklerin başlangıç kodu ve APIC kesme girişleri
-; File: kernel/arch/smp_asm.asm
+; File: kernel/arch/x86/smp_asm.asm
 ; =============================================================================
 ; SIPI alan çekirdek 16 bit gerçek modda, 0x6000 fiziksel adresinde başlar.
 ; smp.c bu parçayı oraya kopyalar ve ap_tramp_params alanını doldurur.

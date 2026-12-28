@@ -3,11 +3,11 @@
 
 #define SYS_SYNC 26 /* Unified syscall for sync objects */
 
-extern int syscall4(int sys_num, int arg1, int arg2, int arg3, int arg4);
-extern int syscall3(int sys_num, int arg1, int arg2, int arg3);
+extern intptr_t syscall4(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3, intptr_t arg4);
+extern intptr_t syscall3(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3);
 
 HANDLE CreateMutex(BOOL initial_owner, LPCSTR name) {
-    int res = syscall3(SYS_SYNC, 0 /* CREATE_MUTEX */, initial_owner, (uint32_t)name);
+    int res = syscall3(SYS_SYNC, 0 /* CREATE_MUTEX */, initial_owner, (uintptr_t)name);
     if (res < 0) { SetLastError((DWORD)(-res)); return NULL_HANDLE; }
     return (HANDLE)res;
 }
@@ -19,7 +19,7 @@ BOOL ReleaseMutex(HANDLE mutex) {
 }
 
 HANDLE CreateSemaphore(int initial_count, int max_count, LPCSTR name) {
-    int res = syscall4(SYS_SYNC, 2 /* CREATE_SEMAPHORE */, initial_count, max_count, (uint32_t)name);
+    int res = syscall4(SYS_SYNC, 2 /* CREATE_SEMAPHORE */, initial_count, max_count, (uintptr_t)name);
     if (res < 0) { SetLastError((DWORD)(-res)); return NULL_HANDLE; }
     return (HANDLE)res;
 }
@@ -27,7 +27,7 @@ HANDLE CreateSemaphore(int initial_count, int max_count, LPCSTR name) {
 BOOL ReleaseSemaphore(HANDLE semaphore, int release_count, int* previous_count) {
     /* Kernel önceki değeri henüz bildirmiyor; istenirse doldurmadan başarı dönme */
     if (previous_count) { SetLastError(ZX_ERROR_NOT_SUPPORTED); return FALSE; }
-    int res = syscall4(SYS_SYNC, 3 /* RELEASE_SEMAPHORE */, (uint32_t)semaphore, release_count, (uint32_t)previous_count);
+    int res = syscall4(SYS_SYNC, 3 /* RELEASE_SEMAPHORE */, (uint32_t)semaphore, release_count, (uintptr_t)previous_count);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;
 }

@@ -1,12 +1,6 @@
 #include "object.h"
 #include "kheap.h"
-#include "libc.h" /* kprintf/kmalloc vs icin, mevcut libc.h yapi */
-
-/* Not: Asagidaki kfree, kmalloc cagrilarini mevcut bellek 
- * yoneticisine uyarlayin (ZeruX'ta cogu kheap icinde).
- */
-extern void *kmalloc(uint32_t size);
-extern void kfree(void *p);
+#include "libc.h"
 
 zx_kernel_object_t* zx_obj_create(zx_obj_type_t type, void *ptr, void (*destroy_cb)(void*)) {
     zx_kernel_object_t *obj = (zx_kernel_object_t*)kmalloc(sizeof(zx_kernel_object_t));

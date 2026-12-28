@@ -7,7 +7,7 @@
  *   - PIT IRQ0 (100 Hz / 10ms) zamanlayıcısı ile her tick'te çağrılır.
  *   - Görev listesinde sıradaki READY durumundaki görevi seçer (Round-Robin).
  *   - TSS.esp0 yazmacını yeni görevin kernel stack tepesi ile günceller.
- *   - `switch_to(old, next)` assembly stub'ı ile donanımsal context switch yapar.
+ *   - `arch_switch()` (kernel/arch/<mimari>) ile donanımsal context switch yapar.
  * =============================================================================
  */
 
@@ -100,7 +100,7 @@ static void schedule_nl(void) {
     next->state = TASK_STATE_RUNNING;
     next->woken = 0;
 
-    /* Ring 3 -> Ring 0 Güvenliği: TSS.esp0'ı yeni görevin stack tepesi ile güncelle! */
+    /* Ring 3 -> Ring 0 Güvenliği: TSS'teki kernel yığınını yeni görevin stack tepesi ile güncelle! */
     tss_set_kernel_stack(next->kernel_stack_top);
 
     g_schedule_count++;
@@ -117,8 +117,7 @@ static void schedule_nl(void) {
 
     fpu_on_switch(next);
 
-    /* Assembly `switch_to` ile Register'ları ve Stack Pointer'ı Değiştir */
-    switch_to(old, next);
+    arch_switch(&old->sp, next->sp);
 }
 
 void schedule(void) {

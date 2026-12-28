@@ -7,9 +7,9 @@
 #define SYS_INFO    31
 #define SYS_ENV     32
 
-extern int syscall2(int sys_num, int arg1, int arg2);
-extern int syscall1(int sys_num, int arg1);
-extern int syscall0(int sys_num);
+extern intptr_t syscall2(intptr_t sys_num, intptr_t arg1, intptr_t arg2);
+extern intptr_t syscall1(intptr_t sys_num, intptr_t arg1);
+extern intptr_t syscall0(intptr_t sys_num);
 
 /* Time API */
 DWORD GetTickCount(void) {
@@ -17,7 +17,7 @@ DWORD GetTickCount(void) {
 }
 
 BOOL GetSystemTime(SYSTEMTIME *time) {
-    int res = syscall2(SYS_TIME, 1 /* GET_SYSTEM_TIME */, (uint32_t)time);
+    int res = syscall2(SYS_TIME, 1 /* GET_SYSTEM_TIME */, (uintptr_t)time);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;
 }
@@ -28,7 +28,7 @@ BOOL GetLocalTime(SYSTEMTIME *time) {
 
 /* System API */
 BOOL GetSystemInfo(SYSTEM_INFO *info) {
-    int res = syscall2(SYS_INFO, 0 /* GET_SYS_INFO */, (uint32_t)info);
+    int res = syscall2(SYS_INFO, 0 /* GET_SYS_INFO */, (uintptr_t)info);
     if (res < 0) { SetLastError((DWORD)(-res)); return FALSE; }
     return TRUE;
 }

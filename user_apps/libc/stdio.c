@@ -23,7 +23,7 @@ static void out_pad(out_t *o, const char *s, int n, int width, int left, char pa
     if (left) while (fill-- > 0) out_ch(o, ' ');
 }
 
-static int fmt_uint(char *tmp, unsigned int v, unsigned int base, int upper) {
+static int fmt_uint(char *tmp, uintptr_t v, unsigned int base, int upper) {
     const char *d = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     char rev[12];
     int n = 0;
@@ -71,7 +71,7 @@ int vsnprintf(char *buf, int cap, const char *fmt, va_list ap) {
             case 'X': { int n = fmt_uint(tmp, va_arg(ap, unsigned int), 16, 1); out_pad(&o, tmp, n, width, left, pad); break; }
             case 'p': {
                 tmp[0] = '0'; tmp[1] = 'x';
-                int n = 2 + fmt_uint(tmp + 2, (unsigned int)va_arg(ap, void *), 16, 0);
+                int n = 2 + fmt_uint(tmp + 2, (uintptr_t)va_arg(ap, void *), 16, 0);
                 out_pad(&o, tmp, n, width, left, ' ');
                 break;
             }

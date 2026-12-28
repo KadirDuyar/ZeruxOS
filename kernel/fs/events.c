@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
     uint32_t   next;                     /* okunacak ilk olayın sırası */
     int        open;
+    char       owner[ZX_USER_MAX];       /* açan kullanıcı (sec_quota_take) */
     vfs_node_t node;
 } sub_t;
 
@@ -133,7 +134,11 @@ static int sub_poll(vfs_node_t *node, short events) {
     return (re | POLLOUT) & events;
 }
 
-static void sub_close(vfs_node_t *node) { ((sub_t *)node->device_data)->open = 0; }
+static void sub_release(sub_t *s) {
+    s->owner[0] = '\0';
+    s->open = 0;
+}
+static void sub_close(vfs_node_t *node) { sub_release(node->device_data); }
 
 static vfs_node_ops_t g_sub_ops = { .read = sub_read, .write = sub_write, .close = sub_close, .poll = sub_poll };
 
@@ -141,6 +146,8 @@ int32_t event_open(int history) {
     uint32_t fl = irq_save();
     sub_t *s = g_subs;
     while (s < g_subs + EVENT_SUBS && s->open) s++;
+    if (s < g_subs + EVENT_SUBS && !sec_quota_take(s->owner, g_subs[0].owner, sizeof(sub_t), EVENT_SUBS, SEC_USER_EVENTS, SEC_ALL_EVENTS))
+        s = g_subs + EVENT_SUBS;
     if (s < g_subs + EVENT_SUBS) {
         s->open = 1;
         s->next = history ? oldest() : g_head;
@@ -149,7 +156,7 @@ int32_t event_open(int history) {
     if (s == g_subs + EVENT_SUBS) return -ZX_EBUSY;
     s->node = (vfs_node_t){ .name = "events", .flags = VFS_CHARDEVICE, .ops = &g_sub_ops, .device_data = s };
     int32_t fd = vfs_alloc_fd(&s->node, ZX_O_RDWR);
-    if (fd < 0) { s->open = 0; return -ZX_ENFILE; }
+    if (fd < 0) { sub_release(s); return -ZX_ENFILE; }
     return fd;
 }
 
@@ -182,7 +189,7 @@ void events_tick(void) {
     }
 
     /* Sınırda gidip gelen bellek her saniye olay üretmesin: %5'te uyar, %10'da geçti say */
-    uint32_t left = pmm_get_free_blocks(), all = pmm_get_total_blocks();
+    uint32_t left = vmm_pages_available(), all = pmm_get_total_blocks();
     if (!s_low && left < all / 20)      { s_low = 1; kevent_num("mem", "low", "free-mb", left / 256); }
     else if (s_low && left > all / 10)  { s_low = 0; kevent_num("mem", "ok", "free-mb", left / 256); }
 }

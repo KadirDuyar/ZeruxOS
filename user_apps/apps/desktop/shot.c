@@ -37,7 +37,7 @@ int shot_take(int window) {
 
     char dir[ZX_PATH_MAX], name[48], path[ZX_PATH_MAX];
     uint16_t t[7] = { 0 };
-    syscall2(ZX_SYS_TIME, 1, (int)t);
+    syscall2(ZX_SYS_TIME, 1, (intptr_t)t);
     snprintf(name, sizeof(name), "screenshot-%u-%02u-%02u-%02u%02u%02u.png", t[0], t[1], t[2], t[3], t[4], t[5]);
     path_home("pictures", dir);
     struct stat st;
@@ -46,7 +46,7 @@ int shot_take(int window) {
 
     zui_surface_t *s = zui_image_create(g.rect.w, g.rect.h);
     if (!s) { errno = ENOMEM; return -1; }
-    g.pixels = (uint32_t)s->pixels;
+    g.pixels = (uintptr_t)s->pixels;
     int r = zwin_grab(&g) < 0 ? -1 : zui_png_save(path, s), e = errno;
     zui_image_destroy(s);
     errno = e;

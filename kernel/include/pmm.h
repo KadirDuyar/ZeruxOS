@@ -16,7 +16,6 @@
 #include <stdint.h>
 #include "boot_info.h"
 
-/* x86 32-bit standart sayfa boyutu: 4096 byte (4 KB) */
 #define PMM_PAGE_SIZE      4096
 #define PMM_BLOCKS_PER_BYTE 8
 
@@ -25,11 +24,14 @@ void     pmm_init(const boot_info_t *boot_info);
 void*    pmm_alloc_block(void);
 void     pmm_free_block(void *phys_addr);
 void*    pmm_alloc_blocks(uint32_t count);
+void*    pmm_alloc_dma(uint32_t count);     /* ardışık ve 4 GB'ın altında: aygıtlar 32 bit adres kullanır */
+void     pmm_enable_high(void);             /* birebir harita hazır: 4 GB'ın üstü de dağıtılabilir */
 void     pmm_free_blocks(void *phys_addr, uint32_t count);
+
+/* Aygıtın kullanacağı 32 bit adres: DMA tamponları pmm_alloc_dma'dan gelir ya da kernel'in kendi verisidir */
+static inline uint32_t dma_addr(const volatile void *p) { return (uint32_t)(uintptr_t)p; }
 
 uint32_t pmm_get_total_blocks(void);
 uint32_t pmm_get_free_blocks(void);
-
-/* PMM Doğrulama & Sınama Testi (Adım 2.1) */
 
 #endif /* PMM_H */

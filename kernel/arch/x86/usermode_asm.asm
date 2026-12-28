@@ -1,6 +1,6 @@
 ; =============================================================================
 ; ZeruX OS — Low-Level Assembly User Mode (Ring 3) Switch
-; File: kernel/arch/usermode_asm.asm
+; File: kernel/arch/x86/usermode_asm.asm
 ; =============================================================================
 ;
 ; `enter_usermode_asm(entry_point, user_stack_top)`

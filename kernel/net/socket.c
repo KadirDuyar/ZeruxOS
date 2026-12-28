@@ -13,15 +13,18 @@
 #include "vfs.h"
 #include "poll.h"
 #include "kheap.h"
+#include "security.h"
 
 #define MAX_BSD_SOCKETS 64
 static struct socket g_sockets[MAX_BSD_SOCKETS];
+static char g_owner[MAX_BSD_SOCKETS][ZX_USER_MAX];   /* açan kullanıcı (sec_quota_take) */
 
 /* Allocate a BSD socket structure */
 static struct socket* alloc_socket(void) {
     uint32_t fl = irq_save();
     for (int i = 0; i < MAX_BSD_SOCKETS; i++) {
         if (g_sockets[i].state == 0) {
+            if (!sec_quota_take(g_owner[i], g_owner[0], ZX_USER_MAX, MAX_BSD_SOCKETS, SEC_USER_SOCKETS, SEC_ALL_SOCKETS)) break;
             g_sockets[i].state = 1; /* Allocated */
             g_sockets[i].ops = NULL;
             g_sockets[i].sk = NULL;
@@ -36,6 +39,7 @@ static struct socket* alloc_socket(void) {
 
 static void free_socket(struct socket *sock) {
     if (sock) {
+        g_owner[sock - g_sockets][0] = '\0';
         sock->state = 0;
         sock->sk = NULL;
         sock->ops = NULL;
@@ -93,21 +97,21 @@ static vfs_node_ops_t g_socket_ops = {
 static int tcp_sock_bind(struct socket *sock, const struct sockaddr *addr, uint32_t addrlen) {
     if (addrlen < sizeof(struct sockaddr_in)) return -1;
     const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
-    int tcp_id = (int)(uint32_t)sock->sk;
+    int tcp_id = (int)(uintptr_t)sock->sk;
     return tcp_bind(tcp_id, ntohs(sin->sin_port));
 }
 
 static int tcp_sock_listen(struct socket *sock, int backlog) {
-    int tcp_id = (int)(uint32_t)sock->sk;
+    int tcp_id = (int)(uintptr_t)sock->sk;
     return tcp_listen(tcp_id, backlog);
 }
 
 static int tcp_sock_accept(struct socket *sock, struct socket *newsock, struct sockaddr *addr, uint32_t *addrlen) {
-    int tcp_id = (int)(uint32_t)sock->sk;
+    int tcp_id = (int)(uintptr_t)sock->sk;
     int child = tcp_accept(tcp_id);
     if (child < 0) return -1;
     
-    newsock->sk = (void*)(uint32_t)child;
+    newsock->sk = (void*)(uintptr_t)child;
     
     if (addr && addrlen && *addrlen >= sizeof(struct sockaddr_in)) {
         struct sockaddr_in *sin = (struct sockaddr_in *)addr;
@@ -126,27 +130,27 @@ static int tcp_sock_accept(struct socket *sock, struct socket *newsock, struct s
 static int tcp_sock_connect(struct socket *sock, const struct sockaddr *addr, uint32_t addrlen) {
     if (addrlen < sizeof(struct sockaddr_in)) return -1;
     const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
-    int tcp_id = (int)(uint32_t)sock->sk;
+    int tcp_id = (int)(uintptr_t)sock->sk;
     return tcp_connect(tcp_id, ntohl(sin->sin_addr), ntohs(sin->sin_port));
 }
 
 static int tcp_sock_sendmsg(struct socket *sock, const void *buf, size_t len, int flags) {
-    int tcp_id = (int)(uint32_t)sock->sk;
-    return tcp_send(tcp_id, buf, len, flags);
+    int tcp_id = (int)(uintptr_t)sock->sk;
+    return tcp_send(tcp_id, buf, (uint32_t)len, flags);
 }
 
 static int tcp_sock_recvmsg(struct socket *sock, void *buf, size_t len, int flags) {
-    int tcp_id = (int)(uint32_t)sock->sk;
-    return tcp_recv(tcp_id, buf, len, flags);
+    int tcp_id = (int)(uintptr_t)sock->sk;
+    return tcp_recv(tcp_id, buf, (uint32_t)len, flags);
 }
 
 static int tcp_sock_poll(struct socket *sock, short events) {
-    int tcp_id = (int)(uint32_t)sock->sk;
+    int tcp_id = (int)(uintptr_t)sock->sk;
     return tcp_poll(tcp_id, events);
 }
 
 static int tcp_sock_close(struct socket *sock) {
-    int tcp_id = (int)(uint32_t)sock->sk;
+    int tcp_id = (int)(uintptr_t)sock->sk;
     tcp_close(tcp_id);
     return 0;
 }
@@ -165,7 +169,7 @@ struct sock_ops g_tcp_sock_ops = {
 /* =============================================================================
  * UDP Protocol Socket Ops
  * ============================================================================= */
-static int udp_id(struct socket *sock) { return (int)(uint32_t)sock->sk; }
+static int udp_id(struct socket *sock) { return (int)(uintptr_t)sock->sk; }
 
 static int udp_op_bind(struct socket *sock, const struct sockaddr *addr, uint32_t addrlen) {
     if (addrlen < sizeof(struct sockaddr_in)) return -ZX_EINVAL;
@@ -180,12 +184,12 @@ static int udp_op_connect(struct socket *sock, const struct sockaddr *addr, uint
 
 static int udp_op_sendmsg(struct socket *sock, const void *buf, size_t len, int flags) {
     (void)flags;
-    return udp_sock_send(udp_id(sock), buf, len, 0, 0);
+    return udp_sock_send(udp_id(sock), buf, (uint32_t)len, 0, 0);
 }
 
 static int udp_op_recvmsg(struct socket *sock, void *buf, size_t len, int flags) {
     (void)flags;
-    return udp_sock_recv(udp_id(sock), buf, len, NULL, NULL, true);
+    return udp_sock_recv(udp_id(sock), buf, (uint32_t)len, NULL, NULL, true);
 }
 
 static int udp_op_poll(struct socket *sock, short events) { return udp_sock_poll(udp_id(sock), events); }
@@ -217,7 +221,7 @@ int socket(int domain, int type, int protocol) {
     }
     sock->type = type;
     sock->ops = (type == SOCK_STREAM) ? &g_tcp_sock_ops : &g_udp_sock_ops;
-    sock->sk = (void*)(uint32_t)id;
+    sock->sk = (void*)(uintptr_t)id;
     
     vfs_node_t *node = (vfs_node_t *)kmalloc(sizeof(vfs_node_t));
     if (!node) {
@@ -330,12 +334,12 @@ static struct socket *dgram_socket(int sockfd) {
 
 int sendto(int sockfd, const void *buf, size_t len, uint32_t ip, uint16_t port) {
     struct socket *sock = dgram_socket(sockfd);
-    return sock ? udp_sock_send(udp_id(sock), buf, len, ip, port) : -ZX_EOPNOTSUPP;
+    return sock ? udp_sock_send(udp_id(sock), buf, (uint32_t)len, ip, port) : -ZX_EOPNOTSUPP;
 }
 
 int recvfrom(int sockfd, void *buf, size_t len, uint32_t *ip, uint16_t *port, bool wait) {
     struct socket *sock = dgram_socket(sockfd);
-    return sock ? udp_sock_recv(udp_id(sock), buf, len, ip, port, wait) : -ZX_EOPNOTSUPP;
+    return sock ? udp_sock_recv(udp_id(sock), buf, (uint32_t)len, ip, port, wait) : -ZX_EOPNOTSUPP;
 }
 
 int close(int sockfd) {
@@ -348,5 +352,5 @@ int socket_index(int fd, int *type) {
     const struct socket *sock = node && node->ops == &g_socket_ops ? (const struct socket *)node->device_data : NULL;
     if (!sock) return -1;
     *type = sock->type;
-    return (int)(uint32_t)sock->sk;
+    return (int)(uintptr_t)sock->sk;
 }

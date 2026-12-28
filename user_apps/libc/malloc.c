@@ -23,7 +23,7 @@ static mblk_t *g_head = 0;
 static mblk_t *g_tail = 0;
 
 void *sbrk(int increment) {
-    int r = syscall1(SYS_SBRK, increment);
+    intptr_t r = syscall1(SYS_SBRK, increment);
     if (r == -1) { errno = ENOMEM; return (void *)-1; }
     return (void *)r;
 }

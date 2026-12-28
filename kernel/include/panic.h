@@ -16,6 +16,6 @@ const char *panic_language(const char *code);
 void        panic_load_language(void);
 
 /* Kesmeler kapalı çağrılır, dönmez. boot.cfg: panic_reboot=N -> N saniye sonra yeniden başlatır */
-__attribute__((noreturn)) void panic_show(const char *reason, const registers_t *regs, const task_t *t, uint32_t cr2);
+__attribute__((noreturn)) void panic_show(const char *reason, const registers_t *regs, const task_t *t, uintptr_t cr2);
 
 #endif /* PANIC_H */

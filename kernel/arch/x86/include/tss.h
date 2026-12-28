@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Task State Segment (TSS) Header
- * File: kernel/include/tss.h
+ * File: kernel/arch/x86/include/tss.h
  * =============================================================================
  *
  * x86 Protected Mode TSS yapısı. User Mode'dan (Ring 3) Kernel Mode'a (Ring 0)
@@ -47,10 +47,10 @@ typedef struct {
 
 /* Public API Bildirimleri */
 void     tss_init(uint16_t kernel_ss, uint32_t kernel_esp);
-void     tss_set_kernel_stack(uint32_t esp0);
+void     tss_set_kernel_stack(uintptr_t esp0);
 uint16_t tss_get_tr(void);
 /* #DF kendi TSS'i ve yığınıyla çalışır: kernel yığını taşsa bile rapor alınır */
-void     tss_init_double_fault(uint32_t cr3);
+void     tss_init_double_fault(uintptr_t cr3);
 void     tss_load_ap(int cpu);              /* görev kapısının çalışması için geçerli bir TR gerekir */
 tss_entry_t *tss_get_main(void);            /* #DF anında CPU yazmaçları buraya kaydeder */
 

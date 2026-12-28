@@ -80,6 +80,23 @@ int      sec_check_visit(const char *path);
  * olanlar) girebilir. app: çalıştırılan dosyanın yolu; bin dışındaki programın klasörü olmaz. */
 int      sec_owns_path(const char *user, const char *app, const char *path);
 int      sec_data_dir(const char *user, const char *app, char *out, uint32_t max);     /* uzunluk | -errno */
+/* ── Kaynak sınırları ───────────────────────────────────────────────────────
+ * Tablolar bütün sistemde ortaktır. system dışındaki bir kullanıcı en çok kendi payını, hepsi
+ * birlikte en çok ALL kadarını alır; kalan yer system'in ve kernel'indir. */
+#define SEC_USER_PROCS    64
+#define SEC_USER_FILES   128
+#define SEC_ALL_FILES    192         /* VFS_MAX_FDS: 256 */
+#define SEC_USER_SOCKETS  32
+#define SEC_ALL_SOCKETS   48         /* MAX_BSD_SOCKETS: 64 */
+#define SEC_USER_EVENTS    8
+#define SEC_ALL_EVENTS    12         /* EVENT_SUBS: 16 */
+
+/* Sınıra tabi kullanıcının adı; system ve kernel thread'leri için "" */
+const char *sec_quota_user(void);
+
+/* Tablonun n kaydındaki sahip alanlarını sayar (boş kaydın sahibi "" olmalı). Yeni bir kayda yer
+ * varsa adı owner'a yazar ve 1 döner. Kesmeler kapalı çağrılır. */
+int      sec_quota_take(char owner[ZX_USER_MAX], const char *first, uint32_t stride, uint32_t n, uint32_t mine, uint32_t all);
 void     sec_init(void);                                             /* diskler bağlandıktan sonra */
 
 #endif /* SECURITY_H */

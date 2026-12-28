@@ -5,7 +5,7 @@
 #define SYS_VIRTUAL_FREE    22
 #define SYS_VIRTUAL_PROTECT 23
 
-extern int syscall3(int sys_num, int arg1, int arg2, int arg3);
+extern intptr_t syscall3(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3);
 
 void* VirtualAlloc(void* addr, uint32_t size, DWORD alloc_type, DWORD protect) {
     if (size == 0) {
@@ -14,13 +14,13 @@ void* VirtualAlloc(void* addr, uint32_t size, DWORD alloc_type, DWORD protect) {
     }
 
     uint32_t flags = (alloc_type << 16) | (protect & 0xFFFF);
-    int res = syscall3(SYS_VIRTUAL_ALLOC, (uint32_t)addr, size, flags);
+    intptr_t res = syscall3(SYS_VIRTUAL_ALLOC, (uintptr_t)addr, size, flags);
     if (res < 0) {
         SetLastError((DWORD)(-res));
         return NULL;
     }
     
-    return (void*)res;
+    return (void*)(uintptr_t)res;
 }
 
 BOOL VirtualFree(void* addr, uint32_t size, DWORD free_type) {
@@ -29,7 +29,7 @@ BOOL VirtualFree(void* addr, uint32_t size, DWORD free_type) {
         return FALSE;
     }
 
-    int res = syscall3(SYS_VIRTUAL_FREE, (uint32_t)addr, size, free_type);
+    int res = syscall3(SYS_VIRTUAL_FREE, (uintptr_t)addr, size, free_type);
     if (res < 0) {
         SetLastError((DWORD)(-res));
         return FALSE;
@@ -42,7 +42,7 @@ BOOL VirtualProtect(void* addr, uint32_t size, DWORD new_protect, DWORD* old_pro
     /* Pack new_protect and old_protect_ptr? old_protect is a pointer.
        We can pass addr, size, and a struct pointer.
        For now, just pass new_protect and ignore old_protect on kernel side. */
-    int res = syscall3(SYS_VIRTUAL_PROTECT, (uint32_t)addr, size, new_protect);
+    int res = syscall3(SYS_VIRTUAL_PROTECT, (uintptr_t)addr, size, new_protect);
     if (res < 0) {
         SetLastError((DWORD)(-res));
         return FALSE;

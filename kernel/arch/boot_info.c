@@ -41,7 +41,7 @@ void boot_info_init(boot_info_t *info) {
     }
 
     g_boot_info = info;
-    e820_entry_t *map = (e820_entry_t*)info->e820_addr;
+    e820_entry_t *map = (e820_entry_t*)(uintptr_t)info->e820_addr;
 
 
     for (uint32_t i = 0; i < info->e820_count; i++) {

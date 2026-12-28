@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Interrupt Descriptor Table (IDT) Header
- * File: kernel/include/idt.h
+ * File: kernel/arch/x86/include/idt.h
  * =============================================================================
  *
  * IDT (Interrupt Descriptor Table), CPU'nun bir interrupt veya exception
@@ -94,6 +94,6 @@ void idt_init(void);
 void idt_load_cpu(void);          /* hazır IDT'yi bu çekirdeğe yükler */
 
 /* Belirtilen vektör numarasına handler adresini ve bayraklarını atar */
-void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags);
+void idt_set_gate(uint8_t num, uintptr_t base, uint16_t sel, uint8_t flags);
 
 #endif /* IDT_H */

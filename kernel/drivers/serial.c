@@ -438,12 +438,12 @@ void serial_vprintf(const char *fmt, va_list args) {
 
             case 'p':
                 /*
-                 * %p — pointer (32-bit i386 flat memory model varsayımı)
-                 * void* → uint32_t (i386 32-bit pointer)
-                 * "0x" prefix + 8-digit hex (x86_64 için 16-digit gerekecektir)
+                 * %p — "0x" ve en az 8 hane; 4 GB'ın üstündeki adreste 16 hane
                  */
                 serial_puts("0x");
-                print_hex((uint32_t)(uintptr_t)va_arg(args, void *), 0);
+                uintptr_t ptr = (uintptr_t)va_arg(args, void *);
+                if ((uint64_t)ptr >> 32) print_hex((uint32_t)((uint64_t)ptr >> 32), 0);
+                print_hex((uint32_t)ptr, 0);
                 break;
 
             case 'b':

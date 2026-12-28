@@ -104,7 +104,7 @@ static int ata_read(blk_dev_t *b, uint32_t lba, uint32_t count, uint8_t *buf) {
     for (uint32_t s = 0; s < count; s++) {
         if (wait_data(d) != 0) return failed(d, "read", lba + s);
         void *dst = buf + s * BLK_SECTOR;
-        uint32_t n = BLK_SECTOR / 2;
+        uintptr_t n = BLK_SECTOR / 2;
         __asm__ volatile ("rep insw" : "+D"(dst), "+c"(n) : "d"(d->io) : "memory");
         delay_400ns(d);
     }
@@ -123,7 +123,7 @@ static int ata_write(blk_dev_t *b, uint32_t lba, uint32_t count, const uint8_t *
     for (uint32_t s = 0; s < count; s++) {
         if (wait_data(d) != 0) return failed(d, "write", lba + s);
         const void *src = buf + s * BLK_SECTOR;
-        uint32_t n = BLK_SECTOR / 2;
+        uintptr_t n = BLK_SECTOR / 2;
         __asm__ volatile ("rep outsw" : "+S"(src), "+c"(n) : "d"(d->io) : "memory");
         delay_400ns(d);
     }

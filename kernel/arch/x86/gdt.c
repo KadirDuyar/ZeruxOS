@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Dynamic GDT (Global Descriptor Table) Implementasyonu
- * File: kernel/arch/gdt.c
+ * File: kernel/arch/x86/gdt.c
  * =============================================================================
  *
  * 6 Kapılı Dinamik GDT:
@@ -74,7 +74,8 @@ void gdt_init(void) {
     gdt_flush(&gdt_ptr);
 
     /* TSS Yapısını Kur ve GDT Index 5 (0x28)'e bağla */
-    uint32_t current_esp = cpu_read_esp();
+    uint32_t current_esp;
+    __asm__ volatile ("mov %%esp, %0" : "=r"(current_esp));
     tss_init(GDT_KERNEL_DATA_SEL, current_esp);
 
     /* 3.0.7 Testi: `str ax` ile Task Register Selector'ın 0x28 olduğunu doğrula */

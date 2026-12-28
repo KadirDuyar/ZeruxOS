@@ -3,9 +3,23 @@ LD = ld
 AS = nasm
 AR = ar
 
-CFLAGS = -MMD -MP -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -ffreestanding -O2 -Wall -Wextra -Iinclude -I../include -fno-pie -fno-pic -fno-stack-protector -fno-builtin
-LDFLAGS = -m elf_i386 -T linker.ld -nostdlib
-ASFLAGS = -f elf32
+# Hedef mimari üst Makefile'dan gelir; değişince eski nesne dosyaları silinir
+ARCH ?= x86
+CPU_x86    = -m32 -march=i686 -fno-pie -fno-pic
+# Program 4 GB'ın üstüne yüklenir: adresler RIP'e göre (-fpie), yer yine sabit
+CPU_x86_64 = -m64 -march=x86-64 -fpie -fvisibility=hidden -fno-asynchronous-unwind-tables
+EMU_x86    = elf_i386
+EMU_x86_64 = elf_x86_64
+BASE_x86_64 = --defsym=USER_BASE=0x8000000000
+OBJ_x86    = elf32
+OBJ_x86_64 = elf64
+ifneq ($(shell cat .arch 2>/dev/null),$(ARCH))
+$(shell find . \( -name '*.o' -o -name '*.d' -o -name '*.a' -o -name '*.elf' \) -delete; echo $(ARCH) > .arch)
+endif
+
+CFLAGS = -MMD -MP $(CPU_$(ARCH)) -mno-mmx -mno-sse -mno-sse2 -ffreestanding -O2 -Wall -Wextra -Iinclude -I../include -fno-stack-protector -fno-builtin
+LDFLAGS = -m $(EMU_$(ARCH)) $(BASE_$(ARCH)) -T linker.ld -nostdlib
+ASFLAGS = -f $(OBJ_$(ARCH))
 
 LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/zwin.o libc/kctl.o libc/lang.o
 
@@ -33,6 +47,9 @@ API_OBJS = $(API_SRCS:.c=.o)
 #   bin/<ad>.c        tek dosyalık program
 #   apps/<ad>/*.c     çok dosyalı uygulama (dosyalar yalnızca o programa bağlanır)
 APP_DIRS := $(patsubst apps/%/,%,$(sort $(dir $(wildcard apps/*/*.c))))
+# cc yalnızca 32 bit makine kodu üretir
+SKIP_x86_64 = cc
+APP_DIRS := $(filter-out $(SKIP_$(ARCH)),$(APP_DIRS))
 APPS := $(patsubst %.c,%.elf,$(wildcard bin/*.c)) $(APP_DIRS:%=bin/%.elf)
 
 .SECONDARY:

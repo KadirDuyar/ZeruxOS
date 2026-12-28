@@ -13,10 +13,11 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "arch.h"
 #include "boot_info.h"
 
 #define HEAP_MAGIC              0x48454150  /* "HEAP" ASCII magic */
-#define HEAP_START_VIRT_ADDR    0x40000000  /* 1 GB Sanal Adres Başlangıcı */
+#define HEAP_START_VIRT_ADDR    ARCH_HEAP_BASE
 #define HEAP_INITIAL_SIZE_BYTES (32 * 1024 * 1024) /* Initial 32 MB Heap */
 
 /* Heap Blok Başlık Yapısı (Header - 24 Bytes / 8-Byte Aligned) */

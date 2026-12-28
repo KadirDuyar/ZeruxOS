@@ -82,6 +82,7 @@ SECTIONS {
      * might be wrongly eliminated.
      */
     .text : {
+        KEEP(*(.entry.start))   /* x86_64: 64 bit kipe geçiş (start_asm.asm) */
         KEEP(*(.entry))     /* kernel_main — first byte at exactly 0x100000 */
         *(.text)            /* All other .text sections from all .o files     */
         *(.text.*)          /* Sub-sections (e.g., from -ffunction-sections)  */

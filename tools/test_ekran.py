@@ -41,7 +41,7 @@ class Machine:
                 os.unlink(path)
         self.err = open(os.path.join(build, f"test-ekran-{name}.iz"), "w+", encoding="utf-8", errors="replace")
         self.qemu = subprocess.Popen(
-            ["qemu-system-i386", "-drive", f"format=raw,file={self.image}", "-m", mem, "-smp", "2", "-no-reboot", "-display", "none",
+            [os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={self.image}", "-m", mem, "-smp", "2", "-no-reboot", "-display", "none",
              "-device", "VGA,vgamem_mb=16", "-serial", f"file:{self.serial}", "-monitor", f"unix:{sock},server,nowait",
              "-netdev", f"user,id=n1,hostfwd=tcp:127.0.0.1:{self.port}-:23", "-device", "rtl8139,netdev=n1", *extra],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.err)
@@ -223,7 +223,7 @@ def test_wheel(rep, m):
     if not rep.check(wait_boot(m.port, m.qemu), f"{n}: acilis", f"bkz. {m.serial}"):
         return
     if n == "fare-usb":
-        rep.check("mouse ready (wheel)" in m.log(), f"{n}: tekerlek rapor tanimindan bulundu")
+        rep.check(m.wait_log("mouse ready (wheel)", 10), f"{n}: tekerlek rapor tanimindan bulundu")
         mice = [l for l in m.ask("info mice").splitlines() if "HID Mouse" in l]
         m.ask("mouse_set " + mice[0].split("#")[1].split(":")[0])
     t = Telnet(m.port)

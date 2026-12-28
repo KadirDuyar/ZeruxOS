@@ -27,7 +27,6 @@
 #include "timer.h"
 #include "scheduler.h"
 #include "vfs.h"
-#include "usermode.h"
 #include "klog.h"
 #include <stdbool.h>
 
@@ -85,10 +84,6 @@ void task_init(void) {
     g_main_task.state            = TASK_STATE_RUNNING;
     g_main_task.priority         = 1;
     g_main_task.time_slice       = 10;
-    g_main_task.esp              = cpu_read_esp();
-    g_main_task.ebp              = g_main_task.esp;
-    g_main_task.eip              = 0;
-    g_main_task.eflags           = 0x202; /* Interrupts Enabled */
     g_main_task.page_directory   = vmm_get_kernel_page_directory();
     g_main_task.kernel_stack     = (void*)0x7000;
     g_main_task.kernel_stack_top = 0x7BDC;
@@ -160,34 +155,12 @@ task_t* kthread_create_arg(void (*entry_point)(void), const char *name, void *ar
     }
 
     /* Stack Tepesini Hesapla & 8-Byte Hizala */
-    uint32_t stack_top = (uint32_t)t->kernel_stack + TASK_STACK_SIZE;
-    stack_top &= ~0x07; /* 8-byte alignment */
+    uintptr_t stack_top = (uintptr_t)t->kernel_stack + TASK_STACK_SIZE;
+    stack_top &= ~(uintptr_t)7; /* 8-byte alignment */
     t->kernel_stack_top = stack_top;
 
-    /* Giriş fonksiyonu 'ret' yaparsa kthread_return'e düşsün (eskiden çöp
-     * bir adrese atlıyordu; bu yüzden thread'ler hlt döngüsüyle bitiyordu). */
-    stack_top -= 4;
-    *(uint32_t *)stack_top = (uint32_t)kthread_return;
-
-    /* 3. Trampoline Frame Hazırlığı (switch_to ilk popad + ret için) */
-    stack_top -= sizeof(task_context_t);
-    task_context_t *ctx = (task_context_t*)stack_top;
-
-    ctx->eflags = 0x202;                 /* Interrupts Enabled (EFLAGS.IF = 1) */
-    ctx->eip    = (uint32_t)entry_point; /* Thread Giriş Adresi */
-    ctx->eax    = 0;
-    ctx->ecx    = 0;
-    ctx->edx    = 0;
-    ctx->ebx    = 0;
-    ctx->esp    = stack_top;
-    ctx->ebp    = stack_top;
-    ctx->esi    = 0;
-    ctx->edi    = 0;
-
-    t->esp    = stack_top;
-    t->ebp    = stack_top;
-    t->eip    = (uint32_t)entry_point;
-    t->eflags = 0x202;
+    /* Giriş fonksiyonu geri dönerse kthread_return'e düşer */
+    t->sp = arch_thread_frame(stack_top, entry_point, kthread_return);
 
     /* 4. Listeye en son eklenir: thread bu andan itibaren çalışabilir */
     kdbg("task", "thread %u '%s' created", t->pid, t->name);
@@ -207,7 +180,7 @@ task_t* kthread_create_arg(void (*entry_point)(void), const char *name, void *ar
 #include "zerux/abi.h"
 #include "kenv.h"
 
-static int task_user_range_ok(page_directory_t *pdir, uint32_t addr, uint32_t len) {
+static int task_user_range_ok(page_directory_t *pdir, uintptr_t addr, uint32_t len) {
     return vmm_user_range_ok(pdir, addr, len, 0);
 }
 
@@ -215,8 +188,8 @@ static int task_user_range_ok(page_directory_t *pdir, uint32_t addr, uint32_t le
 static int task_strlen_checked(page_directory_t *pdir, const char *s, uint32_t max, int user_src) {
     if (!s) return -1;
     for (uint32_t i = 0; i < max; i++) {
-        if (user_src && (i == 0 || (((uint32_t)s + i) & 0xFFFu) == 0)) {
-            if (!task_user_range_ok(pdir, (uint32_t)s + i, 1)) return -1;
+        if (user_src && (i == 0 || (((uintptr_t)s + i) & 0xFFFu) == 0)) {
+            if (!task_user_range_ok(pdir, (uintptr_t)s + i, 1)) return -1;
         }
         if (s[i] == '\0') return (int)i;
     }
@@ -230,7 +203,7 @@ static int task_vec_measure(page_directory_t *pdir, const char *const *vec, int 
     *bytes = 0;
     if (!vec) return 0;
     for (int i = 0; ; i++) {
-        if (user_src && !task_user_range_ok(pdir, (uint32_t)&vec[i], sizeof(char*))) return -ZX_EFAULT;
+        if (user_src && !task_user_range_ok(pdir, (uintptr_t)&vec[i], sizeof(char*))) return -ZX_EFAULT;
         const char *s = vec[i];
         if (!s) break;
         if (i >= max_count) return -ZX_E2BIG;
@@ -313,47 +286,47 @@ void task_args_free(task_args_t *a) {
 }
 
 /* =============================================================================
- * task_build_user_stack() — 32 KB user stack + başlangıç yerleşimi
+ * task_build_user_stack() — user stack'in ilk 32 KB'ı + başlangıç yerleşimi
  * =============================================================================
  * Yüksek adresten aşağıya:
  *   [dizeler (argv, envp)] [hizalama] [envp[] NULL] [argv[] NULL] [hizalama]
  *   [envp*] [argv*] [argc]  <- ESP
  * Sayfalar kimlik-eşlemli fiziksel adresler üzerinden yazılır.
  */
-static uint8_t *ustack_byte(void **pages, uint32_t virt) {
-    uint32_t off = virt - USER_STACK_BOTTOM;
+static uint8_t *ustack_byte(void **pages, uintptr_t virt) {
+    uintptr_t off = virt - USER_STACK_BOTTOM;
     return (uint8_t*)pages[off >> 12] + (off & 0xFFFu);
 }
 
-static void ustack_write(void **pages, uint32_t virt, const void *data, uint32_t len) {
+static void ustack_write(void **pages, uintptr_t virt, const void *data, uint32_t len) {
     const uint8_t *d = (const uint8_t*)data;
     for (uint32_t i = 0; i < len; i++) *ustack_byte(pages, virt + i) = d[i];
 }
 
-static void ustack_write32(void **pages, uint32_t virt, uint32_t v) {
-    ustack_write(pages, virt, &v, 4);
+#define WORD ((uintptr_t)sizeof(uintptr_t))      /* yığındaki işaretçi ve sayıların boyu */
+
+static void ustack_write_word(void **pages, uintptr_t virt, uintptr_t v) {
+    ustack_write(pages, virt, &v, sizeof(v));
 }
 
-int task_build_user_stack(page_directory_t *pdir, const task_args_t *args, uint32_t *out_esp) {
+int task_build_user_stack(page_directory_t *pdir, const task_args_t *args, uintptr_t *out_esp) {
     if (!pdir || !args || !out_esp) return -ZX_EINVAL;
 
     void *pages[USER_STACK_PAGES];
     for (uint32_t i = 0; i < USER_STACK_PAGES; i++) {
-        void *phys = pmm_alloc_block();
+        void *phys = vmm_new_user_frame();
         if (!phys) return -ZX_ENOMEM;   /* map'lenenler pdir ile birlikte serbest kalır */
-        uint8_t *b = (uint8_t*)phys;
-        for (uint32_t k = 0; k < VMM_PAGE_SIZE; k++) b[k] = 0;
-        if (vmm_map_page(pdir, USER_STACK_BOTTOM + i * VMM_PAGE_SIZE, (uint32_t)phys,
-                         VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER) < 0) {
+        if (vmm_map_page(pdir, USER_STACK_BOTTOM + i * VMM_PAGE_SIZE, (uintptr_t)phys,
+                         VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_NOEXEC) < 0) {
             pmm_free_block(phys);
             return -ZX_ENOMEM;
         }
         pages[i] = phys;
     }
 
-    uint32_t sp = USER_STACK_TOP;
-    uint32_t argv_ptrs[ZX_ARGV_MAX + 1];
-    uint32_t envp_ptrs[ZX_ENVP_MAX + 1];
+    uintptr_t sp = USER_STACK_TOP;
+    uintptr_t argv_ptrs[ZX_ARGV_MAX + 1];
+    uintptr_t envp_ptrs[ZX_ENVP_MAX + 1];
 
     for (int i = args->envc - 1; i >= 0; i--) {
         uint32_t len = 0;
@@ -370,23 +343,23 @@ int task_build_user_stack(page_directory_t *pdir, const task_args_t *args, uint3
         argv_ptrs[i] = sp;
     }
 
-    sp &= ~3u;
-    sp -= (uint32_t)(args->envc + 1) * 4u;
-    uint32_t envp_virt = sp;
-    for (int i = 0; i < args->envc; i++) ustack_write32(pages, envp_virt + (uint32_t)i * 4u, envp_ptrs[i]);
-    ustack_write32(pages, envp_virt + (uint32_t)args->envc * 4u, 0);
+    sp &= ~(WORD - 1);
+    sp -= (uint32_t)(args->envc + 1) * WORD;
+    uintptr_t envp_virt = sp;
+    for (int i = 0; i < args->envc; i++) ustack_write_word(pages, envp_virt + (uint32_t)i * WORD, envp_ptrs[i]);
+    ustack_write_word(pages, envp_virt + (uint32_t)args->envc * WORD, 0);
 
-    sp -= (uint32_t)(args->argc + 1) * 4u;
-    uint32_t argv_virt = sp;
-    for (int i = 0; i < args->argc; i++) ustack_write32(pages, argv_virt + (uint32_t)i * 4u, argv_ptrs[i]);
-    ustack_write32(pages, argv_virt + (uint32_t)args->argc * 4u, 0);
+    sp -= (uint32_t)(args->argc + 1) * WORD;
+    uintptr_t argv_virt = sp;
+    for (int i = 0; i < args->argc; i++) ustack_write_word(pages, argv_virt + (uint32_t)i * WORD, argv_ptrs[i]);
+    ustack_write_word(pages, argv_virt + (uint32_t)args->argc * WORD, 0);
 
     /* argc/argv/envp üçlüsü 16 bayt hizalı bir adresten başlasın */
-    sp &= ~0x0Fu;
-    sp -= 4; ustack_write32(pages, sp, 0);          /* dolgu: argc 16'nın katında kalsın */
-    sp -= 4; ustack_write32(pages, sp, envp_virt);
-    sp -= 4; ustack_write32(pages, sp, argv_virt);
-    sp -= 4; ustack_write32(pages, sp, (uint32_t)args->argc);
+    sp &= ~(uintptr_t)15;
+    sp -= WORD; ustack_write_word(pages, sp, 0);          /* dolgu: argc 16'nın katında kalsın */
+    sp -= WORD; ustack_write_word(pages, sp, envp_virt);
+    sp -= WORD; ustack_write_word(pages, sp, argv_virt);
+    sp -= WORD; ustack_write_word(pages, sp, (uint32_t)args->argc);
 
     if (sp < USER_STACK_BOTTOM + 1024u) return -ZX_E2BIG;  /* program için yer kalmalı */
     *out_esp = sp;
@@ -424,6 +397,19 @@ void task_close_all_fds(task_t *t) {
     }
 }
 
+uint32_t g_user_procs_max = SEC_USER_PROCS;
+
+uint32_t task_count_user(const char *user) {
+    uint32_t n = 0, fl = irq_save();
+    task_t *t = g_task_list_head;
+    if (t) do {
+        if (t->is_user && !kstrcmp(t->user, user)) n++;
+        t = t->next;
+    } while (t != g_task_list_head);
+    irq_restore(fl);
+    return n;
+}
+
 /* =============================================================================
  * user_process_create() — Ring 3 işlemi oluşturur (POSIX mirası ile)
  * =============================================================================
@@ -434,9 +420,9 @@ void task_close_all_fds(task_t *t) {
  * Görev değil pid döner: işlem listeye girdiği an çalışıp bitebilir ve
  * toplanabilir, çağıranın elindeki görev işaretçisi geçersiz olurdu.
  */
-int user_process_create(uint32_t entry, uint32_t brk, const char *path, page_directory_t *pdir,
+int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_directory_t *pdir,
                         const task_args_t *args) {
-    uint32_t ustack_top = 0;
+    uintptr_t ustack_top = 0;
     int r = task_build_user_stack(pdir, args, &ustack_top);
     if (r < 0) return r;
 
@@ -467,6 +453,12 @@ int user_process_create(uint32_t entry, uint32_t brk, const char *path, page_dir
     t->exit_code = 0;
     t->is_user = 1;
     sec_set_identity(t, path, parent);
+    if (kstrcmp(t->user, KENV_USER) && task_count_user(t->user) >= g_user_procs_max) {
+        kdbg("proc", "'%s': user '%s' already has %u processes", t->name, t->user, g_user_procs_max);
+        if (t->env_block) kfree(t->env_block);
+        kstack_free(t->kernel_stack); kfree(t);
+        return -ZX_EAGAIN;
+    }
     t->page_directory = pdir;
     zx_handle_table_init(&t->handle_table);
 
@@ -494,28 +486,11 @@ int user_process_create(uint32_t entry, uint32_t brk, const char *path, page_dir
         kstrncpy(t->cwd, (parent && parent->cwd[0] == '/') ? parent->cwd : "/", TASK_CWD_MAX);
     }
 
-    uint32_t kstack_top = (uint32_t)t->kernel_stack + TASK_STACK_SIZE;
-    kstack_top &= ~0x07u;
+    uintptr_t kstack_top = (uintptr_t)t->kernel_stack + TASK_STACK_SIZE;
+    kstack_top &= ~(uintptr_t)7;
     t->kernel_stack_top = kstack_top;
 
-    /* Trampoline: enter_usermode(entry_point, user_stack_top) */
-    uint32_t *targs = (uint32_t*)(kstack_top - 12);
-    targs[0] = 0;
-    targs[1] = entry;
-    targs[2] = ustack_top;
-
-    kstack_top -= sizeof(task_context_t) + 12;
-    task_context_t *ctx = (task_context_t*)kstack_top;
-    ctx->eflags = 0x202;
-    ctx->eip    = (uint32_t)enter_usermode;
-    ctx->eax = ctx->ecx = ctx->edx = ctx->ebx = 0;
-    ctx->esp    = kstack_top;
-    ctx->ebp    = kstack_top;
-    ctx->esi = ctx->edi = 0;
-
-    t->esp = kstack_top;
-    t->ebp = kstack_top;
-    t->eip = (uint32_t)enter_usermode;
+    t->sp = arch_user_frame(kstack_top, entry, ustack_top);
 
     int pid = (int)t->pid;
     kinfo("proc", "start pid=%u '%s' argc=%d cwd=%s", t->pid, t->name, args->argc, t->cwd);

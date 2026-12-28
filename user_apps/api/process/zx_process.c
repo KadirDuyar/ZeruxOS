@@ -8,10 +8,10 @@
 #define SYS_WAITPID     7   /* ZX_SYS_WAITPID */
 #define SYS_PROCESS_EXT 24 /* Expanded process syscalls */
 
-extern int syscall0(int sys_num);
-extern int syscall1(int sys_num, int arg1);
-extern int syscall2(int sys_num, int arg1, int arg2);
-extern int syscall3(int sys_num, int arg1, int arg2, int arg3);
+extern intptr_t syscall0(intptr_t sys_num);
+extern intptr_t syscall1(intptr_t sys_num, intptr_t arg1);
+extern intptr_t syscall2(intptr_t sys_num, intptr_t arg1, intptr_t arg2);
+extern intptr_t syscall3(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3);
 
 HANDLE CreateProcess(LPCSTR path, LPCSTR args) {
     /* Mevcut spawn() kernel'de PID donuyor. İleride Object Manager icinde HANDLE donecek.
@@ -22,7 +22,7 @@ HANDLE CreateProcess(LPCSTR path, LPCSTR args) {
     argv[1] = args;
     argv[2] = NULL;
     
-    int res = syscall2(SYS_SPAWN, (uint32_t)path, (uint32_t)argv);
+    int res = syscall2(SYS_SPAWN, (uintptr_t)path, (uintptr_t)argv);
     if (res < 0) {
         SetLastError((DWORD)(-res));
         return NULL_HANDLE;

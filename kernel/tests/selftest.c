@@ -45,6 +45,8 @@
 #include "sync.h"
 #include "elf.h"
 #include "security.h"
+#include "socket.h"
+#include "events.h"
 #include "kenv.h"
 #include "net.h"
 #include "tcp.h"
@@ -137,7 +139,7 @@ static void test_pmm(void) {
     uint8_t *a = pmm_alloc_block();
     uint8_t *b = pmm_alloc_block();
     check(a && b && a != b, "iki farkli sayfa ayrildi");
-    check((((uint32_t)a | (uint32_t)b) & 0xFFF) == 0, "sayfalar 4 KB hizali");
+    check((((uintptr_t)a | (uintptr_t)b) & 0xFFF) == 0, "sayfalar 4 KB hizali");
     if (a && b) {
         for (int i = 0; i < 4096; i++) { a[i] = 0xAA; b[i] = 0x55; }
         bool ok = true;
@@ -168,75 +170,126 @@ static void test_ram(void) {
     page_directory_t *kdir = vmm_get_kernel_page_directory();
     uint32_t total = pmm_get_total_blocks();
     uint32_t usable_mb = (uint32_t)(boot_info_get_total_usable_ram() >> 20);
-    uint32_t want_mb = usable_mb < (VMM_RAM_LIMIT >> 20) ? usable_mb : (VMM_RAM_LIMIT >> 20);
+    uint32_t limit_mb = (uint32_t)(VMM_RAM_LIMIT >> 20), want_mb = usable_mb < limit_mb ? usable_mb : limit_mb;
     serial_printf("  RAM: %u MB, kullanilan ust sinir: %u MB\n", usable_mb, total / 256);
-    /* 6 GB'lik makinede 1 GB altında ayrılmış bölge olabilir: 16 MB pay */
+    /* 6 GB'lik makinede sınırın altında ayrılmış bölge olabilir: 16 MB pay */
     check(total / 256 + 16 >= want_mb && total <= VMM_RAM_LIMIT / PMM_PAGE_SIZE,
-          "RAM'in tamami (en fazla 1 GB) kullanima acik");
+          "RAM'in tamami (32 bitte en fazla 1 GB) kullanima acik");
 
+    const boot_info_t *bi = boot_info_get();
+    const e820_entry_t *map = (const e820_entry_t *)(uintptr_t)bi->e820_addr;
     bool ok = true;
-    for (uint32_t b = 1; b < total; b++) {
-        if (vmm_get_physical_address(kdir, b * PMM_PAGE_SIZE) != b * PMM_PAGE_SIZE) { ok = false; break; }
+    uint32_t seen = 0;
+    for (uint32_t i = 0; i < bi->e820_count; i++) {
+        if (map[i].type != E820_TYPE_USABLE) continue;
+        for (uint64_t a = (map[i].base_addr + 4095) & ~4095ull; a + 4096 <= map[i].base_addr + map[i].length; a += 4096) {
+            if (a == 0 || a >= (uint64_t)total * PMM_PAGE_SIZE) continue;
+            if (vmm_get_physical_address(kdir, (uintptr_t)a) != a) ok = false;
+            seen++;
+        }
     }
-    check(ok, "birebir harita en ust sayfaya kadar eksiksiz");
+    check(ok && seen > pmm_get_free_blocks(), "birebir harita en ust sayfaya kadar eksiksiz");
+
+    /* 4 GB'ın üstü varsa programlar oradan, aygıtlar altından bellek alır; iki uç birbirine yansımamalı */
+    uint32_t before = pmm_get_free_blocks();
+    volatile uint32_t *page = pmm_alloc_block(), *dma = pmm_alloc_dma(4);
+    ok = page && dma && ((uint64_t)(uintptr_t)dma + 4 * 4096) >> 32 == 0 && (total <= 0x100000u || (uint64_t)(uintptr_t)page >> 32);
+    if (ok) {
+        volatile uint32_t *alias = (volatile uint32_t *)(uintptr_t)(uint32_t)(uintptr_t)page;
+        *page = 0x5A455255u; dma[0] = 1; dma[4095] = 2;
+        ok = *page == 0x5A455255u && dma[0] == 1 && dma[4095] == 2;
+        if (total > 0x100000u && vmm_get_physical_address(kdir, (uintptr_t)alias)) ok = ok && *alias != 0x5A455255u;
+    }
+    check(ok, "DMA bellegi 4 GB altinda, program bellegi varsa ustunde");
+    if (page) pmm_free_block((void *)page);
+    if (dma)  pmm_free_blocks((void *)dma, 4);
+    check(pmm_get_free_blocks() == before && !pmm_alloc_dma(0) && !pmm_alloc_dma(0x200000), "DMA sayfalari geri verildi, olmayacak boy reddedildi");
 }
 
 static void test_vmm(void) {
     page_directory_t *kdir = vmm_get_kernel_page_directory();
-    const uint32_t virt = VMM_USER_BASE - 0x400000u;     /* kernel heap'i ile kullanıcı alanı arası: boş */
+    const uintptr_t virt = HEAP_START_VIRT_ADDR + 0xFC00000u;     /* kernel heap'inin ve yığınların üstü: boş */
     uint32_t *phys = pmm_alloc_block();
     if (!check(phys != NULL, "test sayfasi")) return;
 
-    check(vmm_map_page(kdir, virt, (uint32_t)phys, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE) == 0, "sayfa haritalandi");
-    check(vmm_get_physical_address(kdir, virt + 0x123) == (uint32_t)phys + 0x123, "sanal -> fiziksel cevirisi");
-    *(volatile uint32_t *)virt = 0xCAFEBABEu;
+    check(vmm_map_page(kdir, virt, (uintptr_t)phys, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE) == 0, "sayfa haritalandi");
+    check(vmm_get_physical_address(kdir, virt + 0x123) == (uintptr_t)phys + 0x123, "sanal -> fiziksel cevirisi");
+    *(volatile uint32_t *)(uintptr_t)virt = 0xCAFEBABEu;
     check(*(volatile uint32_t *)phys == 0xCAFEBABEu, "sanal adrese yazilan fizikselde gorunuyor");
     vmm_unmap_page(kdir, virt);
     check(vmm_get_physical_address(kdir, virt) == 0, "harita kaldirildi");
     pmm_free_block(phys);
 
     /* Sayfa tablosunun kendisini de geri ver (vmm_unmap_page tabloyu bırakmaz) */
-    pd_entry_t pde = kdir->entries[virt >> 22];
-    kdir->entries[virt >> 22] = 0;
-    if (pde & VMM_FLAG_PRESENT) pmm_free_block((void *)(pde & 0xFFFFF000u));
+    arch_dir_entry_t pde = *vmm_dir_entry(kdir, virt);
+    *vmm_dir_entry(kdir, virt) = 0;
+    if (pde & VMM_FLAG_PRESENT) pmm_free_block((void *)(uintptr_t)(pde & ~(arch_dir_entry_t)0xFFF));
 
     check(cpu_read_cr0() & CR0_WP, "salt okunur sayfa kernel icin de salt okunur (CR0.WP)");
 
     check(vmm_get_physical_address(kdir, 0) == 0, "0. sayfa haritada yok");
     uint8_t *ks = kstack_alloc();
     if (check(ks != NULL, "kernel yigini")) {
-        check(kstack_is_guard((uint32_t)ks - 4) && vmm_get_physical_address(kdir, (uint32_t)ks - 4) == 0 &&
-              vmm_get_physical_address(kdir, (uint32_t)ks) != 0, "yiginin alti koruma alani");
+        check(kstack_is_guard((uintptr_t)ks - 4) && vmm_get_physical_address(kdir, (uintptr_t)ks - 4) == 0 &&
+              vmm_get_physical_address(kdir, (uintptr_t)ks) != 0, "yiginin alti koruma alani");
         kstack_free(ks);
     }
 
     /* Regresyon: kernel heap'i Ring 3'e açık olmamalı */
-    uint32_t h = HEAP_START_VIRT_ADDR;
-    pd_entry_t hpde = kdir->entries[h >> 22];
-    pt_entry_t hpte = ((page_table_t *)(hpde & 0xFFFFF000u))->entries[(h >> 12) & 0x3FF];
-    check(!(hpde & hpte & VMM_FLAG_USER), "kernel heap'i kullanici programlarina kapali");
+    uintptr_t h = HEAP_START_VIRT_ADDR;
+    uint32_t page;
+    check(vmm_page(kdir, h, &page) && !(page & VMM_FLAG_USER), "kernel heap'i kullanici programlarina kapali");
 
     /* Kullanıcı dizini: kernel tabloları ortak, kullanıcı sayfaları özel */
     uint32_t before = pmm_get_free_blocks();
+    bool ok;
     page_directory_t *u = vmm_create_user_dir();
     void *ro = pmm_alloc_block(), *rw = pmm_alloc_block();
     if (!check(u && ro && rw, "kullanici dizini")) return;
-    const uint32_t U = VMM_USER_BASE, flags = VMM_FLAG_PRESENT | VMM_FLAG_USER;
-    check(vmm_map_page(u, U, (uint32_t)ro, flags) == 0 &&
-          vmm_map_page(u, U + 4096, (uint32_t)rw, flags | VMM_FLAG_WRITABLE) == 0,
+    const uintptr_t U = VMM_USER_BASE;
+    const uint32_t flags = VMM_FLAG_PRESENT | VMM_FLAG_USER;
+    check(vmm_map_page(u, U, (uintptr_t)ro, flags) == 0 &&
+          vmm_map_page(u, U + 4096, (uintptr_t)rw, flags | VMM_FLAG_WRITABLE) == 0,
           "kullanici alanindaki kullanici sayfalari haritalandi");
-    check(vmm_map_page(u, h, (uint32_t)rw, flags | VMM_FLAG_WRITABLE) < 0,
+    check(vmm_map_page(u, h, (uintptr_t)rw, flags | VMM_FLAG_WRITABLE) < 0,
           "kernel'in ortak tablosuna kullanici sayfasi konamaz");
     check(vmm_user_range_ok(u, U, 8192, 0) && !vmm_user_range_ok(u, U, 8192, 1) &&
           vmm_user_range_ok(u, U + 4096, 4096, 1), "salt okunur sayfaya yazma izni verilmez");
     check(!vmm_user_range_ok(u, U + 4096, 4097, 0) && !vmm_user_range_ok(u, U, 0xFFFFFFFFu, 0) &&
           !vmm_user_range_ok(u, h, 16, 0) && !vmm_user_range_ok(u, 0x00101000u, 16, 0) &&
           !vmm_user_range_ok(u, U, 0, 0), "aralik denetimi: uzunluk, tasma, kernel adresleri");
+    /* İlk dokunuşta ayrılan sayfa: 4 söz; biri doldurulur, biri bırakılır, ikisi dizinle birlikte silinir */
+    const uintptr_t L = U + 0x10000;
+    uint32_t owed = vmm_lazy_pages(), left, lazy = VMM_FLAG_USER | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC;
+    ok = true;
+    for (int i = 0; i < 4; i++) ok = ok && vmm_reserve_page(u, L + (uintptr_t)i * 4096, i == 3 ? lazy & ~(uint32_t)VMM_FLAG_WRITABLE : lazy) == 0;
+    left = pmm_get_free_blocks();
+    check(ok && vmm_lazy_pages() == owed + 4 && vmm_get_physical_address(u, L) == 0 && vmm_user_range_ok(u, L, 3 * 4096, 1) &&
+          !vmm_user_range_ok(u, L, 4 * 4096, 1) && !vmm_user_range_ok(u, L, 5 * 4096, 0) && vmm_pages_available() + vmm_lazy_pages() == left,
+          "soz verilen sayfa: cerceve almaz, izinleri gecerli");
+    ok = vmm_fault_in(u, L + 0x123) == 1;
+    const uint32_t *got = (const uint32_t *)vmm_get_physical_address(u, L);
+    for (int i = 0; got && i < 1024; i++) ok = ok && got[i] == 0;
+    vmm_page(u, L, &page);
+    check(ok && got && pmm_get_free_blocks() == left - 1 && vmm_lazy_pages() == owed + 3 && (page & VMM_FLAG_WRITABLE) && !(page & VMM_FLAG_LAZY),
+          "soz verilen sayfa: ilk dokunusta sifirli cerceve");
+    check(vmm_fault_in(u, L) == 0 && vmm_fault_in(u, L + 4 * 4096) == 0 && vmm_fault_in(u, h) == 0 && vmm_fault_in(u, 0) == 0,
+          "soz verilmemis adres doldurulmaz");
+    left = pmm_get_free_blocks();
+    owed = vmm_lazy_pages();
+    check(vmm_user_range_ok(u, USER_STACK_LIMIT, USER_STACK_TOP - USER_STACK_LIMIT, 1) && !vmm_user_range_ok(u, USER_STACK_LIMIT - 1, 1, 0) &&
+          !vmm_user_range_ok(u, USER_STACK_TOP, 1, 0) && vmm_fault_in(u, USER_STACK_LIMIT - 1) == 0 && vmm_fault_in(u, USER_STACK_TOP) == 0 &&
+          vmm_fault_in(u, USER_STACK_LIMIT) == 1 && vmm_fault_in(u, USER_STACK_TOP - 1) == 1 && vmm_lazy_pages() == owed &&
+          left - pmm_get_free_blocks() >= 2, "program yigini: 8 MB'a kadar dokundukca gelir, disi gelmez");
+    owed -= 3;
+    vmm_unmap_page(u, L + 4096);
+    check(vmm_lazy_pages() == owed + 2 && !vmm_user_range_ok(u, L + 4096, 1, 0), "birakilan soz geri alindi");
+
     /* Regresyon: CPU'nun kopyada değiştirdiği "erişildi" biti (0x20), ortak
      * tabloyu özel sandırıp serbest bıraktırıyordu */
-    u->entries[h >> 22] ^= 0x20u;
+    *vmm_dir_entry(u, h) ^= 0x20u;
     vmm_free_dir(u);
-    check(pmm_get_free_blocks() == before, "dizin silinince yalnizca kendi sayfalari geri verildi");
+    check(pmm_get_free_blocks() == before && vmm_lazy_pages() == owed, "dizin silinince yalnizca kendi sayfalari geri verildi");
 }
 
 static void test_heap(void) {
@@ -246,7 +299,7 @@ static void test_heap(void) {
     for (int i = 0; i < 32; i++) {
         uint32_t n = 24u + (uint32_t)i * 37u;
         p[i] = kmalloc(n);
-        if (!p[i] || ((uint32_t)p[i] & 3)) { ok = false; continue; }
+        if (!p[i] || ((uintptr_t)p[i] & 3)) { ok = false; continue; }
         for (uint32_t k = 0; k < n; k++) p[i][k] = (uint8_t)i;
     }
     check(ok, "32 farkli boyutta blok");
@@ -296,7 +349,7 @@ static void thread_stress(void) {
 
 static void thread_bad_pointer(void) {
     volatile uint32_t addr = 0xDEAD0000u;          /* haritalanmamış adres */
-    *(volatile uint32_t *)addr = 1;
+    *(volatile uint32_t *)(uintptr_t)addr = 1;
 }
 
 static void thread_invalid_opcode(void) { __asm__ volatile ("ud2"); }
@@ -351,15 +404,21 @@ static void test_switch_cost(void) {
     zx_obj_deref(g_pong);
 }
 
-/* Her thread x87 yazmacına kendi sayısını koyar, uyur ve geri okur */
+/* Her thread x87 (64 bitte SSE de) yazmacına kendi sayısını koyar, uyur ve geri okur */
 static volatile int g_fpu_bad;
 static void fpu_thread(void) {
-    int32_t mine = (int32_t)(uint32_t)task_get_current()->karg, back;
+    int32_t mine = (int32_t)(uintptr_t)task_get_current()->karg, back;
     for (int i = 0; i < 20; i++) {
         __asm__ volatile ("fninit; fildl %0" : : "m"(mine));
         task_sleep_ms(10);
         __asm__ volatile ("fistpl %0" : "=m"(back));
         if (back != mine) g_fpu_bad++;
+#ifdef __x86_64__
+        __asm__ volatile ("movd %0, %%xmm15" : : "m"(mine));
+        task_sleep_ms(10);
+        __asm__ volatile ("movd %%xmm15, %0" : "=m"(back));
+        if (back != mine) g_fpu_bad++;
+#endif
     }
 }
 
@@ -369,7 +428,7 @@ static void test_fpu(void) {
     int a = spawn_thread(fpu_thread, "fpu1", (void *)1111), b = spawn_thread(fpu_thread, "fpu2", (void *)2222);
     bool done = a > 0 && b > 0 && wait_child(a, &st, 3000);
     done = wait_child(b, &st, 3000) && done;
-    check(done && g_fpu_bad == 0, "x87 yazmaclari gorevler arasinda karismiyor");
+    check(done && g_fpu_bad == 0, "x87/SSE yazmaclari gorevler arasinda karismiyor");
 }
 
 static void test_sync(void) {
@@ -410,7 +469,7 @@ static void thread_null_write(void) {
 }
 
 static void thread_code_write(void) {
-    volatile uint8_t *p = (volatile uint8_t *)(uint32_t)thread_null_write;
+    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)thread_null_write;
     *p = *p;                               /* koruma yoksa bile zararsız */
     task_exit(0);
 }
@@ -1011,7 +1070,7 @@ static void test_vfs(void) {
 }
 
 static void thread_pipe_writer(void) {
-    int32_t fd = (int32_t)(uint32_t)task_get_current()->karg;
+    int32_t fd = (int32_t)(uintptr_t)task_get_current()->karg;
     uint8_t chunk[333];
     uint32_t pos = 0;
     while (pos < 20000) {
@@ -1025,7 +1084,7 @@ static void thread_pipe_writer(void) {
 
 static void thread_pipe_stream(void) {
     static uint8_t block[4096];
-    int32_t w = (int32_t)(uint32_t)task_get_current()->karg;
+    int32_t w = (int32_t)(uintptr_t)task_get_current()->karg;
     for (int i = 0; i < 64; i++) vfs_write(w, block, sizeof(block));
     vfs_close(w);
     task_exit(0);
@@ -1036,7 +1095,7 @@ static void test_pipe(void) {
     if (!check(pipe_create(&r, &w) == 0, "pipe olustur")) return;
 
     /* Tampon 4 KB: 20000 bayt yazan thread okuyucuyu beklemek zorunda */
-    int pid = spawn_thread(thread_pipe_writer, "t-pipe", (void *)(uint32_t)w);
+    int pid = spawn_thread(thread_pipe_writer, "t-pipe", (void *)(uintptr_t)w);
     if (pid < 0) vfs_close(w);
     uint8_t buf[512];
     uint32_t pos = 0;
@@ -1054,7 +1113,7 @@ static void test_pipe(void) {
 
     /* Yazan ve okuyan birbirini hemen uyandırır; yoklamayla 256 KB bir saniyeden uzun sürerdi */
     if (check(pipe_create(&r, &w) == 0, "ikinci pipe")) {
-        pid = spawn_thread(thread_pipe_stream, "t-stream", (void *)(uint32_t)w);
+        pid = spawn_thread(thread_pipe_stream, "t-stream", (void *)(uintptr_t)w);
         if (pid < 0) vfs_close(w);
         uint32_t t0 = timer_get_uptime_ms();
         for (pos = 0; (n = vfs_read(r, buf, sizeof(buf))) > 0; ) pos += (uint32_t)n;
@@ -1080,23 +1139,24 @@ static int try_elf(const void *data, uint32_t len) {
     const char *argv[] = { "ktest", NULL };
     vfs_unlink(T_ELF);
     if (write_file(T_ELF, data, len) < 0) return 1;
-    return elf32_spawn(T_ELF, argv, NULL, 0);
+    return elf_spawn(T_ELF, argv, NULL, 0);
 }
 
 static void test_elf(void) {
     note("sonraki ELF uyarilari bilerek uretiliyor");
-    struct { elf32_ehdr_t eh; elf32_phdr_t ph; uint8_t code[16]; } __attribute__((packed)) img;
+    struct { elf_ehdr_t eh; elf_phdr_t ph; uint8_t code[16]; } __attribute__((packed)) img;
 
     #define RESET_IMG() do {                                                   \
         kmemset(&img, 0, sizeof(img));                                         \
         *(uint32_t *)img.eh.e_ident = ELF_MAGIC;                               \
-        img.eh.e_ident[EI_CLASS] = ELFCLASS32;                                 \
+        img.eh.e_ident[EI_CLASS] = ELF_CLASS;                                  \
         img.eh.e_ident[EI_DATA]  = ELFDATA2LSB;                                \
-        img.eh.e_type = ET_EXEC; img.eh.e_machine = EM_386;                    \
+        img.eh.e_type = ET_EXEC; img.eh.e_machine = ARCH_ELF_MACHINE;          \
         img.eh.e_phoff = sizeof(img.eh); img.eh.e_phnum = 1;                   \
         img.eh.e_phentsize = sizeof(img.ph);                                   \
         img.eh.e_entry = VMM_USER_BASE + 0x100u;                               \
-        img.ph.p_type = PT_LOAD; img.ph.p_vaddr = VMM_USER_BASE + 0x100u;      \
+        img.ph.p_type = PT_LOAD; img.ph.p_flags = PF_R | PF_X;                 \
+        img.ph.p_vaddr = VMM_USER_BASE + 0x100u;      \
         img.ph.p_offset = sizeof(img.eh) + sizeof(img.ph);                     \
         img.ph.p_filesz = img.ph.p_memsz = sizeof(img.code);                   \
     } while (0)
@@ -1132,13 +1192,22 @@ static void test_elf(void) {
 
     /* Kernel'e erişmeye çalışan program: yalnızca kendisi ölmeli */
     note("sonraki 'process fault' raporu bilerek uretiliyor");
-    static const uint8_t peek[] = { 0xA1, 0x00, 0x00, 0x00, 0x40,   /* mov eax, [0x40000000] */
+    static const uint8_t peek[] = { 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x40,   /* mov eax, [0x40000000] */
                                     0xEB, 0xFE };
     RESET_IMG();
     kmemcpy(img.code, peek, sizeof(peek));
     st = 0;
     pid = try_elf(&img, sizeof(img));
     check(pid > 0 && wait_child(pid, &st, 3000) && st == -1, "kernel heap'ini okuyan program sonlandirildi");
+#ifdef __x86_64__
+    /* Aynı program, çalıştırma izni yazılmamış: ilk komutunda durdurulur (NX) */
+    RESET_IMG();
+    img.ph.p_flags = PF_R | PF_W;
+    kmemcpy(img.code, exit7, sizeof(exit7));
+    st = 0;
+    pid = try_elf(&img, sizeof(img));
+    check(pid > 0 && wait_child(pid, &st, 3000) && st == -1, "calistirma izni olmayan sayfadaki kod durduruldu (NX)");
+#endif
     #undef RESET_IMG
 
     /* Aşırı uzun / aşırı çok argüman */
@@ -1147,13 +1216,13 @@ static void test_elf(void) {
         for (int i = 0; i < ZX_ARG_MAX + 15; i++) big[i] = 'A';
         big[ZX_ARG_MAX + 15] = '\0';
         const char *argv[] = { "ktest", big, NULL };
-        check(elf32_spawn(T_ELF, argv, NULL, 0) == -ZX_E2BIG, "asiri uzun arguman -> E2BIG");
+        check(elf_spawn(T_ELF, argv, NULL, 0) == -ZX_E2BIG, "asiri uzun arguman -> E2BIG");
         kfree(big);
     }
     static const char *many[ZX_ARGV_MAX + 3];
     for (int i = 0; i < ZX_ARGV_MAX + 2; i++) many[i] = "x";
     many[ZX_ARGV_MAX + 2] = NULL;
-    check(elf32_spawn(T_ELF, many, NULL, 0) == -ZX_E2BIG, "cok fazla arguman -> E2BIG");
+    check(elf_spawn(T_ELF, many, NULL, 0) == -ZX_E2BIG, "cok fazla arguman -> E2BIG");
     vfs_unlink(T_ELF);
 }
 
@@ -1187,7 +1256,7 @@ static void thread_echo_server(void) {
 /* BIG_LEN baytı yollayan taraf; alma işini test thread'i yapar (yoksa iki yön
  * birden tıkanıp kilitlenirdi) */
 static void thread_big_sender(void) {
-    int s = (int)(uint32_t)task_get_current()->karg;
+    int s = (int)(uintptr_t)task_get_current()->karg;
     uint8_t chunk[1500];
     for (uint32_t pos = 0; pos < BIG_LEN; ) {
         uint32_t n = BIG_LEN - pos < sizeof(chunk) ? BIG_LEN - pos : sizeof(chunk);
@@ -1222,7 +1291,7 @@ static void test_tcp(void) {
     uint32_t pos = 0, t0 = timer_get_uptime_ms();
     int32_t st = -1;
     if (good) {
-        int tx = spawn_thread(thread_big_sender, "t-tcptx", (void *)(uint32_t)s);
+        int tx = spawn_thread(thread_big_sender, "t-tcptx", (void *)(uintptr_t)s);
         uint8_t buf[700];
         int n;
         while (pos < BIG_LEN && (n = tcp_recv(s, buf, sizeof(buf), 0)) > 0) {
@@ -1661,9 +1730,9 @@ static void test_gfx(void) {
     check(covered, "hasar: liste tasinca hicbir bolge kaybolmaz");
 
     if (g_vbe_enabled) {
-        uint32_t wc = vmm_write_combining_flag(), va = (uint32_t)g_vbe_buffer;
-        uint32_t *pt = (uint32_t *)(vmm_get_kernel_page_directory()->entries[va >> 22] & 0xFFFFF000u);
-        check((pt[(va >> 12) & 0x3FF] & VMM_FLAG_WRITETHROUGH) == wc,
+        uint32_t wc = vmm_write_combining_flag(), page;
+        vmm_page(vmm_get_kernel_page_directory(), (uintptr_t)g_vbe_buffer, &page);
+        check((page & VMM_FLAG_WRITETHROUGH) == wc,
               wc ? "ekran bellegi write-combining" : "PAT yok: ekran bellegi normal eslenmis");
     }
 
@@ -1890,6 +1959,67 @@ static void test_security(void) {
           "parola denemeleri: bes yanlistan sonra artan bekleme, dogru parola sifirlar");
 }
 
+/* Bu thread'i geçici olarak bir kullanıcının programı gibi gösterir; NULL = yeniden kernel */
+static void act_as(const char *user) {
+    task_t *t = task_get_current();
+    uint32_t n = 0;
+    for (; user && user[n] && n < ZX_USER_MAX - 1; n++) t->user[n] = user[n];
+    t->user[n] = '\0';
+    t->is_user = user != NULL;
+}
+
+static int open_null(int32_t *fds, int max)   { int n = 0; while (n < max && (fds[n] = vfs_open("/wire/null", 0)) >= 0) n++; return n; }
+static int open_events(int32_t *fds, int max) { int n = 0; while (n < max && (fds[n] = event_open(0)) >= 0) n++; return n; }
+static int open_socks(int32_t *fds, int max)  { int n = 0; while (n < max && (fds[n] = socket(AF_INET, SOCK_DGRAM, 0)) >= 0) n++; return n; }
+
+/* İki kullanıcı alabildiğini alır: ilki payında durur, ikisi birlikte ortak sınırda; system'e yer kalır */
+static bool quota_holds(int (*open)(int32_t *, int), int mine, int all) {
+    static int32_t fds[VFS_MAX_FDS + 1];
+    int32_t extra;
+    uint32_t fl = irq_save();              /* öteki görevler dolu tabloyu görmesin */
+    act_as("t-ali");
+    int a = open(fds, VFS_MAX_FDS);
+    act_as("t-veli");
+    int b = open(fds + a, VFS_MAX_FDS - a);
+    act_as(KENV_USER);
+    int sys = open(&extra, 1);
+    if (sys) vfs_close(extra);
+    act_as(NULL);
+    int n = a + b;
+    while (n > 0) vfs_close(fds[--n]);
+    act_as("t-ali");
+    int again = open(&extra, 1);
+    if (again) vfs_close(extra);
+    act_as(NULL);
+    irq_restore(fl);
+    if (a == mine && a + b == all && sys == 1 && again == 1) return true;
+    serial_printf("       ali %d/%d, ikisi %d/%d, system %d, yeniden %d\n", a, mine, a + b, all, sys, again);
+    return false;
+}
+
+static void test_quota(void) {
+    check(quota_holds(open_null, SEC_USER_FILES, SEC_ALL_FILES), "acik dosya siniri: bir kullanici tabloyu dolduramaz");
+    check(quota_holds(open_events, SEC_USER_EVENTS, SEC_ALL_EVENTS), "olay dinleyicisi siniri");
+    check(quota_holds(open_socks, SEC_USER_SOCKETS, SEC_ALL_SOCKETS), "soket siniri");
+
+    /* Biten ama beklenmeyen işlem de sayılır, bu yüzden hemen bitmeleri sonucu değiştirmez */
+    static const char *const av[] = { "cat", "/wire/null", NULL };
+    int pid[3], left = 0;
+    g_user_procs_max = 3;                  /* bu thread de o sırada t-ali'nin işlemi sayılır */
+    act_as("t-ali");
+    for (int i = 0; i < 3; i++) pid[i] = elf_spawn(SBIN "cat.elf", av, NULL, 0);
+    act_as(NULL);
+    g_user_procs_max = SEC_USER_PROCS;
+    check(pid[0] > 0 && pid[1] > 0 && pid[2] == -ZX_EAGAIN && task_count_user("t-ali") == 2, "islem siniri: ucuncu program baslamadi");
+    for (int i = 0; i < 3; i++) {
+        int32_t st;
+        if (pid[i] <= 0) continue;
+        task_kill(pid[i]);
+        if (!wait_child(pid[i], &st, 3000)) left++;
+    }
+    check(!left && task_count_user("t-ali") == 0, "islem siniri: bitenler sayidan dustu");
+}
+
 static void test_events(void) {
     extern void selftest_events(bool (*chk)(bool cond, const char *what));
     selftest_events(check);
@@ -1924,6 +2054,7 @@ static const test_group_t g_groups[] = {
     { "adlar",    test_names    },
     { "elf",      test_elf      },
     { "yetki",    test_security },
+    { "sinir",    test_quota    },
     { "gorevler", test_tasks_text },
     { "ag-ayari", test_net_config },
     { "tcp",      test_tcp      },
@@ -1998,7 +2129,7 @@ void selftest_on_panic(void) {
 static int run_program(const char *path, const char *name) {
     const char *argv[] = { name, NULL };
     g_group = "program";
-    int pid = elf32_spawn(path, argv, NULL, 0);
+    int pid = elf_spawn(path, argv, NULL, 0);
     int32_t st = -1;
     bool done = pid > 0 && wait_child(pid, &st, 120000);
     if (done && st == 0) { check(true, name); return 0; }

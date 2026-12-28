@@ -24,7 +24,7 @@
 #define RO_MAX    (64 * 1024)
 #define DATA_MAX  (64 * 1024)
 #define BSS_MAX   (4 * 1024 * 1024)
-#define FRAME_MAX (16 * 1024)           /* program yığını 32 KB */
+#define FRAME_MAX (16 * 1024)           /* yığın 8 MB; tek işlevde bundan çoğu yanlışlıktır */
 #define SRC_MAX   (128 * 1024)
 #define NAME_MAX  32
 #define STR_MAX   1024

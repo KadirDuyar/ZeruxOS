@@ -231,7 +231,7 @@ static void make_salt(uint8_t salt[SALT_LEN]) {
     uint16_t now[7];
     sha256_t c;
     sha256_init(&c);
-    syscall2(ZX_SYS_TIME, 1, (int)now);
+    syscall2(ZX_SYS_TIME, 1, (intptr_t)now);
     sha256_add(&c, now, sizeof(now));
     for (int i = 0; i < 16; i++) {
         uint32_t lo, hi;

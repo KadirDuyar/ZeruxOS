@@ -4,7 +4,7 @@
 /* Syscall numaralari */
 #define SYS_CLOSE_HANDLE 20
 
-extern int syscall1(int sys_num, int arg1);
+extern intptr_t syscall1(intptr_t sys_num, intptr_t arg1);
 
 BOOL CloseHandle(HANDLE h) {
     if (h == INVALID_HANDLE_VALUE || h == NULL_HANDLE) {

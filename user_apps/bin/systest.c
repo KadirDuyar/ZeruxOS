@@ -78,12 +78,20 @@ static int meminfo(const char *key) {
 
 /* ── Alt işlem kipleri ──────────────────────────────────────────────────── */
 
-/* Ayrı fonksiyon: 64 KB'lık çerçeve child_main'in içinde olsaydı derleyici onu
- * girişte ayırır ve 32 KB'lık yığını TÜM child-* kipleri taşırırdı. */
-static __attribute__((noinline)) int smash_stack(void) {
-    volatile char big[64 * 1024];
-    big[0] = 1;
-    return big[0];
+/* Her katı 16 KB. 8 MB'lık yığının 6 MB'ı kullanılabilmeli, sınırsız özyineleme ise bitirilmeli */
+static __attribute__((noinline)) int use_stack(int depth) {
+    volatile char part[16 * 1024];
+    for (int i = 0; i < (int)sizeof(part); i += 1024) part[i] = (char)(depth + i / 1024);
+    int bad = depth ? use_stack(depth - 1) : 0;
+    for (int i = 0; i < (int)sizeof(part); i += 1024) if (part[i] != (char)(depth + i / 1024)) bad++;
+    return bad;
+}
+
+/* Kernel'in ilk dokunduğu yığın: tampon, programın hiç yazmadığı sayfalarda */
+static __attribute__((noinline)) int read_to_stack(void) {
+    char far[300 * 1024];
+    int fd = open("/live/version", O_RDONLY), n = fd < 0 ? -1 : read(fd, far, 64);
+    return n > 0 && far[0] != 0;
 }
 
 /* Sahte DNS sunucusu (5354): sorulan ada göre doğru, hatalı veya sahte yanıt verir.
@@ -169,17 +177,36 @@ static int fake_http(void) {
 }
 
 static int run_self(const char *mode);
+/* Kernel'in adresleri, programa ayrılan alanın sonu ve boyu (kernel/arch/<mimari>/include/arch.h) */
+#define KERNEL_ADDR 0x00101000
+#if __SIZEOF_POINTER__ == 8
+#define KERNEL_HEAP 0xFFFF800000000000ull
+#define USER_END    0x80C0000000ll
+#define USER_SPAN   0xC0000000ll
+#else
+#define KERNEL_HEAP 0x40000000
+#define USER_END    0x80000000u
+#define USER_SPAN   0x30000000
+#endif
+
 static int child_main(const char *mode) {
     if (!strcmp(mode, "child-dns")) return fake_dns();
     if (!strcmp(mode, "child-http")) return fake_http();
     if (!strcmp(mode, "child-exit")) return malloc(16) ? 7 : 8;   /* heap ilk andan itibaren hazır olmalı */
     if (!strcmp(mode, "child-crash")) {
-        volatile int *p = (volatile int *)0x40000000;      /* kernel heap'i */
+        volatile int *p = (volatile int *)KERNEL_HEAP;
         return *p;
     }
-    if (!strcmp(mode, "child-code"))  { *(volatile char *)(uint32_t)child_main = 0; return 0; }     /* kendi koduna yazar */
-    if (!strcmp(mode, "child-const")) { *(volatile char *)(uint32_t)"sabit" = 'x'; return 0; }
-    if (!strcmp(mode, "child-stack")) return smash_stack();
+    if (!strcmp(mode, "child-code"))  { *(volatile char *)(uintptr_t)child_main = 0; return 0; }     /* kendi koduna yazar */
+    if (!strcmp(mode, "child-const")) { *(volatile char *)(uintptr_t)"sabit" = 'x'; return 0; }
+    if (!strcmp(mode, "child-stack")) return use_stack(1 << 30);
+    if (!strcmp(mode, "child-deep"))  return read_to_stack() && use_stack(384) == 0 ? 7 : 1;
+    if (!strcmp(mode, "child-lazy") || !strcmp(mode, "child-freed")) {      /* 21, 22: VirtualAlloc, VirtualFree */
+        intptr_t a = syscall3(21, 0, 1024 * 4096, 0);
+        if (a <= 0) return 1;
+        if (mode[6] == 'f' && syscall3(22, a, 1024 * 4096, 0) == 0) *(volatile char *)a = 1;
+        return 7;
+    }
     if (!strcmp(mode, "child-dial")) {                     /* 8099'a bağlanıp kapatır */
         int s = dial(8099);
         if (s < 0) return 1;
@@ -209,7 +236,7 @@ static int child_main(const char *mode) {
     if (!strcmp(mode, "child-caps")) return sec_caps();     /* sectest de kullanır */
     if (!strcmp(mode, "child-data")) {                      /* veri klasörü olmayan program: 0 */
         char dir[64];
-        return syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, (int)dir, sizeof(dir)) != -EPERM;
+        return syscall3(ZX_SYS_SEC, ZX_SEC_DATA_DIR, (intptr_t)dir, sizeof(dir)) != -EPERM;
     }
     if (!strcmp(mode, "child-drop")) {
         if (sec_drop(ZX_CAP_CONTROL | ZX_CAP_NETWORK) != (ZX_CAP_ALL & ~(ZX_CAP_CONTROL | ZX_CAP_NETWORK))) return 1;
@@ -276,7 +303,7 @@ static void test_malloc(void) {
 }
 
 static void test_bad_pointers(void) {
-    char *heap = (char *)0x40000000, *low = (char *)0x00100000;
+    char *heap = (char *)KERNEL_HEAP, *low = (char *)0x00100000;
     check(write(STDOUT, heap, 16) < 0 && errno == EFAULT, "syscall: kernel heap adresi -> EFAULT");
     check(write(STDOUT, low, 16) < 0 && errno == EFAULT, "syscall: kernel kodu adresi -> EFAULT");
     check(open((const char *)0xFFFFFFF0u, O_RDONLY) < 0, "syscall: gecersiz yol isaretcisi");
@@ -288,7 +315,6 @@ static void test_bad_pointers(void) {
 
 /* Syscall sınırları: her satır, kernel'in kendi belleğine yazdırılabildiği ya da
  * başarı uydurduğu gerçek bir hatanın regresyon testidir. */
-#define KERNEL_ADDR 0x00101000
 enum { X_VALLOC = 21, X_VFREE, X_VPROTECT, X_THREAD = 25, X_SYNC, X_IPC, X_DEVICE, X_GUI, X_TIME, X_INFO };
 
 /* Boş RAM'in çoğunu tek programda kullanır. Her sayfaya kendi numarası yazılır:
@@ -297,50 +323,88 @@ static void test_big_memory(void) {
     int before = meminfo("Free Pages");
     int n = before / 4 * 3;
     if (n > 300 * 256) n = 300 * 256;                       /* en fazla 300 MB */
-    int a = syscall3(X_VALLOC, 0, n * 4096, 0);
+    intptr_t a = syscall3(X_VALLOC, 0, n * 4096, 0);
     printf("  buyuk bellek: %d MB bos, %d MB isteniyor\n", before / 256, n / 256);
     if (!check(n > 0 && a > 0, "bellek: bos RAM'in dortte ucu tek programa verildi")) return;
 
     int ok = 1;
-    for (int i = 0; i < n; i++) *(volatile int *)(a + i * 4096) = i + 1;
-    for (int i = 0; i < n; i++) if (*(volatile int *)(a + i * 4096) != i + 1) ok = 0;
+    for (int i = 0; i < n; i++) *(volatile int *)(a + (intptr_t)i * 4096) = i + 1;
+    for (int i = 0; i < n; i++) if (*(volatile int *)(a + (intptr_t)i * 4096) != i + 1) ok = 0;
     check(ok, "bellek: butun sayfalar ayri ve yazilabilir");
 
     ok = syscall3(X_VFREE, a, n * 4096, 0) == 0;
     int lost = before - meminfo("Free Pages");              /* sayfa tabloları program bitince döner */
-    if (!check(ok && lost <= n / 1024 + 8, "bellek: tamami geri verildi")) printf("       %d sayfa eksik\n", lost);
+    if (!check(ok && lost <= n / 512 + 8, "bellek: tamami geri verildi")) printf("       %d sayfa eksik\n", lost);
+}
+
+/* Ayrılan bellek ilk dokunuşta gelir; kernel de dokunabilir. Sözlerin toplamı boş RAM'i aşamaz */
+static void test_lazy_memory(void) {
+    enum { MB4 = 1024 };                                     /* sayfa */
+    int before = meminfo("Free Pages"), owed = meminfo("Reserved Pages");
+    char *a = (char *)syscall3(X_VALLOC, 0, MB4 * 4096, 0);
+    int used = before - meminfo("Free Pages");
+    if (!check((intptr_t)a > 0 && used <= 16 && meminfo("Reserved Pages") - owed == MB4,
+               "bellek: ayirmak RAM harcamaz, dokununca gelir")) printf("       %d sayfa gitti\n", used);
+    if ((intptr_t)a <= 0) return;
+
+    int fd = open("/live/version", O_RDONLY), n = fd < 0 ? -1 : read(fd, a + 4096 - 3, 32);   /* iki sayfaya birden */
+    check(n > 3 && a[4096 - 3] && a[4096] && !a[0], "bellek: kernel dokunulmamis sayfaya okuyabilir");
+    if (fd >= 0) close(fd);
+    int p[2], zero = 1;
+    char out[64];
+    memset(out, 1, sizeof(out));
+    check(pipe(p) == 0 && write(p[1], a + 10 * 4096 - 32, 64) == 64 && read(p[0], out, 64) == 64, "bellek: kernel dokunulmamis sayfadan yazabilir");
+    for (int i = 0; i < 64; i++) if (out[i]) zero = 0;
+    check(zero && open(a + 20 * 4096, O_RDONLY) < 0, "bellek: dokunulmamis sayfa sifir okunur, yol olarak da verilebilir");
+    close(p[0]);
+    close(p[1]);
+
+    used = before - meminfo("Free Pages");
+    check(used <= 5 + 16 && syscall3(X_VFREE, (intptr_t)a, MB4 * 4096, 0) == 0 && meminfo("Reserved Pages") == owed &&
+          syscall3(X_VFREE, (intptr_t)a, 4096, 0) < 0, "bellek: yalniz dokunulan sayfalar geldi, birakinca soz de bitti");
+    check(run_self("child-lazy") == 7 && meminfo("Reserved Pages") == owed, "bellek: dokunmadan biten program sozunu geri verdi");
+    check(run_self("child-freed") == -1, "bellek: birakilan sayfaya dokunan program biter");
+
+    /* Daha çok boş yer varsa iki istek (32 bitte) program alanına sığmaz, sınanan RAM olmazdı */
+    int big = before / 4 * 3;
+    if (before > 480 * 256) return;
+    a = (char *)syscall3(X_VALLOC, 0, big * 4096, 0);
+    char *b = (char *)syscall3(X_VALLOC, 0, big * 4096, 0);
+    check((intptr_t)a > 0 && (intptr_t)b < 0, "bellek: dokunulmasa da RAM'den cogu soz verilmez");
+    if ((intptr_t)a > 0) syscall3(X_VFREE, (intptr_t)a, big * 4096, 0);
 }
 
 static void test_syscall_limits(void) {
     check(syscall3(X_INFO, 0, KERNEL_ADDR, 0) < 0, "sinir: GetSystemInfo kernel adresine yazamaz");
     check(syscall3(X_TIME, 1, KERNEL_ADDR, 0) < 0, "sinir: GetSystemTime kernel adresine yazamaz");
-    check(syscall3(X_GUI, 0, KERNEL_ADDR, 0) < 0 && syscall3(X_GUI, 0, 0x40000000, 0) < 0,
+    check(syscall3(X_GUI, 0, KERNEL_ADDR, 0) < 0 && syscall3(X_GUI, 0, KERNEL_HEAP, 0) < 0,
           "sinir: pencere yapisi kernel adresinden okunmaz");
     struct { char ver[32]; unsigned int total, free, up; } info;
     memset(&info, 0, sizeof(info));
-    check(syscall3(X_INFO, 0, (int)&info, 0) == 0 && !strncmp(info.ver, "ZeruX ", 6) &&
-          info.total > info.free && info.free > 0, "bilgi: surum ve bellek gercek degerler");
+    check(syscall3(X_INFO, 0, (intptr_t)&info, 0) == 0 && !strncmp(info.ver, "ZeruX ", 6) &&
+          info.total >= info.free && info.free > 0, "bilgi: surum ve bellek gercek degerler");
     unsigned short t[7] = { 0 };
-    check(syscall3(X_TIME, 1, (int)t, 0) == 0 && t[0] >= 2024 && t[1] >= 1 && t[1] <= 12 &&
+    check(syscall3(X_TIME, 1, (intptr_t)t, 0) == 0 && t[0] >= 2024 && t[1] >= 1 && t[1] <= 12 &&
           t[2] >= 1 && t[2] <= 31 && t[3] < 24 && t[4] < 60, "saat: RTC tarihi");
 
     /* VirtualAlloc / VirtualFree */
-    int code = (int)(uintptr_t)&test_syscall_limits & ~0xFFF;
+    intptr_t code = (intptr_t)&test_syscall_limits & ~(intptr_t)0xFFF;
     check(syscall3(X_VALLOC, KERNEL_ADDR, 4096, 0) < 0, "bellek: kernel adresinde ayirma reddedilir");
     check(syscall3(X_VALLOC, code, 4096, 0) < 0, "bellek: program kodunun ustune ayirma reddedilir");
-    check(syscall3(X_VALLOC, 0, (int)0xFFFFF001u, 0) < 0 && syscall3(X_VALLOC, 0, 0x7FFFFFFF, 0) < 0 &&
-          syscall3(X_VALLOC, 0x7FDEF000, 0x7FFFF000, 0) < 0, "bellek: dev boyut reddedilir (tasma yok)");
+    check(syscall3(X_VALLOC, 0, (int)0xFFFFF001u, 0) < 0 && syscall3(X_VALLOC, 0, USER_SPAN, 0) < 0 &&
+          syscall3(X_VALLOC, USER_END - 0x211000, 0x7FFFF000, 0) < 0, "bellek: dev boyut reddedilir (tasma yok)");
     check(syscall3(X_VFREE, KERNEL_ADDR, 4096, 0) < 0 && syscall3(X_VFREE, code, 4096, 0) < 0 &&
-          syscall3(X_VFREE, 0x7FEFF000, 4096, 0) < 0, "bellek: kernel/kod/yigin sayfasi birakilamaz");
+          syscall3(X_VFREE, USER_END - 0x101000, 4096, 0) < 0, "bellek: kernel/kod/yigin sayfasi birakilamaz");
     int pages = meminfo("Free Pages");
-    int a = syscall3(X_VALLOC, 0, 64 * 4096, 0), ok = a > 0;
+    intptr_t a = syscall3(X_VALLOC, 0, 64 * 4096, 0);
+    int ok = a > 0;
     for (int i = 0; ok && i < 64 * 4096; i += 512) {
-        if (((char *)a)[i]) ok = 0;
-        ((char *)a)[i] = 1;
+        if (((char *)(uintptr_t)a)[i]) ok = 0;
+        ((char *)(uintptr_t)a)[i] = 1;
     }
     check(ok, "bellek: VirtualAlloc 256 KB, sifirli ve yazilabilir");
     check(a > 0 && syscall3(X_VALLOC, a, 4096, 0) < 0, "bellek: dolu adrese ikinci ayirma reddedilir");
-    check(a > 0 && syscall3(X_VFREE, a, 65 * 4096, 0) < 0 && ((char *)a)[0] == 1, "bellek: fazla uzun birakma hicbir seye dokunmaz");
+    check(a > 0 && syscall3(X_VFREE, a, 65 * 4096, 0) < 0 && ((char *)(uintptr_t)a)[0] == 1, "bellek: fazla uzun birakma hicbir seye dokunmaz");
     int freed = syscall3(X_VFREE, a, 64 * 4096, 0);
     int back = pages - meminfo("Free Pages");              /* yalnızca sayfa tablosu kalabilir */
     if (!check(freed == 0 && back <= 1, "bellek: VirtualFree sayfalari geri verdi")) printf("       %d sayfa eksik\n", back);
@@ -373,7 +437,7 @@ static void test_syscall_limits(void) {
     int f1 = open("/live/version", O_RDONLY), f2 = open("/live/version", O_RDONLY), n1, n2;
     n1 = read(f1, norm, sizeof(norm));
     __asm__ volatile ("std; int $0x80; cld" : "=a"(n2)
-                      : "a"(9), "b"(f2), "c"(df), "d"(sizeof(df)) : "memory", "cc");
+                      : "a"((intptr_t)9), "b"((intptr_t)f2), "c"(df), "d"(sizeof(df)) : "memory", "cc");
     check(n1 > 0 && n1 == n2 && !memcmp(norm, df, sizeof(df)), "sinir: DF biti acikken syscall");
     close(f1);
     close(f2);
@@ -516,10 +580,14 @@ static void test_accept_address(void) {
 static void test_processes(void) {
     check(run_self("child-crash") == -1, "islem: kernel bellegini okuyan alt islem oldu, sistem ayakta");
     int zero = open("/disk/fat0/welcome.txt", O_RDONLY);
-    check(run_self("child-code") == -1 && run_self("child-const") == -1 && read(zero, (void *)(uint32_t)child_main, 4) == -1 && errno == EFAULT,
+    check(run_self("child-code") == -1 && run_self("child-const") == -1 && read(zero, (void *)(uintptr_t)child_main, 4) == -1 && errno == EFAULT,
           "islem: kod ve sabitler salt okunur, kernel eliyle de yazilamaz");
     close(zero);
-    check(run_self("child-stack") == -1, "islem: yigini tasan alt islem oldu");
+    int room = meminfo("Free Pages");
+    if (check(room > 2000, "islem: yigin denemesi icin 8 MB bos")) {
+        check(run_self("child-deep") == 7, "islem: yigin dokundukca buyur (6 MB), kernel de dokunabilir");
+        check(run_self("child-stack") == -1, "islem: yigini tasan alt islem oldu");
+    }
 
     /* Isınma: ilk çalıştırmada kalıcı önbellekler (vnode vb.) dolabilir */
     run_self("child-exit");
@@ -625,7 +693,7 @@ static void test_udp(void) {
     check(got > 0 && got <= 16, "udp: okunmayan paketler sinirli birikir");
 
     struct zx_msg bad = { 0x40000000u, 16, 0, LOOPBACK, htons(5601), 0 };
-    check(syscall2(SYS_SENDTO, c, (int)&bad) == -EFAULT && syscall2(SYS_RECVFROM, a, (int)&bad) == -EFAULT &&
+    check(syscall2(SYS_SENDTO, c, (intptr_t)&bad) == -EFAULT && syscall2(SYS_RECVFROM, a, (intptr_t)&bad) == -EFAULT &&
           syscall2(SYS_SENDTO, c, 0x40000000) == -EFAULT, "udp: kernel adresi -> EFAULT");
     int t = socket(AF_INET, SOCK_STREAM, 0);
     check(sendto(t, "x", 1, 0, &to, sizeof(to)) < 0 && errno == EOPNOTSUPP, "udp: TCP soketinde sendto -> EOPNOTSUPP");
@@ -1103,6 +1171,7 @@ int main(int argc, char **argv) {
     test_malloc();
     test_bad_pointers();
     test_syscall_limits();
+    test_lazy_memory();
     test_big_memory();
     test_files();
     test_processes();
@@ -1117,7 +1186,11 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "cc" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service",
+#if __SIZEOF_POINTER__ == 4
+            "cc",                       /* 32 bit makine kodu üretir */
+#endif
+        };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");

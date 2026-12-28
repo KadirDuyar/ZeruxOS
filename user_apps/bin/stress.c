@@ -11,9 +11,9 @@ static unsigned int rnd(void) {
     g_seed ^= g_seed << 13; g_seed ^= g_seed >> 17; g_seed ^= g_seed << 5;
     return g_seed;
 }
-static int raw(int n, unsigned a, unsigned b, unsigned c) {
+static int raw(int n, uintptr_t a, uintptr_t b, uintptr_t c) {
     int r;
-    __asm__ volatile ("int $0x80" : "=a"(r) : "a"(n), "b"(a), "c"(b), "d"(c) : "memory", "cc");
+    __asm__ volatile ("int $0x80" : "=a"(r) : "a"((intptr_t)n), "b"(a), "c"(b), "d"(c) : "memory", "cc");
     return r;
 }
 
@@ -24,17 +24,27 @@ static const char *const g_paths[] = {
     DATA "/sdir", DATA "/sdir/a.tmp", "/disk/fat0/stress.tmp", "/disk/fat0/data/aurora/a.tmp", "/wire", "/wire/null", "/live", "/user/s.tmp", "/disk/fat0/cfg/boot.cfg/x",
 };
 
-static unsigned arg(void) {
+static unsigned arg32(void) {
     static const unsigned edge[] = { 0, 1, 2, 3, 0x7FFFFFFF, 0x80000000u, 0xFFFFFFFFu, 0xFFFFF000u, 0x1000,
                                      0x100000, 0x40000000, 0x48000000, 0x4FFFFFFF, 0x50000000, 0x7FEFFFFC, 0x7FF00000 };
     switch (rnd() % 8) {
         case 0:  return rnd();
         case 1:  return edge[rnd() % (sizeof(edge) / sizeof(edge[0]))];
-        case 2: case 3: return (unsigned)g_buf + rnd() % sizeof(g_buf);
-        case 4:  return (unsigned)g_paths[rnd() % (sizeof(g_paths) / sizeof(g_paths[0]))];
+        case 2: case 3: return (unsigned)(uintptr_t)(g_buf + rnd() % sizeof(g_buf));
+        case 4:  return (unsigned)(uintptr_t)(g_paths[rnd() % (sizeof(g_paths) / sizeof(g_paths[0]))]);
         case 5:  return rnd() % 5000;
         default: return 3 + rnd() % 14;
     }
+}
+
+/* 64 bitte ara sıra üst yarı da dolar: 4 GB'ın üstü, kanonik olmayan ve kırpılınca geçerli görünen adresler */
+static uintptr_t arg(void) {
+    uintptr_t v = arg32();
+#if __SIZEOF_POINTER__ == 8
+    static const unsigned top[] = { 1, 0x80, 0x7FFF, 0x8000, 0x80000000u, 0xFFFF8000u, 0xFFFFFFFFu };
+    if (rnd() % 6 == 0) v |= (uintptr_t)(rnd() & 1 ? rnd() : top[rnd() % 7]) << 32;
+#endif
+    return v;
 }
 
 int main(int argc, char **argv) {
@@ -47,8 +57,8 @@ int main(int argc, char **argv) {
     close(0); close(1); close(2);
     for (int i = 0; i < count; i++) {
         int n = 1 + (int)(rnd() % 70);
-        unsigned a = arg(), b = arg(), c = arg();
-        if ((rnd() & 15) == 0) for (unsigned k = 0; k < sizeof(g_buf) / 4; k++) ((unsigned *)g_buf)[k] = arg();
+        uintptr_t a = arg(), b = arg(), c = arg();
+        if ((rnd() & 15) == 0) for (unsigned k = 0; k < sizeof(g_buf) / sizeof(uintptr_t); k++) ((uintptr_t *)g_buf)[k] = arg();
         if (n == ZX_SYS_EXIT || n == ZX_SYS_EXECVE || n == ZX_SYS_SPAWN || n == ZX_SYS_SPAWNVE) continue;
         if (n == ZX_SYS_SLEEP) a &= 15;
         if (n == ZX_SYS_POLL) c &= 15;

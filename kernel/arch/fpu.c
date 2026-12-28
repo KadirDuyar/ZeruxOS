@@ -11,7 +11,7 @@
 
 static task_t *g_owner = NULL;      /* x87 yazmaçları kimin */
 
-static void write_cr0(uint32_t v) { __asm__ volatile ("mov %0, %%cr0" : : "r"(v) : "memory"); }
+static void write_cr0(uint32_t v) { __asm__ volatile ("mov %0, %%cr0" : : "r"((uintptr_t)v) : "memory"); }
 
 void fpu_on_switch(task_t *next) {
     uint32_t cr0 = cpu_read_cr0();
@@ -25,11 +25,11 @@ int fpu_handle_nm(void) {
     __asm__ volatile ("clts");
     if (g_owner == t) return 1;
     if (g_owner) {
-        __asm__ volatile ("fnsave %0" : "=m"(g_owner->fpu));
+        arch_fpu_save(g_owner->fpu);
         g_owner->fpu_used = 1;
     }
-    if (t->fpu_used) __asm__ volatile ("frstor %0" : : "m"(t->fpu));
-    else             __asm__ volatile ("fninit");
+    if (t->fpu_used) arch_fpu_load(t->fpu);
+    else             arch_fpu_init();
     g_owner = t;
     return 1;
 }

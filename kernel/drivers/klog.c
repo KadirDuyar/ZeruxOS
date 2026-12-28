@@ -169,6 +169,6 @@ void klog_flush_to_disk(void) {
         uint32_t n = klog_dump(dump_tmp, more);
         ok = vfs_write(fd, (const uint8_t *)dump_tmp, n) == (int32_t)n;
     }
-    if (ok) s_written = total;
+    if (ok && vfs_sync(fd) == 0) s_written = total;          /* dosyanın boyu da hemen diske insin */
     vfs_close(fd);
 }

@@ -408,7 +408,7 @@ static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_
     
     if (copy_len > usable_window) copy_len = usable_window;
     if (copy_len > TCP_TX_BUF_SIZE - sock->tx_inflight_bytes) {
-        copy_len = TCP_TX_BUF_SIZE - sock->tx_inflight_bytes;
+        copy_len = (uint32_t)(TCP_TX_BUF_SIZE - sock->tx_inflight_bytes);
     }
     
     /* Use dynamically calculated RTO if available, else default */
@@ -493,7 +493,7 @@ static int tcp_recv_nl(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_
     
     if (sock->rx_len == 0) return 0; /* EOF or Closed */
     
-    uint32_t read_len = sock->rx_len;
+    uint32_t read_len = (uint32_t)sock->rx_len;
     if (read_len > max_len) read_len = max_len;
     
     kmemcpy(buffer, sock->rx_buffer, read_len);
@@ -798,7 +798,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                     child->local_ip = sock->local_ip;
                     child->remote_port = src_port;
                     child->remote_ip = src_ip;
-                    child->parent_socket = sock - g_tcp_sockets;
+                    child->parent_socket = (int)(sock - g_tcp_sockets);
                     child->owned = false;          /* accept() edilene kadar sahipsiz */
                     child->last_activity_tick = timer_get_uptime_ms();
                     
@@ -833,7 +833,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                     tcp_socket_t *parent = &g_tcp_sockets[sock->parent_socket];
                     /* Add to Accept Queue */
                     if (parent->accept_tail - parent->accept_head < 16) {
-                        parent->accept_queue[parent->accept_tail % 16] = sock - g_tcp_sockets;
+                        parent->accept_queue[parent->accept_tail % 16] = (int)(sock - g_tcp_sockets);
                         parent->accept_tail++;
                         kdbg("tcp", "Child %d ESTABLISHED, pushing to accept_queue of parent %d", sock - g_tcp_sockets, sock->parent_socket);
                         wake_up(&parent->accept_wait_queue);

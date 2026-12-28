@@ -16,9 +16,9 @@
 #include "cpu.h"
 #include <stddef.h>
 
-/* Heap, RAM haritası ile kullanıcı alanının arasında kalmalı (düzen: vmm.h) */
+/* Heap, RAM haritası ile kernel yığınlarının arasında kalmalı (düzen: vmm.h) */
 _Static_assert(HEAP_START_VIRT_ADDR >= VMM_RAM_LIMIT &&
-               HEAP_START_VIRT_ADDR + HEAP_INITIAL_SIZE_BYTES <= VMM_USER_BASE, "kernel heap yeri");
+               HEAP_START_VIRT_ADDR + HEAP_INITIAL_SIZE_BYTES <= KSTACK_BASE, "kernel heap yeri");
 
 static heap_header_t *g_heap_start    = NULL;
 static uint32_t       g_heap_total_size = 0;
@@ -33,7 +33,7 @@ void kheap_init(const boot_info_t *boot_info) {
 
 
     /* 1. Heap için ilk 128 KB (32 sayfa) sanal bellek alanını PMM ve VMM ile map et */
-    for (uint32_t addr = HEAP_START_VIRT_ADDR;
+    for (uintptr_t addr = HEAP_START_VIRT_ADDR;
          addr < HEAP_START_VIRT_ADDR + HEAP_INITIAL_SIZE_BYTES;
          addr += VMM_PAGE_SIZE)
     {
@@ -42,8 +42,8 @@ void kheap_init(const boot_info_t *boot_info) {
             kerr("mem", "heap: no physical frame available");
             return;
         }
-        vmm_map_page(vmm_get_kernel_page_directory(), addr, (uint32_t)phys_page,
-                     VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE);   /* USER yok: Ring 3 kernel heap'ine erişemez */
+        vmm_map_page(vmm_get_kernel_page_directory(), addr, (uintptr_t)phys_page,
+                     VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC);   /* USER yok: Ring 3 kernel heap'ine erişemez */
     }
 
     /* 2. Kök Heap Header düğümünü oluştur */
@@ -82,7 +82,7 @@ static void* kmalloc_nl(size_t size) {
             if (curr->size >= size + sizeof(heap_header_t) + 16U) {
                 heap_header_t *next_block = (heap_header_t*)((uint8_t*)curr + sizeof(heap_header_t) + size);
                 next_block->magic   = HEAP_MAGIC;
-                next_block->size    = curr->size - size - sizeof(heap_header_t);
+                next_block->size    = (uint32_t)(curr->size - size - sizeof(heap_header_t));
                 next_block->is_free = 1;
                 next_block->next    = curr->next;
                 next_block->prev    = curr;
@@ -91,7 +91,7 @@ static void* kmalloc_nl(size_t size) {
                     curr->next->prev = next_block;
                 }
                 curr->next = next_block;
-                curr->size = size;
+                curr->size = (uint32_t)size;
                 g_heap_used_size += sizeof(heap_header_t);
             }
 

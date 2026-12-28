@@ -41,25 +41,24 @@
  * =============================================================================
  */
 static inline uint32_t cpu_read_cr0(void) {
-    uint32_t cr0;
+    uintptr_t cr0;
     __asm__ volatile (
         "mov %%cr0, %0"
         : "=r"(cr0)
     );
-    return cr0;
+    return (uint32_t)cr0;
 }
 
-/* =============================================================================
- * cpu_read_esp() — Mevcut Stack Pointer'ı oku
- * =============================================================================
- */
-static inline uint32_t cpu_read_esp(void) {
-    uint32_t esp;
-    __asm__ volatile (
-        "mov %%esp, %0"
-        : "=r"(esp)
-    );
-    return esp;
+static inline void cpu_flush_tlb(void) {
+    uintptr_t cr3;
+    __asm__ volatile ("mov %%cr3, %0; mov %0, %%cr3" : "=r"(cr3) : : "memory");
+}
+
+/* Sayfa hatasının adresi */
+static inline uintptr_t cpu_read_cr2(void) {
+    uintptr_t cr2;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+    return cr2;
 }
 
 /* =============================================================================
@@ -86,6 +85,12 @@ static inline void cpu_hlt(void) {
  */
 static inline void cpu_cli(void) {
     __asm__ volatile ("cli" ::: "memory");
+}
+
+/* Kesmeler kapalı süren uzun işte bekleyen kesmelere ve öteki görevlere sıra verir. Yalnızca görev
+ * bağlamında, kilit tutmadan: çağıran görev burada bekletilebilir, hatta sonlandırılabilir */
+static inline void cpu_irq_window(void) {
+    __asm__ volatile ("sti; nop; cli" ::: "memory");
 }
 
 /* =============================================================================
@@ -115,13 +120,13 @@ static inline void cpu_relax(void) {
  * saklandığından diğer görevler kendi kesme durumlarıyla çalışmaya devam eder.
  */
 static inline uint32_t irq_save(void) {
-    uint32_t flags;
+    uintptr_t flags;                     /* pushf işlemcinin sözcük boyunda yazar */
     __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags) :: "memory");
-    return flags;
+    return (uint32_t)flags;
 }
 
 static inline void irq_restore(uint32_t flags) {
-    __asm__ volatile ("push %0; popf" :: "r"(flags) : "memory", "cc");
+    __asm__ volatile ("push %0; popf" :: "r"((uintptr_t)flags) : "memory", "cc");
 }
 
 #endif /* CPU_H */

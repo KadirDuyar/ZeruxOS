@@ -708,7 +708,7 @@ static int self_test(void) {
               "desktop: renk karisimi tasmaz");
     struct zx_rect in = { -20, 700, 100, 200 }, off = { 1100, 10, 50, 50 };
     uint32_t dot = 0;
-    struct zx_grab bad_grab = { { 0, 0, 5000, 1 }, (uint32_t)&dot }, kernel_grab = { { 0, 0, 1, 1 }, 0x100000 };
+    struct zx_grab bad_grab = { { 0, 0, 5000, 1 }, (uintptr_t)&dot }, kernel_grab = { { 0, 0, 1, 1 }, 0x100000 };
     app_check(shot_clip(&in, 1024, 768) && !in.x && in.w == 80 && in.h == 68 && !shot_clip(&off, 1024, 768) && zwin_grab(&bad_grab) < 0 &&
               zwin_grab(&kernel_grab) < 0, "desktop: ekran goruntusu ekranin disina ve kernel bellegine tasmaz");
     path_home("desktop", p);

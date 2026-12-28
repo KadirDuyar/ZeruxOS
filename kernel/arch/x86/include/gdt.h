@@ -1,6 +1,6 @@
 /* =============================================================================
  * ZeruX OS — Dynamic Global Descriptor Table (GDT) Header
- * File: kernel/include/gdt.h
+ * File: kernel/arch/x86/include/gdt.h
  * =============================================================================
  *
  * x86 Protected Mode için dynamic GDT kapılarını (Kernel/User Code & Data, TSS)

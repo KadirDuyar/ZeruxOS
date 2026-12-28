@@ -38,8 +38,8 @@
 #define WM_MIN_H             60
 
 /* Kullanıcı alanında paylaşılan pencere yüzeylerinin haritalandığı bölge */
-#define USER_GUI_BASE        0x78000000u
-#define USER_GUI_END         0x7F000000u
+#define USER_GUI_BASE        (VMM_USER_END - 0x8000000u)
+#define USER_GUI_END         (VMM_USER_END - 0x1000000u)
 
 typedef struct window window_t; /* forward declare so callback typedefs can reference it */
 
@@ -65,7 +65,7 @@ struct window {
     bool     is_user;
     int32_t  owner_pid;         /* kernel penceresi için -1                     */
     void    *owner_pdir;        /* page_directory_t*; süreç ölünce NULL olur    */
-    uint32_t mapped_va;         /* sahip sürecin sanal adresi (0 = haritasız)   */
+    uintptr_t mapped_va;        /* sahip sürecin sanal adresi (0 = haritasız)   */
     uint32_t mapped_bytes;      /* haritalanan sayfa katı bayt sayısı           */
     gfx_surface_t *mapped_surf; /* programın gördüğü yüzey. Boyut değişince content
                                  * yenilenir; eskisi program WIN_MAP çağırana kadar yaşar,

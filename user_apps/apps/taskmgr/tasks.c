@@ -89,7 +89,7 @@ int tasks_kill(int pid, char *err, int cap) {
 
 void tasks_memory(char *out, int cap) {
     struct zx_sysinfo { char ver[32]; uint32_t total, free, uptime; } si;
-    if (syscall2(ZX_SYS_INFO, 0, (int)&si) < 0) { out[0] = '\0'; return; }
+    if (syscall2(ZX_SYS_INFO, 0, (intptr_t)&si) < 0) { out[0] = '\0'; return; }
     snprintf(out, cap, tr("Memory: %u / %u MB in use    Uptime: %u:%02u:%02u"),
              (si.total - si.free) >> 20, si.total >> 20,
              si.uptime / 3600, si.uptime / 60 % 60, si.uptime % 60);

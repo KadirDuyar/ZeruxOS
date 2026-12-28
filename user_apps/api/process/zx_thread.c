@@ -7,12 +7,12 @@
 #define SYS_SLEEP    4
 #define SYS_THREAD   25 /* Expanded thread syscalls */
 
-extern int syscall0(int sys_num);
-extern int syscall1(int sys_num, int arg1);
-extern int syscall4(int sys_num, int arg1, int arg2, int arg3, int arg4);
+extern intptr_t syscall0(intptr_t sys_num);
+extern intptr_t syscall1(intptr_t sys_num, intptr_t arg1);
+extern intptr_t syscall4(intptr_t sys_num, intptr_t arg1, intptr_t arg2, intptr_t arg3, intptr_t arg4);
 
 HANDLE CreateThread(ZX_THREAD_START_ROUTINE start_address, void* parameter, DWORD creation_flags, DWORD* thread_id) {
-    int res = syscall4(SYS_THREAD, 0 /* action: create */, (uint32_t)start_address, (uint32_t)parameter, creation_flags);
+    int res = syscall4(SYS_THREAD, 0 /* action: create */, (uintptr_t)start_address, (uintptr_t)parameter, creation_flags);
     if (res < 0) {
         SetLastError((DWORD)(-res));
         return NULL_HANDLE;

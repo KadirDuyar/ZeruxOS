@@ -11,6 +11,7 @@
 #include "klog.h"
 #include "irq.h"
 #include "pic.h"
+#include "gdt.h"
 #include "idt.h"
 #include "serial.h"
 #include "scheduler.h"
@@ -79,7 +80,7 @@ void irq_init(void) {
 
     /* 2. IRQ 0..15 stub'larını IDT Kapılarına (32..47) kaydet */
     for (int i = 0; i < 16; i++) {
-        idt_set_gate((uint8_t)(32 + i), (uint32_t)irq_stubs[i], 0x08, IDT_FLAGS_KERNEL_INT);
+        idt_set_gate((uint8_t)(32 + i), (uintptr_t)irq_stubs[i], GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
     }
 }
 
@@ -115,7 +116,7 @@ void irq_handler(registers_t *regs) {
     uint8_t irq = (uint8_t)(regs->int_no - 32);
 
     /* 1. PIC'e End-of-Interrupt (EOI) sinyalini ÖNCE gönder.
-     * Context switch yapıldığında `switch_to` stack değiştireceği için bu satıra tekrar dönmeyebilir.
+     * Context switch yapıldığında `arch_switch` yığını değiştireceği için bu satıra tekrar dönmeyebilir.
      * EOI önceden gönderilmeli ki 8259A PIC kilitlenmesin!
      */
     pic_send_eoi(irq);

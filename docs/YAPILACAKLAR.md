@@ -2,7 +2,7 @@
 
 > Bu dosya, yapılan konuşmalarda alınan kararları ve kalan işleri tek yerde tutar.
 > Her iş bitince `[ ]` → `[x]` yapın; yeni karar alınınca ilgili bölüme ekleyin.
-> Son güncelleme: 2026-12-27
+> Son güncelleme: 2026-12-28
 
 ---
 
@@ -890,8 +890,8 @@ ve 13), diski başka bilgisayara takan kişiye karşı da korumaz (disk şifrele
 - [ ] ★★★ **Uyanınca hemen zamanlama:** `need_resched` + kesme çıkışında `schedule()`; pipe, `poll`, `connect`, `wait` yoklama yerine
       bekleme kuyruğu kullanır (bugün 5-20 ms'de bir bakıyorlar)
 - [ ] ★★ Çıkış nedeni ayrımı: çöken, öldürülen ve `exit(-1)` bugün aynı `-1`
-- [ ] ★★ İşlem sayısı sınırı (sürekli çocuk açan program sistemi tüketebilir)
-- [ ] ★★ Mutex sahibi ölünce bekleyenlere bildirilmesi (`WAIT_ABANDONED` karşılığı)
+- [ ] ★★ _(yazıldı 2026-12-28; QEMU'da test edildi, 901/901)_ İşlem sayısı sınırı (sürekli çocuk açan program sistemi tüketebilir)
+- [ ] ★★ Mutex sahibi ölünce bekleyenlere bildirilmesi (`WAIT_ABANDONED` karşılığı) _(2026-12-28: bugün mutex işlemler arasında paylaşılamıyor; program içi thread gelince gerekecek)_
 - [ ] ★★ Test derlemesinde kilit sırası denetimi (SMP zamanlayıcısından önce)
 - [ ] ★★ `priority` alanı kullanılmıyor; görev başına CPU süresi ölçülmüyor (Görev Yöneticisi için de gerekli)
 - [x] ★ LBA48 (128 GB üstü disk): AHCI ile gelir, eski ATA sürücüsüne ayrıca eklenmez
@@ -1286,7 +1286,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [x] ★★ `flushd`: disk eşitleme `klogd`'den ayrılsın; yavaş disk logu ve güvenlik duvarı kaydını bekletmesin
 - [ ] ★★ Ağ yöneticisi: DHCP kira yenileme, kablo takılınca adresi yeniden isteme
 - [x] ★★ Bekçi (`watchdogd`): takılan görev, azalan bellek, işlemci sıcaklığı
-- [ ] ★ Dinleyici yeri 16: iki program hepsini doldurabilir; program başına sınır konmalı
+- [ ] ★ _(yazıldı 2026-12-28; QEMU'da test edildi, 901/901)_ Dinleyici yeri 16: iki program hepsini doldurabilir; program başına sınır konmalı
 - [x] ★ `telnetd` varsayılan olarak kapalı olsun mu? (karar: uzaktan yönetim ihtiyacına göre)
 - [ ] ★ Zamanlanmış görevler, saat eşitleme (NTP)
 
@@ -1310,12 +1310,32 @@ Yapılabilir: `make` 32 bit, `make ARCH=x86_64` 64 bit üretir. Ortak kod aynı 
 clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağında yaklaşık 330 yer adresi 32 bit sayı sayıyor.
 Üçte ikisi 10 dosyada (`syscall.c`, `gui_syscall.c`, `task.c`, `vmm.c`, libc `syscalls.c`...). Ağ, dosya sistemi, ses ve pencere kodunun çoğu olduğu gibi derleniyor.
 
-- [ ] ★★★ **1. Hazırlık (32 bitte, davranış değişmeden):** adres tutan `uint32_t`'ler `uintptr_t` olsun, 330 yer sıfıra insin.
+- [ ] ★★★ **1. Hazırlık (32 bitte, davranış değişmeden):** _(yazıldı 2026-12-28, 343 yer sıfıra indi, `make check64` eklendi; QEMU testleri geçti, H55'te denenmedi)_ adres tutan `uint32_t`'ler `uintptr_t` olsun, 330 yer sıfıra insin.
       Bundan sonra yazılan kod da bu kurala uysun; `-m64` ile denetim testlere girsin
-- [ ] ★★★ **2. Ayırma:** `kernel/arch/x86/` ve `kernel/arch/x86_64/`; ortak kod yalnızca `arch.h` üzerinden konuşsun
+- [ ] ★★★ **2. Ayırma:** _(x86 tarafı yazıldı 2026-12-28: tablolar, sayfa tabloları, görev geçişi ve çekirdek açılışı `kernel/arch/x86/`'da,
+      arayüz `include/arch.h`; `x86_64/` 3. adımla açılır)_ `kernel/arch/x86/` ve `kernel/arch/x86_64/`; ortak kod yalnızca `arch.h` üzerinden konuşsun
       (GDT, IDT, TSS, sayfa tablosu, görev değiştirme, sistem çağrısı girişi, diğer çekirdeklerin açılışı). Assembly yaklaşık 500 satır
 - [ ] ★★★ **3. 64 bit kernel:** uzun kipe geçiş, 4 düzeyli sayfa tablosu (NX dahil), ELF64, yeni görev değiştirme; sonra kullanıcı programları
-- [ ] ★★ **4.** Bütün testler iki mimaride de koşsun
+      _(2026-12-28 yazıldı: `kernel/arch/x86_64/`, `make ARCH=x86_64`. QEMU'da masaüstüne kadar açılıyor, 43 kullanıcı programı 64 bit; H55'te denenmedi)_
+- [x] ★★ **4.** Bütün testler iki mimaride de koşsun _(2026-12-28: `make ARCH=x86_64 test`, `test-net`, `test-usb`... aynı hedefler)_
+
+**3. adımdan kalanlar** (2026-12-28)
+
+- [ ] ★★★ H55'te 64 bit imajla açılış
+- [x] ★★★ 1 GB'ın üstündeki RAM (64 bitte 64 GB'a kadar; 32 bit yine ilk 1 GB'ı kullanır): RAM birebir haritada kaldı (2 MB'lık sayfalarla),
+      programlar 512 GB'ın üstüne, kernel heap'i ve yığınları üst yarıya taşındı. 32 bit adres kullanan aygıtlar (USB, SATA, ağ, ses)
+      belleği `pmm_alloc_dma` ile 4 GB'ın altından alır; programlara önce 4 GB'ın üstü verilir _(2026-12-28: 6 GB'lık QEMU'da kernel 881/881, aygıt testlerinin hepsi geçti; H55'te denenmedi)_
+- [x] ★★ Büyük bellek isteği kesmeleri saniyelerce kapalı tutuyordu (6 GB'ta nöbetçi yakaladı): her 256 KB'ta bir öteki görevlere sıra verilir
+- [ ] ★ 6 GB ile `test-net` bir kez "10 kez bağlan-kop" adımında 5/10 kaldı (her ikinci bağlantıya "login:" gelmedi). Yaklaşık 860 bağlantı ve
+      sonraki turlarda yinelenmedi, nedeni bulunamadı; yinelenirse paket kaydı (`filter-dump`) ile bakılmalı _(2026-12-28)_
+- 6 GB'lık sanal makinenin bellek dosyası diskte değil `/dev/shm`'de olmalı: disk yükünde sanal makine donuyor, süreye bağlı testler boş yere kalıyor
+- [x] ★★ İstenen bellek hemen değil, ilk dokunuşta ayrılsın (durak D ile) _(2026-12-28: `malloc`, `sbrk`, `VirtualAlloc`; iki mimaride)_.
+      Verilen sözlerin toplamı boş RAM'i aşamaz: bellek yetmezse `malloc` boş döner, program çalışırken öldürülmez. Söz sayısı `/live/meminfo` "Reserved Pages"
+- [x] ★★ Aynı yol program yığınına (32 KB sabit; dokundukça büyüsün) ve ELF'in sıfırlı verisine de uygulansın _(2026-12-28: yığın 8 MB'a kadar büyür)_
+- [ ] ★★ Firefox'un 16 GB'lık boş ayırması (`PROT_NONE`) için söz tablosu değil bölge listesi gerekir: sayfa başına 8 baytla 32 MB tablo tutardı (durak D, `mmap` ile)
+- [ ] ★★ SSE'yi programlara açmak: kernel yazmaçları artık saklıyor (`fxsave`, testi var), derleme hâlâ `-mno-sse`
+- [ ] ★★ `cc` yalnızca 32 bit kod üretiyor, 64 bit imajda yok (`Belgeler` içindeki örnek `.c` dosyaları yine duruyor)
+- [ ] ★★ Program alanı 3 GB (512 GB'ın hemen üstünde); Firefox için bütün 47 bitlik alan gerekecek (durak D)
 - Kazanç: 6 GB RAM'in tamamı ve NX. i3-540 64 bittir. Sıra: 1. adım hemen başlayabilir; 3. adım görevleri çekirdeklere dağıtmaktan
   (bölüm 10) **önce** gelmeli, yoksa o kod iki kez yazılır
 
@@ -1383,8 +1403,8 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
   - Var olan diski yerinde şifrelemek elektrik kesilince veri kaybettirebilir: kaldığı yeri yazan, sürdürülebilir çevirme ve kesinti testi
   - Kurtarma anahtarı: parola unutulursa veri geri gelmez, kullanıcıya açılırken gösterilir
 - [ ] ★★ DHCP kirası: süreyi (seçenek 51) oku, yarısında yenile, bitince adresi bırak
-- [ ] ★★ Kernel boyutu sınırı: 409600 baytın 359040'ı dolu; `boot2.asm` sınırı büyük bir özellikten önce yükseltilmeli
-- [ ] ★★ 64 bit hazırlığı: adres taşıyan `uint32_t` alanlar `uintptr_t` olsun (çok çekirdekli zamanlamadan önce)
+- [x] ★★ _(2026-12-28: sınır 1046016 bayt, QEMU'da denendi; H55'te denenmedi)_ Kernel boyutu sınırı: 409600 baytın 359040'ı dolu; `boot2.asm` sınırı büyük bir özellikten önce yükseltilmeli
+- [x] ★★ _(2026-12-28, bölüm 34 adım 1)_ 64 bit hazırlığı: adres taşıyan `uint32_t` alanlar `uintptr_t` olsun (çok çekirdekli zamanlamadan önce)
 - [ ] ★ Aurora ve `wget` dosyayı kullanıcının `downloads` klasörüne indirsin
 
 ## 39. Güvenlik incelemesi: bellek ve açık dosyalar (2026-12-27)
@@ -1392,6 +1412,7 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [x] ★★★ Programın kodu ve sabitleri salt okunur (ELF bölüm izinleri); eskiden bütün sayfalar yazılabilirdi
 - [x] ★ `security=log` ile açılışta uyarı: izinler uygulanmıyor
 - [ ] ★★★ Veri, yığın ve heap'ten kod çalıştırılamasın (NX). 32 bit sayfalamada yok: PAE ya da 64 bit geçişiyle birlikte
+      _(2026-12-28: 64 bitte var; kernel heap'i, yığınları ve verisi de çalıştırılamaz, testi "NX". 32 bitte yok, olmayacak)_
 - [ ] ★★★ VFS kilitleri: açık dosyanın konumu (`offset`) ve kapanış. Görevler bugün tek çekirdekte çalıştığından çekirdekler arası yarış yok, ama
   aynı açık dosyayı paylaşan iki işlem sırayı bozabilir; çok çekirdekli zamanlamadan önce bitmeli. Test: iki işlem aynı fd'ye yazar, hiçbir satır kaybolmaz
 - [ ] ★★ Oturum değişince (`sec_login`) açık kalan fd'ler: bugün `sudo` kendisi kapatıyor. Genel kural `O_CLOEXEC`; giriş ekranı ve telnet için test
@@ -1434,6 +1455,8 @@ kaydırma çubuğu, telnette Tab, İngilizce program adları (eskileri açılıy
 - [ ] ★★★ **Sıradaki:** kaynak sınırları. Açık dosya tablosu bütün sistemde 128, program sayısı sınırsız: yetkisiz bir program tabloyu doldurup belleği
   bitirebiliyor. Kullanıcı ve program başına açık dosya, program, pencere, soket ve olay dinleyicisi (bugün 16) sınırı; bir kısmı `system`'e ayrılmalı.
   Test: sınıra dayanan program hata alır, başka oturum dosya açıp program başlatabilir
+  - _(yazıldı 2026-12-28; QEMU'da test edildi, 901/901)_ `system` dışındaki her kullanıcı: 64 program, 128 açık dosya (tablo 256 oldu), 32 soket, 8 olay dinleyicisi; hepsi birlikte en çok
+    192 dosya, 48 soket, 12 dinleyici alır, kalanı `system`'indir (`security.h`: `SEC_USER_*`). Pencere ve bellek sınırı yok, sırada
 - [ ] ★★★ Ağ ve belge izinleri ayrılmalı: bugün her program onu açan kullanıcının bütün belgelerini okuyup dışarı gönderebilir. Bilinmeyen programa ağ kapalı;
   Aurora ve indirme programları belge klasörüne yalnızca dosya seçiciyle ulaşır (bkz. bölüm 39, "ilk kullanımda sorar")
 - [ ] ★★ Yeni açılan pencere odağı kendiliğinden alıyor: parola yazılırken açılan pencere tuşları yakalayabilir. Kullanıcı yazarken yeni pencere arkada açılmalı
@@ -1546,4 +1569,25 @@ Aşağıdakiler duraklardır; maddelerin kendisi o dosyadadır (bölüm 8.4). He
 - [ ] ★★ **G.** Xvfb penceresi, xterm, Pale Moon, `firefox --headless`
 - [ ] ★★ **H.** Firefox penceresi, HTTPS, YouTube, ses, çok çekirdek (bölüm 10)
 
-Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapısı ayrı ve kapatılabilirdir, Linux kaynak kodu kopyalanmaz.
+Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapısı ayrı ve kapatılabilirdir, Linux kaynak kodu kopyalanmaz. Firefox ESR 153'ün istediği çağrılar ve ortam ölçüldü (`FIREFOX_PLANI.md` bölüm 9, araç `tools/linux/trace.c`).
+
+### 49.0 Sürüm hedefleri (karar: 2026-12-28)
+
+| Sürüm | Ne zaman yayınlanır |
+|---|---|
+| **0.3** | 64 bit kernel ve programlar bütün testlerden geçince ve H55'te açılınca (durak C) |
+| 0.3.x | Aradaki duraklar bittikçe: thread ve bellek (D), ext2 ve yerel soket (E), Linux araçları (F), ilk Linux penceresi (G) |
+| **0.4** | Firefox penceresi yerel sayfayı açınca (durak H'nin başı) |
+| 0.4.x | HTTPS siteleri, YouTube, ses. Ek çağrılar o zaman yeniden ölçülür (`tools/linux/firefox.py`) |
+
+**Amaç Linux'a benzemek değil, bir tarayıcı çalıştırmaktır** (karar: 2026-12-28). Linux kapısı yalnızca bunun aracıdır:
+
+- Bir Linux çağrısı, Firefox ölçümünde gerekli çıktıysa ya da yoldaki deneme programı onsuz ilerleyemiyorsa yazılır; "Linux'ta var" diye yazılmaz
+- busybox, bash ve Python hedef değil, kapıyı sınayan basamaklardır. Çalışmaları ek kazançtır
+- ZeruX programları kendi ABI'sinde kalır, Linux kapısını kullanmaz. Thread, bellek ve soket gibi ortak parçalar önce ZeruX için tasarlanır
+
+### 49.1 Yazıldı, denenmesi kaldı (2026-12-28)
+
+- [ ] ★★★ Kernel yükleyicisi parça parça okuyup her parçayı 1 MB'ın üstüne taşıyor; sınır 400 KB yerine 1021 KB (`boot2.asm`). QEMU'da ve H55'te açılış denemesi gerekir _(QEMU'da geçti; H55 kaldı)_
+- [ ] ★★★ Ses kartının dökümü kendiliğinden `var/log/sound.log` dosyasına yazılıyor. H55'te bir şarkı çalınıp USB bellekten bu dosya alınacak
+- [ ] ★★★ Adres türleri 64 bite hazır; yalnızca 32 bit donanım dosyaları kaldı (`gdt`, `idt`, `tss`, `isr`, `smp`, `usermode`, `vmm`): 2. adımda ayrılacak _(2026-12-28: ayrıldı, `kernel/arch/x86/`; QEMU'da bütün testler geçti: 895 çekirdek testi, ağ, USB, disk, ekran, ses. H55'te denenmedi)_

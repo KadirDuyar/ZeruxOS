@@ -217,7 +217,7 @@ struct zx_dirent {
 /* sendto()/recvfrom() parametreleri; port ve addr ağ bayt sırasındadır.
  * sendto'da ikisi de 0 ise connect() ile seçilen adrese gider. */
 struct zx_msg {
-    uint32_t buf;
+    uintptr_t buf;
     uint32_t len;
     uint32_t flags;      /* ZX_MSG_* */
     uint32_t addr;
@@ -351,7 +351,7 @@ struct zx_win_create {
 };
 
 struct zx_win_surface {
-    uint32_t pixels;               /* kullanıcı sanal adresi (32bpp 0xAARRGGBB/0x00RRGGBB) */
+    uintptr_t pixels;              /* kullanıcı sanal adresi (32bpp 0xAARRGGBB/0x00RRGGBB) */
     uint32_t width;
     uint32_t height;
     uint32_t pitch;                /* satır başına piksel */
@@ -390,7 +390,7 @@ struct zx_screen_info {
 
 struct zx_grab {
     struct zx_rect rect;           /* ekranın içinde olmalı */
-    uint32_t pixels;               /* w * h piksel yazılacak adres (0x00RRGGBB) */
+    uintptr_t pixels;              /* w * h piksel yazılacak adres (0x00RRGGBB) */
 };
 
 struct zx_mouse_state {

@@ -1,6 +1,6 @@
 ; =============================================================================
 ; ZeruX OS — GDT & TSS Low-Level Assembly Primitives
-; File: kernel/arch/gdt_asm.asm
+; File: kernel/arch/x86/gdt_asm.asm
 ; =============================================================================
 ;
 ; LGDT instruction ile dinamik GDT'yi yükler, CS/DS/ES/FS/GS/SS segment

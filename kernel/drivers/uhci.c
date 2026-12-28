@@ -82,7 +82,6 @@ typedef struct {
     } slot[SLOTS];
 } uhci_t;
 
-static uint32_t phys(volatile const void *p) { return (uint32_t)(uintptr_t)p; }     /* pmm sayfaları birebir haritalıdır */
 static void     barrier(void)                { __asm__ volatile ("" : : : "memory"); }
 
 static uint32_t token(uint8_t pid, const usb_device_t *dev, uint8_t ep, int toggle, uint32_t len) {
@@ -118,7 +117,7 @@ static int run_done(void *ctx) {
             if (r->status < 0) return 1;
             uint32_t st = r->u->td[r->status].cs;
             if (st & TD_ACTIVE) {
-                if ((r->u->mem->work.element & ~0xFu) == phys(&r->u->td[i])) r->u->mem->work.element = phys(&r->u->td[r->status]);
+                if ((r->u->mem->work.element & ~0xFu) == dma_addr(&r->u->td[i])) r->u->mem->work.element = dma_addr(&r->u->td[r->status]);
                 return 0;
             }
             if (st & TD_STALL) r->r = USB_ERR;
@@ -130,9 +129,9 @@ static int run_done(void *ctx) {
 
 static int run(uhci_t *u, usb_device_t *dev, int n, int status, uint32_t ms) {
     run_t r = { u, n, status, 0 };
-    for (int i = 0; i < n; i++) u->td[i].link = i + 1 < n ? phys(&u->td[i + 1]) | L_DEPTH : L_END;
+    for (int i = 0; i < n; i++) u->td[i].link = i + 1 < n ? dma_addr(&u->td[i + 1]) | L_DEPTH : L_END;
     barrier();
-    u->mem->work.element = phys(&u->td[0]);
+    u->mem->work.element = dma_addr(&u->td[0]);
     int w = usb_wait(run_done, &r, dev, ms);
     stop_work(u);
     return w < 0 ? w : r.r;
@@ -161,12 +160,12 @@ static int uhci_control(usb_hc_t *hc, usb_device_t *dev, const usb_setup_packet_
     for (uint32_t i = 0; !in && i < len; i++) u->bounce[i] = ((const uint8_t *)data)[i];
 
     u->td[n].token = token(PID_SETUP, dev, 0, 0, 8);
-    u->td[n].buf   = phys(u->mem->setup);
+    u->td[n].buf   = dma_addr(u->mem->setup);
     u->td[n++].cs  = flags;
     for (uint32_t at = 0; at < len; toggle ^= 1) {
         uint32_t now = len - at > dev->mps0 ? dev->mps0 : len - at;
         u->td[n].token = token(in ? PID_IN : PID_OUT, dev, 0, toggle, now);
-        u->td[n].buf   = phys(u->bounce) + at;
+        u->td[n].buf   = dma_addr(u->bounce) + at;
         u->td[n++].cs  = flags | (in ? TD_SPD : 0);
         at += now;
     }
@@ -196,7 +195,7 @@ static int uhci_bulk(usb_hc_t *hc, usb_device_t *dev, usb_ep_t *ep, void *data, 
         for (uint32_t at = 0; !n || at < part; n++) {
             uint32_t now = part - at > ep->mps ? ep->mps : part - at;
             u->td[n].token = token(in ? PID_IN : PID_OUT, dev, ep->addr, ep->toggle ^ (n & 1), now);
-            u->td[n].buf   = phys(u->bounce) + at;
+            u->td[n].buf   = dma_addr(u->bounce) + at;
             u->td[n].cs    = TD_ACTIVE | TD_CERR3 | (in ? TD_SPD : 0);
             at += now;
         }
@@ -227,12 +226,12 @@ static int uhci_intr_open(usb_hc_t *hc, usb_device_t *dev, const usb_ep_t *ep, u
     qh_t *qh  = &u->mem->slot[s].qh;
     td->link  = L_END;
     td->token = token(PID_IN, dev, ep->addr, 0, ep->mps);
-    td->buf   = phys(u->mem->slot[s].buf);
+    td->buf   = dma_addr(u->mem->slot[s].buf);
     td->cs    = u->slot[s].cs;
-    qh->element = phys(td);
+    qh->element = dma_addr(td);
     qh->link    = u->mem->anchor.link;
     barrier();
-    u->mem->anchor.link = phys(qh) | L_QH;
+    u->mem->anchor.link = dma_addr(qh) | L_QH;
     u->slot[s].live = 1;
     return 0;
 }
@@ -242,7 +241,7 @@ static void uhci_intr_close(usb_hc_t *hc, const usb_device_t *dev) {
     for (int s = 0; s < SLOTS; s++) {
         if (u->slot[s].dev != dev) continue;
         qh_t *qh = &u->mem->slot[s].qh;
-        uint32_t fl = irq_save(), me = phys(qh) | L_QH;
+        uint32_t fl = irq_save(), me = dma_addr(qh) | L_QH;
         u->slot[s].live = 0;
         if (u->mem->anchor.link == me) u->mem->anchor.link = qh->link;
         for (int i = 0; i < SLOTS; i++) if (u->mem->slot[i].qh.link == me) u->mem->slot[i].qh.link = qh->link;
@@ -270,7 +269,7 @@ static void uhci_poll(usb_hc_t *hc) {
         }
         td->cs = u->slot[s].cs;
         barrier();
-        u->mem->slot[s].qh.element = phys(td);
+        u->mem->slot[s].qh.element = dma_addr(td);
     }
 }
 
@@ -312,12 +311,12 @@ static int uhci_start(usb_hc_t *hc) {
 
     u->mem->work.link      = L_END;
     u->mem->work.element   = L_END;
-    u->mem->anchor.link    = phys(&u->mem->work) | L_QH;
+    u->mem->anchor.link    = dma_addr(&u->mem->work) | L_QH;
     u->mem->anchor.element = L_END;
-    for (int i = 0; i < 1024; i++) u->frames[i] = phys(&u->mem->anchor) | L_QH;
+    for (int i = 0; i < 1024; i++) u->frames[i] = dma_addr(&u->mem->anchor) | L_QH;
     outw(u->io + INTR, 0);
     outw(u->io + FRNUM, 0);
-    outl(u->io + FRBASE, phys(u->frames));
+    outl(u->io + FRBASE, dma_addr(u->frames));
     outb(u->io + SOFMOD, 0x40);
     outw(u->io + CMD, CMD_RUN | CMD_CF | CMD_MAXP);
     task_sleep_ms(100);
@@ -336,10 +335,10 @@ void uhci_probe(const pci_device_t *pci) {
     uhci_t *u = &s_uhci[s_count];
     u->io     = (uint16_t)(pci->bar4 & 0xFFFCu);
     u->pci    = *pci;
-    u->mem    = (uhci_mem_t *)pmm_alloc_block();
-    u->td     = (td_t *)pmm_alloc_block();
-    u->frames = (uint32_t *)pmm_alloc_block();
-    u->bounce = (uint8_t *)pmm_alloc_blocks(BOUNCE / 4096);
+    u->mem    = (uhci_mem_t *)pmm_alloc_dma(1);
+    u->td     = (td_t *)pmm_alloc_dma(1);
+    u->frames = (uint32_t *)pmm_alloc_dma(1);
+    u->bounce = (uint8_t *)pmm_alloc_dma(BOUNCE / 4096);
     _Static_assert(sizeof(uhci_mem_t) <= 4096 && sizeof(td_t) * TDS == 4096, "UHCI yapilari birer sayfaya sigmali");
     if (!u->mem || !u->td || !u->frames || !u->bounce) { kerr("usb", "uhci: out of memory"); return; }
     for (int i = 0; i < 1024; i++) ((uint32_t *)u->mem)[i] = 0;

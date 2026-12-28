@@ -11,6 +11,7 @@
 
 #include "klog.h"
 #include "syscall.h"
+#include "gdt.h"
 #include "idt.h"
 #include "serial.h"
 #include "vga.h"
@@ -38,8 +39,8 @@
 
 extern void syscall_stub(void);
 
-typedef int32_t (*syscall_func_t)(uint32_t arg1, uint32_t arg2, uint32_t arg3);
-static int32_t sys_close_handle_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3);
+typedef intptr_t (*syscall_func_t)(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3);
+static intptr_t sys_close_handle_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3);
 static syscall_func_t syscall_table[MAX_SYSCALLS];
 
 /* =============================================================================
@@ -47,12 +48,12 @@ static syscall_func_t syscall_table[MAX_SYSCALLS];
  * =============================================================================
  */
 /* Kernel bu aralığı OKUYACAK */
-static int user_readable(task_t *t, uint32_t addr, uint32_t len) {
+static int user_readable(task_t *t, uintptr_t addr, uintptr_t len) {
     return vmm_user_range_ok(t->page_directory, addr, len, 0);
 }
 
 /* Kernel bu aralığa YAZACAK */
-static int user_writable(task_t *t, uint32_t addr, uint32_t len) {
+static int user_writable(task_t *t, uintptr_t addr, uintptr_t len) {
     return vmm_user_range_ok(t->page_directory, addr, len, 1);
 }
 
@@ -60,8 +61,8 @@ static int strnlen_user(task_t *t, const char *str, uint32_t max_len) {
     if (!str) return -1;
     uint32_t len = 0;
     while (len < max_len) {
-        if (len == 0 || (((uint32_t)str + len) & 0xFFF) == 0) {
-            if (!user_readable(t, (uint32_t)(str + len), 1)) return -1;
+        if (len == 0 || (((uintptr_t)str + len) & 0xFFF) == 0) {
+            if (!user_readable(t, (uintptr_t)(str + len), 1)) return -1;
         }
         if (str[len] == '\0') return len;
         len++;
@@ -76,28 +77,28 @@ static int strnlen_user(task_t *t, const char *str, uint32_t max_len) {
 
 /* SYS_WRITE (1): fd, buf, len */
 /* SYS_GETPID (2): Return Current Task PID */
-static int32_t sys_getpid_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_getpid_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg1; (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     return curr ? (int32_t)curr->pid : -1;
 }
 
 /* SYS_YIELD (3): Voluntarily Relinquish CPU to Next Task */
-static int32_t sys_yield_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_yield_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg1; (void)arg2; (void)arg3;
     schedule();
     return 0;
 }
 
 /* SYS_SLEEP (4): Non-Blocking Task Sleep Queue */
-static int32_t sys_sleep_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_sleep_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
-    task_sleep_ms(arg1);
+    task_sleep_ms((uint32_t)arg1);
     return 0;
 }
 
 /* SYS_EXIT (5): Task Termination & Zombie Status */
-static int32_t sys_exit_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_exit_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_exit((int32_t)arg1);
     return 0;
@@ -178,7 +179,7 @@ static int32_t console_read(char *buf, uint32_t len) {
 }
 
 /* SYS_OPEN (8): (path, flags) -> fd | -errno */
-static int32_t sys_open_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_open_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -186,7 +187,7 @@ static int32_t sys_open_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     char path[ZX_PATH_MAX];
     int r = user_path_resolve(curr, (const char *)arg1, path);
     if (r < 0) return r;
-    uint32_t flags = arg2;
+    uint32_t flags = (uint32_t)arg2;
     uint32_t acc = flags & ZX_O_ACCMODE;
     r = sec_check_path(path, acc != ZX_O_RDONLY || (flags & (ZX_O_CREAT | ZX_O_TRUNC)));
     if (r < 0) return r;
@@ -219,7 +220,7 @@ static int32_t sys_open_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_READ (9): (fd, buf, len) -> bayt | 0 (EOF) | -errno */
-static int32_t sys_read_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_read_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg3 == 0) return 0;
@@ -227,7 +228,7 @@ static int32_t sys_read_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     if (!user_writable(curr, arg2, arg3)) return -ZX_EFAULT;
 
     int32_t kfd = curr->fds[arg1];
-    if (kfd == TASK_FD_CONSOLE_IN) return console_read((char *)arg2, arg3);
+    if (kfd == TASK_FD_CONSOLE_IN) return console_read((char *)arg2, (uint32_t)arg3);
     if (kfd < 0) return -ZX_EBADF;
 
     vfs_node_t *node = vfs_get_node(kfd);
@@ -239,13 +240,13 @@ static int32_t sys_read_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
      * ağ ve fare durmasın. Tampon kullanıcınındır, FAT32'nin kendi kilidi var. */
     int is_file = node && vfs_node_type(node) == VFS_FILE;
     if (is_file) cpu_sti();
-    int32_t r = vfs_read(kfd, (void *)arg2, arg3);
+    int32_t r = vfs_read(kfd, (void *)arg2, (uint32_t)arg3);
     if (is_file) cpu_cli();
     return r < 0 ? -ZX_EIO : r;
 }
 
 /* SYS_WRITE (1): (fd, buf, len) -> bayt | -errno */
-static int32_t sys_write_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_write_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg3 == 0) return 0;
@@ -255,7 +256,7 @@ static int32_t sys_write_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     int32_t kfd = curr->fds[arg1];
     if (kfd == TASK_FD_CONSOLE_OUT || kfd == TASK_FD_CONSOLE_ERR) {
         const char *buf = (const char *)arg2;
-        console_write(buf, arg3, curr->pid);
+        console_write(buf, (uint32_t)arg3, curr->pid);
         return (int32_t)arg3;
     }
     if (kfd < 0) return -ZX_EBADF;
@@ -268,14 +269,14 @@ static int32_t sys_write_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 
     int is_file = node && vfs_node_type(node) == VFS_FILE;
     if (is_file) cpu_sti();
-    int32_t r = vfs_write(kfd, (const void *)arg2, arg3);
+    int32_t r = vfs_write(kfd, (const void *)arg2, (uint32_t)arg3);
     if (is_file) cpu_cli();
     if (r == -1) return (node && vfs_node_type(node) == VFS_PIPE) ? -ZX_EPIPE : -ZX_EIO;
     return r;   /* bayt sayısı ya da sürücünün verdiği -errno (ör. ENOSPC) */
 }
 
 /* SYS_CLOSE (10): (fd) -> 0 | -errno. 0/1/2 de kapatılabilir (POSIX). */
-static int32_t sys_close_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_close_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -288,7 +289,7 @@ static int32_t sys_close_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_PIPE (9): fds[2] */
-static int32_t sys_pipe_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_pipe_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     int *fds = (int*)arg1;
     if (!fds) return -1;
@@ -296,7 +297,7 @@ static int32_t sys_pipe_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -1;
     
-    if (!user_writable(curr, (uint32_t)fds, 2 * sizeof(int))) return -1; // -EFAULT
+    if (!user_writable(curr, (uintptr_t)fds, 2 * sizeof(int))) return -1; // -EFAULT
     
     /* İki boş Task FD bul */
     int tfd0 = -1, tfd1 = -1;
@@ -326,7 +327,7 @@ static int32_t sys_pipe_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
  * Socket Syscalls (Phase 2 Networking)
  * =============================================================================
  */
-static int32_t sys_socket_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_socket_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -1;
     
@@ -346,7 +347,7 @@ static int32_t sys_socket_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     return task_fd;
 }
 
-static int32_t sys_bind_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_bind_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
     struct sockaddr_in a;
@@ -357,14 +358,14 @@ static int32_t sys_bind_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     return r < 0 ? r : bind(curr->fds[arg1], (const struct sockaddr *)&a, sizeof(a));
 }
 
-static int32_t sys_listen_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_listen_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
     return listen(curr->fds[arg1], (int)arg2);
 }
 
-static int32_t sys_accept_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_accept_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
     
@@ -388,15 +389,15 @@ static int32_t sys_accept_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     return task_fd;
 }
 
-static int32_t sys_connect_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_connect_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
     if (!user_readable(curr, arg2, arg3)) return -1;
-    return connect(curr->fds[arg1], (const struct sockaddr *)arg2, arg3);
+    return connect(curr->fds[arg1], (const struct sockaddr *)arg2, (uint32_t)arg3);
 }
 
 /* SYS_SENDTO (48) / SYS_RECVFROM (49): (fd, struct zx_msg*) — UDP paketleri */
-static int32_t sys_sendto_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_sendto_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -407,14 +408,15 @@ static int32_t sys_sendto_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     return sendto(curr->fds[arg1], (const void *)m.buf, m.len, ntohl(m.addr), ntohs(m.port));
 }
 
-static int32_t sys_recvfrom_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_recvfrom_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -ZX_EBADF;
     if (!user_writable(curr, arg2, sizeof(struct zx_msg))) return -ZX_EFAULT;
     struct zx_msg *m = (struct zx_msg *)arg2;
-    uint32_t buf = m->buf, len = m->len, ip = 0;
+    uintptr_t buf = m->buf;
+    uint32_t len = m->len, ip = 0;
     uint16_t port = 0;
     if (len && !user_writable(curr, buf, len)) return -ZX_EFAULT;
     int r = recvfrom(curr->fds[arg1], (void *)buf, len, &ip, &port, !(m->flags & ZX_MSG_DONTWAIT));
@@ -426,30 +428,30 @@ static int32_t sys_recvfrom_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3)
 
 /* SYS_SPAWN (6): (path, argv) — ortam ebeveynden miras alınır. pid | -errno */
 #include "elf.h"
-static int32_t sys_spawn_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_spawn_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (strnlen_user(curr, (const char *)arg1, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
     cpu_sti();
-    int32_t r = elf32_spawn((const char *)arg1, (const char *const *)arg2, NULL, 1);
+    int32_t r = elf_spawn((const char *)arg1, (const char *const *)arg2, NULL, 1);
     cpu_cli();
     return r;
 }
 
 /* SYS_SPAWNVE (33): (path, argv, envp) — envp NULL ise miras. pid | -errno */
-static int32_t sys_spawnve_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_spawnve_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (strnlen_user(curr, (const char *)arg1, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
     cpu_sti();
-    int32_t r = elf32_spawn((const char *)arg1, (const char *const *)arg2, (const char *const *)arg3, 1);
+    int32_t r = elf_spawn((const char *)arg1, (const char *const *)arg2, (const char *const *)arg3, 1);
     cpu_cli();
     return r;
 }
 
 /* SYS_READDIR (11): (fd, index, struct zx_dirent *out) -> 1 | 0 (son) | -errno */
-static int32_t sys_readdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_readdir_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
 
@@ -461,7 +463,7 @@ static int32_t sys_readdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) 
     vfs_node_t *node = vfs_get_node(kfd);
     if (!node || vfs_node_type(node) != VFS_DIRECTORY) return -ZX_ENOTDIR;
 
-    struct dirent *d = vfs_readdir(kfd, arg2);
+    struct dirent *d = vfs_readdir(kfd, (uint32_t)arg2);
     if (!d) return 0;
 
     uint32_t i = 0;
@@ -472,7 +474,7 @@ static int32_t sys_readdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) 
 }
 
 /* SYS_WAITPID (7): (pid) -> çocuğun çıkış kodu | -1 (beklenecek çocuk yok) */
-static int32_t sys_waitpid_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_waitpid_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     return task_waitpid((int32_t)arg1);
 }
@@ -483,38 +485,30 @@ static int32_t sys_waitpid_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) 
  * İkisi de yalnızca [heap_start, USER_HEAP_LIMIT) bölgesinde çalışır. heap_end
  * bu bölgede kullanılan en üst adrestir; üstünde haritalı sayfa bulunmaz.
  */
-static uint32_t page_up(uint32_t a) { return (a + 0xFFFu) & ~0xFFFu; }
+static uintptr_t page_up(uintptr_t a) { return (a + 0xFFFu) & ~(uintptr_t)0xFFFu; }
 
-/* Kernel'in kendi işleri (sayfa tabloları, ağ) için ayrılan çerçeve payı */
-#define USER_ALLOC_RESERVE 64u
+/* 256 KB'ta bir: GB'larca bellek isteyen program sistemi dondurmasın */
+static void pages_breathe(uintptr_t va) { if ((va & 0x3FFFFu) == 0) cpu_irq_window(); }
 
-static void user_pages_unmap(task_t *t, uint32_t start, uint32_t end) {
-    for (uint32_t va = start; va < end; va += VMM_PAGE_SIZE) {
-        if (!vmm_user_range_ok(t->page_directory, va, 1, 0)) continue;   /* zaten boş */
-        pd_entry_t pde = t->page_directory->entries[va >> 22];
-        if (pde & VMM_FLAG_PRESENT) {
-            pt_entry_t pte = ((page_table_t *)(pde & 0xFFFFF000u))->entries[(va >> 12) & 0x3FF];
-            if (pte & VMM_FLAG_SHARED) continue;   /* paylaşılan pencere yüzeyi: dokunma */
-        }
-        uint32_t phys = vmm_get_physical_address(t->page_directory, va);
+static void user_pages_unmap(task_t *t, uintptr_t start, uintptr_t end) {
+    for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
+        pages_breathe(va);
+        uint32_t flags;
+        uintptr_t phys = vmm_page(t->page_directory, va, &flags);
+        if (!(flags & VMM_FLAG_USER) || (flags & VMM_FLAG_SHARED)) continue;   /* boş ya da paylaşılan pencere yüzeyi */
         vmm_unmap_page(t->page_directory, va);
-        pmm_free_block((void *)phys);
+        if (flags & VMM_FLAG_PRESENT) pmm_free_block((void *)phys);
     }
 }
 
-/* Sıfırlanmış sayfalar; hepsi ya da hiçbiri. 0 | -1 (bellek yok) */
-static int user_pages_map(task_t *t, uint32_t start, uint32_t end) {
-    uint32_t pages = (end - start) / VMM_PAGE_SIZE;
-    uint32_t tables = pages / 1024 + 1;
-    if (pages + tables + USER_ALLOC_RESERVE > pmm_get_free_blocks()) return -1;
-    for (uint32_t va = start; va < end; va += VMM_PAGE_SIZE) {
-        uint32_t *phys = pmm_alloc_block();
-        if (phys) {
-            for (int i = 0; i < 1024; i++) phys[i] = 0;
-            if (vmm_map_page(t->page_directory, va, (uint32_t)phys,
-                             VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER) == 0) continue;
-            pmm_free_block(phys);
-        }
+/* Sayfaların sözünü verir (sıfırlı çerçeve ilk dokunuşta gelir); hepsi ya da hiçbiri. 0 | -1 (bellek yok) */
+static int user_pages_map(task_t *t, uintptr_t start, uintptr_t end) {
+    uint32_t pages = (uint32_t)((end - start) / VMM_PAGE_SIZE);
+    uint32_t tables = pages / (ARCH_TABLE_SPAN / VMM_PAGE_SIZE) + 3;
+    if (pages + tables + VMM_USER_RESERVE > vmm_pages_available()) return -1;
+    for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
+        pages_breathe(va);
+        if (vmm_reserve_page(t->page_directory, va, VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_NOEXEC) == 0) continue;
         user_pages_unmap(t, start, va);
         return -1;
     }
@@ -524,38 +518,38 @@ static int user_pages_map(task_t *t, uint32_t start, uint32_t end) {
 /* SYS_VIRTUAL_ALLOC (21): (addr, size, bayraklar) -> adres | -ZXE_*
  * addr 0 ise heap'in sonundan verilir; değilse aralığın tamamı heap bölgesinde
  * ve boş olmalıdır (var olan bir sayfanın üzerine asla yazılmaz). */
-static int32_t sys_virtual_alloc_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_virtual_alloc_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;                          /* her zaman ayrılmış + okunur/yazılır */
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZXE_NOT_SUPPORTED;
 
-    uint32_t heap_cap = (USER_GUI_BASE < USER_HEAP_LIMIT) ? USER_GUI_BASE : USER_HEAP_LIMIT;
-    uint32_t start = arg1 ? (arg1 & ~0xFFFu) : page_up(curr->heap_end);
+    uintptr_t heap_cap = (USER_GUI_BASE < USER_HEAP_LIMIT) ? USER_GUI_BASE : USER_HEAP_LIMIT;
+    uintptr_t start = arg1 ? (arg1 & ~(uintptr_t)0xFFFu) : page_up(curr->heap_end);
     if (arg2 == 0 || start < page_up(curr->heap_start) || start >= heap_cap) return -ZXE_INVALID_PARAMETER;
-    uint32_t lead = arg1 & 0xFFFu;       /* sayfa içinden başlayan istek son sayfayı da kapsasın */
+    uintptr_t lead = arg1 & 0xFFFu;       /* sayfa içinden başlayan istek son sayfayı da kapsasın */
     if (arg2 > heap_cap - start - lead) return arg1 ? -ZXE_INVALID_PARAMETER : -ZXE_NO_MEMORY;
-    uint32_t end = page_up(start + lead + arg2);
+    uintptr_t end = page_up(start + lead + arg2);
 
-    for (uint32_t va = start; va < end; va += VMM_PAGE_SIZE) {
-        if (vmm_get_physical_address(curr->page_directory, va)) return -ZXE_INVALID_PARAMETER;
+    for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
+        if (vmm_user_range_ok(curr->page_directory, va, 1, 0)) return -ZXE_INVALID_PARAMETER;
     }
     if (user_pages_map(curr, start, end) < 0) return -ZXE_NO_MEMORY;
     if (end > curr->heap_end) curr->heap_end = end;
-    return (int32_t)start;
+    return (intptr_t)start;
 }
 
 /* SYS_VIRTUAL_FREE (22): (addr, size, tür) -> 0 | -ZXE_*
  * Aralığın her sayfası bu işlemin heap'inde ve ayrılmış olmalı; değilse
  * hiçbirine dokunulmaz. */
-static int32_t sys_virtual_free_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_virtual_free_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZXE_NOT_SUPPORTED;
 
-    uint32_t limit = page_up(curr->heap_end);
+    uintptr_t limit = page_up(curr->heap_end);
     if (arg2 == 0 || arg1 < page_up(curr->heap_start) || arg1 >= limit || arg2 > limit - arg1 ||
         !user_writable(curr, arg1, arg2)) return -ZXE_INVALID_PARAMETER;
-    user_pages_unmap(curr, arg1 & ~0xFFFu, page_up(arg1 + arg2));
+    user_pages_unmap(curr, arg1 & ~(uintptr_t)0xFFFu, page_up(arg1 + arg2));
     return 0;
 }
 
@@ -569,7 +563,7 @@ static int32_t handle_give(task_t *t, zx_kernel_object_t *obj) {
 }
 
 /* SYS_SYNC (26): mutex / semafor / bekleme */
-static int32_t sys_sync_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_sync_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZXE_NOT_SUPPORTED;
 
@@ -577,21 +571,21 @@ static int32_t sys_sync_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
         case 0:   /* CREATE_MUTEX: (initial_owner, ad — kullanılmıyor) */
             return handle_give(curr, k_mutex_create(arg2 != 0));
         case 1:   /* RELEASE_MUTEX: (handle) */
-            return k_mutex_unlock(zx_handle_get(&curr->handle_table, arg2, ZX_OBJ_MUTEX));
+            return k_mutex_unlock(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_MUTEX));
         case 2: { /* CREATE_SEMAPHORE: (initial, max); max 0 = sınırsız */
             int32_t initial = (int32_t)arg2, max = (int32_t)arg3;
             if (initial < 0 || max < 0 || (max > 0 && initial > max)) return -ZXE_INVALID_PARAMETER;
             return handle_give(curr, k_sem_create(initial, max));
         }
         case 3:   /* RELEASE_SEMAPHORE: (handle, adet) */
-            return k_sem_release(zx_handle_get(&curr->handle_table, arg2, ZX_OBJ_SEMAPHORE), (int32_t)arg3, NULL);
+            return k_sem_release(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_SEMAPHORE), (int32_t)arg3, NULL);
         case 4: { /* WAIT_SINGLE_OBJECT: (handle, ms) */
-            zx_kernel_object_t *obj = zx_handle_get(&curr->handle_table, arg2, ZX_OBJ_UNKNOWN);
+            zx_kernel_object_t *obj = zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_UNKNOWN);
             if (!obj) return -ZXE_INVALID_HANDLE;
             switch (obj->type) {
-                case ZX_OBJ_MUTEX:     return k_mutex_lock(obj, arg3);
-                case ZX_OBJ_SEMAPHORE: return k_sem_wait(obj, arg3);
-                case ZX_OBJ_EVENT:     return k_event_wait(obj, arg3);
+                case ZX_OBJ_MUTEX:     return k_mutex_lock(obj, (uint32_t)arg3);
+                case ZX_OBJ_SEMAPHORE: return k_sem_wait(obj, (uint32_t)arg3);
+                case ZX_OBJ_EVENT:     return k_event_wait(obj, (uint32_t)arg3);
                 default:               return -ZXE_INVALID_HANDLE;   /* beklenebilir bir nesne değil */
             }
         }
@@ -601,34 +595,34 @@ static int32_t sys_sync_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 
 /* SYS_IPC (27): yalnızca olay (event) nesneleri. Paylaşılan bellek ve adlandırılmış
  * pipe henüz yok; sahte handle vermek yerine "desteklenmiyor" döner. */
-static int32_t sys_ipc_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_ipc_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZXE_NOT_SUPPORTED;
     switch (arg1) {
         case 7:  return handle_give(curr, k_event_create(arg2 != 0, arg3 != 0));
-        case 8:  return k_event_set(zx_handle_get(&curr->handle_table, arg2, ZX_OBJ_EVENT));
-        case 9:  return k_event_reset(zx_handle_get(&curr->handle_table, arg2, ZX_OBJ_EVENT));
+        case 8:  return k_event_set(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_EVENT));
+        case 9:  return k_event_reset(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_EVENT));
         default: return -ZXE_NOT_SUPPORTED;
     }
 }
 
 /* VirtualProtect (23), Thread (25), DeviceIoControl (28): henüz yazılmadı.
  * Başarı döndürmek programı var olmayan bir korumaya/thread'e inandırırdı. */
-static int32_t sys_not_supported_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_not_supported_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg1; (void)arg2; (void)arg3;
     return -ZXE_NOT_SUPPORTED;
 }
 
 /* SYS_SBRK (13): (artış) -> eski heap sonu | -1 */
-static int32_t sys_sbrk_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_sbrk_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     int32_t increment = (int32_t)arg1;
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -1;
 
-    uint32_t heap_cap = (USER_GUI_BASE < USER_HEAP_LIMIT) ? USER_GUI_BASE : USER_HEAP_LIMIT;
-    uint32_t old_end = curr->heap_end;
-    uint32_t new_end = old_end + (uint32_t)increment;
+    uintptr_t heap_cap = (USER_GUI_BASE < USER_HEAP_LIMIT) ? USER_GUI_BASE : USER_HEAP_LIMIT;
+    uintptr_t old_end = curr->heap_end;
+    uintptr_t new_end = old_end + (uintptr_t)(intptr_t)increment;
     if (increment > 0 && (new_end < old_end || new_end > heap_cap)) return -1;
     if (increment < 0 && (new_end > old_end || new_end < curr->heap_start)) return -1;
 
@@ -638,7 +632,7 @@ static int32_t sys_sbrk_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
         user_pages_unmap(curr, page_up(new_end), page_up(old_end));
     }
     curr->heap_end = new_end;
-    return (int32_t)old_end;
+    return (intptr_t)old_end;
 }
 
 /* SYS_CREAT_LEGACY (19): ESKİ arayüz — dosyayı (yoksa) oluşturur, 0 | -errno döner.
@@ -647,11 +641,11 @@ static int32_t sys_sbrk_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 
 /* SYS_CLOSE_HANDLE (20): ZXAPI nesne handle'ı. Handle'lar ZX_HANDLE_BASE'den
  * başlar; daha küçük bir değer POSIX fd kabul edilir ve close() gibi kapanır. */
-static int32_t sys_close_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3);
+static intptr_t sys_close_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3);
 
-static int32_t sys_close_handle_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_close_handle_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
-    uint32_t handle = arg1;
+    uint32_t handle = (uint32_t)arg1;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
 
@@ -667,7 +661,7 @@ static int32_t sys_close_handle_handler(uint32_t arg1, uint32_t arg2, uint32_t a
     return 0; /* ZX_SUCCESS */
 }
 
-static int32_t sys_creat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_creat_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -698,7 +692,7 @@ static void gui_window_release(void *ptr) {
     win->close_requested = true;
 }
 
-static int32_t gui_create_window(task_t *curr, uint32_t ucs) {
+static int32_t gui_create_window(task_t *curr, uintptr_t ucs) {
     /* ZX_CREATE_STRUCT: [2] başlık, [4..7] x, y, genişlik, yükseklik */
     if (!user_readable(curr, ucs, 8 * sizeof(uint32_t))) return -ZXE_INVALID_PARAMETER;
     const uint32_t *cs = (const uint32_t *)ucs;
@@ -707,7 +701,7 @@ static int32_t gui_create_window(task_t *curr, uint32_t ucs) {
 
     char title[WM_TITLE_MAXLEN] = "Window";
     if (cs[2]) {
-        const char *ut = (const char *)cs[2];
+        const char *ut = (const char *)(uintptr_t)cs[2];
         if (strnlen_user(curr, ut, ZX_PATH_MAX) < 0) return -ZXE_INVALID_PARAMETER;
         uint32_t i = 0;
         for (; ut[i] && i < sizeof(title) - 1; i++) title[i] = ut[i];
@@ -725,7 +719,7 @@ static int32_t gui_create_window(task_t *curr, uint32_t ucs) {
     return handle_give(curr, obj);
 }
 
-static int32_t sys_gui_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_gui_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZXE_NOT_SUPPORTED;
@@ -735,7 +729,7 @@ static int32_t sys_gui_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_TIME (30): 0 = açılıştan beri geçen tick (10 ms), 1 = RTC -> SYSTEMTIME (7 x uint16) */
-static int32_t sys_time_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_time_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (arg1 == 0) return (int32_t)timer_get_ticks();
@@ -752,7 +746,7 @@ static int32_t sys_time_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_INFO (31): sürüm (32 bayt), toplam bayt, boş bayt, çalışma süresi (sn) */
-static int32_t sys_info_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_info_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (arg1 != 0 || !curr) return -ZXE_NOT_SUPPORTED;
@@ -762,15 +756,17 @@ static int32_t sys_info_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     char *out = (char *)arg2;
     for (uint32_t i = 0; i < sizeof(ver); i++) out[i] = ver[i];
     uint32_t *info = (uint32_t *)arg2;
-    info[8]  = pmm_get_total_blocks() * PMM_PAGE_SIZE;
-    info[9]  = pmm_get_free_blocks() * PMM_PAGE_SIZE;
+    /* Alanlar 32 bit bayt sayısıdır: 4 GB ve üstü en büyük değer olarak görünür (tamı: /live/meminfo) */
+    uint32_t total = pmm_get_total_blocks(), left = vmm_pages_available();
+    info[8]  = total >= 0x100000u ? 0xFFFFF000u : total * PMM_PAGE_SIZE;
+    info[9]  = left  >= 0x100000u ? 0xFFFFF000u : left * PMM_PAGE_SIZE;
     info[10] = timer_get_uptime_ms() / 1000;
     return 0;
 }
 
 /* SYS_ENV (32): Kullanılmıyor — ortam değişkenleri libc'de (environ) tutulur;
  * kernel yalnızca spawnve/execve ile verilen envp'yi yeni işleme aktarır. */
-static int32_t sys_env_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_env_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg1; (void)arg2; (void)arg3;
     return -ZX_ENOSYS;
 }
@@ -793,7 +789,7 @@ static void fill_stat(vfs_node_t *node, struct zx_stat *st) {
 }
 
 /* SYS_STAT (35): (path, struct zx_stat*) */
-static int32_t sys_stat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_stat_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -813,7 +809,7 @@ static int32_t sys_stat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_FSTAT (36): (fd, struct zx_stat*) */
-static int32_t sys_fstat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_fstat_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -833,7 +829,7 @@ static int32_t sys_fstat_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_LSEEK (37): (fd, offset, whence) -> yeni ofset | -errno */
-static int32_t sys_lseek_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_lseek_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
@@ -843,7 +839,7 @@ static int32_t sys_lseek_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_DUP (38): (fd) -> en küçük boş fd */
-static int32_t sys_dup_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_dup_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -857,7 +853,7 @@ static int32_t sys_dup_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_DUP2 (39): (oldfd, newfd) -> newfd. newfd açıksa önce kapatılır. */
-static int32_t sys_dup2_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_dup2_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -873,7 +869,7 @@ static int32_t sys_dup2_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_CHDIR (40): (path) */
-static int32_t sys_chdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_chdir_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -891,7 +887,7 @@ static int32_t sys_chdir_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_GETCWD (41): (buf, size) -> uzunluk (sonlandırıcı hariç) | -ERANGE */
-static int32_t sys_getcwd_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_getcwd_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -907,7 +903,7 @@ static int32_t sys_getcwd_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 }
 
 /* SYS_MKDIR (42) / SYS_UNLINK (43) / SYS_RMDIR (44): (path) */
-static int32_t sys_path_op(uint32_t upath, int which) {
+static int32_t sys_path_op(uintptr_t upath, int which) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     char path[ZX_PATH_MAX];
@@ -921,12 +917,12 @@ static int32_t sys_path_op(uint32_t upath, int which) {
         default: return vfs_rmdir(path);
     }
 }
-static int32_t sys_mkdir_handler(uint32_t a1, uint32_t a2, uint32_t a3)  { (void)a2; (void)a3; return sys_path_op(a1, 0); }
-static int32_t sys_unlink_handler(uint32_t a1, uint32_t a2, uint32_t a3) { (void)a2; (void)a3; return sys_path_op(a1, 1); }
-static int32_t sys_rmdir_handler(uint32_t a1, uint32_t a2, uint32_t a3)  { (void)a2; (void)a3; return sys_path_op(a1, 2); }
+static intptr_t sys_mkdir_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3)  { (void)a2; (void)a3; return sys_path_op(a1, 0); }
+static intptr_t sys_unlink_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) { (void)a2; (void)a3; return sys_path_op(a1, 1); }
+static intptr_t sys_rmdir_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3)  { (void)a2; (void)a3; return sys_path_op(a1, 2); }
 
 /* SYS_UMOUNT (60): (yol) */
-static int32_t sys_umount_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_umount_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a2; (void)a3;
     char path[ZX_PATH_MAX];
     int r = user_path_resolve(task_get_current(), (const char *)a1, path);
@@ -935,7 +931,7 @@ static int32_t sys_umount_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
 }
 
 /* SYS_PCM_OPEN (61): () -> fd */
-static int32_t sys_pcm_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_pcm_open_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a1; (void)a2; (void)a3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -948,7 +944,7 @@ static int32_t sys_pcm_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
 }
 
 /* SYS_EVENT_OPEN (62): (gecmis) */
-static int32_t sys_event_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_event_open_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a2; (void)a3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -961,7 +957,7 @@ static int32_t sys_event_open_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
 }
 
 /* SYS_RENAME (57): (oldpath, newpath) */
-static int32_t sys_rename_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_rename_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
@@ -976,19 +972,19 @@ static int32_t sys_rename_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
 }
 
 /* SYS_KILL (58): (pid) */
-static int32_t sys_kill_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_kill_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a2; (void)a3;
     task_t *curr = task_get_current();
-    return curr ? task_kill_user(a1, curr) : -ZX_ESRCH;
+    return curr ? task_kill_user((uint32_t)a1, curr) : -ZX_ESRCH;
 }
 
 /* SYS_SEC (59): (ZX_SEC_*, arg, arg2) -> kalan yetkiler. Yetki eklemenin yolu bilerek yoktur. */
-static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_sec_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (a1 == ZX_SEC_DATA_DIR) {
         if (!a3 || !user_writable(curr, a2, a3)) return -ZX_EFAULT;
-        return sec_data_dir(curr->user, curr->app, (char *)a2, a3);
+        return sec_data_dir(curr->user, curr->app, (char *)a2, (uint32_t)a3);
     }
     if (a1 == ZX_SEC_USER) {
         uint32_t n = (uint32_t)kstrlen(curr->user) + 1;
@@ -999,7 +995,7 @@ static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
     }
     if (a1 == ZX_SEC_LOGIN) {
         if (strnlen_user(curr, (const char *)a2, ZX_USER_MAX) < 0) return -ZX_EFAULT;
-        return sec_login(curr, (const char *)a2, a3);
+        return sec_login(curr, (const char *)a2, (uint32_t)a3);
     }
     if (a1 == ZX_SEC_ATTEMPT) {
         if (strnlen_user(curr, (const char *)a2, ZX_USER_MAX) < 0) return -ZX_EFAULT;
@@ -1030,7 +1026,7 @@ static int32_t sys_sec_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
 }
 
 /* SYS_GETPPID (45) */
-static int32_t sys_getppid_handler(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_getppid_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a1; (void)a2; (void)a3;
     task_t *curr = task_get_current();
     return curr ? (int32_t)curr->parent_pid : -ZX_ESRCH;
@@ -1052,10 +1048,10 @@ static int16_t poll_one(task_t *t, int32_t fd, int16_t events) {
     return (int16_t)(events & (ZX_POLLIN | ZX_POLLOUT));    /* normal dosyalar her zaman hazır */
 }
 
-static int32_t sys_poll_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_poll_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    uint32_t nfds = arg2;
+    uint32_t nfds = (uint32_t)arg2;
     int32_t timeout = (int32_t)arg3;
     if (nfds > ZX_POLL_MAX) return -ZX_EINVAL;
     if (nfds > 0 && !user_writable(curr, arg1, nfds * sizeof(struct zx_pollfd))) return -ZX_EFAULT;
@@ -1082,7 +1078,7 @@ static int32_t sys_poll_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 /* SYS_WAIT (47): (pid, int *status, options) — pid=-1 herhangi bir çocuk.
  * options & ZX_WNOHANG: bitmiş çocuk yoksa 0 döner.
  * Dönüş: toplanan çocuğun pid'i; çocuk yoksa -ECHILD. */
-static int32_t sys_wait_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
+static intptr_t sys_wait_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg2 && !user_writable(curr, arg2, sizeof(int32_t))) return -ZX_EFAULT;
@@ -1095,7 +1091,7 @@ static int32_t sys_wait_handler(uint32_t arg1, uint32_t arg2, uint32_t arg3) {
 
 /* SYS_EXECVE (34): dönüş çerçevesini değiştirmesi gerektiğinden
  * syscall_handler_c içinde özel olarak işlenir; tablo girdisi yer tutucudur. */
-static int32_t sys_execve_placeholder(uint32_t a1, uint32_t a2, uint32_t a3) {
+static intptr_t sys_execve_placeholder(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a1; (void)a2; (void)a3;
     return -ZX_ENOSYS;
 }
@@ -1103,7 +1099,7 @@ static int32_t sys_execve_placeholder(uint32_t a1, uint32_t a2, uint32_t a3) {
 static int32_t sys_execve_regs(registers_t *regs) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    const char *upath = (const char *)regs->ebx;
+    const char *upath = (const char *)regs_arg1(regs);
     if (strnlen_user(curr, upath, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
 
     /* Yol dizesi eski adres alanında: execve öncesi kernel'e kopyala */
@@ -1112,17 +1108,14 @@ static int32_t sys_execve_regs(registers_t *regs) {
     for (; upath[i] && i < ZX_PATH_MAX - 1; i++) path[i] = upath[i];
     path[i] = '\0';
 
-    uint32_t entry = 0, esp = 0;
+    uintptr_t entry = 0, esp = 0;
     cpu_sti();
-    int r = elf32_execve(path, (const char *const *)regs->ecx, (const char *const *)regs->edx, 1,
+    int r = elf_execve(path, (const char *const *)regs_arg2(regs), (const char *const *)regs_arg3(regs), 1,
                          &entry, &esp);
     cpu_cli();
     if (r < 0) return r;
 
-    /* Yeni görüntünün giriş noktasına Ring 3'te dön */
-    regs->eip     = entry;
-    regs->useresp = esp;
-    regs->ebx = regs->ecx = regs->edx = regs->esi = regs->edi = regs->ebp = 0;
+    regs_start_program(regs, entry, esp);
     return 0;
 }
 
@@ -1196,13 +1189,13 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_RECVFROM] = sys_recvfrom_handler;
 
     /* Masaüstü / pencere sistemi API'si (50..56, kernel/gui/gui_syscall.c) */
-    extern int32_t sys_win_create_handler(uint32_t, uint32_t, uint32_t);
-    extern int32_t sys_win_destroy_handler(uint32_t, uint32_t, uint32_t);
-    extern int32_t sys_win_map_handler(uint32_t, uint32_t, uint32_t);
-    extern int32_t sys_win_damage_handler(uint32_t, uint32_t, uint32_t);
-    extern int32_t sys_win_event_handler(uint32_t, uint32_t, uint32_t);
-    extern int32_t sys_win_set_handler(uint32_t, uint32_t, uint32_t);
-    extern int32_t sys_win_get_handler(uint32_t, uint32_t, uint32_t);
+    extern intptr_t sys_win_create_handler(uintptr_t, uintptr_t, uintptr_t);
+    extern intptr_t sys_win_destroy_handler(uintptr_t, uintptr_t, uintptr_t);
+    extern intptr_t sys_win_map_handler(uintptr_t, uintptr_t, uintptr_t);
+    extern intptr_t sys_win_damage_handler(uintptr_t, uintptr_t, uintptr_t);
+    extern intptr_t sys_win_event_handler(uintptr_t, uintptr_t, uintptr_t);
+    extern intptr_t sys_win_set_handler(uintptr_t, uintptr_t, uintptr_t);
+    extern intptr_t sys_win_get_handler(uintptr_t, uintptr_t, uintptr_t);
     syscall_table[ZX_SYS_WIN_CREATE]  = sys_win_create_handler;
     syscall_table[ZX_SYS_WIN_DESTROY] = sys_win_destroy_handler;
     syscall_table[ZX_SYS_WIN_MAP]     = sys_win_map_handler;
@@ -1212,7 +1205,7 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_WIN_GET]     = sys_win_get_handler;
 
     /* IDT Gate 128 (0x80) yükle — KRİTİK: DPL=3 (IDT_FLAGS_USER_INT = 0xEE) */
-    idt_set_gate(0x80, (uint32_t)syscall_stub, 0x08, IDT_FLAGS_USER_INT);
+    idt_set_gate(0x80, (uintptr_t)syscall_stub, GDT_KERNEL_CODE_SEL, IDT_FLAGS_USER_INT);
 
     int n = 0;
     for (int i = 0; i < MAX_SYSCALLS; i++) if (syscall_table[i]) n++;
@@ -1223,30 +1216,28 @@ void syscall_init(void) {
  * syscall_handler_c() — Assembly Stub Tarafından Çağrılan Ana C Dispatcher
  * =============================================================================
  */
-int32_t syscall_handler_c(registers_t *regs) {
-    if (!regs) return -1;
+void syscall_handler_c(registers_t *regs) {
+    if (!regs) return;
 
-    uint32_t syscall_num = regs->eax;
-    uint32_t arg1 = regs->ebx;
-    uint32_t arg2 = regs->ecx;
-    uint32_t arg3 = regs->edx;
+    uint32_t syscall_num = regs_sys_no(regs);
+    uintptr_t arg1 = regs_arg1(regs);
+    uintptr_t arg2 = regs_arg2(regs);
+    uintptr_t arg3 = regs_arg3(regs);
 
     if (syscall_num == 0 || syscall_num >= MAX_SYSCALLS || syscall_table[syscall_num] == NULL) {
         kwarn("sys", "pid %d: unknown syscall %u -> ENOSYS", sys_getpid_handler(0,0,0), syscall_num);
-        regs->eax = (uint32_t)-ZX_ENOSYS;
-        return -ZX_ENOSYS;
+        regs_set_result(regs, -ZX_ENOSYS);
+        return;
     }
 
-    int32_t ret;
+    intptr_t ret;
     if (syscall_num == ZX_SYS_EXECVE) {
-        ret = sys_execve_regs(regs);   /* başarıda regs->eip/useresp yeni görüntüyü gösterir */
+        ret = sys_execve_regs(regs);   /* başarıda regs yeni programın başını gösterir */
     } else {
         ret = syscall_table[syscall_num](arg1, arg2, arg3);
     }
 
-    /* Dönen değeri EAX yazmacına yaz — Assembly `popa` ile User Mode'a aktarılır */
-    regs->eax = (uint32_t)ret;
-    return ret;
+    regs_set_result(regs, ret);
 }
 
 

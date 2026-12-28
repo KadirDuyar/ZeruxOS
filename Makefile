@@ -3,13 +3,35 @@ LD := ld
 OBJCOPY := objcopy
 AS := nasm
 
+# Mimari: kernel/arch/$(ARCH)/ (arayüz: include/arch.h). 64 bit: make ARCH=x86_64 run
+ARCH ?= x86
+CPU_x86    := -m32 -march=i686
+CPU_x86_64 := -m64 -march=x86-64 -mno-red-zone -fno-asynchronous-unwind-tables
+EMU_x86    := elf_i386
+EMU_x86_64 := elf_x86_64
+OBJ_x86    := elf32
+OBJ_x86_64 := elf64
+QEMU_BIN_x86    := qemu-system-i386
+QEMU_BIN_x86_64 := qemu-system-x86_64
+ifeq ($(CPU_$(ARCH)),)
+$(error ARCH=$(ARCH): x86 ya da x86_64 olmali)
+endif
+QEMU := $(QEMU_BIN_$(ARCH))
+export ARCH
+# tools/test_*.py bunu okur (değerin arkasına açıklama yazılmaz: boşluk değere girer)
+export ZERUX_QEMU := $(QEMU)
+
 # Her .o ile birlikte başlık bağımlılıkları (.d) da üretilir: bir .h değişince
 # onu kullanan dosyalar 'make clean' gerekmeden yeniden derlenir.
-CFLAGS := -MMD -MP -ffreestanding -O2 -fno-omit-frame-pointer -Wall -Wextra -Wunused-function -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -nostdlib -fno-stack-protector -fno-builtin -fno-pic -fno-pie -Iinclude -Ikernel/include
-LDFLAGS := -T kernel/linker.ld -m elf_i386 --no-undefined
+CFLAGS := -MMD -MP -ffreestanding -O2 -fno-omit-frame-pointer -Wall -Wextra -Wunused-function $(CPU_$(ARCH)) -mno-mmx -mno-sse -mno-sse2 -nostdlib -fno-stack-protector -fno-builtin -fno-pic -fno-pie -Iinclude -Ikernel/include -Ikernel/arch/$(ARCH)/include
+LDFLAGS := -T kernel/linker.ld -m $(EMU_$(ARCH)) --no-undefined
 ASFLAGS := -f bin
 
 BUILD_DIR := build
+# Mimari değişince eski nesne dosyaları kullanılmaz
+ifneq ($(shell cat $(BUILD_DIR)/arch 2>/dev/null),$(ARCH))
+$(shell mkdir -p $(BUILD_DIR); rm -f $(BUILD_DIR)/*.o $(BUILD_DIR)/*.d $(BUILD_DIR)/kernel.*; echo $(ARCH) > $(BUILD_DIR)/arch)
+endif
 BOOT_SRC := bootloader/boot.asm
 BOOT2_SRC := bootloader/boot2.asm
 BOOT_BIN := $(BUILD_DIR)/boot.bin
@@ -35,28 +57,30 @@ TELNET_LOGIN ?=
 MUSIC ?=
 
 # Disk düzeni (sektör): 0 boot, 1-4 boot2, 5.. kernel, FAT_LBA.. FAT32 bölümü.
-# FAT_LBA: fat32.c + boot.asm, KERNEL_MAX: boot2.asm (KERNEL_SECTORS * 512) ile aynı olmalı.
+# FAT_LBA: fat32.c + boot.asm ile aynı olmalı. Kernel, FAT bölümüne kadar büyüyebilir (2043 sektör).
 FAT_LBA    := 2048
-KERNEL_MAX := 409600
+KERNEL_MAX := 1046016
 
 INFLATE_OBJ := $(BUILD_DIR)/inflate.o
 PNG_OBJ     := $(BUILD_DIR)/png.o
 
-ALL_OBJS := \
+ARCH_OBJS := $(patsubst kernel/arch/%,$(BUILD_DIR)/%.o,$(basename $(wildcard kernel/arch/$(ARCH)/*.c kernel/arch/$(ARCH)/*.asm)))
+
+ALL_OBJS := $(ARCH_OBJS) \
 	$(INFLATE_OBJ) $(PNG_OBJ) \
-	$(BUILD_DIR)/kernel.o $(BUILD_DIR)/serial.o $(BUILD_DIR)/arch_ports.o $(BUILD_DIR)/idt.o $(BUILD_DIR)/isr.o \
-	$(BUILD_DIR)/isr_asm.o $(BUILD_DIR)/pic.o $(BUILD_DIR)/acpi.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/smp_asm.o $(BUILD_DIR)/pci.o $(BUILD_DIR)/rtc.o \
+	$(BUILD_DIR)/kernel.o $(BUILD_DIR)/serial.o $(BUILD_DIR)/arch_ports.o $(BUILD_DIR)/isr.o \
+	$(BUILD_DIR)/pic.o $(BUILD_DIR)/acpi.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/pci.o $(BUILD_DIR)/rtc.o \
 	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
 	$(BUILD_DIR)/blk.o $(BUILD_DIR)/disk.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
 	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/hda.o $(BUILD_DIR)/hda_codec.o $(BUILD_DIR)/pcm.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
 	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
-	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/irq_asm.o $(BUILD_DIR)/timer.o \
+	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/timer.o \
 	$(BUILD_DIR)/keyboard.o $(BUILD_DIR)/boot_info.o $(BUILD_DIR)/pmm.o $(BUILD_DIR)/vmm.o \
-	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/gdt.o $(BUILD_DIR)/gdt_asm.o $(BUILD_DIR)/tss.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
-	$(BUILD_DIR)/scheduler.o $(BUILD_DIR)/switch_asm.o $(BUILD_DIR)/usermode.o $(BUILD_DIR)/usermode_asm.o \
-	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/syscall_asm.o $(BUILD_DIR)/ata.o \
+	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
+	$(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/ata.o \
 	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/rootfs.o \
 	$(BUILD_DIR)/userfs.o $(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
@@ -66,7 +90,7 @@ ALL_OBJS := \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran user_apps_build
+.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -74,9 +98,10 @@ $(BOOT_BIN): $(BOOT_SRC) | $(BUILD_DIR)
 	@echo "[AS]  $< --> $@"
 	$(AS) $(ASFLAGS) $< -o $@
 
-$(BOOT2_BIN): $(BOOT2_SRC) | $(BUILD_DIR)
+# Kernel'in gerçek boyu kadar sektör okunur
+$(BOOT2_BIN): $(BOOT2_SRC) $(BUILD_DIR)/kernel.bin | $(BUILD_DIR)
 	@echo "[AS]  $< --> $@"
-	$(AS) $(ASFLAGS) $< -o $@
+	$(AS) $(ASFLAGS) -DKERNEL_SECTORS=$$(( ($$(wc -c < $(BUILD_DIR)/kernel.bin) + 511) / 512 )) $< -o $@
 
 VPATH = kernel:kernel/arch:kernel/drivers:kernel/fs:kernel/mm:kernel/task:kernel/gui:kernel/net:kernel/tests:kernel/shell:kernel/commands:kernel/security
 
@@ -86,7 +111,7 @@ $(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: %.asm | $(BUILD_DIR)
 	@echo "[AS]  $< --> $@"
-	$(AS) -f elf32 $< -o $@
+	$(AS) -f $(OBJ_$(ARCH)) $< -o $@
 
 $(BUILD_DIR)/arch_ports.o: kernel/arch/ports.c | $(BUILD_DIR)
 	@echo "[CC]  $< --> $@"
@@ -108,7 +133,7 @@ $(BUILD_DIR)/kernel.bin: $(BUILD_DIR)/kernel.elf | $(BUILD_DIR)
 	@echo "[OC]  $< --> $@"
 	$(OBJCOPY) -O binary $< $@
 	@size=$$(wc -c < $@); if [ $$size -gt $(KERNEL_MAX) ]; then \
-		echo "HATA: kernel.bin $$size bayt; boot2.asm en fazla $(KERNEL_MAX) bayt yukluyor."; \
+		echo "HATA: kernel.bin $$size bayt; FAT bolumunden once en fazla $(KERNEL_MAX) bayt yer var."; \
 		rm -f $@; exit 1; \
 	fi; echo "[OK]  kernel.bin $$size / $(KERNEL_MAX) bayt"
 
@@ -124,10 +149,23 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 
 user_apps_build:
-	$(MAKE) -C user_apps
+	$(MAKE) -C user_apps ARCH=$(ARCH)
+
+# 64 bit hazırlığı: ortak kod işaretçiyi 32 bit tamsayıya sığdırmaya çalışırsa hata verir.
+# kernel/arch/x86 32 bit donanım yapılarını kurar, denetlenmez. ARCH=x86 iken de 64 bit bozulmasın diye.
+CHECK64  = $(CC) -m64 -fsyntax-only -ffreestanding -fno-builtin -Wall -Wextra -Werror=pointer-to-int-cast -Werror=int-to-pointer-cast -Werror=int-conversion \
+	-Werror=incompatible-pointer-types -Werror=overflow -Werror=shift-count-overflow -Iinclude
+check64:
+	@$(CHECK64) -mno-sse -Ikernel/include -Ikernel/arch/x86_64/include $(shell find kernel -name '*.c' -not -path 'kernel/arch/x86/*')
+	@$(CHECK64) -Iuser_apps/include $(shell find user_apps -name '*.c' -not -path '*/examples/*')
+	@echo "[OK]  64 bit denetimi"
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
+
+$(ARCH_OBJS): | $(BUILD_DIR)/$(ARCH)
+$(BUILD_DIR)/$(ARCH):
+	mkdir -p $@
 
 # Her "make run" loglarını logs/<tarih_saat>/ klasörüne yazar (tools/run_logged.py)
 LOG_DIR ?= logs
@@ -148,7 +186,7 @@ endif
 SOUND ?= $(shell [ -S "$${XDG_RUNTIME_DIR:-/run/user/$$(id -u)}/pulse/native" ] && echo pa || echo none)
 QEMU_SOUND = -audiodev $(1),id=ses -device intel-hda -device hda-output,audiodev=ses
 
-QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) qemu-system-i386 $(QEMU_$(DISK)) -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
+QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) $(QEMU) $(QEMU_$(DISK)) -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
 	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1 $(call QEMU_SOUND,$(SOUND))
 
 # QEMU'nun kendi NAT ağı: ek kurulum ve root yetkisi gerekmez
@@ -197,13 +235,13 @@ clean:
 TEST_IMAGE   := zerux-test.img
 TEST_TIMEOUT ?= 300
 
-test: $(DISK_IMAGE)
+test: check64 $(DISK_IMAGE)
 	cp $(DISK_IMAGE) $(TEST_IMAGE)
 	ZERUX_BOOT_CFG="test=1" python3 tools/mkfat32.py $(BUILD_DIR)/fat32_test.img > $(BUILD_DIR)/mkfat32_test.log
 	dd if=$(BUILD_DIR)/fat32_test.img of=$(TEST_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 	@rm -f $(BUILD_DIR)/test.log
 	@echo "[TEST] QEMU calisiyor (en fazla $(TEST_TIMEOUT) sn)..."
-	@timeout $(TEST_TIMEOUT) qemu-system-i386 $(QEMU_$(DISK)) -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
+	@timeout $(TEST_TIMEOUT) $(QEMU) $(QEMU_$(DISK)) -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
 		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16 \
 		-serial file:$(BUILD_DIR)/test.log -debugcon file:$(BUILD_DIR)/test-debug.log -netdev user,id=n1 -device rtl8139,netdev=n1 \
 		-device isa-ide,id=ek,iobase=0x1e8,iobase2=0x3ee,irq=10 -device ide-hd,drive=ekdisk,bus=ek.0 \
@@ -221,7 +259,7 @@ TEST_MEMS ?= 128M 256M 1G 6G
 test-mem: $(DISK_IMAGE)
 	@for m in $(TEST_MEMS); do \
 		echo "=== RAM: $$m ==="; \
-		if timeout 2 qemu-system-i386 -m $$m -S -display none -monitor none -serial none -nic none 2>&1 \
+		if timeout 2 $(QEMU) -m $$m -S -display none -monitor none -serial none -nic none 2>&1 \
 			| grep -q "cannot set up guest memory"; then \
 			echo "[TEST] ATLANDI: bu bilgisayarda $$m bos bellek yok (ZeruX hatasi degil)"; continue; \
 		fi; \
@@ -299,4 +337,4 @@ FAULT ?=
 test-fault: $(DISK_IMAGE)
 	python3 tools/test_fault.py $(DISK_IMAGE) $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM) $(FAULT)
 
--include $(wildcard $(BUILD_DIR)/*.d)
+-include $(wildcard $(BUILD_DIR)/*.d $(BUILD_DIR)/$(ARCH)/*.d)

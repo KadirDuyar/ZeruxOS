@@ -1,6 +1,6 @@
 ; =============================================================================
 ; ZeruX OS — Low-Level Assembly ISR Stubs
-; File: kernel/arch/isr_asm.asm
+; File: kernel/arch/x86/isr_asm.asm
 ; =============================================================================
 ;
 ; Bu dosya 0–31 arası tüm CPU exception'ları için düşük seviyeli assembly

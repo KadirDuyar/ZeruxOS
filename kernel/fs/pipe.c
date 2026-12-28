@@ -10,7 +10,7 @@
 #include "scheduler.h"
 #include "cpu.h"
 
-static inline void pipe_copy(void *dst, const void *src, uint32_t n) {
+static inline void pipe_copy(void *dst, const void *src, uintptr_t n) {
     __asm__ volatile ("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
 }
 

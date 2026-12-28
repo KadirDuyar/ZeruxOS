@@ -94,7 +94,7 @@ class Machine:
         self.serial = os.path.join(build, f"test-{log}-{name}.log")
         self.port, mon, uart = free_port(), free_port(), free_port()
         self.qemu = subprocess.Popen([
-            "qemu-system-i386", *(disk or ["-drive", f"format=raw,file={image}"]), "-m", mem, "-no-reboot", "-display", "none",
+            os.environ.get("ZERUX_QEMU", "qemu-system-i386"), *(disk or ["-drive", f"format=raw,file={image}"]), "-m", mem, "-no-reboot", "-display", "none",
             "-monitor", f"tcp:127.0.0.1:{mon},server,nowait", "-serial", "chardev:uart",
             "-chardev", f"socket,id=uart,host=127.0.0.1,port={uart},server=on,wait=off,logfile={self.serial}",
             "-netdev", f"user,id=n1,hostfwd=tcp:127.0.0.1:{self.port}-:23", "-device", "rtl8139,netdev=n1", *args], stdin=subprocess.DEVNULL)

@@ -1,5 +1,5 @@
 /* =============================================================================
- * ZeruX OS — ELF32 Executable Format Definitions
+ * ZeruX OS — ELF Executable Format Definitions
  * File: kernel/include/elf.h
  * =============================================================================
  */
@@ -8,6 +8,7 @@
 #define ELF_H
 
 #include <stdint.h>
+#include "arch.h"
 
 #define ELF_MAGIC 0x464C457F /* 0x7F 'E' 'L' 'F' in Little Endian */
 
@@ -42,19 +43,22 @@
 #define ET_DYN        3
 #define ET_CORE       4
 
-/* e_machine values */
-#define EM_NONE       0
-#define EM_386        3  /* Intel 80386 */
+/* Kernel yalnızca kendi mimarisinin programlarını yükler: makine numarası ARCH_ELF_MACHINE (arch.h) */
+#if __SIZEOF_POINTER__ == 8
+#define ELF_CLASS     ELFCLASS64
+#else
+#define ELF_CLASS     ELFCLASS32
+#endif
 
-/* ELF 32-bit Header */
+/* Alan boyları sözcük boyuna göre değişir: iki sınıfta da sıra aynıdır */
 typedef struct {
     uint8_t  e_ident[EI_NIDENT];
     uint16_t e_type;
     uint16_t e_machine;
     uint32_t e_version;
-    uint32_t e_entry;
-    uint32_t e_phoff;
-    uint32_t e_shoff;
+    uintptr_t e_entry;
+    uintptr_t e_phoff;
+    uintptr_t e_shoff;
     uint32_t e_flags;
     uint16_t e_ehsize;
     uint16_t e_phentsize;
@@ -62,7 +66,7 @@ typedef struct {
     uint16_t e_shentsize;
     uint16_t e_shnum;
     uint16_t e_shstrndx;
-} __attribute__((packed)) elf32_ehdr_t;
+} __attribute__((packed)) elf_ehdr_t;
 
 /* Program Header Types */
 #define PT_NULL       0
@@ -78,28 +82,33 @@ typedef struct {
 #define PF_W          2  /* Writable */
 #define PF_R          4  /* Readable */
 
-/* ELF 32-bit Program Header (Phdr) */
+/* Program başlığı: p_flags'ın yeri sınıfa göre değişir */
 typedef struct {
     uint32_t p_type;
-    uint32_t p_offset;
-    uint32_t p_vaddr;
-    uint32_t p_paddr;
-    uint32_t p_filesz;
-    uint32_t p_memsz;
+#if __SIZEOF_POINTER__ == 8
     uint32_t p_flags;
-    uint32_t p_align;
-} __attribute__((packed)) elf32_phdr_t;
+#endif
+    uintptr_t p_offset;
+    uintptr_t p_vaddr;
+    uintptr_t p_paddr;
+    uintptr_t p_filesz;
+    uintptr_t p_memsz;
+#if __SIZEOF_POINTER__ != 8
+    uint32_t p_flags;
+#endif
+    uintptr_t p_align;
+} __attribute__((packed)) elf_phdr_t;
 
 /* Function Prototypes */
-int elf32_check_header(const elf32_ehdr_t *ehdr);
+int elf_check_header(const elf_ehdr_t *ehdr);
 
 /* Aşama 1: argv/envp NULL-sonlu dizilerdir. envp == NULL -> ortam miras alınır.
  * user_src = 1 ise diziler çağıran Ring 3 işleminin belleğinden okunur ve doğrulanır. */
-int elf32_spawn(const char *path, const char *const *argv, const char *const *envp, int user_src);
-int elf32_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
-                 uint32_t *out_entry, uint32_t *out_esp);
+int elf_spawn(const char *path, const char *const *argv, const char *const *envp, int user_src);
+int elf_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
+                 uintptr_t *out_entry, uintptr_t *out_esp);
 
 /* Kernel thread'inden başlat ve bekleme: işlemi PID 1 toplar. pid | -errno */
-int elf32_spawn_detached(const char *path, const char *const *argv);
+int elf_spawn_detached(const char *path, const char *const *argv);
 
 #endif /* ELF_H */

@@ -12,7 +12,7 @@ for n in only:
     subprocess.run(["dd", f"if={build}/fat32_fault-{n}.img", f"of={img}", "bs=512", f"seek={lba}", "conv=notrunc", "status=none"], check=True)
     os.remove(f"{build}/fat32_fault-{n}.img")
     if os.path.exists(log): os.remove(log)
-    cmd = ["qemu-system-i386", "-drive", f"format=raw,file={img}", "-m", mem, "-smp", "4", "-no-reboot", "-display", "none",
+    cmd = [os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={img}", "-m", mem, "-smp", "4", "-no-reboot", "-display", "none",
            "-monitor", "none", "-device", "VGA,vgamem_mb=16", "-serial", f"file:{log}", "-netdev", "user,id=n1",
            "-device", "rtl8139,netdev=n1", "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
     hung = False

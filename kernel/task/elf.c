@@ -1,5 +1,5 @@
 /* =============================================================================
- * ZeruX OS — ELF32 Parser and Loader Implementation
+ * ZeruX OS — ELF Parser and Loader Implementation
  * File: kernel/task/elf.c
  * =============================================================================
  */
@@ -12,11 +12,11 @@
 #include "serial.h"
 
 /* =============================================================================
- * elf32_check_header() — Validate ELF Header
+ * elf_check_header() — Validate ELF Header
  * =============================================================================
  * Returns: 1 if valid, 0 if invalid
  */
-int elf32_check_header(const elf32_ehdr_t *ehdr) {
+int elf_check_header(const elf_ehdr_t *ehdr) {
     if (!ehdr) return 0;
 
     /* Check Magic (0x7F 'E' 'L' 'F') */
@@ -25,9 +25,9 @@ int elf32_check_header(const elf32_ehdr_t *ehdr) {
         return 0;
     }
 
-    /* Check Class (32-bit) */
-    if (ehdr->e_ident[EI_CLASS] != ELFCLASS32) {
-        kerr("elf", "Not a 32-bit ELF");
+    /* Check Class */
+    if (ehdr->e_ident[EI_CLASS] != ELF_CLASS) {
+        kerr("elf", "Not a %s ELF", ARCH_NAME);
         return 0;
     }
 
@@ -37,9 +37,9 @@ int elf32_check_header(const elf32_ehdr_t *ehdr) {
         return 0;
     }
 
-    /* Check Machine (x86) */
-    if (ehdr->e_machine != EM_386) {
-        kerr("elf", "Not compiled for x86 (EM_386)");
+    /* Check Machine */
+    if (ehdr->e_machine != ARCH_ELF_MACHINE) {
+        kerr("elf", "Not compiled for %s", ARCH_NAME);
         return 0;
     }
 
@@ -80,28 +80,27 @@ static const char *elf_basename(const char *path) {
 }
 
 /* 'virt' bu süreçte zaten map'li bir kullanıcı sayfası mı? Fiziksel adres | 0 */
-static uint32_t elf_user_page(page_directory_t *pdir, uint32_t virt) {
-    const uint32_t need = VMM_FLAG_PRESENT | VMM_FLAG_USER;
-    pd_entry_t pde = pdir->entries[virt >> 22];
-    if ((pde & need) != need) return 0;
-    pt_entry_t pte = ((page_table_t*)(pde & 0xFFFFF000u))->entries[(virt >> 12) & 0x3FF];
-    return ((pte & need) == need) ? (pte & 0xFFFFF000u) : 0;
+static uintptr_t elf_user_page(page_directory_t *pdir, uintptr_t virt) {
+    uint32_t flags;
+    uintptr_t phys = vmm_page(pdir, virt, &flags);
+    return (flags & VMM_FLAG_USER) ? phys : 0;
 }
 
-/* Sayfaya değen bölümlerden biri yazılabilirse sayfa da yazılabilir; yalnızca kod ve sabit taşıyan sayfa salt okunur */
-static uint32_t segment_flags(const uint8_t *file, const elf32_ehdr_t *eh, uint32_t page) {
+/* Sayfanın izni, ona değen bölümlerin izinlerinin toplamıdır: yazılabilir ve çalıştırılabilir olması ayrı ayrı istenir */
+static uint32_t segment_flags(const uint8_t *file, const elf_ehdr_t *eh, uintptr_t page) {
+    uint32_t p = 0;
     for (int i = 0; i < eh->e_phnum; i++) {
-        const elf32_phdr_t *ph = (const elf32_phdr_t *)(file + eh->e_phoff + (uint32_t)i * eh->e_phentsize);
-        if (ph->p_type == PT_LOAD && (ph->p_flags & PF_W) && (uint64_t)ph->p_vaddr + ph->p_memsz > page && ph->p_vaddr < page + 4096)
-            return VMM_FLAG_PRESENT | VMM_FLAG_USER | VMM_FLAG_WRITABLE;
+        const elf_phdr_t *ph = (const elf_phdr_t *)(file + eh->e_phoff + (uint32_t)i * eh->e_phentsize);
+        if (ph->p_type == PT_LOAD && (uint64_t)ph->p_vaddr + ph->p_memsz > page && ph->p_vaddr < page + 4096)
+            p |= ph->p_flags;
     }
-    return VMM_FLAG_PRESENT | VMM_FLAG_USER;
+    return VMM_FLAG_PRESENT | VMM_FLAG_USER | (p & PF_W ? VMM_FLAG_WRITABLE : 0) | (p & PF_X ? 0 : VMM_FLAG_NOEXEC);
 }
 
 /* ELF dosyasını yeni bir sayfa dizinine yükler. 0 | -errno.
  * Başarıda *out_pdir sahipliği çağırana geçer. */
 static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
-                          uint32_t *out_entry, uint32_t *out_brk) {
+                          uintptr_t *out_entry, uintptr_t *out_brk) {
     kdbg("elf", "Loading '%s'", abs_path);
 
     int allowed = sec_check_visit(abs_path);       /* başka programın klasöründen çalıştırılamaz */
@@ -141,16 +140,16 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
     vfs_close(fd);
 
     int err = 0;
-    elf32_ehdr_t *ehdr = (elf32_ehdr_t*)file_buf;
+    elf_ehdr_t *ehdr = (elf_ehdr_t*)file_buf;
 
     if ((uint32_t)bytes_read > file_size) {
         kwarn("elf", "REJECTED: '%s' exceeds %u byte buffer (would be truncated)", abs_path, file_size);
         err = -ZX_E2BIG;
-    } else if (bytes_read < (int)sizeof(elf32_ehdr_t) || !elf32_check_header(ehdr)) {
+    } else if (bytes_read < (int)sizeof(elf_ehdr_t) || !elf_check_header(ehdr)) {
         kwarn("elf", "Invalid ELF format in '%s'", abs_path);
         err = -ZX_ENOEXEC;
-    } else if ((uint64_t)ehdr->e_phoff + (uint64_t)ehdr->e_phnum * (uint64_t)ehdr->e_phentsize > (uint64_t)bytes_read
-               || ehdr->e_phentsize < sizeof(elf32_phdr_t)) {
+    } else if (ehdr->e_phoff > (uint32_t)bytes_read || (uint64_t)ehdr->e_phoff + (uint64_t)ehdr->e_phnum * (uint64_t)ehdr->e_phentsize > (uint64_t)bytes_read
+               || ehdr->e_phentsize < sizeof(elf_phdr_t)) {
         kwarn("elf", "REJECTED: Program Headers exceed file size in '%s'", abs_path);
         err = -ZX_ENOEXEC;
     }
@@ -159,24 +158,24 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
     page_directory_t *pdir = vmm_create_user_dir();
     if (!pdir) { kfree(file_buf); return -ZX_ENOMEM; }
 
-    uint32_t max_vaddr = 0;
+    uintptr_t max_vaddr = 0;
     for (int i = 0; i < ehdr->e_phnum && !err; i++) {
-        elf32_phdr_t *ph = (elf32_phdr_t*)(file_buf + ehdr->e_phoff + (uint32_t)i * ehdr->e_phentsize);
+        elf_phdr_t *ph = (elf_phdr_t*)(file_buf + ehdr->e_phoff + (uint32_t)i * ehdr->e_phentsize);
         if (ph->p_type != PT_LOAD) continue;
 
-        uint32_t memsz  = ph->p_memsz;
-        uint32_t filesz = ph->p_filesz;
-        uint32_t vaddr  = ph->p_vaddr;
-        uint32_t offset = ph->p_offset;
+        uint32_t memsz  = (uint32_t)ph->p_memsz;             /* denetimler aşağıda, alanların tam boyuyla */
+        uint32_t filesz = (uint32_t)ph->p_filesz;
+        uintptr_t vaddr = ph->p_vaddr;
+        uint32_t offset = (uint32_t)ph->p_offset;
 
         /* Segmentler kullanıcı bölgesinde kalmalı (kernel/stack'e taşmamalı) */
-        if (vaddr < VMM_USER_BASE || (uint64_t)vaddr + memsz > USER_HEAP_LIMIT) {
-            kwarn("elf", "REJECTED: p_vaddr (0x%x) points to kernel/invalid memory!", vaddr);
+        if (ph->p_vaddr < VMM_USER_BASE || ph->p_vaddr > USER_HEAP_LIMIT || ph->p_memsz > USER_HEAP_LIMIT - ph->p_vaddr) {
+            kwarn("elf", "REJECTED: p_vaddr (%p) points to kernel/invalid memory!", (void *)vaddr);
             err = -ZX_ENOEXEC;
             break;
         }
         /* Segment verisi dosya sınırları içinde olmalı (OOB okuma koruması) */
-        if (filesz > memsz || (uint64_t)offset + (uint64_t)filesz > (uint64_t)bytes_read) {
+        if (ph->p_filesz > ph->p_memsz || ph->p_offset > (uint32_t)bytes_read || (uint64_t)offset + (uint64_t)filesz > (uint64_t)bytes_read) {
             kwarn("elf", "REJECTED: segment data (off 0x%x, size %u) exceeds file bounds!", offset, filesz);
             err = -ZX_ENOEXEC;
             break;
@@ -185,25 +184,33 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
 
         /* Segment sayfa sınırında başlamayabilir ve önceki segmentle aynı
          * sayfayı paylaşabilir: sayfa sayfa ilerle, map'li sayfayı yeniden kullan. */
-        for (uint32_t page = vaddr & ~0xFFFu; memsz && page < vaddr + memsz; page += 4096) {
+        for (uintptr_t page = vaddr & ~(uintptr_t)0xFFF; memsz && page < vaddr + memsz; page += 4096) {
             uint8_t *dest = (uint8_t*)elf_user_page(pdir, page);
+            if (!dest && page >= vaddr + filesz) {                                 /* yalnızca sıfır: ilk dokunuşta gelir */
+                uint32_t flags;
+                vmm_page(pdir, page, &flags);
+                if (flags & VMM_FLAG_LAZY) continue;
+                if (vmm_pages_available() > VMM_USER_RESERVE &&
+                    vmm_reserve_page(pdir, page, segment_flags(file_buf, ehdr, page)) == 0) continue;
+                err = -ZX_ENOMEM;
+                break;
+            }
             if (!dest) {
-                dest = (uint8_t*)pmm_alloc_block();
+                dest = vmm_new_user_frame();
                 if (!dest) { err = -ZX_ENOMEM; break; }
-                for (int k = 0; k < 4096; k++) dest[k] = 0;
-                if (vmm_map_page(pdir, page, (uint32_t)dest, segment_flags(file_buf, ehdr, page)) < 0) {
+                if (vmm_map_page(pdir, page, (uintptr_t)dest, segment_flags(file_buf, ehdr, page)) < 0) {
                     pmm_free_block(dest);
                     err = -ZX_ENOMEM;
                     break;
                 }
             }
-            uint32_t from = (page > vaddr) ? page : vaddr;                        /* bu sayfadaki ilk bayt */
-            uint32_t to   = (page + 4096 < vaddr + filesz) ? page + 4096 : vaddr + filesz;
-            for (uint32_t a = from; a < to; a++) dest[a - page] = file_buf[offset + (a - vaddr)];
+            uintptr_t from = (page > vaddr) ? page : vaddr;                        /* bu sayfadaki ilk bayt */
+            uintptr_t to   = (page + 4096 < vaddr + filesz) ? page + 4096 : vaddr + filesz;
+            for (uintptr_t a = from; a < to; a++) dest[a - page] = file_buf[offset + (a - vaddr)];
         }
     }
 
-    uint32_t entry = ehdr->e_entry;
+    uintptr_t entry = ehdr->e_entry;
     kfree(file_buf);
 
     if (err) {
@@ -213,16 +220,16 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
 
     *out_pdir  = pdir;
     *out_entry = entry;
-    *out_brk   = (max_vaddr + 0xFFFu) & ~0xFFFu;
+    *out_brk   = (max_vaddr + 0xFFF) & ~(uintptr_t)0xFFF;
     return 0;
 }
 
 /* =============================================================================
- * elf32_spawn() — Yeni işlem (posix_spawn benzeri). pid | -errno
+ * elf_spawn() — Yeni işlem (posix_spawn benzeri). pid | -errno
  * =============================================================================
  * envp == NULL: ortam miras alınır. user_src: argv/envp Ring 3 belleğinde mi.
  */
-int elf32_spawn(const char *path, const char *const *argv, const char *const *envp, int user_src) {
+int elf_spawn(const char *path, const char *const *argv, const char *const *envp, int user_src) {
     char abs[ZX_PATH_MAX];
     int r = elf_resolve_path(path, abs, sizeof(abs));
     if (r < 0) return r;
@@ -233,7 +240,7 @@ int elf32_spawn(const char *path, const char *const *argv, const char *const *en
     if (r < 0) return r;
 
     page_directory_t *pdir = NULL;
-    uint32_t entry = 0, brk = 0;
+    uintptr_t entry = 0, brk = 0;
     r = elf_load_image(abs, &pdir, &entry, &brk);
     if (r < 0) { task_args_free(&args); return r; }
 
@@ -245,12 +252,12 @@ int elf32_spawn(const char *path, const char *const *argv, const char *const *en
 }
 
 /* =============================================================================
- * elf32_spawn_detached() — Başlatıp beklemeyen kernel thread'leri için
+ * elf_spawn_detached() — Başlatıp beklemeyen kernel thread'leri için
  * =============================================================================
  * İşlem PID 1'e (reaper) devredilir; bitince zombi kalmaz. argv kernel belleğidir.
  */
-int elf32_spawn_detached(const char *path, const char *const *argv) {
-    int pid = elf32_spawn(path, argv, NULL, 0);
+int elf_spawn_detached(const char *path, const char *const *argv) {
+    int pid = elf_spawn(path, argv, NULL, 0);
     if (pid < 0) return pid;
     uint32_t fl = irq_save();
     task_t *head = task_get_list_head(), *t = head;
@@ -263,15 +270,15 @@ int elf32_spawn_detached(const char *path, const char *const *argv) {
 }
 
 /* =============================================================================
- * elf32_execve() — Çağıran işlemin görüntüsünü değiştirir
+ * elf_execve() — Çağıran işlemin görüntüsünü değiştirir
  * =============================================================================
  * Başarıda: yeni sayfa dizini etkin, eskisi serbest; *out_entry / *out_esp
  * syscall dönüş çerçevesine yazılmalıdır. Hata durumunda eski görüntü
  * dokunulmadan kalır (Linux'taki "point of no return" öncesi hata).
  * Açık fd'ler, cwd, pid ve ebeveyn korunur.
  */
-int elf32_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
-                 uint32_t *out_entry, uint32_t *out_esp) {
+int elf_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
+                 uintptr_t *out_entry, uintptr_t *out_esp) {
     task_t *t = task_get_current();
     if (!t || !t->is_user) return -ZX_EPERM;
 
@@ -285,7 +292,7 @@ int elf32_execve(const char *path, const char *const *argv, const char *const *e
     if (r < 0) return r;
 
     page_directory_t *pdir = NULL;
-    uint32_t entry = 0, brk = 0, esp = 0;
+    uintptr_t entry = 0, brk = 0, esp = 0;
     r = elf_load_image(abs, &pdir, &entry, &brk);
     if (r < 0) { task_args_free(&args); return r; }
 

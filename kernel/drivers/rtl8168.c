@@ -167,7 +167,7 @@ static volatile uint8_t *map_mmio_bar(pci_device_t *pdev) {
         if (!vmm_map_mmio(phys, 2 * VMM_PAGE_SIZE)) continue;
 
         kdbg("nic", "MMIO BAR%d mapped at phys 0x%x", i + 1, phys);
-        return (volatile uint8_t *)phys;
+        return (volatile uint8_t *)(uintptr_t)phys;
     }
     return NULL;
 }
@@ -281,8 +281,8 @@ bool rtl8168_init(void) {
 
     /* --- Allocate descriptor rings (must be at least 256-byte aligned;
      *     a full physical page trivially satisfies that) --- */
-    rx_ring = (rtl_desc_t *)pmm_alloc_block();
-    tx_ring = (rtl_desc_t *)pmm_alloc_block();
+    rx_ring = (rtl_desc_t *)pmm_alloc_dma(1);
+    tx_ring = (rtl_desc_t *)pmm_alloc_dma(1);
     if (!rx_ring || !tx_ring) {
         kerr("nic", "Could not allocate descriptor rings!");
         return false;
@@ -296,9 +296,9 @@ bool rtl8168_init(void) {
 
     /* --- Allocate RX packet buffers: NUM_RX_DESC * RTL_BUF_SIZE, page-rounded --- */
     uint32_t rx_pages = ((NUM_RX_DESC * RTL_BUF_SIZE) + 4095) / 4096;
-    uint8_t *rx_mem = (uint8_t *)pmm_alloc_blocks(rx_pages);
+    uint8_t *rx_mem = (uint8_t *)pmm_alloc_dma(rx_pages);
     uint32_t tx_pages = ((NUM_TX_DESC * RTL_BUF_SIZE) + 4095) / 4096;
-    uint8_t *tx_mem = (uint8_t *)pmm_alloc_blocks(tx_pages);
+    uint8_t *tx_mem = (uint8_t *)pmm_alloc_dma(tx_pages);
     if (!rx_mem || !tx_mem) {
         kerr("nic", "Could not allocate packet buffers!");
         return false;
@@ -309,7 +309,7 @@ bool rtl8168_init(void) {
     for (uint32_t i = 0; i < NUM_RX_DESC; i++) {
         rx_buf[i] = rx_mem + (i * RTL_BUF_SIZE);
         uint32_t eor = (i == NUM_RX_DESC - 1) ? DESC_EOR : 0;
-        rx_ring[i].addr_lo = vmm_get_physical_address(pdir, (uint32_t)rx_buf[i]);
+        rx_ring[i].addr_lo = (uint32_t)vmm_get_physical_address(pdir, (uintptr_t)rx_buf[i]);
         rx_ring[i].addr_hi = 0;
         rx_ring[i].opts2   = 0;
         rx_ring[i].opts1   = DESC_OWN | eor | RTL_BUF_SIZE;
@@ -318,7 +318,7 @@ bool rtl8168_init(void) {
     for (uint32_t i = 0; i < NUM_TX_DESC; i++) {
         tx_buf[i] = tx_mem + (i * RTL_BUF_SIZE);
         uint32_t eor = (i == NUM_TX_DESC - 1) ? DESC_EOR : 0;
-        tx_ring[i].addr_lo = vmm_get_physical_address(pdir, (uint32_t)tx_buf[i]);
+        tx_ring[i].addr_lo = (uint32_t)vmm_get_physical_address(pdir, (uintptr_t)tx_buf[i]);
         tx_ring[i].addr_hi = 0;
         tx_ring[i].opts2   = 0;
         tx_ring[i].opts1   = eor; /* NIC does not own it yet; driver fills on send */
@@ -332,9 +332,9 @@ bool rtl8168_init(void) {
     /* Hardware quirk (inherited from real silicon): write *High* before *Low*
      * for both descriptor-ring base address registers. */
     RTL_W32(R_TX_DESC_ADDR_HIGH, 0);
-    RTL_W32(R_TX_DESC_ADDR_LOW, vmm_get_physical_address(pdir, (uint32_t)tx_ring));
+    RTL_W32(R_TX_DESC_ADDR_LOW, (uint32_t)vmm_get_physical_address(pdir, (uintptr_t)tx_ring));
     RTL_W32(R_RX_DESC_ADDR_HIGH, 0);
-    RTL_W32(R_RX_DESC_ADDR_LOW, vmm_get_physical_address(pdir, (uint32_t)rx_ring));
+    RTL_W32(R_RX_DESC_ADDR_LOW, (uint32_t)vmm_get_physical_address(pdir, (uintptr_t)rx_ring));
 
     RTL_W8(R_MAX_TX_PACKET_SIZE, 0x3F);           /* 0x3F * 128 = 8064 bytes, plenty */
     RTL_W16(R_RX_MAX_SIZE, RTL_BUF_SIZE + 1);

@@ -2,9 +2,9 @@
 [ORG 0x8000]
 
 ; ─── Compile-time constants ──────────────────────────────────────────────────
-KERNEL_LBA      equ 5                   ; Kernel starts at sector 6 (LBA 5)
-KERNEL_SECTORS  equ 800                 ; 800 sectors = 400 KB (Makefile checks this; ends at 0x74000, below the 0x90000 stack)
-KERNEL_LOAD_SEG equ 0x1000              ; Physical 0x10000
+; KERNEL_SECTORS comes from the Makefile: the real size of kernel.bin, starting at sector 6 (LBA 5)
+CHUNK_SEG       equ 0x1000              ; Physical 0x10000: one read at a time goes here, then moves above 1 MB
+CHUNK_SECTORS   equ 64                  ; 32 KB: never crosses a 64 KB DMA boundary
 KERNEL_FINAL    equ 0x100000            ; Kernel final address (1 MB)
 E820_BUF        equ 0x9800              ; E820 map (VBE buffers: 0x9200-0x94FF)
 E820_MAX        equ 64                  ; 64 * 24 bytes = 0x600 -> ends at 0x9E00, below 0x10000
@@ -38,15 +38,7 @@ start:
     call print_string
     call detect_memory_e820
 
-    ; Load Kernel via CHS
-    mov si, msg_load
-    call print_string
-    call load_kernel
-
-    ; Setup VESA
-    call setup_vesa
-
-    ; Enable A20 line: BIOS first, then "Fast A20" (checked in init_pm)
+    ; Enable A20 line: BIOS first, then "Fast A20" (checked in load_kernel)
     mov ax, 0x2401
     int 0x15
     in al, 0x92
@@ -56,6 +48,14 @@ start:
     and al, 0xFE                ; Bit 0 would reset the machine
     out 0x92, al
 .a20_done:
+
+    ; Load Kernel via CHS
+    mov si, msg_load
+    call print_string
+    call load_kernel
+
+    ; Setup VESA
+    call setup_vesa
 
     ; Switch to Protected Mode
     mov si, msg_pmode
@@ -280,82 +280,134 @@ detect_memory_e820:
 ; =============================================================================
 ; Load Kernel via CHS (INT 13h AH=02h)
 ; =============================================================================
+; The kernel may be bigger than the free memory below 1 MB: every chunk is copied
+; to its final address before the next one is read.
 load_kernel:
-    ; 1. Get Drive Geometry
+    ; With A20 off 0x100500 aliases 0x000500 and the copy would destroy low memory
+    call big_es
+    mov edi, 0x100500
+    mov dword [0x0500], 0
+    mov dword [es:edi], 0x5A5AA5A5
+    cmp dword [0x0500], 0x5A5AA5A5
+    mov si, msg_a20
+    je disk_error.show
+    sti
+    xor di, di                  ; ES:DI = 0:0 for BIOSes that return a wrong table otherwise
+
+    ; Drive geometry
     mov ah, 0x08
     mov dl, [boot_drive]
-    push es
     int 0x13
-    pop es
     jc disk_error
-    
     and cl, 0x3F
     mov [SectorsPerTrack], cl
     mov [LastHead], dh          ; 255 is valid: adding one would overflow
 
-    ; 2. Initialize Read
-    mov ax, KERNEL_LOAD_SEG
-    mov es, ax
-    xor bx, bx
-    
-    mov di, KERNEL_SECTORS
-    
-    ; Kernel starts at LBA 5 -> Cylinder 0, Head 0, Sector 6
-    mov ch, 0   ; Cylinder
-    mov dh, 0   ; Head
-    mov cl, 6   ; Sector
-    mov dl, [boot_drive]
+    mov ch, 0                   ; Cylinder 0, Head 0, Sector 6
+    mov dh, 0
+    mov cl, 6
 
 .read_loop:
-    cmp di, 0
+    cmp word [left], 0
     je .done
 
-    ; Read 1 sector (up to 3 tries; POPA does not change the carry flag)
-    mov si, 3
+    ; Up to the end of the track, the chunk or the kernel, whichever is first
+    mov al, [SectorsPerTrack]
+    sub al, cl
+    inc al
+    cmp al, [max_count]
+    jbe .fits_chunk
+    mov al, [max_count]
+.fits_chunk:
+    xor ah, ah
+    cmp ax, [left]
+    jbe .fits_kernel
+    mov ax, [left]
+.fits_kernel:
+    mov [count], ax
+
+    mov si, 3                   ; Up to 3 tries (POPA does not change the carry flag)
 .try:
+    mov ax, CHUNK_SEG
+    mov es, ax
+    xor bx, bx
+    mov al, [count]
     mov ah, 0x02
-    mov al, 1
+    mov dl, [boot_drive]
     pusha
     int 0x13
     popa
     jnc .read_ok
-    dec si
-    jz disk_error
     pusha
     xor ah, ah                  ; Reset the drive (DL), then retry
     int 0x13
     popa
-    jmp .try
+    dec si
+    jnz .try
+    cmp byte [max_count], 1     ; Some BIOSes only read single sectors reliably
+    je disk_error
+    mov byte [max_count], 1
+    jmp .read_loop
 
 .read_ok:
-    dec di
-    
-    ; Advance memory buffer
-    mov ax, es
-    add ax, 0x20  ; 512 bytes = 0x20 segments
-    mov es, ax
+    push cx
+    call big_es                 ; Again each time: the BIOS may have reset the segment limit
+    mov ax, CHUNK_SEG
+    mov ds, ax
+    xor esi, esi
+    mov edi, [cs:dest]
+    movzx ecx, word [cs:count]
+    shl ecx, 7                  ; Sectors -> dwords
+    cld
+    a32 rep movsd
+    xor ax, ax
+    mov ds, ax
+    mov [dest], edi
+    sti
+    pop cx
 
-    ; Advance CHS
-    inc cl
+    mov ax, [count]
+    sub [left], ax
+    add cl, al                  ; Advance CHS
     cmp cl, [SectorsPerTrack]
     jbe .read_loop
-    
     mov cl, 1
     inc dh
     jz .next_cylinder           ; 256 heads: DH wrapped
     cmp dh, [LastHead]
     jbe .read_loop
-
 .next_cylinder:
     mov dh, 0
     inc ch
     jmp .read_loop
 
 .done:
+    xor ax, ax
+    mov es, ax
+    ret
+
+; ES = base 0, limit 4 GB in real mode ("unreal mode"). Returns with interrupts off
+big_es:
+    cli
+    lgdt [gdt_descriptor]
+    mov eax, cr0
+    or al, 1
+    mov cr0, eax
+    jmp short .pm
+.pm:
+    mov bx, DATA_SEG
+    mov es, bx
+    and al, 0xFE
+    mov cr0, eax
+    jmp short .rm
+.rm:
+    xor bx, bx
+    mov es, bx
     ret
 
 disk_error:
     mov si, msg_disk_error
+.show:
     call print_string
 .halt:
     hlt
@@ -363,6 +415,10 @@ disk_error:
 
 SectorsPerTrack db 0
 LastHead db 0
+max_count db CHUNK_SECTORS
+left dw KERNEL_SECTORS
+count dw 0
+dest dd KERNEL_FINAL
 
 ; -----------------------------------------------------------------------------
 ; Data Section
@@ -373,6 +429,7 @@ msg_e820        db "E820 OK.", 13, 10, 0
 msg_load        db "Loading kernel...", 13, 10, 0
 msg_pmode       db "Switching to PMode...", 13, 10, 0
 msg_disk_error  db "Disk error!", 13, 10, 0
+msg_a20         db "A20 error!", 13, 10, 0
 msg_vesa_ok     db "VESA OK.", 13, 10, 0
 msg_vesa_fail   db "VESA Failed! Booting VGA Text.", 13, 10, 0
 vbe_mode        dw 0
@@ -426,29 +483,6 @@ init_pm:
     ; Set up a new stack
     mov esp, 0x90000
     mov ebp, esp
-
-    ; A20 check: with A20 off, 0x100500 aliases 0x000500 and the kernel copy
-    ; below would destroy low memory instead of loading at 1 MB.
-    mov dword [0x000500], 0
-    mov dword [0x100500], 0x5A5AA5A5
-    cmp dword [0x000500], 0x5A5AA5A5
-    jne .a20_ok
-    mov dx, 0x3F8
-    mov al, 'A'                 ; "A2" on the serial port = A20 could not be enabled
-    out dx, al
-    mov al, '2'
-    out dx, al
-.a20_halt:
-    hlt
-    jmp .a20_halt
-.a20_ok:
-
-    ; Move Kernel from physical 0x10000 to final address 0x100000
-    mov esi, KERNEL_LOAD_SEG * 16       ; Source: 0x10000
-    mov edi, KERNEL_FINAL               ; Destination: 0x100000
-    mov ecx, (KERNEL_SECTORS * 512) / 4 ; Count in DWORDS
-    cld
-    rep movsd
 
     ; Jump to Kernel
     push dword 0x7E00                   ; Argument 1: boot_info_t pointer

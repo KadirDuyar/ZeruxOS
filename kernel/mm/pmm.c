@@ -22,7 +22,12 @@ static uint32_t *g_pmm_bitmap        = NULL;
 static uint32_t  g_total_blocks      = 0;
 static uint32_t  g_used_blocks       = 0;
 static uint32_t  g_bitmap_size_words = 0;
-static uint32_t  g_first_word        = 0;   /* bundan önceki bitmap kelimeleri tamamen dolu */
+
+/* İki bölge: aygıtların erişebildiği ilk 4 GB (0) ve üstü (1). Tek sayfalar önce üstten verilir,
+ * alt bölge DMA'ya kalsın. g_hint: bölgede bundan önceki bitmap kelimeleri tamamen dolu */
+#define LOW_BLOCKS 0x100000u
+static uint32_t  g_hint[2] = { 0, LOW_BLOCKS / 32 };
+static bool      g_high_ready = false;
 
 /* =============================================================================
  * BITMAP DİZİSİ YARDIMCI MAKROLARI
@@ -49,8 +54,8 @@ static void pmm_mark_range(uint64_t base, uint64_t length, bool used) {
     if (base >= end) return;
 
     uint32_t round = PMM_PAGE_SIZE - 1;
-    uint32_t first = ((uint32_t)base + (used ? 0 : round)) / PMM_PAGE_SIZE;
-    uint32_t last  = ((uint32_t)end  + (used ? round : 0)) / PMM_PAGE_SIZE;
+    uint32_t first = (uint32_t)((base + (used ? 0 : round)) / PMM_PAGE_SIZE);
+    uint32_t last  = (uint32_t)((end  + (used ? round : 0)) / PMM_PAGE_SIZE);
     for (uint32_t b = first; b < last && b < g_total_blocks; b++) {
         if ((pmm_bit_test(b) != 0) == used) continue;
         if (used) { pmm_bit_set(b);   g_used_blocks++; }
@@ -69,7 +74,7 @@ void pmm_init(const boot_info_t *boot_info) {
         return;
     }
 
-    const e820_entry_t *map = (const e820_entry_t*)boot_info->e820_addr;
+    const e820_entry_t *map = (const e820_entry_t*)(uintptr_t)boot_info->e820_addr;
     uint64_t max_mem_addr = 0;
 
     /* 1. En yüksek SADECE KULLANILABİLİR (Usable RAM / ACPI) fiziksel bellek adresini bul */
@@ -85,7 +90,7 @@ void pmm_init(const boot_info_t *boot_info) {
     /* Kernel her çerçeveye birebir haritadan erişir; o harita burada biter (vmm.h) */
     if (max_mem_addr > VMM_RAM_LIMIT) {
         kwarn("mem", "only the first %u MB of physical memory is used (top of RAM: %u MB)",
-              VMM_RAM_LIMIT >> 20, (uint32_t)(max_mem_addr >> 20));
+              (uint32_t)(VMM_RAM_LIMIT >> 20), (uint32_t)(max_mem_addr >> 20));
         max_mem_addr = VMM_RAM_LIMIT;
     }
 
@@ -96,7 +101,7 @@ void pmm_init(const boot_info_t *boot_info) {
     /* 3. Bitmap dizisini Kernel sonrasına (_kernel_end) yerleştir */
     g_pmm_bitmap = (uint32_t*)_kernel_end;
     uint32_t bitmap_bytes = g_bitmap_size_words * 4;
-    uint32_t bitmap_end_addr = (uint32_t)_kernel_end + bitmap_bytes;
+    uintptr_t bitmap_end_addr = (uintptr_t)_kernel_end + bitmap_bytes;
 
     /* 4. Başlangıçta TÜM belleği DOLU (1) olarak işaretle */
     for (uint32_t i = 0; i < g_bitmap_size_words; i++) {
@@ -135,28 +140,28 @@ void pmm_init(const boot_info_t *boot_info) {
  * pmm_alloc_block() — 1 Adet 4 KB Fiziksel Sayfa Tahsis Et
  * =============================================================================
  */
-static void* pmm_alloc_block_nl(void) {
-    if (pmm_get_free_blocks() == 0) return NULL;
-
-    for (uint32_t w = g_first_word; w < g_bitmap_size_words; w++) {
-        if (g_pmm_bitmap[w] != 0xFFFFFFFF) {
-            /* Bu 32-bit kelimede en az 1 tane boş (0) bit var */
-            for (int b = 0; b < 32; b++) {
-                uint32_t bit_idx = w * 32 + b;
-                if (bit_idx >= g_total_blocks) return NULL;
-
-                if (!pmm_bit_test(bit_idx)) {
-                    pmm_bit_set(bit_idx);
-                    g_used_blocks++;
-                    g_first_word = w;
-                    return (void*)(bit_idx * PMM_PAGE_SIZE);
-                }
-            }
+static void* take_one(int zone) {
+    uint32_t end = zone == 0 && g_total_blocks > LOW_BLOCKS ? LOW_BLOCKS / 32 : g_bitmap_size_words;
+    for (uint32_t w = g_hint[zone]; w < end; w++) {
+        if (g_pmm_bitmap[w] == 0xFFFFFFFF) continue;
+        for (uint32_t b = w * 32; b < w * 32 + 32 && b < g_total_blocks; b++) {
+            if (pmm_bit_test(b)) continue;
+            pmm_bit_set(b);
+            g_used_blocks++;
+            g_hint[zone] = w;
+            return (void*)((uintptr_t)b * PMM_PAGE_SIZE);
         }
     }
-
+    g_hint[zone] = end > g_hint[zone] ? end : g_hint[zone];      /* bölge dolu: bırakılan sayfa geri çeker */
     return NULL;
 }
+
+static void* pmm_alloc_block_nl(void) {
+    void *p = g_high_ready ? take_one(1) : NULL;
+    return p ? p : take_one(0);
+}
+
+void pmm_enable_high(void) { g_high_ready = true; }
 
 void* pmm_alloc_block(void) {
     uint32_t fl = irq_save();
@@ -170,7 +175,7 @@ void* pmm_alloc_block(void) {
  * =============================================================================
  */
 static void pmm_free_block_nl(void *phys_addr) {
-    uint32_t block = (uint32_t)phys_addr / PMM_PAGE_SIZE;
+    uint32_t block = (uint32_t)((uintptr_t)phys_addr / PMM_PAGE_SIZE);
 
     /* İlk 1 MB hiç dağıtılmaz; boş bir sayfanın yeniden bırakılması ise sahiplik
      * hatasıdır: sayfa bu arada başkasına verilmiş olsaydı onun elinden alınırdı. */
@@ -180,7 +185,8 @@ static void pmm_free_block_nl(void *phys_addr) {
     }
     pmm_bit_unset(block);
     if (g_used_blocks > 0) g_used_blocks--;
-    if (block / 32 < g_first_word) g_first_word = block / 32;
+    int zone = block >= LOW_BLOCKS;
+    if (block / 32 < g_hint[zone]) g_hint[zone] = block / 32;
 }
 
 void pmm_free_block(void *phys_addr) {
@@ -193,36 +199,31 @@ void pmm_free_block(void *phys_addr) {
  * pmm_alloc_blocks() — Ardışık `count` Adet 4 KB Sayfa Tahsis Et
  * =============================================================================
  */
-static void* pmm_alloc_blocks_nl(uint32_t count) {
-    if (count == 0) return NULL;
-    if (count == 1) return pmm_alloc_block();
-
-    uint32_t free_count = 0;
-    uint32_t start_block = 0;
-
-    for (uint32_t b = 0; b < g_total_blocks; b++) {
-        if (!pmm_bit_test(b)) {
-            if (free_count == 0) start_block = b;
-            free_count++;
-
-            if (free_count == count) {
-                for (uint32_t i = 0; i < count; i++) {
-                    pmm_bit_set(start_block + i);
-                    g_used_blocks++;
-                }
-                return (void*)(start_block * PMM_PAGE_SIZE);
-            }
-        } else {
-            free_count = 0;
-        }
+static void* take_run(uint32_t count, uint32_t from, uint32_t to) {
+    uint32_t run = 0;
+    if (to > g_total_blocks) to = g_total_blocks;
+    for (uint32_t b = from; count && b < to; b++) {
+        run = pmm_bit_test(b) ? 0 : run + 1;
+        if (run < count) continue;
+        uint32_t start = b + 1 - count;
+        for (uint32_t i = 0; i < count; i++) pmm_bit_set(start + i);
+        g_used_blocks += count;
+        return (void*)((uintptr_t)start * PMM_PAGE_SIZE);
     }
-
     return NULL;
+}
+
+void* pmm_alloc_dma(uint32_t count) {
+    uint32_t fl = irq_save();
+    void* r = take_run(count, g_hint[0] * 32, LOW_BLOCKS);
+    irq_restore(fl);
+    return r;
 }
 
 void* pmm_alloc_blocks(uint32_t count) {
     uint32_t fl = irq_save();
-    void* r = pmm_alloc_blocks_nl(count);
+    void* r = g_high_ready ? take_run(count, g_hint[1] * 32, g_total_blocks) : NULL;
+    if (!r) r = take_run(count, g_hint[0] * 32, LOW_BLOCKS);
     irq_restore(fl);
     return r;
 }
@@ -232,9 +233,9 @@ void* pmm_alloc_blocks(uint32_t count) {
  * =============================================================================
  */
 void pmm_free_blocks(void *phys_addr, uint32_t count) {
-    uint32_t start_block = (uint32_t)phys_addr / PMM_PAGE_SIZE;
+    uint32_t start_block = (uint32_t)((uintptr_t)phys_addr / PMM_PAGE_SIZE);
     for (uint32_t i = 0; i < count; i++) {
-        pmm_free_block((void*)((start_block + i) * PMM_PAGE_SIZE));
+        pmm_free_block((void*)((uintptr_t)(start_block + i) * PMM_PAGE_SIZE));
     }
 }
 

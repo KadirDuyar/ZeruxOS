@@ -1,9 +1,8 @@
 ENTRY(_start)
-OUTPUT_FORMAT(elf32-i386)
 
 SECTIONS {
-    /* Kernel'deki VMM_USER_BASE (kernel/include/vmm.h) ile aynı olmalı */
-    . = 0x50000000;
+    /* Kernel'deki ARCH_USER_BASE (kernel/arch/<mimari>/include/arch.h) ile aynı olmalı; 64 bitte Makefile verir */
+    . = DEFINED(USER_BASE) ? USER_BASE : 0x50000000;
 
     .text : {
         *(.text)

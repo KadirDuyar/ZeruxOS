@@ -41,90 +41,13 @@
 
 /* Public API Bildirimleri */
 void syscall_init(void);
-int32_t syscall_handler_c(registers_t *regs);
+void syscall_handler_c(registers_t *regs);
 
 /* kstrlen: Freestanding string length (no libc) */
 static inline uint32_t kstrlen(const char *s) {
     uint32_t len = 0;
     while (s && s[len]) len++;
     return len;
-}
-
-/* user_write_str: compile-time literal OR runtime pointer — both work */
-#define user_write_str(fd, s) user_write((fd), (s), kstrlen(s))
-
-static inline int32_t user_write(int fd, const char *buf, uint32_t len) {
-    int32_t ret;
-    __asm__ __volatile__ (
-        "int $0x80"
-        : "=a"(ret)
-        : "a"(SYS_WRITE), "b"(fd), "c"(buf), "d"(len)
-        : "memory"
-    );
-    return ret;
-}
-
-static inline uint32_t user_getpid(void) {
-    uint32_t ret;
-    __asm__ __volatile__ (
-        "int $0x80"
-        : "=a"(ret)
-        : "a"(SYS_GETPID)
-        : "memory"
-    );
-    return ret;
-}
-
-static inline void user_yield(void) {
-    __asm__ __volatile__ (
-        "int $0x80"
-        :
-        : "a"(SYS_YIELD)
-        : "memory"
-    );
-}
-
-static inline void user_sleep(uint32_t ms) {
-    __asm__ __volatile__ (
-        "int $0x80"
-        :
-        : "a"(SYS_SLEEP), "b"(ms)
-        : "memory"
-    );
-}
-
-static inline void user_exit(int32_t status) {
-    __asm__ __volatile__ (
-        "int $0x80"
-        :
-        : "a"(SYS_EXIT), "b"(status)
-        : "memory"
-    );
-}
-
-static inline void user_close(int fd) {
-    __asm__ __volatile__("int $0x80" : : "a"(SYS_CLOSE), "b"(fd) : "memory");
-}
-
-/* User Mode Wrapper: Pipe (Boru Hattı) */
-static inline int user_pipe(int fds[2]) {
-    int ret;
-    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_PIPE), "b"(fds) : "memory");
-    return ret;
-}
-
-/* User Mode Wrapper: Waitpid */
-static inline int user_waitpid(int pid) {
-    int ret;
-    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_WAITPID), "b"(pid) : "memory");
-    return ret;
-}
-
-/* User Mode Wrapper: Sbrk */
-static inline void* user_sbrk(int increment) {
-    void* ret;
-    __asm__ __volatile__("int $0x80" : "=a"(ret) : "a"(SYS_SBRK), "b"(increment) : "memory");
-    return ret;
 }
 
 #endif /* SYSCALL_H */

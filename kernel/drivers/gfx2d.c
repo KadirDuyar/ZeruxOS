@@ -150,7 +150,7 @@ void gfx_draw_text_over(gfx_surface_t *dst, int32_t x, int32_t y, const char *st
 void gfx_blit(gfx_surface_t *dst, int32_t dx, int32_t dy,
               const gfx_surface_t *src, int32_t sx, int32_t sy, int32_t w, int32_t h) {
     if (!dst || !src || !dst->pixels || !src->pixels) return;
-    if ((uint32_t)src->pixels < 0x100000 || (uint32_t)dst->pixels < 0x100000) return;
+    if ((uintptr_t)src->pixels < 0x100000 || (uintptr_t)dst->pixels < 0x100000) return;
 
     if (sx < 0) { w += sx; dx -= sx; sx = 0; }
     if (sy < 0) { h += sy; dy -= sy; sy = 0; }
@@ -221,7 +221,7 @@ void gfx_gradient_rect(gfx_surface_t *dst, int32_t x, int32_t y, int32_t w, int3
 void gfx_stretch_blit(gfx_surface_t *dst, int32_t dx, int32_t dy, int32_t dw, int32_t dh,
                        const gfx_surface_t *src, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
     if (!dst || !src || !dst->pixels || !src->pixels) return;
-    if ((uint32_t)src->pixels < 0x100000 || (uint32_t)dst->pixels < 0x100000) return;
+    if ((uintptr_t)src->pixels < 0x100000 || (uintptr_t)dst->pixels < 0x100000) return;
     if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
 
     /* 16.16 fixed-point scale factors — avoids needing the FPU in the kernel */

@@ -1,11 +1,9 @@
 /* =============================================================================
- * ZeruX OS — Virtual Memory Manager (VMM / 32-bit Paging) Implementasyonu
+ * ZeruX OS — Sanal bellek: adres düzeni, kullanıcı aralığı denetimi, kernel yığınları
  * File: kernel/mm/vmm.c
  * =============================================================================
  *
- * Bu dosya x86 32-bit Paging mimarisini kurar. Sanal adresleri fiziksel sayfalara
- * bağlar, Page Directory & Page Table yönetimi yapar ve CR3 / CR0.PG yazmaçları
- * ile donanımsal sayfalama korumasını aktif eder.
+ * Sayfa tablolarının biçimi mimariye özgüdür: kernel/arch/<mimari>/paging.c
  * =============================================================================
  */
 
@@ -16,6 +14,8 @@
 #include "cpu.h"
 #include "task.h"
 #include <stddef.h>
+
+extern uint8_t _kernel_start[], _kernel_ro_end[];        /* linker.ld */
 
 static page_directory_t *g_kernel_pdir = NULL;
 
@@ -31,42 +31,43 @@ void vmm_init(const boot_info_t *boot_info) {
     }
 
     /* 1. Kernel Page Directory için PMM'den 4 KB fiziki sayfa ayır */
-    g_kernel_pdir = (page_directory_t*)pmm_alloc_block();
+    g_kernel_pdir = vmm_new_dir();
     if (!g_kernel_pdir) {
         kerr("mem", "VMM: cannot allocate kernel page directory");
         return;
     }
 
-    /* Page Directory girdilerini sıfırla (Not Present) */
-    for (int i = 0; i < 1024; i++) {
-        g_kernel_pdir->entries[i] = 0;
-    }
-
     /* 2. IDENTITY MAPPING: PMM'in yönettiği RAM'i birebir bağla (düzen: vmm.h).
      * Böylece PMM'den dönen herhangi bir fiziksel adrese (örneğin yeni Page Table'lara)
      * doğrudan erişebiliriz. */
-    uint32_t max_ram_addr = pmm_get_total_blocks() * VMM_PAGE_SIZE;   /* PMM'in verebileceği en üst adres */
-    if (max_ram_addr < 0x04000000) max_ram_addr = 0x04000000; /* Min 64MB */
-
-    for (uint32_t addr = 0; addr < max_ram_addr; addr += VMM_PAGE_SIZE) {
-        vmm_map_page(g_kernel_pdir, addr, addr, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE);
+    uintptr_t top = (uintptr_t)pmm_get_total_blocks() * VMM_PAGE_SIZE, low = 0x04000000;   /* ilk 64 MB her zaman */
+    int bad = vmm_map_ram(g_kernel_pdir, 0, low) < 0;
+    const e820_entry_t *map = (const e820_entry_t *)(uintptr_t)boot_info->e820_addr;
+    for (uint32_t i = 0; i < boot_info->e820_count && !bad; i++) {
+        uint64_t from = map[i].base_addr, to = from + map[i].length;
+        if (map[i].type != E820_TYPE_USABLE) continue;
+        if (from < low) from = low;
+        if (to > top)   to = top;
+        if (from < to) bad = vmm_map_ram(g_kernel_pdir, (uintptr_t)from & ~(uintptr_t)0xFFF, (uintptr_t)to) < 0;
     }
+    if (bad) { kerr("mem", "VMM: out of memory for the page tables, paging not enabled"); return; }
 
     /* Kernel yığını bölgesinin tabloları şimdiden ayrılır: kullanıcı dizinleri
      * girdileri oluşturulurken kopyalar, sonradan eklenen tabloyu göremezdi. */
-    for (uint32_t a = KSTACK_BASE; a < KSTACK_END; a += 0x400000u) {
+    for (uintptr_t a = KSTACK_BASE; a < KSTACK_END; a += ARCH_TABLE_SPAN) {
         if (vmm_map_page(g_kernel_pdir, a, 0, VMM_FLAG_PRESENT) == 0) vmm_unmap_page(g_kernel_pdir, a);
     }
 
     /* 3. CR3 Yazmacına Page Directory Fiziki Adresini Yükle */
     vmm_switch_page_directory(g_kernel_pdir);
 
-    /* 4. CR0.PG (Bit 31) Açarak 32-bit Donanımsal Paging'i Aktif Et */
+    /* 4. Sayfalamayı aç */
     vmm_enable_paging();
 
     uint32_t cr0 = cpu_read_cr0();
     if (cr0 & 0x80000000) {
-        kdbg("mem", "paging on: identity map 0-%u MB, CR3=%p", max_ram_addr / (1024 * 1024), (void*)g_kernel_pdir);
+        pmm_enable_high();                              /* haritası olmayan sayfa verilemezdi */
+        kdbg("mem", "paging on: identity map 0-%u MB, CR3=%p", (uint32_t)(top >> 20), (void*)g_kernel_pdir);
     } else {
         kerr("mem", "paging could not be enabled (CR0=0x%x)", cr0);
     }
@@ -78,34 +79,6 @@ void vmm_init(const boot_info_t *boot_info) {
  */
 page_directory_t* vmm_get_kernel_page_directory(void) {
     return g_kernel_pdir;
-}
-
-/* =============================================================================
- * vmm_switch_page_directory() — CR3 Yazmacına Yeni Page Directory Yükler
- * =============================================================================
- */
-void vmm_switch_page_directory(page_directory_t *pdir) {
-    if (!pdir) return;
-    __asm__ __volatile__("mov %0, %%cr3" : : "r"((uint32_t)pdir) : "memory");
-}
-
-/* PG: sayfalama. WP: salt okunur sayfaya kernel de yazamaz (yoksa ring 0 korumayı
- * görmez). Diğer çekirdekler CR0'ı BSP'den alır (smp.c). */
-void vmm_enable_paging(void) {
-    __asm__ __volatile__(
-        "mov %%cr0, %%eax\n"
-        "or  $0x80010000, %%eax\n"
-        "mov %%eax, %%cr0\n"
-        : : : "eax", "memory"
-    );
-}
-
-/* Bir dizin girdisinin sayfa tablosu kernel ile ortak mı? vmm_create_user_dir()
- * girdileri kopyaladığından ortaklığın ölçütü tablonun ADRESİDİR: girdinin
- * tamamı karşılaştırılamaz, çünkü CPU "erişildi" bitini her kopyada ayrı yazar. */
-static int vmm_pde_shared(const page_directory_t *pdir, uint32_t pd_idx) {
-    pd_entry_t k = g_kernel_pdir->entries[pd_idx], p = pdir->entries[pd_idx];
-    return (k & VMM_FLAG_PRESENT) && (p & VMM_FLAG_PRESENT) && ((k ^ p) & 0xFFFFF000u) == 0;
 }
 
 /* =============================================================================
@@ -123,7 +96,8 @@ static void pat_enable_wc(void) {
     lo = (lo & ~0x0000FF00u) | 0x00000100u;                   /* PA1 = 01h (WC) */
     __asm__ __volatile__("wbinvd" ::: "memory");
     __asm__ __volatile__("wrmsr" : : "a"(lo), "d"(hi), "c"(MSR_PAT) : "memory");
-    __asm__ __volatile__("wbinvd; mov %%cr3, %%eax; mov %%eax, %%cr3" ::: "eax", "memory");
+    __asm__ __volatile__("wbinvd" ::: "memory");
+    cpu_flush_tlb();
     irq_restore(fl);
 }
 
@@ -133,7 +107,7 @@ void vmm_init_cpu(void) {
 }
 
 uint32_t vmm_write_combining_flag(void) {
-    uint32_t a = 1, b, c = 0, d;
+    uintptr_t a = 1, b, c = 0, d;
     __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
     if (!(d & (1u << 5)) || !(d & (1u << 16))) return 0;      /* MSR ve PAT */
 
@@ -144,179 +118,90 @@ uint32_t vmm_write_combining_flag(void) {
     return VMM_FLAG_WRITETHROUGH;
 }
 
-/* =============================================================================
- * vmm_map_page() — Sanal Adresi Fiziksel Adrese Haritalar
- * =============================================================================
- */
-int vmm_map_page(page_directory_t *pdir, uint32_t virt_addr, uint32_t phys_addr, uint32_t flags) {
-    if (!pdir) return -1;
-
-    uint32_t pd_idx = virt_addr >> 22;          /* Üst 10 bit → Directory Index */
-    uint32_t pt_idx = (virt_addr >> 12) & 0x3FF;/* Orta 10 bit → Table Index */
-
-    pd_entry_t *pde = &pdir->entries[pd_idx];
-    page_table_t *pt = NULL;
-
-    /* Page Table mevcut değilse PMM'den yeni bir 4 KB sayfa al ve oluştur */
-    if (!(*pde & VMM_FLAG_PRESENT)) {
-        pt = (page_table_t*)pmm_alloc_block();
-        if (!pt) return -1; /* Out of memory */
-
-        for (int i = 0; i < 1024; i++) {
-            pt->entries[i] = 0;
-        }
-
-        /* PDE kaydını oluştur */
-        *pde = ((uint32_t)pt & 0xFFFFF000) | VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | (flags & VMM_FLAG_USER);
-    } else {
-        /* Kullanıcı sayfası kernel'in ortak tablosuna yazılamaz: bütün işlemleri etkilerdi */
-        if ((flags & VMM_FLAG_USER) && vmm_pde_shared(pdir, pd_idx)) return -1;
-        pt = (page_table_t*)(*pde & 0xFFFFF000);
-        *pde |= (flags & VMM_FLAG_USER);
-    }
-
-    /* Page Table Entry kaydını yaz */
-    pt->entries[pt_idx] = (phys_addr & 0xFFFFF000) | flags | VMM_FLAG_PRESENT;
-
-    /* TLB Önbelleğini Temizle */
-    vmm_flush_tlb_entry(virt_addr);
-    return 0;
-}
-
-/* =============================================================================
- * vmm_unmap_page() — Sanal Adres Haritasını Kaldırır
- * =============================================================================
- */
-int vmm_unmap_page(page_directory_t *pdir, uint32_t virt_addr) {
-    if (!pdir) return -1;
-
-    uint32_t pd_idx = virt_addr >> 22;
-    uint32_t pt_idx = (virt_addr >> 12) & 0x3FF;
-
-    pd_entry_t pde = pdir->entries[pd_idx];
-    if (!(pde & VMM_FLAG_PRESENT)) return -1;
-
-    page_table_t *pt = (page_table_t*)(pde & 0xFFFFF000);
-    pt->entries[pt_idx] = 0;
-
-    vmm_flush_tlb_entry(virt_addr);
-    return 0;
-}
-
 /* Aygıt belleğini aynı adrese, önbelleksiz haritalar. Kullanıcı görevleri kernel tablolarını
  * açılırken kopyalar: yalnızca açılışta çağrılmalı. NULL = bellek yok */
-volatile void *vmm_map_mmio(uint32_t phys, uint32_t size) {
+volatile void *vmm_map_mmio(uintptr_t phys, uint32_t size) {
     page_directory_t *pdir = vmm_get_kernel_page_directory();
-    for (uint32_t p = phys & ~0xFFFu, end = phys + size - 1; p <= end; p += VMM_PAGE_SIZE) {
-        if (vmm_map_page(pdir, p, p, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_CACHE_DISABLE) != 0) return NULL;
+    for (uintptr_t p = phys & ~(uintptr_t)0xFFF, end = phys + size - 1; p <= end; p += VMM_PAGE_SIZE) {
+        if (vmm_map_page(pdir, p, p, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_CACHE_DISABLE | VMM_FLAG_NOEXEC) != 0) return NULL;
         vmm_flush_tlb_entry(p);
     }
     return (volatile void *)phys;
 }
 
-/* =============================================================================
- * vmm_get_physical_address() — Sanal Adresin Karşılığı Olan Fiziki Adresi Döner
- * =============================================================================
- */
-uint32_t vmm_get_physical_address(page_directory_t *pdir, uint32_t virt_addr) {
-    if (!pdir) return 0;
-
-    uint32_t pd_idx = virt_addr >> 22;
-    uint32_t pt_idx = (virt_addr >> 12) & 0x3FF;
-    uint32_t offset = virt_addr & 0xFFF;
-
-    pd_entry_t pde = pdir->entries[pd_idx];
-    if (!(pde & VMM_FLAG_PRESENT)) return 0;
-
-    page_table_t *pt = (page_table_t*)(pde & 0xFFFFF000);
-    pt_entry_t pte = pt->entries[pt_idx];
-    if (!(pte & VMM_FLAG_PRESENT)) return 0;
-
-    return (pte & 0xFFFFF000) | offset;
+uintptr_t vmm_get_physical_address(page_directory_t *pdir, uintptr_t virt_addr) {
+    uint32_t flags;
+    uintptr_t page = pdir ? vmm_page(pdir, virt_addr, &flags) : 0;
+    return pdir && (flags & VMM_FLAG_PRESENT) ? page | (virt_addr & (VMM_PAGE_SIZE - 1)) : 0;
 }
 
 /* =============================================================================
  * vmm_user_range_ok() — Ring 3 işaretçi denetimi (tüm syscall'lar bunu kullanır)
  * =============================================================================
  */
-int vmm_user_range_ok(page_directory_t *pdir, uint32_t addr, uint32_t len, int write) {
+/* vmm_page() bitleri; yığının henüz dokunulmamış yeri de söz verilmiş sayılır */
+static uint32_t user_flags(page_directory_t *pdir, uintptr_t va) {
+    uint32_t flags;
+    vmm_page(pdir, va, &flags);
+    if (!flags && va >= USER_STACK_LIMIT && va < USER_STACK_TOP)
+        flags = VMM_FLAG_LAZY | VMM_FLAG_USER | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC;
+    return flags;
+}
+
+int vmm_user_range_ok(page_directory_t *pdir, uintptr_t addr, uintptr_t len, int write) {
     if (!pdir || len == 0) return 0;
     if (addr < VMM_USER_BASE || addr >= VMM_USER_END || len > VMM_USER_END - addr) return 0;
 
-    uint32_t need = VMM_FLAG_PRESENT | VMM_FLAG_USER | (write ? VMM_FLAG_WRITABLE : 0);
-    uint32_t last = (addr + len - 1) & ~0xFFFu;
-    for (uint32_t p = addr & ~0xFFFu; p <= last; p += VMM_PAGE_SIZE) {
-        pd_entry_t pde = pdir->entries[p >> 22];
-        if ((pde & need) != need) return 0;
-        pt_entry_t pte = ((page_table_t*)(pde & 0xFFFFF000u))->entries[(p >> 12) & 0x3FF];
-        if ((pte & need) != need) return 0;
+    uint32_t need = VMM_FLAG_USER | (write ? VMM_FLAG_WRITABLE : 0);
+    uintptr_t last = (addr + len - 1) & ~(uintptr_t)0xFFF;
+    for (uintptr_t p = addr & ~(uintptr_t)0xFFF; p <= last; p += VMM_PAGE_SIZE) {
+        uint32_t have = user_flags(pdir, p);
+        if ((have & need) != need || !(have & (VMM_FLAG_PRESENT | VMM_FLAG_LAZY))) return 0;
     }
     return 1;
 }
 
 /* =============================================================================
- * vmm_create_user_dir() — Create a new Page Directory cloned from Kernel
+ * İlk dokunuşta ayrılan sayfalar
  * =============================================================================
  */
-page_directory_t* vmm_create_user_dir(void) {
-    /* 1. Allocate a 4KB-aligned physical page for the new Page Directory */
-    page_directory_t *new_dir = (page_directory_t*)pmm_alloc_block();
-    if (!new_dir) {
-        kwarn("mem", "out of memory: new page directory");
-        return 0;
-    }
+static volatile uint32_t g_lazy = 0;
 
-    /* 2. Copy the Kernel's Page Directory Entries (Shared Kernel Space) */
-    /* Note: We share the Page Tables for Kernel space. User space PDEs are 0 in kernel_dir */
-    for (int i = 0; i < 1024; i++) {
-        new_dir->entries[i] = g_kernel_pdir->entries[i];
-    }
+void vmm_lazy_count(int n) { __atomic_fetch_add(&g_lazy, (uint32_t)n, __ATOMIC_RELAXED); }
+uint32_t vmm_lazy_pages(void) { return g_lazy; }
 
-    return new_dir;
+uint32_t vmm_pages_available(void) {
+    uint32_t left = pmm_get_free_blocks(), owed = g_lazy;
+    return left > owed ? left - owed : 0;
 }
 
-/* =============================================================================
- * vmm_free_dir() - Free a Page Directory and all its user-space pages
- * =============================================================================
- */
-void vmm_free_dir(page_directory_t *pdir) {
-    if (!pdir || pdir == g_kernel_pdir) return;
+static void *zero_frame(void) {
+    uint32_t *p = pmm_alloc_block();
+    for (uint32_t i = 0; p && i < VMM_PAGE_SIZE / 4; i++) p[i] = 0;
+    return p;
+}
 
-    /* Iterate over all 1024 Page Directory Entries */
-    for (int i = 0; i < 1024; i++) {
-        if (vmm_pde_shared(pdir, (uint32_t)i)) continue;   /* tablo kernel'in: dokunma */
-        
-        if (pdir->entries[i] & VMM_FLAG_PRESENT) {
-            uint32_t pt_phys = pdir->entries[i] & 0xFFFFF000;
-            page_table_t *pt = (page_table_t*)pt_phys; /* Assuming Identity Mapping for PT access */
-            
-            /* Free all physical frames mapped by this Page Table */
-            for (int j = 0; j < 1024; j++) {
-                /* Yalnızca bu işleme ayrılmış (USER) ve paylaşılmayan sayfalar bizimdir */
-                if ((pt->entries[j] & (VMM_FLAG_PRESENT | VMM_FLAG_USER)) == (VMM_FLAG_PRESENT | VMM_FLAG_USER) &&
-                    (pt->entries[j] & VMM_FLAG_SHARED) == 0) {
-                    uint32_t frame_phys = pt->entries[j] & 0xFFFFF000;
-                    pmm_free_block((void*)frame_phys);
-                }
-            }
-            /* Free the Page Table itself */
-            pmm_free_block((void*)pt_phys);
-        }
-    }
-    
-    /* Finally, free the Page Directory itself */
-    pmm_free_block((void*)pdir);
+void *vmm_new_user_frame(void) { return vmm_pages_available() > VMM_USER_RESERVE ? zero_frame() : NULL; }
+
+int vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr) {
+    if (!pdir || virt_addr < VMM_USER_BASE || virt_addr >= VMM_USER_END) return 0;
+    uint32_t flags = user_flags(pdir, virt_addr);
+    if (!(flags & VMM_FLAG_LAZY)) return 0;
+    /* Yığının 8 MB'ı hesaba yazılmaz: başkasına söz verilen bellekten alınamaz */
+    void *frame = virt_addr >= USER_STACK_LIMIT ? vmm_new_user_frame() : zero_frame();
+    if (!frame) return -1;
+    if (vmm_map_page(pdir, virt_addr & ~(uintptr_t)0xFFF, (uintptr_t)frame, (flags & ~(uint32_t)VMM_FLAG_LAZY) | VMM_FLAG_PRESENT) == 0) return 1;
+    pmm_free_block(frame);
+    return -1;
 }
 
 /* =============================================================================
  * Kernel'in kendini koruması
  * =============================================================================
  */
-extern uint8_t _kernel_start[], _kernel_ro_end[];
-
 void vmm_protect_kernel(void) {
     if (!g_kernel_pdir) return;
-    for (uint32_t a = (uint32_t)_kernel_start & ~0xFFFu; a < (uint32_t)_kernel_ro_end; a += VMM_PAGE_SIZE)
+    for (uintptr_t a = (uintptr_t)_kernel_start & ~(uintptr_t)0xFFF; a < (uintptr_t)_kernel_ro_end; a += VMM_PAGE_SIZE)
         vmm_map_page(g_kernel_pdir, a, a, VMM_FLAG_PRESENT);
 }
 
@@ -342,17 +227,17 @@ void *kstack_alloc(void) {
     }
     if (slot < 0) { irq_restore(fl); return NULL; }
 
-    uint32_t base = KSTACK_BASE + (uint32_t)slot * KSTACK_SLOT + KSTACK_GUARD;
+    uintptr_t base = KSTACK_BASE + (uintptr_t)slot * KSTACK_SLOT + KSTACK_GUARD;
     if (g_kstack_mapped[slot]) {
         g_kstack_cached--;
     } else {
         for (uint32_t off = 0; off < TASK_STACK_SIZE; off += VMM_PAGE_SIZE) {
             void *f = pmm_alloc_block();
-            if (!f || vmm_map_page(g_kernel_pdir, base + off, (uint32_t)f, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE) < 0) {
+            if (!f || vmm_map_page(g_kernel_pdir, base + off, (uintptr_t)f, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC) < 0) {
                 if (f) pmm_free_block(f);
                 while (off) {                      /* yarım kalanı geri ver */
                     off -= VMM_PAGE_SIZE;
-                    uint32_t phys = vmm_get_physical_address(g_kernel_pdir, base + off);
+                    uintptr_t phys = vmm_get_physical_address(g_kernel_pdir, base + off);
                     vmm_unmap_page(g_kernel_pdir, base + off);
                     pmm_free_block((void *)phys);
                 }
@@ -368,16 +253,16 @@ void *kstack_alloc(void) {
 }
 
 void kstack_free(void *base) {
-    uint32_t a = (uint32_t)base;
+    uintptr_t a = (uintptr_t)base;
     if (a < KSTACK_BASE || a >= KSTACK_END) return;
     uint32_t fl = irq_save();
-    uint32_t slot = (a - KSTACK_BASE) / KSTACK_SLOT;
+    uint32_t slot = (uint32_t)(a - KSTACK_BASE) / KSTACK_SLOT;
     if (g_kstack_used[slot]) { g_kstack_used[slot] = 0; g_kstack_cached++; }
     irq_restore(fl);
 }
 
 uint32_t kstack_cached_pages(void) { return g_kstack_cached * (TASK_STACK_SIZE / VMM_PAGE_SIZE); }
 
-int kstack_is_guard(uint32_t addr) {
+int kstack_is_guard(uintptr_t addr) {
     return addr >= KSTACK_BASE && addr < KSTACK_END && (addr - KSTACK_BASE) % KSTACK_SLOT < KSTACK_GUARD;
 }
