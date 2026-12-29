@@ -909,6 +909,7 @@ static void test_blk(void) {
     dev.gone = 1;
     ram.writes = 0;
     ok = vfs_write(fd, data, 100) < 0;
+    check(!vfs_lookup("/disk/ktest/a.bin") && vfs_lookup_error() == -ZX_EIO, "okunamayan disk: 'dosya yok' degil EIO");
     fat32_unmount_dev(&dev);
     ok = ok && !vfs_lookup("/disk/ktest") && vfs_lseek(fd, 0, 0) == 0 && vfs_read(fd, back, 10) == -ZX_EIO && vfs_write(fd, data, 10) == -ZX_EIO;
     vfs_close(fd);
@@ -1053,6 +1054,27 @@ static void test_usb(void) {
         if (usb_mouse_parse(junk, sizeof(junk), &m) == 0) ok = m.x.size && m.x.size <= 16 && m.y.size <= 16;
     }
     check(ok, "fare raporu: tablet, kesik ve 2000 bozuk tanim");
+}
+
+/* Bilerek bozar: denetleyicinin onayı kaybolur, sonra belleğin portu sıfırlanır. Sistem diski USB değilse atlanır */
+static void test_usb_recovery(void) {
+    blk_dev_t *disk = disk_system();
+    usb_device_t *dev = usb_msc_device(disk);
+    if (!dev) { note("sistem diski USB bellek degil, atlandi"); return; }
+    uint8_t *one = kmalloc(512), *two = kmalloc(512);
+    if (check(one && two, "tampon")) {
+        note("sonraki 'list restarted' ve 'port reset' uyarilari bilerek uretiliyor");
+        check(blk_read(disk, 2048, 1, one) == 0, "okuma");
+        if (usb_lose_ack(dev) == 0) check(blk_read(disk, 2048, 1, two) == 0 && bytes_eq(one, two, 512), "denetleyicinin onayi kaybolunca okuma surer");
+        bool ok = true;
+        for (int i = 0; i < 3 && ok; i++) ok = usb_msc_test_reset(disk) == 0 && blk_read(disk, 2048, 1, two) == 0 && bytes_eq(one, two, 512);
+        check(ok, "port sifirlaninca bellek ayni yerden surer (3 kez)");
+        task_sleep_ms(2500);                             /* usbd bütün portlara bir kez bakar: sıfırlamayı çıkarılma sanmamalı */
+        check(!disk->gone && usb_msc_device(disk) == dev, "sifirlama cikarilma sayilmadi");
+        check(write_file("/disk/fat0/usbtest.tmp", one, 512) == 0 && vfs_unlink("/disk/fat0/usbtest.tmp") == 0, "sifirlamadan sonra yazma");
+    }
+    if (one) kfree(one);
+    if (two) kfree(two);
 }
 
 static void test_fat32(void) {
@@ -1807,6 +1829,18 @@ static void test_gfx(void) {
               "acilis cubugu alaninin disina tasmiyor");
         surface_destroy(bar);
     }
+    if (g_vbe_enabled) {
+        splash_goodbye(0, 0);
+        uint32_t text = 0, stray = 0;
+        for (uint32_t i = 0; i < (uint32_t)g_vbe_width * g_vbe_height; i++) {
+            if (g_vbe_shadow[i] == THEME_BLACK) continue;
+            uint32_t y = i / g_vbe_width;
+            if (y > g_vbe_height / 3u && y < g_vbe_height * 2u / 3u) text++; else stray++;
+        }
+        int held = splash_goodbye_frame();
+        splash_goodbye_end();
+        check(held && text > 500 && !stray && !splash_goodbye_frame(), "kapanis ekrani: yazi ortada, bitince masaustu geri gelir");
+    }
 
     /* 2x1, 24 bit BMP: mavi, kırmızı (satır 8 bayta tamamlanır) */
     static const uint8_t bmp[62] = {
@@ -1846,8 +1880,8 @@ static void test_gfx(void) {
     }
 
     static const struct { const char *path; uint32_t w, h; } art[] = {
-        { "/disk/fat0/wallpaper.png", 1024, 768 }, { "/disk/fat0/boot.png", 1024, 768 },
-        { "/disk/fat0/logo.png", 28, 28 }, { "/disk/fat0/taskmgr.png", 64, 64 },
+        { "/disk/fat0/images/wallpaper.png", 1024, 768 }, { "/disk/fat0/images/boot.png", 1024, 768 },
+        { "/disk/fat0/images/logo.png", 28, 28 }, { "/disk/fat0/images/taskmgr.png", 64, 64 },
     };
     bool ok = true;
     for (uint32_t i = 0; i < sizeof(art) / sizeof(art[0]); i++) {
@@ -2229,6 +2263,7 @@ static const test_group_t g_groups[] = {
     { "gui",      test_gui      },
     { "png",      test_png      },
     { "grafik",   test_gfx      },
+    { "usb-hata", test_usb_recovery },   /* sonda: basarisiz olursa otekileri etkilemesin */
 };
 
 /* Grup bittiğinde bellek başlangıçtaki düzeye inmeli. Arka plan thread'leri
@@ -2299,7 +2334,8 @@ static int run_program(const char *path, const char *name) {
     g_group = "program";
     int pid = elf_spawn(path, argv, NULL, 0);
     int32_t st = -1;
-    bool done = pid > 0 && wait_child(pid, &st, 120000);
+    uint32_t limit = usb_msc_device(disk_system()) ? 600000 : 120000;            /* USB bellekte yüzlerce küçük dosya yavaş */
+    bool done = pid > 0 && wait_child(pid, &st, limit);
     if (done && st == 0) { check(true, name); return 0; }
 
     check(false, name);

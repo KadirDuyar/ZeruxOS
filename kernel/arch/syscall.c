@@ -219,7 +219,8 @@ static intptr_t sys_open_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     if (node && (flags & ZX_O_CREAT) && (flags & ZX_O_EXCL)) return -ZX_EEXIST;
 
     if (!node) {
-        if (!(flags & ZX_O_CREAT)) return -ZX_ENOENT;
+        r = vfs_lookup_error();
+        if (!(flags & ZX_O_CREAT) || r != -ZX_ENOENT) return r;
         r = vfs_create(path);
         if (r < 0) return r;
         node = vfs_lookup(path);
@@ -929,7 +930,7 @@ static intptr_t sys_stat_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     if (r == 0) r = sec_check_visit(path);
     if (r < 0) return r;
     vfs_node_t *node = vfs_lookup(path);
-    if (!node) return -ZX_ENOENT;
+    if (!node) return vfs_lookup_error();
     struct zx_stat *st = (struct zx_stat *)arg2;
     char owner[ZX_USER_MAX];
     fill_stat(node, st);
@@ -1044,7 +1045,7 @@ static intptr_t sys_chdir_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     if (r == 0) r = sec_check_path(path, 0);             /* içi listelenemeyen klasöre girilmez */
     if (r < 0) return r;
     vfs_node_t *node = vfs_lookup(path);
-    if (!node) return -ZX_ENOENT;
+    if (!node) return vfs_lookup_error();
     if (vfs_node_type(node) != VFS_DIRECTORY) return -ZX_ENOTDIR;
     uint32_t i = 0;
     for (; path[i] && i < TASK_CWD_MAX - 1; i++) curr->proc->cwd[i] = path[i];
@@ -1499,9 +1500,14 @@ static int safe_beside(uint32_t n) {
  * syscall_handler_c() — Assembly Stub Tarafından Çağrılan Ana C Dispatcher
  * =============================================================================
  */
+static const process_t *volatile g_freezer;      /* bilgisayarı kapatan işlem; NULL = kapanmıyor */
+
+void syscall_freeze(int on) { g_freezer = on ? task_get_current()->proc : NULL; }
+
 void syscall_handler_c(registers_t *regs) {
     if (!regs) return;
     if (smp_cpu_index() != 0) smp_go_home(0);
+    for (task_t *me = task_get_current(); g_freezer && me->proc != g_freezer && !me->proc->exiting;) task_sleep_ms(50);
 
     uint32_t syscall_num = regs_sys_no(regs);
     uintptr_t arg1 = regs_arg1(regs);

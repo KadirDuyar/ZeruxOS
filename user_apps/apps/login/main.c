@@ -187,7 +187,7 @@ static int login_screen(void) {
     load();
     struct stat st;
     g_wall = zui_image_create(sw, sh);                       /* önce hedef: resmi çözmek kalan belleğe göre küçülür */
-    zui_surface_t *img = g_wall ? zui_image_load(stat("/disk/fat0/wallpaper.jpg", &st) == 0 ? "/disk/fat0/wallpaper.jpg" : "/disk/fat0/wallpaper.png") : 0;
+    zui_surface_t *img = g_wall ? zui_image_load(stat("/disk/fat0/images/wallpaper.jpg", &st) == 0 ? "/disk/fat0/images/wallpaper.jpg" : "/disk/fat0/images/wallpaper.png") : 0;
     if (img) zui_image_draw_scaled(g_wall, 0, 0, sw, sh, img);
     else { printf("[login] cannot open wallpaper: %s\n", strerror(errno)); zui_image_destroy(g_wall); g_wall = 0; }
     zui_image_destroy(img);

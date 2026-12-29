@@ -74,6 +74,8 @@ void        vfs_init(void);
 int         vfs_register_mount(const char *path, vfs_node_t *root_node);
 void        vfs_unregister_mount(const vfs_node_t *root_node);
 vfs_node_t* vfs_lookup(const char *path);
+int  vfs_lookup_error(void);                 /* bu görevin son vfs_lookup'ı NULL döndüyse nedeni: -ZX_ENOENT, -ZX_EIO */
+void vfs_set_lookup_error(int err);          /* dosya sistemi finddir'inden */
 int32_t     vfs_alloc_fd(vfs_node_t *node, uint32_t flags);
 vfs_node_t* vfs_get_node(int32_t fd);
 int32_t     vfs_open(const char *path, uint32_t flags);

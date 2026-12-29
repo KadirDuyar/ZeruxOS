@@ -4,6 +4,7 @@
  * =============================================================================
  * Her komut üç adımdır: CBW (komut) -> veri -> CSW (sonuç). Bellek takılınca ilk FAT32
  * bölümü /disk/usbN olarak bağlanır. Komutları birimin kilidi (fat32.c) sıraya sokar.
+ * Yanıt vermeyen bellek önce sınıf komutuyla, olmazsa portu sıfırlanarak geri getirilir.
  * Kapsam dışı: LUN 0 dışındaki yuvalar, 512 bayt olmayan sektörler, exFAT ve NTFS.
  */
 #include "usb.h"
@@ -76,16 +77,36 @@ static int sense(msc_t *m) {
     return command(m, cdb, 6, d, sizeof(d), 1, NULL) == 0 ? (d[2] & 0x0F) << 8 | d[12] : -1;
 }
 
+static int reset(msc_t *m) {
+    if (usb_device_reset(m->dev) < 0) {
+        if (!m->dev->gone) kerr("usb", "%s: does not answer after a port reset", m->name);
+        return -1;
+    }
+    m->in.toggle = m->out.toggle = m->busy = 0;
+    kwarn("usb", "%s: did not answer, port reset", m->name);
+    return 0;
+}
+
+/* Yineleyerek çalıştırır: 0 | -1 (*why: aygıtın bildirdiği neden, yoksa -1).
+ * Sıfırlanan bellek ilk komutu "sıfırlandım" diye reddeder: o da yinelenir. */
+static int retry(msc_t *m, const uint8_t *cdb, void *data, uint32_t len, int in, int *why) {
+    *why = -1;
+    for (int tries = 0, lost = 0; tries < 5 && !m->dev->gone; tries++) {
+        uint32_t got = 0;
+        int r = command(m, cdb, 10, data, len, in, &got);
+        if (r == 0 && got == len) return 0;
+        if (r == 1) *why = sense(m);
+        if (*why >= 0 && *why >> 8 == 5) return -1;      /* komutu bilmiyor */
+        if (r < 0 && ++lost >= 2 && reset(m) < 0) return -1;
+    }
+    return -1;
+}
+
 static int transfer(msc_t *m, uint32_t lba, uint32_t n, uint8_t *buf, int in) {
     const uint8_t cdb[10] = { in ? 0x28 : 0x2A, 0, (uint8_t)(lba >> 24), (uint8_t)(lba >> 16), (uint8_t)(lba >> 8), (uint8_t)lba,
                               0, (uint8_t)(n >> 8), (uint8_t)n, 0 };
-    int why = -1;
-    for (int tries = 0; tries < 3 && !m->dev->gone; tries++) {
-        uint32_t got = 0;
-        int r = command(m, cdb, 10, buf, n * 512, in, &got);
-        if (r == 0 && got == n * 512) return 0;
-        if (r == 1) why = sense(m);
-    }
+    int why;
+    if (retry(m, cdb, buf, n * 512, in, &why) == 0) return 0;
     if (!m->dev->gone) kerr("usb", "%s: cannot %s LBA %u (sense 0x%x)", m->name, in ? "read" : "write", lba, (uint32_t)why);
     return -1;
 }
@@ -106,9 +127,8 @@ static int msc_flush(blk_dev_t *b) {
     static const uint8_t SYNC[10] = { 0x35 };
     msc_t *m = (msc_t *)b->priv;
     if (m->no_sync) return 0;
-    int r = command(m, SYNC, 10, NULL, 0, 0, NULL), why;
-    if (r <= 0) return r;
-    why = sense(m);
+    int why;
+    if (retry(m, SYNC, NULL, 0, 0, &why) == 0) return 0;
     if (why < 0 || (why >> 8) != 5) return -1;
     m->no_sync = 1;                      /* ucuz bellekler bu komutu bilmez: önbellekleri de yoktur */
     return 0;
@@ -171,7 +191,11 @@ static void *msc_attach(usb_device_t *dev, const usb_iface_t *iface) {
     for (int i = 0; i < 5; i++) m->name[i] = m->path[6 + i];
     m->blk = (blk_dev_t){ .name = m->name, .read = msc_read, .write = msc_write, .flush = msc_flush, .priv = m };
     m->dev = dev;
-    if (bring_up(m) == 0) return m;
+    if (bring_up(m) == 0) {
+        /* Sistem belleği geri takıldıysa eski yuvası boşa çıktı */
+        for (int i = 0; i < MAX_STICKS; i++) if (g_msc[i].dev && g_msc[i].blk.gone && &g_msc[i].blk != disk_system()) g_msc[i].dev = NULL;
+        return m;
+    }
     m->dev = NULL;
     return NULL;
 }
@@ -180,11 +204,18 @@ static void msc_detach(void *state) {
     msc_t *m = (msc_t *)state;
     m->blk.gone = 1;
     fat32_unmount_dev(&m->blk);          /* süren komut bırakana kadar bekler */
-    if (&m->blk == disk_system()) {      /* /disk/fat0 hâlâ bu yuvayı gösteriyor: başka belleğe verilmez */
-        kerr("usb", "the system disk was removed: restart the computer");
+    if (&m->blk == disk_system()) {      /* geri takılana kadar yuvası başka belleğe verilmez */
+        kerr("usb", "the system disk was removed: plug it back in");
         return;
     }
     m->dev = NULL;
+}
+
+int usb_msc_test_reset(const blk_dev_t *b) { return usb_msc_device(b) ? reset((msc_t *)b->priv) : -1; }
+
+usb_device_t *usb_msc_device(const blk_dev_t *b) {
+    for (int i = 0; i < MAX_STICKS; i++) if (&g_msc[i].blk == b && !b->gone) return g_msc[i].dev;
+    return NULL;
 }
 
 const usb_driver_t g_usb_msc_driver = { "storage", msc_attach, msc_detach };

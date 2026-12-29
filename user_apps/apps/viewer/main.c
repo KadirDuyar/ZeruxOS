@@ -21,7 +21,7 @@
 #include "zui.h"
 
 #define APP_NAME tr("Image Viewer")   /* masaüstü simgeyi pencere başlığının sonundan tanır */
-#define HOME_DIR "/disk/fat0"
+#define HOME_DIR "/disk/fat0/images"
 #define BAR_H    40
 #define STATUS_H 26
 #define MAX_PICS 256

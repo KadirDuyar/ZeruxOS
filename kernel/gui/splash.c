@@ -1,5 +1,5 @@
 /* =============================================================================
- * ZeruX OS — Açılış ekranı (logo + kare kare dolan çubuk)
+ * ZeruX OS — Açılış ekranı (logo + kare kare dolan çubuk), kapanış ekranı
  * File: kernel/gui/splash.c
  * =============================================================================
  * Çubuk, logonun ekranda kalma süresini gösterir; açılışa ek süre katmaz.
@@ -7,12 +7,16 @@
  */
 
 #include "splash.h"
+#include "compositor.h"
 #include "framebuffer.h"
 #include "dirty_rect.h"
 #include "gfx2d.h"
+#include "panic.h"
 #include "png.h"
 #include "theme.h"
+#include "task.h"
 #include "timer.h"
+#include "vbe.h"
 
 /* c0'dan c1'e n adımlık geçişin i. rengi (logodaki camgöbeği → mavi) */
 static uint32_t blend(uint32_t c0, uint32_t c1, uint32_t i, uint32_t n) {
@@ -41,7 +45,7 @@ void splash_run(void) {
     gfx_surface_t *screen = fb_get_screen_surface();
     if (!screen) return;
 
-    gfx_surface_t *logo = png_load("/disk/fat0/boot.png");
+    gfx_surface_t *logo = png_load("/disk/fat0/images/boot.png");
     if (logo) {
         gfx_stretch_blit(screen, 0, 0, (int32_t)screen->width, (int32_t)screen->height,
                          logo, 0, 0, (int32_t)logo->width, (int32_t)logo->height);
@@ -56,4 +60,53 @@ void splash_run(void) {
         fb_present();
         timer_sleep_ms(SPLASH_STEP_MS);
     }
+}
+
+/* ── Kapanış ekranı ─────────────────────────────────────────────────────── */
+
+static volatile int      g_bye;                  /* 0 = yok, 1 = kapatma, 2 = yeniden başlatma */
+static volatile int      g_bye_drawn;
+static volatile uint32_t g_bye_ms, g_bye_start;
+
+static void draw_centered(uint32_t y, const char *s, uint32_t scale, uint32_t color) {
+    uint32_t n = 0;
+    for (const char *p = s; *p; p++) n += (*p & 0xC0) != 0x80;               /* UTF-8: devam baytları harf değildir */
+    vbe_draw_big((g_vbe_width - n * 8 * scale) / 2, y, s, scale, color);
+}
+
+static void goodbye_draw(void) {
+    static const char *const TEXT[2][3] = {
+        { "Shutting down...", "Restarting...", "Saving your files. Please do not turn off the power." },
+        { "Kapatılıyor...", "Yeniden başlatılıyor...", "Dosyalar kaydediliyor. Lütfen elektriği kesmeyin." },
+    };
+    const char *const *text = TEXT[panic_language(NULL)[0] == 't'];
+    vbe_fill_rect(0, 0, g_vbe_width, g_vbe_height, THEME_BLACK);
+    draw_centered(g_vbe_height / 2 - 48, text[g_bye - 1], 3, 0xFFFFFF);
+    draw_centered(g_vbe_height / 2 + 24, text[2], 1, 0xC8D2DC);
+    vbe_flush_rect(0, 0, (int32_t)g_vbe_width, (int32_t)g_vbe_height);
+    g_bye_drawn = 1;
+}
+
+int splash_goodbye_frame(void) {
+    if (!g_bye) return 0;
+    if (g_bye_ms && timer_get_uptime_ms() - g_bye_start >= g_bye_ms) { splash_goodbye_end(); return 0; }
+    if (!g_bye_drawn) goodbye_draw();
+    return 1;
+}
+
+void splash_goodbye(int restart, uint32_t ms) {
+    if (!g_vbe_enabled) return;
+    int want = restart ? 2 : 1;
+    g_bye_start = timer_get_uptime_ms();
+    g_bye_ms    = ms;
+    if (g_bye != want) { g_bye_drawn = 0; g_bye = want; }
+    /* Yarım kalmış bir masaüstü karesi üstüne binmesin diye masaüstü thread'i çizer; o çalışmıyorsa biz */
+    for (int i = 0; i < 50 && !g_bye_drawn; i++) task_sleep_ms(10);
+    if (!g_bye_drawn) goodbye_draw();
+}
+
+void splash_goodbye_end(void) {
+    if (!g_bye) return;
+    compositor_repaint_all();
+    g_bye = 0;
 }

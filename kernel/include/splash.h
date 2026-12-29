@@ -1,5 +1,5 @@
 /* =============================================================================
- * ZeruX OS — Açılış ekranı
+ * ZeruX OS — Açılış ve kapanış ekranı
  * File: kernel/include/splash.h
  * =============================================================================
  */
@@ -19,5 +19,13 @@ void splash_run(void);
 
 /* Çubuğu (x, y)'den başlayarak ilk 'filled' karesi dolu çizer. */
 void splash_draw_bar(gfx_surface_t *s, int32_t x, int32_t y, uint32_t filled);
+
+/* "Kapatılıyor" / "Yeniden başlatılıyor" ekranı; çizilince döner. Masaüstü o sırada çizmez.
+ * ms içinde kapanılmazsa masaüstü geri gelir (0: splash_goodbye_end çağrılana dek kalır) */
+void splash_goodbye(int restart, uint32_t ms);
+void splash_goodbye_end(void);
+
+/* Masaüstü thread'i her karede çağırır. 1: kapanış ekranı var, masaüstünü çizme */
+int  splash_goodbye_frame(void);
 
 #endif /* SPLASH_H */

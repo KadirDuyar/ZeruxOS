@@ -75,9 +75,13 @@ int disk_mount_system(void) {
     return -ZX_ENOENT;
 }
 
+/* Kopan sistem belleği geri gelirse baştan bağlanır: eski önbellek ve açık dosyalar geçersizdir */
 int disk_mount_usb(blk_dev_t *d) {
-    if (g_system || !is_boot_disk(d)) return 0;
-    mount_system(d);
+    if ((g_system && (!g_system->gone || g_system->sectors != d->sectors)) || !is_boot_disk(d)) return 0;
+    if (!g_system) { mount_system(d); return 1; }
+    if (fat32_remount_system(d) < 0) return 0;
+    g_system = d;
+    kwarn("disk", "%s: the system disk is back", d->name);
     return 1;
 }
 

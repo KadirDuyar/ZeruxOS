@@ -25,15 +25,15 @@
 #define START_MS 3000                    /* açılan program bu sürede pencere açar; ikinci tık yeni kopya başlatmaz */
 
 const struct dock_app DOCK_APP[DOCK_APPS] = {
-    { TR_N("Files"),         "explorer.elf", "/disk/fat0/explorer.png", 1 },
-    { "Aurora",           "aurora.elf",   "/disk/fat0/aurora.png", 1 },
-    { TR_N("Text Editor"), "editor.elf",  "/disk/fat0/editor.png", 1 },
-    { "Terminal",         "terminal.elf", "/disk/fat0/terminal.png", 0 },
-    { TR_N("Pictures"),         "viewer.elf",    "/disk/fat0/viewer.png", 1 },
-    { TR_N("Music"),            "music.elf",    "/disk/fat0/music.png", 1 },
-    { TR_N("Firewall"),  "firewall.elf", "/disk/fat0/firewall.png", 0 },
-    { TR_N("Task Manager"), "taskmgr.elf",  "/disk/fat0/taskmgr.png", 0 },
-    { TR_N("Settings"),          "settings.elf", "/disk/fat0/settings.png", 0 },
+    { TR_N("Files"),         "explorer.elf", "/disk/fat0/images/explorer.png", 1 },
+    { "Aurora",           "aurora.elf",   "/disk/fat0/images/aurora.png", 1 },
+    { TR_N("Text Editor"), "editor.elf",  "/disk/fat0/images/editor.png", 1 },
+    { "Terminal",         "terminal.elf", "/disk/fat0/images/terminal.png", 0 },
+    { TR_N("Pictures"),         "viewer.elf",    "/disk/fat0/images/viewer.png", 1 },
+    { TR_N("Music"),            "music.elf",    "/disk/fat0/images/music.png", 1 },
+    { TR_N("Firewall"),  "firewall.elf", "/disk/fat0/images/firewall.png", 0 },
+    { TR_N("Task Manager"), "taskmgr.elf",  "/disk/fat0/images/taskmgr.png", 0 },
+    { TR_N("Settings"),          "settings.elf", "/disk/fat0/images/settings.png", 0 },
 };
 
 static zui_window_t   g_dock, g_tip;

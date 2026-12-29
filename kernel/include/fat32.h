@@ -103,6 +103,7 @@ int      fat32_unmount(const char *path);
 void     fat32_unmount_dev(const struct blk_dev *dev);   /* aygıt çekildi */
 /* index. yuva: path (boş yuvada "") ve diski. 0 | -1 (bitti) */
 int      fat32_volume(uint32_t index, char *path, uint32_t max, struct blk_dev *dev);
+int      fat32_remount_system(struct blk_dev *dev);            /* kopup geri gelen sistem diski: 0 | -errno */
 void     fat32_sync_all(void);                            /* biriken yazmaları diske indir */
 uint32_t fat32_size_mb(const char *path);                /* 0 = bağlı değil */
 /* Sürücü kilidi: görev sonlandırılırken kullanılır (task.c, isr.c) */

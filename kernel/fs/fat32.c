@@ -1030,8 +1030,10 @@ static int rename_nl(vol_t *v, uint32_t from, const char *on, uint32_t to, const
 static vfs_node_t *op_finddir(vfs_node_t *node, const char *name) {
     dir_item_t it;
     vol_t *v = enter(node);
-    if (!v) return NULL;
-    vfs_node_t *r = dir_find(v, node->inode, name, 0, &it) == 1 ? get_vnode(v, &it, node->inode) : NULL;
+    if (!v) { vfs_set_lookup_error(-ZX_EIO); return NULL; }
+    int found = dir_find(v, node->inode, name, 0, &it);
+    if (found < 0) vfs_set_lookup_error(found);
+    vfs_node_t *r = found == 1 ? get_vnode(v, &it, node->inode) : NULL;
     fat_unlock(v);
     return r;
 }
@@ -1175,6 +1177,30 @@ int fat32_mount(const char *path, blk_dev_t *dev) {
     if (vfs_register_mount(v->path, &v->root) < 0) { v->mounted = 0; v->dev = NULL; return -ZX_ENFILE; }
     kinfo("fat32", "%s mounted: %u MB, %u clusters x %u B", v->path, fat32_size_mb(v->path), v->clusters, cluster_bytes(v));
     return 0;
+}
+
+/* Kopan sistem diski geri geldi: aynı yere baştan bağlanır. Açık dosyalar -EIO almayı sürdürür;
+ * düğümleri kapanana kadar yeniden kullanılmaz (get_vnode open_count'a bakar). */
+int fat32_remount_system(blk_dev_t *dev) {
+    vol_t *v = &g_vol[0];
+    blk_part_t part[BLK_MAX_PART];
+    if (!v->mounted || !v->dev->gone) return -ZX_EBUSY;
+    int n = blk_partitions(dev, part, BLK_MAX_PART), r = n < 0 ? -ZX_EIO : -ZX_EINVAL, i = 0;
+    fat_lock(v);
+    blk_dev_t *old = v->dev;
+    v->dev = dev;
+    v->fat_at = v->fat_dirty = v->fat_failed = v->sec_at = v->sec_dirty = v->lazy = 0;
+    hints_drop(v);
+    for (; i < n && (r = read_bpb(v, &part[i])) < 0; i++) { }
+    if (r == 0) {
+        for (uint32_t k = 0; k < v->node_count; k++) v->files[k].in_use = v->files[k].changed = 0;
+        v->alloc_from = 2;
+        v->root.inode = v->bpb.root_cluster;
+        v->fsinfo = v->bpb.fs_info_sector && v->bpb.fs_info_sector < v->bpb.reserved_sector_count ? part[i].start + v->bpb.fs_info_sector : 0;
+        kinfo("fat32", "%s mounted again", v->path);
+    } else v->dev = old;
+    fat_unlock(v);
+    return r;
 }
 
 /* Sistem diski çıkarılamaz. force: aygıt zaten yok; açık dosyalar hata vermeye başlar */

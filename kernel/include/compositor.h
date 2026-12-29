@@ -39,4 +39,7 @@ uint32_t damage_add(dirty_rect_t *list, uint32_t n, int32_t x, int32_t y, int32_
  * per the Stage 1 framebuffer.c design note. */
 void compositor_compose(void);
 
+/* Ekrana başka bir şey çizildi: sonraki karede masaüstünün tamamı yeniden çizilir */
+void compositor_repaint_all(void);
+
 #endif /* COMPOSITOR_H */

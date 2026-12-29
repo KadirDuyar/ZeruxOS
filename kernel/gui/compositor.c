@@ -19,6 +19,7 @@
 #include "window.h"
 #include "framebuffer.h"
 #include "dirty_rect.h"
+#include "vbe.h"
 #include "gfx2d.h"
 #include "timer.h"
 #include "theme.h"
@@ -140,6 +141,8 @@ static bool any_visible(void) {
     return false;
 }
 
+void compositor_repaint_all(void) { g_first_frame = true; }
+
 void compositor_compose(void) {
     gfx_surface_t *screen = fb_get_screen_surface();
     if (!screen) return; /* fb_init() hasn't run yet */
@@ -153,6 +156,7 @@ void compositor_compose(void) {
         if (!s_since) s_since = timer_get_uptime_ms() | 1u;
         if (!any_visible() && timer_get_uptime_ms() - s_since < SPLASH_HOLD_MS) return;
         g_first_frame = false;
+        vbe_show_cursor(1);
         n = damage_add(dmg, n, 0, 0, (int32_t)screen->width, (int32_t)screen->height);
     }
 

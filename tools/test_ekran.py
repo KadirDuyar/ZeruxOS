@@ -218,8 +218,42 @@ def test_shot(rep, m):
     t.close()
 
 
+def test_boot_cursor(rep, m):
+    """Masaüstü gelene kadar imleç görünmemeli: siyah "booting..." ekranında yazıdan başka şey olmaz"""
+    seen = bad = 0
+    m.ask("cont")                                                        # makine duruk başladı: ilk kareler kaçmasın
+    end = time.monotonic() + 60
+    while time.monotonic() < end and "ready in" not in m.log():
+        w, h, p = m.screen()
+        if w == 1024 and any(p[w * 3 * 20:w * 3 * 36]) and not any(p[w * 3 * (h - 40):]):
+            seen += 1
+            bad += any(p[w * 3 * 40:])
+        time.sleep(0.01)
+    rep.check(seen and not bad, f"{m.name}: acilis resminden once fare imleci yok", f"{seen} kare, {bad} hatali")
+
+
+def test_goodbye(rep, m):
+    """Önce yalnızca ekran (arkasından kapatma gelmezse masaüstü döner), sonra gerçekten kapatma"""
+    n, before, t = m.name, m.settled(), Telnet(m.port)                   # ilk oturum terminal programını bekliyor
+    if not rep.check(t.login(PASSWORD), f"{n}: kapatma icin oturum"):
+        return
+    t.send("shutdown screen\r\n")
+    time.sleep(1)
+    rep.check(black_screen(m.screen()[2]), f"{n}: kapaniyor yazisi hemen cikar")
+    time.sleep(17)
+    rep.check(m.settled() == before, f"{n}: kapatma gelmezse masaustu geri gelir")
+    t.send("shutdown\r\n")
+    try:
+        m.qemu.wait(20)
+    except subprocess.TimeoutExpired:
+        pass
+    rep.check(m.qemu.poll() is not None, f"{n}: bilgisayar kapandi")
+
+
 def test_wheel(rep, m):
     n = m.name
+    if n == "fare-ps2":
+        test_boot_cursor(rep, m)
     if not rep.check(wait_boot(m.port, m.qemu), f"{n}: acilis", f"bkz. {m.serial}"):
         return
     if n == "fare-usb":
@@ -252,6 +286,8 @@ def test_wheel(rep, m):
     m.ask("mouse_move -8 0")
     rep.check(m.settled(bottom) == up, f"{n}: hareketten sonra paket sirasi kaymadi")
     test_shot(rep, m)
+    if n == "fare-ps2":
+        test_goodbye(rep, m)
     t.close()
 
 
@@ -264,7 +300,7 @@ def main():
           {"ZERUX_BOOT_CFG": "inject=13"}),
          ("panik-tr", ["-device", "usb-ehci,id=u", "-device", f"usb-kbd,bus=u.0,usb_version=2,pcap={pcap['panik-tr']}"],
           {"ZERUX_BOOT_CFG": "inject=13;panic_reboot=9", "ZERUX_LANG": "tr"})],
-        [("fare-ps2", [], {}), ("fare-usb", ["-device", "piix3-usb-uhci,id=u", "-device", "usb-mouse,bus=u.0"], {})],
+        [("fare-ps2", ["-S"], {}), ("fare-usb", ["-device", "piix3-usb-uhci,id=u", "-device", "usb-mouse,bus=u.0"], {})],
     ]
     for plan in plans:
         machines = [Machine(name, base, fat_lba, build, mem, extra, **env) for name, extra, env in plan]

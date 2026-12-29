@@ -115,6 +115,7 @@ void usb_hub_service(void) {
         for (uint8_t p = 1; h->dev && !h->dev->gone && p <= h->ports; p++) {
             uint32_t bit = 1u << p;
             if (!all && !(h->changed & bit)) continue;
+            if (usb_port_busy(h->dev->hc, h->dev, p)) { __sync_fetch_and_or(&h->changed, bit); continue; }
             __sync_fetch_and_and(&h->changed, ~bit);
             int changed, on = usb_hub_connected(h->dev, p, &changed);
             if (on >= 0) usb_port_update(h->dev->hc, h->dev, p, on, changed, &h->failed);

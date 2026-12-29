@@ -736,7 +736,7 @@ int main(int argc, char **argv) {
     g_pop.id = g_dlg.id = -1;
 
     struct stat wst;
-    const char *wall = stat("/disk/fat0/wallpaper.jpg", &wst) == 0 ? "/disk/fat0/wallpaper.jpg" : "/disk/fat0/wallpaper.png";
+    const char *wall = stat("/disk/fat0/images/wallpaper.jpg", &wst) == 0 ? "/disk/fat0/images/wallpaper.jpg" : "/disk/fat0/images/wallpaper.png";
     if (wall_load(wall, sw, sh) < 0 ||
         zui_win_open(&g_desk, tr("Desktop"), 0, 0, sw, sh, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_HIDDEN, ZX_WIN_LAYER_DESKTOP) < 0) {
         printf("desktop: cannot open the desktop: %s\n", strerror(errno));

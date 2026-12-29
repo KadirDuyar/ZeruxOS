@@ -133,6 +133,7 @@ typedef struct task {
 
     /* Sistem çağrısı sürerken tutulanlar; thread öldürülürse task_drop_held() bırakır */
     uint8_t             mm_state;           /* MM_* (thread.c) */
+    int32_t             lookup_err;         /* son vfs_lookup neden bulamadı (vfs_lookup_error) */
     int32_t             held_fd;            /* kernel fd'si + 1: başka thread kapatsa da çağrı bitene dek durur */
     zx_kernel_object_t *held_obj;
 
@@ -207,6 +208,7 @@ void     task_make_ready(task_t *t);        /* uyuyan görevi hazır yapar ve ö
 uint32_t task_count_user(const char *user, int threads);   /* kullanıcının işlem ya da thread sayısı */
 extern uint32_t g_user_procs_max;                    /* SEC_USER_PROCS; test küçültür */
 void     task_kill(int32_t pid);
+void     syscall_freeze(int on);     /* 1: çağıran dışındaki programlar sonraki sistem çağrısında bekler (kapanış) */
 /* Kullanıcı programını sonlandırır. by: isteyen görev, NULL ise yetki sorulmaz. 0 | -errno */
 int      task_kill_user(uint32_t pid, const task_t *by);
 void     task_sleep_ms(uint32_t ms);

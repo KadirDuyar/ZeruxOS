@@ -198,7 +198,7 @@ static void perf_io(void) {
     static uint8_t b[16384];
     uint32_t n = 0, t0 = timer_get_uptime_ms();
     for (int k = 0; k < 5; k++) {
-        int32_t fd = vfs_open("/disk/fat0/wallpaper.png", 0);
+        int32_t fd = vfs_open("/disk/fat0/images/wallpaper.png", 0);
         while (fd >= 0 && (r = vfs_read(fd, b, sizeof(b))) > 0) n += (uint32_t)r;
         if (fd >= 0) vfs_close(fd);
     }

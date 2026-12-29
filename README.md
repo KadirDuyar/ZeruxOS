@@ -978,7 +978,7 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 | `/disk/fat0/users/<ad>/` | `desktop` `documents` `downloads` `music` `pictures` `data`: hesap açılınca oluşur; Müzik uygulaması `music` klasörünü açar |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
-Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html` ve PNG varlıkları — `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `viewer.png`, `music.png`, `settings.png`, `network.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html`. Sistemin resimleri `/images` klasöründedir: `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `viewer.png`, `music.png`, `settings.png`, `network.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 

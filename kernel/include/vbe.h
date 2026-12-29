@@ -58,9 +58,7 @@ extern uint32_t g_vbe_shadow[1024 * 768];
 extern int g_vbe_enabled;
 
 /* Mouse Cursor UI */
-void vbe_restore_mouse_cursor(int32_t x, int32_t y);
-void vbe_hide_mouse(void);
-void vbe_show_mouse(void);
+void vbe_show_cursor(int on);                 /* açılışta kapalıdır; ilk masaüstü karesinde görünür */
 void vbe_refresh_screen(void);
 /* Gölge tampondaki dikdörtgeni ekrana kopyalar (24 ve 32 bpp) */
 void vbe_flush_rect(int32_t x, int32_t y, int32_t w, int32_t h);

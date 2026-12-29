@@ -570,9 +570,10 @@ static void test_lazy_memory(void) {
     check(run_self("child-lazy") == 7 && meminfo("Reserved Pages") == owed, "bellek: dokunmadan biten program sozunu geri verdi");
     check(run_self("child-freed") == -1, "bellek: birakilan sayfaya dokunan program biter");
 
-    /* Daha çok boş yer varsa iki istek (32 bitte) program alanına sığmaz, sınanan RAM olmazdı */
+    /* Daha çok boş yer varsa iki istek (32 bitte) program alanına sığmaz, sınanan RAM olmazdı.
+     * Heap bırakılınca kısalmaz: sonraki 300 MB'lık mmap'e de yer kalmalı */
     int big = before / 4 * 3;
-    if (before > 480 * 256) return;
+    if (before > 380 * 256) return;
     a = (char *)syscall3(X_VALLOC, 0, big * 4096, 0);
     char *b = (char *)syscall3(X_VALLOC, 0, big * 4096, 0);
     check((intptr_t)a > 0 && (intptr_t)b < 0, "bellek: dokunulmasa da RAM'den cogu soz verilmez");
@@ -1905,7 +1906,7 @@ int main(int argc, char **argv) {
 
         static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "testall", "cc", "threadtest" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
-        static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
+        static const char PAGE[] = "<img src=images/logo.png><img src=\"images/LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");
         if (pfd >= 0) { write(pfd, PAGE, sizeof(PAGE) - 1); close(pfd); }
         for (int i = 0; i < (int)(sizeof(apps) / sizeof(apps[0])); i++) {

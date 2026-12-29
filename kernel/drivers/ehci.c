@@ -41,6 +41,7 @@
 #define STS_ERROR    0x00000010u         /* Host System Error: denetleyici durur */
 #define STS_ADVANCED 0x00000020u
 #define STS_HALTED   0x00001000u
+#define STS_ASYNC    0x00008000u         /* zaman uyumsuz liste gerçekten çalışıyor */
 
 #define P_CONNECTED  0x00000001u
 #define P_CHANGED    0x00000002u
@@ -106,6 +107,7 @@ typedef struct {
     ehci_mem_t        *mem;
     uint32_t          *frames;
     uint8_t           *bounce;
+    uint8_t            late_toggle;      /* bir kez görüldü ve günlüğe yazıldı */
     volatile uint8_t   linked;           /* 1: work listede (yarıda kalmış aktarım olabilir), 2: çıkarıldı, onayı bekleniyor */
     struct {
         const usb_device_t *dev;
@@ -155,15 +157,35 @@ static void unlink_start(ehci_t *e) {
     e->linked = 2;
 }
 
+static int async_on(void *ctx)  { return (rd((ehci_t *)ctx, STS) & STS_ASYNC) != 0; }
+static int async_off(void *ctx) { return !async_on(ctx); }
+
+/* Onay gelmedi: kaybolmuş olabilir (bazı yongalarda olur; onayı silen görev o anda öldürülürse de).
+ * Liste bütünüyle durdurulunca denetleyici work'e bakamaz, onaya gerek kalmaz (4.8). */
+static int async_restart(ehci_t *e) {
+    wr(e, CMD, rd(e, CMD) & ~(CMD_ASYNC | CMD_DOORBELL));
+    if (usb_wait(async_off, e, NULL, 100) < 0 || (rd(e, STS) & (STS_HALTED | STS_ERROR))) return -1;
+    e->mem->head.link = dma_addr(&e->mem->head) | T_QH;
+    barrier();
+    wr(e, STS, STS_ADVANCED);
+    wr(e, ASYNC, dma_addr(&e->mem->head));
+    wr(e, CMD, rd(e, CMD) | CMD_ASYNC);
+    return usb_wait(async_on, e, NULL, 100);
+}
+
 /* work'ü listeden çıkarır; dönünce denetleyici ona bakmıyor */
 static int unlink_work(usb_hc_t *hc) {
     ehci_t *e = (ehci_t *)hc->priv;
     if (!e->linked) return 0;
     if (e->linked == 1) unlink_start(e);
     if (usb_wait(advanced, e, NULL, 100) < 0) {
-        kerr("usb", "%s: controller stopped responding (status 0x%x)", hc->name, rd(e, STS));
-        hc->running = 0;
-        return -1;
+        uint32_t sts = rd(e, STS);
+        if (async_restart(e) < 0) {
+            kerr("usb", "%s: controller stopped (status 0x%x)", hc->name, sts);
+            hc->running = 0;             /* usbd yeniden başlatır */
+            return -1;
+        }
+        kwarn("usb", "%s: no answer from the controller (status 0x%x), list restarted", hc->name, sts);
     }
     wr(e, STS, STS_ADVANCED);
     e->linked = 0;
@@ -246,6 +268,14 @@ static int ehci_bulk(usb_hc_t *hc, usb_device_t *dev, usb_ep_t *ep, void *data, 
     }
     qh_fill(&m->work, dev, ep->addr, ep->mps, dev->speed == USB_HIGH ? 4u << 28 : 0, 0);
     int r = run(hc, dev, n, 0, n - 1, len, in, ep->toggle ? Q_TOGGLE : 0, ms);
+    /* Sıra biti ancak denetleyici QH'yi bıraktığını onaylayınca kesindir (4.8.2). Erken okunan eski değerle
+     * gönderilen paketi aygıt "yineleme" sanıp atar: yazma başarılı görünür ama diske eski tamponu iner. */
+    uint32_t early = m->work.token;
+    if (unlink_work(hc) < 0) return USB_ERR;
+    if (((early ^ m->work.token) & Q_TOGGLE) && !e->late_toggle) {
+        e->late_toggle = 1;
+        kinfo("usb", "%s: the data toggle is written back late on this controller (handled)", hc->name);
+    }
     ep->toggle = (m->work.token & Q_TOGGLE) != 0;
     for (int i = 0; in && i < r; i++) ((uint8_t *)data)[i] = e->bounce[i];
     return r;
@@ -384,6 +414,7 @@ static int ehci_start(usb_hc_t *hc) {
     ehci_t *e = (ehci_t *)hc->priv;
     ehci_mem_t *m = e->mem;
     take_from_bios(hc);
+    e->linked = 0;
     wr(e, CMD, rd(e, CMD) & ~(CMD_RUN | CMD_PERIODIC | CMD_ASYNC));
     if (wait_reg(e, STS, STS_HALTED, STS_HALTED, 100) < 0) return -1;
     wr(e, CMD, CMD_RESET);
@@ -416,9 +447,16 @@ static int ehci_start(usb_hc_t *hc) {
     return 0;
 }
 
+/* Test: onay kaybolmuş gibi. Çağıran denetleyici kilidini tutar */
+static void ehci_lose_ack(usb_hc_t *hc) {
+    ehci_t *e = (ehci_t *)hc->priv;
+    if (unlink_work(hc) == 0) e->linked = 2;
+}
+
 static const usb_hc_ops_t g_ehci_ops = {
     .start = ehci_start, .control = ehci_control, .bulk = ehci_bulk, .intr_open = ehci_intr_open, .intr_close = ehci_intr_close,
     .poll = ehci_poll, .port_connected = ehci_port_connected, .port_reset = ehci_port_reset,
+    .lose_ack = ehci_lose_ack,
 };
 
 void ehci_probe(const pci_device_t *pci) {

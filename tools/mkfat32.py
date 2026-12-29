@@ -239,9 +239,10 @@ def build():
     home = {name: files for name, files in home.items() if files}
     if home:
         root["users"] = {"system": home}
+    images = root["images"] = {}                     # açılış ekranı, duvar kağıdı ve simgeler
     for name, src, w, h in PICTURES:
         try:
-            root[name] = picture(os.path.join("assets", src), w, h)
+            images[name] = picture(os.path.join("assets", src), w, h)
         except OSError as e:
             print(f"WARNING: {src} okunamadi, atlandi: {e}")
     volume = Volume()

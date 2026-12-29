@@ -1647,3 +1647,37 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
 - [ ] Denemenin sonunda sistem çalışırken **reset düğmesine** basıp yeniden açmak (fişi çekmeden): `boot-1.log` içinde "kept in RAM" satırı varsa H55 belleği silmiyor demektir.
       Donma ya da panik olursa da fiş çekilmez, reset'e basılır
 - [ ] Kapatırken menüden kapatmak: güç gerçekten kesiliyor mu
+
+**İlk 64 bit deneme (2026-12-29):**
+
+- [x] 64 bit imaj H55'te açıldı: 4 çekirdek, 5879 MB, masaüstü, klavye, fare, ağ ve telnet çalıştı
+- [x] Ses karttan ilk kez duyuldu (ALC662, arka çıkış; `sound.log`: geç yazma yok)
+- [x] Güç tuşuyla kapatma güç kesiyor
+- [ ] Reset düğmesi ekranda bir şey değiştirmedi: kablosu takılı olmayabilir. RAM'de saklanan günlük bu yüzden denenemedi
+- [ ] `sudo testall` 317/367: "fat32" testinden sonra USB bellek okunamaz oldu. Bellek Mint'te de `boot.log`, `sound.log` ve
+      `test.log` dosyalarının sonunu okurken "Input/output error" verdi. Belleğin kopyası incelendi: bellek okunuyor, FAT'in
+      1. kopyasında 196. sektörün ve 25176. kümenin yerinde `var/log` klasörünün içeriği var; 2. kopya sağlam. Kopma, testlerin
+      405. saniyesinde, günlük diske yazılırken olmuş
+
+### 49.3 Kopan USB diskten geri dönme (2026-12-29)
+
+- [x] Denetleyicinin onayı kaybolursa liste yeniden başlar (önce denetleyici kalıcı olarak kapatılıyordu)
+- [x] EHCI: sıra biti (toggle) denetleyici QH'yi bıraktığını onayladıktan sonra okunur. Erken okunan eski değerle gönderilen veriyi
+      bellek yineleme sanıp atabilir; yanlış yazmaların en olası nedeni budur ama kartta henüz doğrulanmadı.
+      Kart bu durumu yaşarsa günlükte "data toggle is written back late" satırı çıkar
+- [x] Yanıt vermeyen belleğin portu sıfırlanır; aynı adresle kaldığı yerden sürer
+- [x] Donanım hatasıyla duran denetleyici yeniden başlatılır (en çok 5 kez)
+- [x] Kopup geri gelen sistem belleği `/disk/fat0` olarak yeniden bağlanır; o sırada açık dosyalar hata alır
+- [x] Okunamayan disk "dosya yok" yerine "Input/output error" gösterir
+- [x] `make test DISK=usb`: bütün kernel testleri USB bellekten açılan sistemde
+- [ ] Bunları H55'te denemek (`testall` içindeki "usb-hata" grubu)
+- [ ] Disk tamamen koptuğunda son günlük satırlarını ekranda gösterecek bir yol (reset çalışmadığı için)
+- [x] Kökteki 15 PNG tek klasöre alındı: `/disk/fat0/images` (kendi duvar kağıdın için artık `images/wallpaper.jpg`)
+
+### 49.4 Açılış ve kapanış ekranı, diskler (2026-12-29)
+
+- [x] Fare imleci açılış resminden önce görünmez; masaüstü ya da giriş ekranı çizilince çıkar
+- [x] Kapatma ve yeniden başlatma: "Kapatılıyor..." yazısı hemen çıkar (sistemin dilinde), ses ondan sonra çalar
+- [x] Kapanırken programlar durdurulur, sonra günlük ve bekleyen yazmalar diske iner. Kapatılamazsa masaüstü geri gelir
+- [ ] ★ Kapanmadan önce programlara haber vermek: kaydedilmemiş belge varsa Metin Düzenleyici sorsun
+- [ ] ★ Gezginin "Sürücüler" bölümünde SATA diskleri ve bölümlerini (ad, boyut, tür) göstermek; açılamayanlara "desteklenmiyor" yazmak

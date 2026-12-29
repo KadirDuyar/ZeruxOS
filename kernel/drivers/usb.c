@@ -63,8 +63,35 @@ static void hc_lock(usb_hc_t *hc) {
 
 static void hc_unlock(usb_hc_t *hc) { hc->owner = NULL; }
 
+/* Sıfırlanan cihaz 0 adresini dinler: aynı anda en çok bir tane olabilir */
+static task_t       *volatile g_reset_owner;
+static usb_device_t *volatile g_reset_dev;      /* tanınmış bir cihaz sıfırlanıyorsa */
+
+static void reset_lock(usb_device_t *dev) {
+    for (;;) {
+        uint32_t fl = irq_save();
+        int free = !g_reset_owner;
+        if (free) { g_reset_owner = task_get_current(); g_reset_dev = dev; }
+        irq_restore(fl);
+        if (free) return;
+        task_sleep_ms(10);
+    }
+}
+
+static void reset_unlock(void) {
+    uint32_t fl = irq_save();
+    if (g_reset_owner == task_get_current()) { g_reset_dev = NULL; g_reset_owner = NULL; }
+    irq_restore(fl);
+}
+
+int usb_port_busy(const usb_hc_t *hc, const usb_device_t *parent, uint8_t port) {
+    const usb_device_t *d = g_reset_dev;
+    return d && d->hc == hc && d->parent == parent && d->port == port;
+}
+
 /* Yarıda kalan aktarım, bir sonrakinin başında denetleyiciden sökülür */
 void usb_release_locks_of(task_t *t) {
+    if (t && g_reset_owner == t) { g_reset_dev = NULL; g_reset_owner = NULL; }
     for (uint32_t i = 0; t && i < g_hcs; i++) if (g_hc[i].owner == t) g_hc[i].owner = NULL;
 }
 
@@ -96,6 +123,14 @@ int usb_clear_halt(usb_device_t *dev, usb_ep_t *ep) {
     int r = usb_control(dev, USB_RT_DIR_OUT | USB_RT_RECIP_EP, USB_REQ_CLEAR_FEATURE, 0, ep->addr, NULL, 0);
     if (r >= 0) ep->toggle = 0;
     return r;
+}
+
+int usb_lose_ack(usb_device_t *dev) {
+    if (!dev->hc->ops->lose_ack) return -1;
+    hc_lock(dev->hc);
+    dev->hc->ops->lose_ack(dev->hc);
+    hc_unlock(dev->hc);
+    return 0;
 }
 
 int usb_intr_open(usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *ctx) {
@@ -145,6 +180,10 @@ static usb_device_t *child_of(const usb_hc_t *hc, const usb_device_t *parent, ui
     return NULL;
 }
 
+static int port_connected(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int *changed) {
+    return parent ? usb_hub_connected(parent, port, changed) : hc->ops->port_connected(hc, port, changed);
+}
+
 static void mark_gone(usb_device_t *dev) {
     dev->gone = 1;                                       /* bekleyen aktarımlar hemen bırakır */
     for (int i = 0; i < USB_MAX_DEVICES; i++) if (g_dev[i].used && g_dev[i].parent == dev) mark_gone(&g_dev[i]);
@@ -160,6 +199,27 @@ static void remove_device(usb_device_t *dev) {
         kinfo("usb", "%s: device %u removed", dev->hc->name, dev->address);
     }
     dev->used = 0;
+}
+
+int usb_device_reset(usb_device_t *dev) {
+    int r = -1, changed;
+    if (g_panic) return -1;
+    reset_lock(dev);
+    for (int tries = 0; tries < 3 && r < 0 && !dev->gone && dev->hc->running; tries++) {
+        usb_speed_t speed;
+        if ((dev->parent ? usb_hub_reset(dev->parent, dev->port, &speed) : dev->hc->ops->port_reset(dev->hc, dev->port, &speed)) < 0 ||
+            speed != dev->speed) continue;
+        /* 0 adresiyle konuşan bir kopya: görev burada öldürülürse dev'in adresi bozulmaz */
+        usb_device_t zero_addr = *dev;
+        zero_addr.address = 0;
+        if (usb_control(&zero_addr, USB_RT_DIR_OUT, USB_REQ_SET_ADDRESS, dev->address, 0, NULL, 0) < 0) continue;
+        task_sleep_ms(10);
+        r = usb_control(dev, USB_RT_DIR_OUT, USB_REQ_SET_CONFIGURATION, dev->config, 0, NULL, 0) < 0 ? -1 : 0;
+    }
+    /* Sıfırlama portta "değişti" bitini kurmuş olabilir: usbd bunu çıkarılma sanmasın */
+    if (r == 0) port_connected(dev->hc, dev->parent, dev->port, &changed);
+    reset_unlock();
+    return r;
 }
 
 static int assign_address(usb_device_t *dev) {
@@ -184,7 +244,9 @@ static int identify(usb_device_t *dev) {
     uint8_t m = dd.bMaxPacketSize0;
     if (m != 8 && m != 16 && m != 32 && m != 64) return -1;
     dev->mps0 = m;
-    if (assign_address(dev) < 0 || get_descriptor(dev, USB_DESC_DEVICE, &dd, sizeof(dd)) < (int)sizeof(dd)) return -1;
+    if (assign_address(dev) < 0) return -1;
+    reset_unlock();                                      /* 0 adresi boşaldı; sürücüler sıfırlama isteyebilir */
+    if (get_descriptor(dev, USB_DESC_DEVICE, &dd, sizeof(dd)) < (int)sizeof(dd)) return -1;
     dev->vendor  = dd.idVendor;
     dev->product = dd.idProduct;
     dev->cls     = dd.bDeviceClass;
@@ -196,6 +258,7 @@ static int identify(usb_device_t *dev) {
     if (got < (int)sizeof(*head)) return -1;
     int n = usb_parse_config(cfg, (uint32_t)got, iface, USB_MAX_IFACES);
     if (usb_control(dev, USB_RT_DIR_OUT, USB_REQ_SET_CONFIGURATION, head->bConfigurationValue, 0, NULL, 0) < 0) return -1;
+    dev->config = head->bConfigurationValue;
     if (n && !dev->cls) dev->cls = iface[0].cls;
 
     char where[8] = "port";
@@ -234,10 +297,6 @@ static usb_device_t *new_device(usb_hc_t *hc, usb_device_t *parent, uint8_t port
     return dev;
 }
 
-static int port_connected(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int *changed) {
-    return parent ? usb_hub_connected(parent, port, changed) : hc->ops->port_connected(hc, port, changed);
-}
-
 void usb_port_update(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int connected, int changed, uint32_t *failed) {
     usb_device_t *dev = child_of(hc, parent, port);
     if (dev && (!connected || changed)) {                /* çekildi ya da hızla değiştirildi */
@@ -253,9 +312,12 @@ void usb_port_update(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int conne
         int again;
         task_sleep_ms(100);                              /* temas otursun (USB 2.0 7.1.7.3) */
         if (port_connected(hc, parent, port, &again) != 1) return;
-        if ((parent ? usb_hub_reset(parent, port, &speed) : hc->ops->port_reset(hc, port, &speed)) < 0) continue;
-        if (!(dev = new_device(hc, parent, port, speed))) break;
-        if (identify(dev) == 0) return;
+        reset_lock(NULL);
+        if ((parent ? usb_hub_reset(parent, port, &speed) : hc->ops->port_reset(hc, port, &speed)) < 0) { reset_unlock(); continue; }
+        if (!(dev = new_device(hc, parent, port, speed))) { reset_unlock(); break; }
+        int r = identify(dev);
+        reset_unlock();
+        if (r == 0) return;
         mark_gone(dev);
         remove_device(dev);
     }
@@ -274,15 +336,29 @@ int usb_device_info(uint32_t index, usb_device_t *out) {
 
 /* ── usbd ───────────────────────────────────────────────────────────────── */
 
+#define MAX_RESTARTS 5
+
+/* Donanım hatasıyla duran denetleyici: arkasındaki her şey kaldırılır, baştan başlatılınca yeniden tanınır */
+static void restart_hc(usb_hc_t *hc) {
+    for (int i = 0; i < USB_MAX_DEVICES; i++)
+        if (g_dev[i].used && g_dev[i].hc == hc && !g_dev[i].parent) { mark_gone(&g_dev[i]); remove_device(&g_dev[i]); }
+    hc->failed = 0;
+    if (hc->ops->start(hc) < 0) { kerr("usb", "%s: controller did not restart", hc->name); return; }
+    hc->running = 1;
+    kwarn("usb", "%s: controller restarted", hc->name);
+}
+
 static void usbd_thread(void) {
     for (uint32_t i = 0; i < g_hcs; i++) {
-        if (g_hc[i].ops->start(&g_hc[i]) < 0) { kerr("usb", "%s: controller did not start", g_hc[i].name); continue; }
+        if (g_hc[i].ops->start(&g_hc[i]) < 0) { kerr("usb", "%s: controller did not start", g_hc[i].name); g_hc[i].restarts = MAX_RESTARTS; continue; }
         g_hc[i].running = 1;
         kinfo("usb", "%s: %u ports", g_hc[i].name, g_hc[i].ports);
     }
     for (;;) {
         for (uint32_t i = 0; i < g_hcs; i++) {
+            if (!g_hc[i].running && g_hc[i].restarts < MAX_RESTARTS) { g_hc[i].restarts++; restart_hc(&g_hc[i]); }
             for (uint8_t p = 1; g_hc[i].running && p <= g_hc[i].ports; p++) {
+                if (usb_port_busy(&g_hc[i], NULL, p)) continue;
                 int changed = 0, on = g_hc[i].ops->port_connected(&g_hc[i], p, &changed);
                 usb_port_update(&g_hc[i], NULL, p, on, changed, &g_hc[i].failed);
             }

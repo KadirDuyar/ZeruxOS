@@ -249,12 +249,16 @@ void vbe_flush_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
     }
 }
 
+static int g_cursor;
+
+void vbe_show_cursor(int on) { g_cursor = on; }
+
 void vbe_refresh_screen(void) {
     if (!g_vbe_enabled) return;
 
     extern int32_t mouse_x, mouse_y;
-    int32_t mx = mouse_x;
-    int32_t my = mouse_y;
+    int32_t mx = g_cursor ? mouse_x : -10000;        /* gizliyken ekranın dışında */
+    int32_t my = g_cursor ? mouse_y : -10000;
 
     /* The cursor moves almost every frame and nothing above this file
      * knows to mark it dirty, so it marks its own old + new footprint

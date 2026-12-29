@@ -175,7 +175,7 @@ typedef struct usb_device {
     uint16_t           mps0;
     uint8_t            tt_hub, tt_port;  /* yavaş cihaz hızlı hub'ın arkasındaysa çeviriyi yapan hub */
     uint16_t           vendor, product;
-    uint8_t            cls;
+    uint8_t            cls, config;      /* config: seçilen yapılandırma */
     struct usb_hc     *hc;
     struct usb_device *parent;           /* NULL: denetleyicinin kendi portu */
     struct { const usb_driver_t *drv; void *state; } bind[USB_MAX_IFACES];
@@ -194,6 +194,7 @@ typedef struct {
     void (*poll)(struct usb_hc *hc);     /* zamanlayıcı kesmesi */
     int  (*port_connected)(struct usb_hc *hc, uint8_t port, int *changed);
     int  (*port_reset)(struct usb_hc *hc, uint8_t port, usb_speed_t *speed);
+    void (*lose_ack)(struct usb_hc *hc); /* yalnızca test; NULL olabilir */
 } usb_hc_ops_t;
 
 typedef struct usb_hc {
@@ -201,7 +202,8 @@ typedef struct usb_hc {
     void              *priv;
     char               name[8];
     uint8_t            ports;
-    volatile uint8_t   running;
+    volatile uint8_t   running;          /* 0: başlamadı ya da durdu (usbd yeniden başlatır) */
+    uint8_t            restarts;
     uint32_t           max_bulk;         /* bir bulk çağrısında en çok bayt */
     uint32_t           failed;           /* tanınamayan cihazın durduğu portlar (bit) */
     uint32_t           addr_used[4];     /* 1..127 */
@@ -229,6 +231,11 @@ int  usb_control(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, u
 int  usb_control_panic(usb_device_t *dev, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *data, uint16_t len);
 int  usb_bulk(usb_device_t *dev, usb_ep_t *ep, void *data, uint32_t len, uint32_t ms);
 int  usb_clear_halt(usb_device_t *dev, usb_ep_t *ep);
+/* Yanıt vermeyen cihazın portunu sıfırlar, aynı adres ve ayarla geri getirir: 0 | -1.
+ * Uçların sıra bitini (toggle) çağıran sıfırlar. Kesme ucu açık cihazda kullanılmaz. */
+int  usb_device_reset(usb_device_t *dev);
+int  usb_port_busy(const usb_hc_t *hc, const usb_device_t *parent, uint8_t port);     /* şu an sıfırlanıyor */
+int  usb_lose_ack(usb_device_t *dev);    /* yalnızca test: 0 | -1 (denetleyici desteklemiyor) */
 int  usb_intr_open(usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *ctx);
 
 /* done(ctx) != 0 olana kadar bekler: 0 | USB_TIMEOUT | USB_GONE. Önce sırasını vererek, 30 ms sonra uyuyarak */
@@ -242,6 +249,9 @@ int  usb_parse_config(const uint8_t *buf, uint32_t len, usb_iface_t *out, int ma
 
 /* Sınıf sürücüleri */
 extern const usb_driver_t g_usb_hub_driver, g_usb_hid_driver, g_usb_msc_driver;
+struct blk_dev;
+int  usb_msc_test_reset(const struct blk_dev *b);          /* test: portunu sıfırla */
+usb_device_t *usb_msc_device(const struct blk_dev *b);     /* test: bu disk USB bellekse cihazı, değilse NULL */
 void usb_hub_service(void);              /* usbd: port değişiklikleri */
 int  usb_hub_connected(usb_device_t *hub, uint8_t port, int *changed);
 int  usb_hub_reset(usb_device_t *hub, uint8_t port, usb_speed_t *speed);

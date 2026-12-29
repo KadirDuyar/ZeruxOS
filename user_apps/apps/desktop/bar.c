@@ -213,6 +213,7 @@ static void click(int32_t x, int32_t y) {
         /* Yanlışlıkla kapanmasın: ilk tık onay ister, ikincisi yapar */
         if (g_armed != hit) { g_armed = hit; g_armed_ms = uptime_ms(); return; }
         g_armed = HIT_NONE;
+        kctl(hit == HIT_SHUTDOWN ? "shutdown screen" : "reboot screen", 0, 0);     /* yazı hemen, ses onun ardından */
         goodbye();
         if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error(tr("Cannot shut down"));
         return;
@@ -227,12 +228,12 @@ static void click(int32_t x, int32_t y) {
 int bar_open(int32_t sw) {
     if (zui_win_open(&g_bar, "Top bar", 0, 0, sw, BAR_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
                      ZX_WIN_LAYER_TASKBAR) < 0) return -1;
-    zui_surface_t *net = zui_png_load("/disk/fat0/network.png");
+    zui_surface_t *net = zui_png_load("/disk/fat0/images/network.png");
     g_net = zui_image_shrink(net, 20);
     zui_image_destroy(net);
-    g_logo = zui_png_load("/disk/fat0/logo.png");
-    g_rst = zui_png_load("/disk/fat0/restart.png");
-    g_off = zui_png_load("/disk/fat0/shutdown.png");
+    g_logo = zui_png_load("/disk/fat0/images/logo.png");
+    g_rst = zui_png_load("/disk/fat0/images/restart.png");
+    g_off = zui_png_load("/disk/fat0/images/shutdown.png");
     sound_info(&g_snd);
     g_saved = g_snd;
     bar_tick(1);

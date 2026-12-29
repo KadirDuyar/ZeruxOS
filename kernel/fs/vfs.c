@@ -131,7 +131,19 @@ vfs_node_t* vfs_get_mount_info(uint32_t index, const char **out_path) {
  * vfs_lookup() — Path Çözümleme (örn. "/dev/serial0" -> serial0 vnode)
  * =============================================================================
  */
+/* Diskten okunamayan klasör "dosya yok" gibi görünmesin: finddir nedeni göreve yazar */
+void vfs_set_lookup_error(int err) {
+    task_t *t = task_get_current();
+    if (t) t->lookup_err = err;
+}
+
+int vfs_lookup_error(void) {
+    task_t *t = task_get_current();
+    return t && t->lookup_err ? t->lookup_err : -ZX_ENOENT;
+}
+
 vfs_node_t* vfs_lookup(const char *path) {
+    vfs_set_lookup_error(-ZX_ENOENT);
     if (!path || path[0] != '/') return NULL;
 
     /* 1. En uzun eşleşen mount noktasını bul */
@@ -456,7 +468,7 @@ static int vfs_dir_op(const char *abs_path, int which) {
     if (r < 0) return r;
 
     vfs_node_t *dir = vfs_lookup(parent);
-    if (!dir) return -ZX_ENOENT;
+    if (!dir) return vfs_lookup_error();
     if (vfs_node_type(dir) != VFS_DIRECTORY) return -ZX_ENOTDIR;
     if (!dir->ops) return -ZX_EROFS;
 
@@ -483,8 +495,8 @@ int vfs_rename(const char *abs_old, const char *abs_new) {
     if (r == 0) r = vfs_split_parent(abs_new, nparent, sizeof(nparent), nname, sizeof(nname));
     if (r < 0) return r;
 
-    vfs_node_t *od = vfs_lookup(oparent), *nd = vfs_lookup(nparent);
-    if (!od || !nd) return -ZX_ENOENT;
+    vfs_node_t *od = vfs_lookup(oparent), *nd = od ? vfs_lookup(nparent) : NULL;
+    if (!od || !nd) return vfs_lookup_error();
     if (vfs_node_type(od) != VFS_DIRECTORY || vfs_node_type(nd) != VFS_DIRECTORY) return -ZX_ENOTDIR;
     if (!od->ops || !od->ops->rename) return -ZX_EROFS;
     if (!nd->ops || nd->ops->rename != od->ops->rename) return -ZX_EXDEV;

@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     zui_menu_add(&menu, 12, "Pasif Seçenek", 1);
     zui_menu_add(&menu, 13, "Kapat", 0);
 
-    zui_surface_t *logo = zui_png_load("/disk/fat0/logo.png");
+    zui_surface_t *logo = zui_png_load("/disk/fat0/images/logo.png");
     const char *status = "Sağ tıklayarak veya Menü düğmesiyle menüyü açın.";
     draw_demo(&win, btns, &tb, &menu, status, logo);
 

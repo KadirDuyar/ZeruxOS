@@ -178,8 +178,9 @@ RUN_COPY  = cp -f $(DISK_IMAGE) $(RUN_IMAGE).yeni && mv -f $(RUN_IMAGE).yeni $(R
 DISK ?= ide
 QEMU_ide  =
 QEMU_ahci = -machine q35
-ifeq ($(filter $(DISK),ide ahci),)
-$(error DISK=$(DISK): ide ya da ahci olmali)
+QEMU_usb  = -device usb-ehci,id=ehci -device usb-storage,bus=ehci.0,drive=sistem,bootindex=1
+ifeq ($(filter $(DISK),ide ahci usb),)
+$(error DISK=$(DISK): ide, ahci ya da usb olmali (usb: yalnizca make test))
 endif
 
 # Ses kartı. Bilgisayarda PulseAudio/PipeWire varsa hoparlörden duyulur. Örnek: make run SOUND=none, SOUND=alsa
@@ -232,8 +233,11 @@ clean:
 # Kernel önce kendi testlerini, ardından abitest.elf ve systest.elf'i
 # çalıştırır ve başarısız test sayısını isa-debug-exit aygıtına yazar.
 # Tam çıktı: build/test.log
+comma        := ,
 TEST_IMAGE   := zerux-test.img
 TEST_TIMEOUT ?= 300
+# make test DISK=usb: hedef makinedeki gibi USB bellekten açılır; "usb-hata" testleri yalnızca burada çalışır
+TEST_DRIVE   := $(if $(filter usb,$(DISK)),if=none$(comma)id=sistem$(comma))
 
 test: check64 $(DISK_IMAGE)
 	cp $(DISK_IMAGE) $(TEST_IMAGE)
@@ -241,7 +245,7 @@ test: check64 $(DISK_IMAGE)
 	dd if=$(BUILD_DIR)/fat32_test.img of=$(TEST_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 	@rm -f $(BUILD_DIR)/test.log
 	@echo "[TEST] QEMU calisiyor (en fazla $(TEST_TIMEOUT) sn)..."
-	@timeout $(TEST_TIMEOUT) $(QEMU) $(QEMU_$(DISK)) -drive format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
+	@timeout $(TEST_TIMEOUT) $(QEMU) $(QEMU_$(DISK)) -drive $(TEST_DRIVE)format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
 		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16 \
 		-serial file:$(BUILD_DIR)/test.log -debugcon file:$(BUILD_DIR)/test-debug.log -netdev user,id=n1 -device rtl8139,netdev=n1 \
 		-device isa-ide,id=ek,iobase=0x1e8,iobase2=0x3ee,irq=10 -device ide-hd,drive=ekdisk,bus=ek.0 \

@@ -107,7 +107,7 @@ static int elf_load_image(const char *abs_path, page_directory_t **out_pdir,
     if (allowed == 0) allowed = sec_check_exec(abs_path);
     if (allowed < 0) return allowed;
     vfs_node_t *node = vfs_lookup(abs_path);
-    if (!node) return -ZX_ENOENT;
+    if (!node) return vfs_lookup_error();
     if (vfs_node_type(node) == VFS_DIRECTORY) return -ZX_EACCES;
     if (vfs_node_type(node) != VFS_FILE) return -ZX_ENOEXEC;
 
