@@ -6,6 +6,7 @@
  */
 #include "syscall.h"
 #include "string.h"
+#include "stdlib.h"
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -38,6 +39,7 @@ void pthread_exit(void *ret) {
         t->key[i] = 0;
         if (v && g_destroy[i]) g_destroy[i](v);
     }
+    __malloc_thread_end();
     t->ret = ret;
     int bare = !__sync_bool_compare_and_swap(&t->state, RUNNING, FINISHED);
     syscall3(ZX_SYS_THREAD, ZX_THREAD_EXIT, bare ? (intptr_t)t->map : 0, bare ? (intptr_t)t->map_len : 0);
