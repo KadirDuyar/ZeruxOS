@@ -9,8 +9,12 @@
 #include "string.h"
 #include "lang.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 
 __thread int errno;
 
@@ -64,6 +68,16 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, long offset) {
 int munmap(void *addr, size_t len)             { return sc_ret(syscall2(ZX_SYS_MUNMAP, (intptr_t)addr, (intptr_t)len)); }
 int madvise(void *addr, size_t len, int advice) { return sc_ret(syscall3(ZX_SYS_MADVISE, (intptr_t)addr, (intptr_t)len, advice)); }
 int mprotect(void *addr, size_t len, int prot) { return sc_ret(syscall3(ZX_SYS_MPROTECT, (intptr_t)addr, (intptr_t)len, prot)); }
+int epoll_create1(int flags)                  { return sc_ret(syscall3(ZX_SYS_FD_NEW, ZX_FD_EPOLL, 0, flags)); }
+int eventfd(unsigned count, int flags)        { return sc_ret(syscall3(ZX_SYS_FD_NEW, ZX_FD_EVENTFD, (intptr_t)count, flags)); }
+int epoll_ctl(int epfd, int op, int fd, struct epoll_event *ev) {
+    struct zx_epoll_ctl c = { fd, ev ? ev->events : 0, ev ? ev->data.u64 : 0 };
+    return sc_ret(syscall3(ZX_SYS_EPOLL_CTL, epfd, op, (intptr_t)&c));
+}
+int epoll_wait(int epfd, struct epoll_event *evs, int max, int timeout_ms) {
+    struct zx_epoll_wait w = { (uintptr_t)evs, max, timeout_ms };
+    return sc_ret(syscall2(ZX_SYS_EPOLL_WAIT, epfd, (intptr_t)&w));
+}
 int memfd_create(const char *name, unsigned flags) {
     (void)name;
     return flags ? sc_ret(-EINVAL) : sc_ret(syscall1(ZX_SYS_SHM, ZX_SHM_CREATE));
@@ -86,6 +100,25 @@ int lseek(int fd, int offset, int whence)     { return sc_ret(syscall3(SYS_LSEEK
 int dup(int fd)                               { return sc_ret(syscall1(SYS_DUP, fd)); }
 int dup2(int oldfd, int newfd)                { return sc_ret(syscall2(SYS_DUP2, oldfd, newfd)); }
 int pipe(int fds[2])                          { return sc_ret(syscall1(SYS_PIPE, (intptr_t)fds)); }
+int fcntl(int fd, int cmd, ...) {
+    va_list ap;
+    va_start(ap, cmd);
+    int arg = cmd == F_GETFD || cmd == F_GETFL ? 0 : va_arg(ap, int);
+    va_end(ap);
+    return sc_ret(syscall3(ZX_SYS_FCNTL, fd, cmd, arg));
+}
+/* Yeni açılmış fd'ye O_NONBLOCK ve O_CLOEXEC uygular */
+static void fd_apply(int fd, int flags) {
+    if (flags & O_NONBLOCK) fcntl(fd, F_SETFL, O_NONBLOCK);
+    if (flags & O_CLOEXEC) fcntl(fd, F_SETFD, FD_CLOEXEC);
+}
+int pipe2(int fds[2], int flags) {
+    if (flags & ~(O_NONBLOCK | O_CLOEXEC)) return sc_ret(-EINVAL);
+    if (pipe(fds) < 0) return -1;
+    fd_apply(fds[0], flags);
+    fd_apply(fds[1], flags);
+    return 0;
+}
 int unlink(const char *path)                  { return sc_ret(syscall1(SYS_UNLINK, (intptr_t)path)); }
 int mkdir(const char *path)                   { return sc_ret(syscall1(SYS_MKDIR, (intptr_t)path)); }
 int pcm_open(void)                            { return sc_ret(syscall0(ZX_SYS_PCM_OPEN)); }
@@ -248,6 +281,23 @@ int accept(int sockfd, struct sockaddr *addr, unsigned int *addrlen) {
     return sc_ret(syscall3(SYS_ACCEPT, sockfd, (intptr_t)addr, (intptr_t)addrlen));
 }
 
+int accept4(int sockfd, struct sockaddr *addr, unsigned int *addrlen, int flags) {
+    if (flags & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) return sc_ret(-EINVAL);
+    int fd = accept(sockfd, addr, addrlen);
+    if (fd >= 0) fd_apply(fd, flags);
+    return fd;
+}
+
+int getsockopt(int sockfd, int level, int name, void *val, unsigned int *len) {
+    if (level != SOL_SOCKET || name != SO_ERROR) return sc_ret(-ENOPROTOOPT);
+    if (!val || !len || *len < sizeof(int)) return sc_ret(-EINVAL);
+    int e = sc_ret(syscall1(ZX_SYS_SOCK_ERROR, sockfd));
+    if (e < 0) return -1;
+    *(int *)val = e;
+    *len = sizeof(int);
+    return 0;
+}
+
 int connect(int sockfd, const struct sockaddr *addr, unsigned int addrlen) {
     return sc_ret(syscall3(SYS_CONNECT, sockfd, (intptr_t)addr, (int)addrlen));
 }
@@ -311,6 +361,11 @@ const char *strerror(int e) {
         case EPROTONOSUPPORT: return tr("Protocol not supported (no HTTPS)");
         case EOPNOTSUPP:   return tr("Not supported on this socket");
         case EADDRINUSE:   return tr("Port in use");
+        case ENOPROTOOPT:  return tr("Option not available");
+        case ECONNRESET:   return tr("Connection reset");
+        case EISCONN:      return tr("Already connected");
+        case EALREADY:
+        case EINPROGRESS:  return tr("Connecting");
         case ENOTCONN:     return tr("Not connected");
         case ETIMEDOUT:    return tr("Timed out: no response");
         case ECONNREFUSED: return tr("Connection refused");

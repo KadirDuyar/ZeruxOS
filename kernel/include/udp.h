@@ -48,5 +48,6 @@ int  udp_sock_connect(int id, uint32_t ip, uint16_t port);       /* yalnızca bu
 int  udp_sock_send(int id, const void *buf, uint32_t len, uint32_t ip, uint16_t port);
 int  udp_sock_recv(int id, void *buf, uint32_t len, uint32_t *ip, uint16_t *port, bool wait);
 int  udp_sock_poll(int id, short events);
+uint32_t udp_sock_pulse(int id, short events);
 
 #endif /* UDP_H */

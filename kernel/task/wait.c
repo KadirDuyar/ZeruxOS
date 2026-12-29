@@ -13,6 +13,7 @@ void init_waitqueue_head(wait_queue_head_t *q) {
     if (q) {
         q->head = NULL;
         q->tail = NULL;
+        q->seq  = 0;
     }
 }
 
@@ -73,6 +74,7 @@ void wake_up(wait_queue_head_t *q) {
     if (!q) return;
     uint32_t fl = irq_save();
     if (q->head) wake_first(q);
+    q->seq++;
     poll_notify(q);
     irq_restore(fl);
 }
@@ -81,6 +83,7 @@ void wake_up_all(wait_queue_head_t *q) {
     if (!q) return;
     uint32_t fl = irq_save();
     while (q->head) wake_first(q);
+    q->seq++;
     poll_notify(q);
     irq_restore(fl);
 }

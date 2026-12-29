@@ -126,7 +126,8 @@ typedef struct {
     uint8_t     retry_count;
     uint32_t    rto;            /* Retransmission Timeout */
     uint32_t    smoothed_rtt;
-    uint32_t    retransmit_deadline;
+    uint32_t    connect_deadline;   /* SYN_SENT: bu ana dek yanıt gelmezse ETIMEDOUT */
+    int         error;              /* bekleyen hata (errno): connect() ya da SO_ERROR alır */
     
     /* Server / Listen fields */
     int         parent_socket;  /* -1 if not a child */
@@ -156,10 +157,13 @@ int tcp_socket_open(void);
 int tcp_bind(int socket_id, uint16_t local_port);
 int tcp_listen(int socket_id, int backlog);
 int tcp_accept(int socket_id);
+int tcp_take_error(int socket_id);    /* bekleyen hata | 0; sıfırlar */
+int tcp_connect_start(int socket_id, uint32_t dest_ip, uint16_t dest_port);     /* beklemez: 0 | -EINPROGRESS | -errno */
 int tcp_connect(int socket_id, uint32_t dest_ip, uint16_t dest_port);
 int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags);
 int tcp_recv(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags);
 int tcp_poll(int socket_id, short events);
+uint32_t tcp_pulse(int socket_id, short events);
 void tcp_close(int socket_id);
 void tcp_get_peer(int socket_id, uint32_t *ip, uint16_t *port);   /* karşı uç, host sırası */
 bool tcp_is_connected(uint32_t ip, uint16_t port, uint16_t local_port);

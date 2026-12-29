@@ -73,7 +73,7 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
 	$(BUILD_DIR)/blk.o $(BUILD_DIR)/disk.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
-	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/hda.o $(BUILD_DIR)/hda_codec.o $(BUILD_DIR)/pcm.o $(BUILD_DIR)/shm.o \
+	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/hda.o $(BUILD_DIR)/hda_codec.o $(BUILD_DIR)/pcm.o $(BUILD_DIR)/shm.o $(BUILD_DIR)/epoll.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
 	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
 	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/timer.o \

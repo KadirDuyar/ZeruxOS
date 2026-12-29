@@ -188,7 +188,7 @@ Kalıcı değişiklik `services.cfg` dosyasındadır; `service stop` yalnızca b
 `cfg/lang.cfg` (`LANG=en|tr`) arayüz dilidir, `LANG` ortam değişkeni önce gelir. Herkes okur; yazmak `ZX_CAP_USERS` ya da `ZX_CAP_SYSFILES` ister.
 Çeviriler `cfg/lang/<dil>.txt` içindedir: satır başına `İngilizce<TAB>çeviri`. `%` biçimleri uymayan satır kullanılmaz.
 
-`open` bayrakları: `O_RDONLY/WRONLY/RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`.
+`open` bayrakları: `O_RDONLY/WRONLY/RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NONBLOCK`, `O_CLOEXEC`.
 
 `O_TRUNC` dosyayı yerinde boşaltır (açık duran fd'ler aynı dosyayı görür). `O_RDONLY` fd'ye yazmak ve
 `O_WRONLY` fd'den okumak `EBADF` döndürür.
@@ -249,6 +249,26 @@ Programlar `pthread.h` kullanır; aşağıdakiler onun altındaki çağrılardı
 - Bir thread okurken başkası aynı fd'yi kapatırsa okuma sürer, dosya o çağrı bitince kapanır.
 - Süreler 10 ms'ye yuvarlanır (saat adımı).
 
+## `epoll` ve `eventfd` (74–76)
+
+C'de `<sys/epoll.h>` ve `<sys/eventfd.h>`; davranış Linux'taki gibidir, ayrı kaldığı yerler:
+
+- `epoll_create1`: 0 ya da `EPOLL_CLOEXEC`. Bir epoll başka bir epoll'e eklenemez (`-EINVAL`).
+- Boru, soket, `eventfd`, ses ve olay kanalı izlenir; dosya, `/wire` aygıtları ve konsol `-EPERM`.
+- Kayıt fd numarasına değil açık dosyaya bağlıdır: son kopyası kapanınca silinir.
+- `EPOLLET`: yeni bir şey oldukça bir kez. Program veriyi bitirip yeniden beklemeden yenisi gelse de bildirilir. `EPOLLONESHOT`, `EPOLLRDHUP` var.
+- Sistemde en çok 16384 kayıt (`-ENOSPC`). `EFD_NONBLOCK` değeri Linux'tan farklıdır (`O_NONBLOCK` gibi 0x4000).
+
+## `fcntl` ve beklemeyen bağlantı (77–78)
+
+C'de `<fcntl.h>`; `pipe2`, `accept4`, `getsockopt` libc'dedir. Bayrak değerleri Linux'tan farklıdır, adları kullan.
+
+- `O_NONBLOCK` açık dosyanındır, `dup` ile paylaşılır. Boru, TCP/UDP soketi, `eventfd` ve olay kanalı buna uyar (`-EAGAIN`); konsol kabul etmez (`-EINVAL`), dosyalar zaten beklemez.
+- `FD_CLOEXEC` fd numarasınındır, kopyaya geçmez. Başlatılan program (`spawn`) o fd'yi hiç görmez, `execve` kapatır.
+- `F_SETFL` yalnızca `O_NONBLOCK` ve `O_APPEND`'i değiştirir. Dosya kilitleri yok (`-EINVAL`).
+- Beklemeyen `connect`: `-EINPROGRESS`; bitince `POLLOUT`, olmazsa `POLLERR | POLLHUP`. Sonucu `getsockopt(SO_ERROR)` verir (`ZX_SYS_SOCK_ERROR`); başka seçenek yok (`-ENOPROTOOPT`). Yanıt 5 saniye beklenir.
+- `pipe2` ve `accept4` bayrağı fd açıldıktan sonra koyar: o arada başka thread `spawn` ederse fd çocuğa geçebilir. `open`, `socket`, `eventfd` ve `epoll_create1`'de bu aralık yoktur.
+
 ## Rastgele sayı (`ZX_SYS_RANDOM` 70)
 
 `getrandom_all(buf, boy)` ya da `/wire/random`: anahtar üretmeye uygun baytlar. Kernel kesmelerin geliş anından en az 256 bit belirsizlik
@@ -278,7 +298,7 @@ başarısız test sayısı.
 ## Bilinen sınırlar (sonraki aşamalar)
 
 - `fork` yok; `spawn` + `execve` var (posix_spawn modeli).
-- Sinyaller, kullanıcı/izin modeli, `O_CLOEXEC` yok (spawn tüm fd'leri miras verir).
+- Sinyaller, kullanıcı/izin modeli yok. `spawn`, `FD_CLOEXEC` olmayan bütün fd'leri miras verir.
 - Konsol stdin'i basit bir satır disiplini (yankı + backspace); GUI modunda tuşları odaktaki pencere alır.
   Gerçek tty katmanı Aşama 2'de kullanıcı shell'i ile gelecek.
 

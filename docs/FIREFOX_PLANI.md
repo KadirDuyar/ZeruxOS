@@ -168,7 +168,8 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 
 ### Aşama 5 — Yerel soket ve yardımcı dosyalar
 - [ ] `AF_UNIX`: `STREAM`, `SEQPACKET`, `socketpair`, adlı soket, `SCM_RIGHTS`
-- [ ] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine)
+- [x] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine) _(2026-12-29)_
+- [x] Beklemeyen fd'ler: `fcntl` (`F_GETFL/SETFL/GETFD/SETFD/DUPFD`), `O_CLOEXEC`, `pipe2`, `accept4`, beklemeyen `connect`, `SO_ERROR` _(2026-12-29; kilitler ve diğer soket seçenekleri yok)_
 - [ ] Bölüm 2.4'teki `/proc` ve `/dev` dosyaları
 - [x] CSPRNG: `getrandom`, `/dev/urandom` (kesme zamanları + TSC; i3-540'ta `RDRAND` yok). **HTTPS bundan önce açılmaz**
 - [ ] TCP hızı: pencere ölçekleme, hızlı yeniden gönderim, 256+ soket, bağlanırken beklememe
@@ -418,7 +419,7 @@ Yalnız `epoll_pwait` kapatıldığında 4 denemenin 3'ünde video testi süresi
 - [ ] ★★★ **Yerel soket:** `STREAM` ve `SEQPACKET`; `SCM_RIGHTS` 87 kez. X11 bağlantısı `@/tmp/.X11-unix/X…` soyut adresinden
 - [ ] ★★ **`memfd_create`:** mühür (`F_ADD_SEALS`) isteniyor _(2026-12-29: `memfd_create` ve `MAP_SHARED` var, mühür yok)_
 - [ ] ★★ **Dosya kilidi:** `F_SETLK` 281 kez (SQLite)
-- [ ] ★★ **epoll:** kenar tetikleme (`EPOLLET`) ve `EPOLLONESHOT`
+- [x] ★★ **epoll:** kenar tetikleme (`EPOLLET`) ve `EPOLLONESHOT` _(2026-12-29)_
 - [ ] ★★ **Netlink soketi** 44 kez açıldı (ağ kartı listesi). Kapatılarak denenmedi
 - [ ] ★★ **Saat:** yalnız 7 `clock_gettime` görüldü, çünkü Linux saati vDSO ile çağrısız verir. ZeruX'ta vDSO olmazsa gerçek sayı çok yüksek olur
 

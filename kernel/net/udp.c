@@ -318,6 +318,11 @@ int udp_sock_recv(int id, void *buf, uint32_t len, uint32_t *ip, uint16_t *port,
     return (int)len;
 }
 
+uint32_t udp_sock_pulse(int id, short events) {
+    const udp_sock_t *s = udp_sock(id);
+    return s && (events & POLLIN) ? s->rxq.seq : 0;
+}
+
 int udp_sock_poll(int id, short events) {
     udp_sock_t *s = udp_sock(id);
     if (!s) return POLLERR;

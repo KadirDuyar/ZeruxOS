@@ -63,6 +63,8 @@ static uint16_t tcp_get_ephemeral_port(void) {
     }
 }
 
+#define TCP_CONNECT_MS 5000      /* connect() yanıtı en çok bu kadar bekler */
+
 void tcp_init(void) {
     for (int i = 0; i < MAX_TCP_SOCKETS; i++) {
         g_tcp_sockets[i].active = false;
@@ -319,12 +321,30 @@ int tcp_accept(int socket_id) {
     return r;
 }
 
-static int tcp_connect_nl(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
+static int take_error(tcp_socket_t *sock) {
+    int e = sock->error;
+    sock->error = 0;
+    return e;
+}
+
+int tcp_take_error(int socket_id) {
+    uint32_t fl = irq_save();
+    int e = socket_id >= 0 && socket_id < MAX_TCP_SOCKETS ? take_error(&g_tcp_sockets[socket_id]) : 0;
+    irq_restore(fl);
+    return e;
+}
+
+static bool tcp_is_open(const tcp_socket_t *s) { return s->state == TCP_STATE_ESTABLISHED || s->state == TCP_STATE_CLOSE_WAIT; }
+
+static int tcp_connect_start_nl(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
     
     if (!sock->active) return -1;
-    if (sock->state != TCP_STATE_CLOSED) return -1;
+    if (sock->state == TCP_STATE_SYN_SENT) return -ZX_EALREADY;
+    if (tcp_is_open(sock)) return -ZX_EISCONN;
+    if (sock->state != TCP_STATE_CLOSED) return -ZX_EINVAL;
+    if (sock->error) return -take_error(sock);      /* önceki denemenin sonucu henüz okunmadı */
 
     /* 127.x.x.x kendi adresimizdir: yanıtlar g_local_ip'den geleceği için
      * bağlantı da o adresle kurulmalı, yoksa SYN|ACK eşleşmez. */
@@ -342,34 +362,33 @@ static int tcp_connect_nl(int socket_id, uint32_t remote_ip, uint16_t remote_por
 
     sock->state = TCP_STATE_SYN_SENT;
 
-    /* Send SYN */
-    tcp_send_segment(sock, isn, TCP_SYN, NULL, 0);
-    sock->snd_nxt++; /* SYN consumes a sequence number */
+    sock->last_send_tick = timer_get_uptime_ms();
+    sock->connect_deadline = sock->last_send_tick + TCP_CONNECT_MS;
 
-    /* Bloklayan connect(): el sıkışma tamamlanana (ESTABLISHED), RST gelene
-     * veya zaman aşımına kadar bekle. SYN her ~1 saniyede yeniden gönderilir. */
-    const uint32_t timeout_ms = 5000;
-    const uint32_t retx_ms    = 1000;
-    uint32_t waited = 0;
-    while (sock->active && sock->state == TCP_STATE_SYN_SENT && waited < timeout_ms) {
-        task_sleep_ms(10);
-        waited += 10;
-        if (waited % retx_ms == 0 && sock->active && sock->state == TCP_STATE_SYN_SENT) {
-            tcp_send_segment(sock, isn, TCP_SYN, NULL, 0);
-        }
-    }
+    /* Yanıt gelmezse SYN'i tcp_timer.c yineler, süre dolunca da o vazgeçer */
+    sock->snd_nxt++; /* SYN consumes a sequence number */
+    tcp_send_segment(sock, isn, TCP_SYN, NULL, 0);
+    return tcp_is_open(sock) ? 0 : -ZX_EINPROGRESS;
+}
+
+int tcp_connect_start(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
+    uint32_t fl = irq_save();
+    int r = tcp_connect_start_nl(socket_id, remote_ip, remote_port);
+    irq_restore(fl);
+    return r;
+}
+
+/* Bloklayan connect(): el sıkışma bitene, RST gelene ya da süre dolana dek bekler */
+static int tcp_connect_nl(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
+    int r = tcp_connect_start_nl(socket_id, remote_ip, remote_port);
+    if (r != -ZX_EINPROGRESS) return r;
+    tcp_socket_t *sock = &g_tcp_sockets[socket_id];
+    while (sock->active && sock->state == TCP_STATE_SYN_SENT) wait_event_interruptible(&sock->tx_wait_queue);
 
     /* CLOSE_WAIT: bağlantı kuruldu, karşı taraf biz bakana kadar kendi yönünü kapattı */
-    if (sock->active && (sock->state == TCP_STATE_ESTABLISHED || sock->state == TCP_STATE_CLOSE_WAIT)) return 0;
-
-    /* RST ile reddedildi ya da zaman aşımı */
-    if (sock->active && sock->state == TCP_STATE_SYN_SENT) {
-        sock->state = TCP_STATE_CLOSED;
-        kdbg("tcp", "connect() timed out on socket %d", socket_id);
-        return -ZX_ETIMEDOUT;
-    }
-    kdbg("tcp", "connect() refused on socket %d", socket_id);
-    return -ZX_ECONNREFUSED;
+    if (sock->active && tcp_is_open(sock)) return 0;
+    r = take_error(sock);
+    return r ? -r : -ZX_ECONNREFUSED;
 }
 
 int tcp_connect(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
@@ -385,6 +404,7 @@ static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_
     
     uint32_t offset = 0;
     while (offset < len) {
+        if (sock->active && sock->state == TCP_STATE_SYN_SENT && (flags & O_NONBLOCK)) return -ZX_EAGAIN;   /* daha bağlanmadı */
         /* Karşı taraf yalnızca kendi yönünü kapatmış olabilir (CLOSE_WAIT): yazmaya devam */
         if (!sock->active || (sock->state != TCP_STATE_ESTABLISHED && sock->state != TCP_STATE_CLOSE_WAIT)) {
             return offset > 0 ? (int)offset : -1;
@@ -396,7 +416,7 @@ static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_
         while (inflight >= eff_wnd || sock->tx_inflight_bytes >= TCP_TX_BUF_SIZE) {
             if (!sock->active || (sock->state != TCP_STATE_ESTABLISHED && sock->state != TCP_STATE_CLOSE_WAIT)) return -1;
             
-            if (flags & O_NONBLOCK) return offset > 0 ? (int)offset : -1; /* EAGAIN conceptually */
+            if (flags & O_NONBLOCK) return offset > 0 ? (int)offset : -ZX_EAGAIN;
             
             wait_event_interruptible(&sock->tx_wait_queue);
         
@@ -487,7 +507,7 @@ static int tcp_recv_nl(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_
             break;
         }
         
-        if (flags & O_NONBLOCK) return -1; /* EAGAIN conceptually */
+        if (flags & O_NONBLOCK) return -ZX_EAGAIN;
         
         wait_event_interruptible(&sock->rx_wait_queue);
     }
@@ -768,6 +788,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                    !(seq_lt(sock->rcv_nxt, seq) && seq_lt(seq, sock->rcv_nxt + sock->window))) {
             return;
         }
+        sock->error = sock->state == TCP_STATE_SYN_SENT ? ZX_ECONNREFUSED : ZX_ECONNRESET;
         tcp_destroy_socket(sock);
         return;
     }
@@ -857,6 +878,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                 }
                 
                 tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
+                wake_up_all(&sock->tx_wait_queue);      /* connect() ve POLLOUT bekleyenler */
             }
             break;
             
@@ -1006,6 +1028,12 @@ void tcp_receive(const uint8_t *packet, uint32_t len, uint32_t src_ip, uint32_t 
 }
 
 /* Poll socket for events */
+uint32_t tcp_pulse(int socket_id, short events) {
+    if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return 0;
+    const tcp_socket_t *s = &g_tcp_sockets[socket_id];
+    return events & POLLIN ? s->rx_wait_queue.seq + s->accept_wait_queue.seq : s->tx_wait_queue.seq;
+}
+
 int tcp_poll(int socket_id, short events) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return POLLERR;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
@@ -1025,6 +1053,11 @@ int tcp_poll(int socket_id, short events) {
         return revents & events;
     }
     
+    /* Bağlanamadı ya da koptu: yalnızca POLLOUT bekleyen de öğrensin */
+    if (sock->state == TCP_STATE_CLOSED && sock->closed_by_peer) {
+        revents |= POLLHUP | (events & POLLOUT) | (sock->error ? POLLERR : 0);
+    }
+
     if (events & POLLIN) {
         if (sock->rx_len > 0) revents |= POLLIN;
         if (sock->state == TCP_STATE_CLOSED || sock->state == TCP_STATE_CLOSE_WAIT || sock->closed_by_peer) {
@@ -1037,7 +1070,7 @@ int tcp_poll(int socket_id, short events) {
         uint32_t eff_wnd = (sock->snd_wnd < sock->cwnd) ? sock->snd_wnd : sock->cwnd;
         
         if (inflight < eff_wnd && sock->tx_inflight_bytes < TCP_TX_BUF_SIZE) {
-            if (sock->state == TCP_STATE_ESTABLISHED) {
+            if (tcp_is_open(sock)) {
                 revents |= POLLOUT;
             }
         }

@@ -7,6 +7,7 @@
 #include "socket.h"
 #include "tcp.h"
 #include "udp.h"
+#include "fcntl.h"
 #include "cpu.h"
 #include "zerux/abi.h"
 #include "net.h"
@@ -47,6 +48,8 @@ static void free_socket(struct socket *sock) {
     }
 }
 
+static int no_wait(const struct socket *sock) { return sock->file && ((const vfs_node_t *)sock->file)->nonblock ? O_NONBLOCK : 0; }
+
 /* =============================================================================
  * VFS Operations for Sockets
  * ============================================================================= */
@@ -54,14 +57,14 @@ static int32_t socket_vfs_read(struct vfs_node *node, uint32_t offset, uint32_t 
     (void)offset;
     struct socket *sock = (struct socket*)node->device_data;
     if (!sock || !sock->ops || !sock->ops->recvmsg) return -1;
-    return sock->ops->recvmsg(sock, buffer, size, node->flags);
+    return sock->ops->recvmsg(sock, buffer, size, no_wait(sock));
 }
 
 static int32_t socket_vfs_write(struct vfs_node *node, uint32_t offset, uint32_t size, const uint8_t *buffer) {
     (void)offset;
     struct socket *sock = (struct socket*)node->device_data;
     if (!sock || !sock->ops || !sock->ops->sendmsg) return -1;
-    return sock->ops->sendmsg(sock, buffer, size, node->flags);
+    return sock->ops->sendmsg(sock, buffer, size, no_wait(sock));
 }
 
 static void socket_vfs_close(struct vfs_node *node) {
@@ -81,7 +84,13 @@ static int socket_vfs_poll(struct vfs_node *node, short events) {
     return sock->ops->poll(sock, events);
 }
 
+static uint32_t socket_vfs_pulse(struct vfs_node *node, short events) {
+    struct socket *sock = (struct socket *)node->device_data;
+    return sock && sock->ops && sock->ops->pulse ? sock->ops->pulse(sock, events) : 0;
+}
+
 static vfs_node_ops_t g_socket_ops = {
+    .pulse = socket_vfs_pulse,
     .read = socket_vfs_read,
     .write = socket_vfs_write,
     .open = NULL,
@@ -108,6 +117,7 @@ static int tcp_sock_listen(struct socket *sock, int backlog) {
 
 static int tcp_sock_accept(struct socket *sock, struct socket *newsock, struct sockaddr *addr, uint32_t *addrlen) {
     int tcp_id = (int)(uintptr_t)sock->sk;
+    if (no_wait(sock) && tcp_poll(tcp_id, POLLIN) == 0) return -ZX_EAGAIN;
     int child = tcp_accept(tcp_id);
     if (child < 0) return -1;
     
@@ -131,7 +141,7 @@ static int tcp_sock_connect(struct socket *sock, const struct sockaddr *addr, ui
     if (addrlen < sizeof(struct sockaddr_in)) return -1;
     const struct sockaddr_in *sin = (const struct sockaddr_in *)addr;
     int tcp_id = (int)(uintptr_t)sock->sk;
-    return tcp_connect(tcp_id, ntohl(sin->sin_addr), ntohs(sin->sin_port));
+    return (no_wait(sock) ? tcp_connect_start : tcp_connect)(tcp_id, ntohl(sin->sin_addr), ntohs(sin->sin_port));
 }
 
 static int tcp_sock_sendmsg(struct socket *sock, const void *buf, size_t len, int flags) {
@@ -149,6 +159,8 @@ static int tcp_sock_poll(struct socket *sock, short events) {
     return tcp_poll(tcp_id, events);
 }
 
+static uint32_t tcp_sock_pulse(struct socket *sock, short events) { return tcp_pulse((int)(uintptr_t)sock->sk, events); }
+
 static int tcp_sock_close(struct socket *sock) {
     int tcp_id = (int)(uintptr_t)sock->sk;
     tcp_close(tcp_id);
@@ -163,6 +175,7 @@ struct sock_ops g_tcp_sock_ops = {
     .sendmsg = tcp_sock_sendmsg,
     .recvmsg = tcp_sock_recvmsg,
     .poll = tcp_sock_poll,
+    .pulse = tcp_sock_pulse,
     .close = tcp_sock_close
 };
 
@@ -188,11 +201,11 @@ static int udp_op_sendmsg(struct socket *sock, const void *buf, size_t len, int 
 }
 
 static int udp_op_recvmsg(struct socket *sock, void *buf, size_t len, int flags) {
-    (void)flags;
-    return udp_sock_recv(udp_id(sock), buf, (uint32_t)len, NULL, NULL, true);
+    return udp_sock_recv(udp_id(sock), buf, (uint32_t)len, NULL, NULL, !(flags & O_NONBLOCK));
 }
 
 static int udp_op_poll(struct socket *sock, short events) { return udp_sock_poll(udp_id(sock), events); }
+static uint32_t udp_op_pulse(struct socket *sock, short events) { return udp_sock_pulse(udp_id(sock), events); }
 static int udp_op_close(struct socket *sock) { udp_sock_close(udp_id(sock)); return 0; }
 
 static struct sock_ops g_udp_sock_ops = {
@@ -201,6 +214,7 @@ static struct sock_ops g_udp_sock_ops = {
     .sendmsg = udp_op_sendmsg,
     .recvmsg = udp_op_recvmsg,
     .poll    = udp_op_poll,
+    .pulse   = udp_op_pulse,
     .close   = udp_op_close
 };
 
@@ -209,6 +223,8 @@ static struct sock_ops g_udp_sock_ops = {
  * ============================================================================= */
 int socket(int domain, int type, int protocol) {
     (void)protocol;
+    uint32_t flags = ZX_O_RDWR | ((uint32_t)type & O_NONBLOCK);
+    type &= ~O_NONBLOCK;
     if (domain != AF_INET || (type != SOCK_STREAM && type != SOCK_DGRAM)) return -1;
 
     struct socket *sock = alloc_socket();
@@ -243,7 +259,7 @@ int socket(int domain, int type, int protocol) {
     
     sock->file = node;
     
-    int fd = vfs_alloc_fd(node, 0);
+    int fd = vfs_alloc_fd(node, flags);
     if (fd < 0) {
         sock->ops->close(sock);
         free_socket(sock);
@@ -284,7 +300,7 @@ int accept(int sockfd, struct sockaddr *addr, uint32_t *addrlen) {
     int ret = sock->ops->accept(sock, newsock, addr, addrlen);
     if (ret < 0) {
         free_socket(newsock);
-        return -1;
+        return ret;
     }
     
     vfs_node_t *cnode = (vfs_node_t *)kmalloc(sizeof(vfs_node_t));
@@ -304,7 +320,7 @@ int accept(int sockfd, struct sockaddr *addr, uint32_t *addrlen) {
     cnode->device_data = newsock;
     newsock->file = cnode;
     
-    int cfd = vfs_alloc_fd(cnode, 0);
+    int cfd = vfs_alloc_fd(cnode, ZX_O_RDWR);
     if (cfd < 0) {
         if (newsock->ops->close) newsock->ops->close(newsock);
         free_socket(newsock);
@@ -339,7 +355,12 @@ int sendto(int sockfd, const void *buf, size_t len, uint32_t ip, uint16_t port) 
 
 int recvfrom(int sockfd, void *buf, size_t len, uint32_t *ip, uint16_t *port, bool wait) {
     struct socket *sock = dgram_socket(sockfd);
-    return sock ? udp_sock_recv(udp_id(sock), buf, (uint32_t)len, ip, port, wait) : -ZX_EOPNOTSUPP;
+    return sock ? udp_sock_recv(udp_id(sock), buf, (uint32_t)len, ip, port, wait && !no_wait(sock)) : -ZX_EOPNOTSUPP;
+}
+
+int socket_error(int sockfd) {
+    int type, id = socket_index(sockfd, &type);
+    return id < 0 ? -ZX_EOPNOTSUPP : type == SOCK_STREAM ? tcp_take_error(id) : 0;
 }
 
 int close(int sockfd) {

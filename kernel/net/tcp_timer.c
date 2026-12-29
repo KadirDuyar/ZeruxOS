@@ -7,6 +7,7 @@
 #include "tcp.h"
 #include "timer.h"
 #include "cpu.h"
+#include "zerux/abi.h"
 
 /* External state from tcp.c */
 extern tcp_socket_t g_tcp_sockets[MAX_TCP_SOCKETS];
@@ -85,6 +86,15 @@ static void tcp_timer_timewait(tcp_socket_t *sock, uint32_t current_ms) {
 static void tcp_timer_closing(tcp_socket_t *sock, uint32_t current_ms) {
     uint32_t idle = current_ms - sock->last_activity_tick;
     switch (sock->state) {
+        case TCP_STATE_SYN_SENT:
+            if ((int32_t)(current_ms - sock->connect_deadline) >= 0) {
+                sock->error = ZX_ETIMEDOUT;
+                tcp_destroy_socket(sock);
+            } else if (current_ms - sock->last_send_tick >= 1000) {
+                sock->last_send_tick = current_ms;
+                tcp_send_segment(sock, sock->snd_nxt - 1, TCP_SYN, NULL, 0);
+            }
+            break;
         case TCP_STATE_SYN_RECEIVED:
             if (idle >= 10000) tcp_destroy_socket(sock);
             break;

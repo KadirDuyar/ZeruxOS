@@ -24,6 +24,9 @@
 #include <sys/stat.h>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <fcntl.h>
 
 static int g_pass = 0, g_fail = 0;
 
@@ -369,6 +372,13 @@ static int child_shm(int fd) {
 static int child_main(const char *mode) {
     if (!strcmp(mode, "child-float")) return child_float();
     if (!strcmp(mode, "child-fds")) return write(1000, "ok", 2) != 2 || write(1001, "x", 1) >= 0;
+    if (!strcmp(mode, "child-ce")) return write(1000, "x", 1) >= 0 || errno != EBADF || write(1001, "x", 1) != 1;
+    if (!strcmp(mode, "child-ceexec")) {                   /* 1000 execve'de kapanmalı, 1001 kalmalı */
+        const char *av[] = { "systest", "child-ce", 0 };
+        if (fcntl(1001, F_DUPFD_CLOEXEC, 1000) != 1000 || write(1000, "x", 1) != 1) return 2;
+        execvp("systest", av);
+        return 3;
+    }
 #if __SIZEOF_POINTER__ == 8
     if (!strcmp(mode, "child-exec")) {                     /* yazmacı doldurup yerini başka programa bırakır */
         const char *av[] = { "systest", "child-float", 0 };
@@ -1162,6 +1172,194 @@ static int udp_ready(int s, int ms) {
     return poll(&pf, 1, ms) == 1 && (pf.revents & POLLIN);
 }
 
+static int ep_set(int ep, int op, int fd, uint32_t events) {
+    struct epoll_event e = { events, { .u64 = 0x1122334400000000ull + (unsigned)fd } };
+    return epoll_ctl(ep, op, fd, &e);
+}
+/* Tek olay bekler: olay maskesi | 0: yok | -1: hata ya da başka fd */
+static int ep_one(int ep, int fd, int ms) {
+    struct epoll_event e[4];
+    int n = epoll_wait(ep, e, 4, ms);
+    return n == 0 ? 0 : n == 1 && e[0].data.u64 == 0x1122334400000000ull + (unsigned)fd ? (int)e[0].events : -1;
+}
+
+static void test_eventfd(void) {
+    uint64_t v = 0, max = 0xFFFFFFFFFFFFFFFEull, one = 1, bad = ~0ull;
+    int e = eventfd(3, EFD_NONBLOCK), s = eventfd(2, EFD_SEMAPHORE | EFD_NONBLOCK);
+    int ok = e >= 0 && write(e, &one, 8) == 8 && read(e, &v, 8) == 8 && v == 4 && read(e, &v, 8) < 0 && errno == EAGAIN;
+    check(ok && read(e, &v, 4) < 0 && errno == EINVAL && write(e, &bad, 8) < 0 && errno == EINVAL && eventfd(0, 2) < 0 && errno == EINVAL, "eventfd: toplar, okununca sifirlanir, bozuk istek reddedilir");
+    ok = read(s, &v, 8) == 8 && v == 1 && read(s, &v, 8) == 8 && v == 1 && read(s, &v, 8) < 0 && errno == EAGAIN;
+    check(ok && write(e, &max, 8) == 8 && write(e, &one, 8) < 0 && errno == EAGAIN && read(e, &v, 8) == 8 && v == max, "eventfd: semafor kipi ve sayacin siniri");
+    close(e); close(s);
+}
+
+static void test_fcntl(void) {
+    int p[2], n = 0, r, d;
+    uint64_t v;
+    char b[600];
+    if (!check(pipe2(p, O_NONBLOCK | O_CLOEXEC) == 0 && pipe2(p + 0, 1) < 0 && errno == EINVAL, "fcntl: pipe2")) return;
+    int ok = fcntl(p[0], F_GETFL) == (O_RDONLY | O_NONBLOCK) && fcntl(p[1], F_GETFL) == (O_WRONLY | O_NONBLOCK) && fcntl(p[0], F_GETFD) == FD_CLOEXEC;
+    check(ok && read(p[0], b, 1) < 0 && errno == EAGAIN, "fcntl: beklemeyen boru bosken EAGAIN");
+    memset(b, 'a', sizeof(b));
+    while ((r = write(p[1], b, sizeof(b))) > 0 && n < 1 << 20) n += r;
+    ok = r < 0 && errno == EAGAIN && n >= 512;
+    while ((r = read(p[0], b, sizeof(b))) > 0) n -= r;
+    check(ok && r < 0 && errno == EAGAIN && n == 0, "fcntl: beklemeyen boru dolunca EAGAIN, yazilan eksiksiz okunur");
+
+    d = dup(p[0]);                                         /* O_NONBLOCK açık dosyanın, FD_CLOEXEC numaranındır */
+    ok = d >= 0 && fcntl(d, F_GETFD) == 0 && fcntl(d, F_SETFL, 0) == 0 && fcntl(p[0], F_GETFL) == O_RDONLY && fcntl(d, F_SETFL, O_NONBLOCK) == 0;
+    check(ok && close(p[1]) == 0 && read(d, b, 1) == 0, "fcntl: kopya ayni bayraklari paylasir, yazan kapaninca EOF");
+    close(d); close(p[0]);
+
+    int e = eventfd(0, EFD_CLOEXEC), f = open("/wire/null", O_RDWR | O_CLOEXEC);
+    ok = e >= 0 && fcntl(e, F_GETFD) == FD_CLOEXEC && fcntl(e, F_SETFL, O_NONBLOCK) == 0 && read(e, &v, 8) < 0 && errno == EAGAIN;
+    check(ok && fcntl(f, F_GETFD) == FD_CLOEXEC && fcntl(f, F_SETFD, 0) == 0 && fcntl(f, F_GETFD) == 0, "fcntl: eventfd ve open bayraklari");
+    ok = fcntl(f, F_DUPFD, 1024) < 0 && errno == EINVAL && fcntl(f, 99, 0) < 0 && errno == EINVAL && fcntl(777, F_GETFD) < 0 && errno == EBADF && fcntl(777, F_DUPFD, 0) < 0 && errno == EBADF;
+    check(ok, "fcntl: bozuk istekler reddedilir");
+
+    ok = fcntl(f, F_DUPFD_CLOEXEC, 1000) == 1000 && fcntl(f, F_DUPFD, 1000) == 1001;
+    check(ok && run_self("child-ce") == 0 && write(1000, "x", 1) == 1, "fcntl: FD_CLOEXEC cocuga gecmez, bizde acik kalir");
+    ok = close(1000) == 0 && dup2(f, 1000) == 1000 && fcntl(1000, F_GETFD) == 0 && close(1000) == 0;
+    check(ok && run_self("child-ceexec") == 0, "fcntl: execve FD_CLOEXEC olani kapatir, numara yeniden kullanilinca bayrak kalmaz");
+    close(1001); close(e); close(f);
+}
+
+static void test_epoll(void) {
+    int ep = epoll_create1(0), p[2], q[2], ok;
+    char b[16];
+    if (!check(ep >= 0 && pipe(p) == 0 && ep_set(ep, EPOLL_CTL_ADD, p[0], EPOLLIN) == 0, "epoll: acma ve ekleme")) return;
+    int t0 = uptime_ms(), none = epoll_wait(ep, (struct epoll_event[1]){ { 0, { 0 } } }, 1, 50), took = uptime_ms() - t0;
+    check(none == 0 && took >= 40 && took < 1000, "epoll: hazir olan yoksa sure dolar");
+    ok = write(p[1], "abc", 3) == 3 && ep_one(ep, p[0], 1000) == EPOLLIN && ep_one(ep, p[0], 0) == EPOLLIN && read(p[0], b, 16) == 3 && ep_one(ep, p[0], 0) == 0;
+    check(ok, "epoll: okunana dek bildirir, okununca susar");
+
+    ok = ep_set(ep, EPOLL_CTL_MOD, p[0], EPOLLIN | EPOLLET) == 0 && write(p[1], "a", 1) == 1 && ep_one(ep, p[0], 0) == EPOLLIN && ep_one(ep, p[0], 0) == 0 &&
+         write(p[1], "b", 1) == 1 && ep_one(ep, p[0], 0) == EPOLLIN && ep_one(ep, p[0], 0) == 0;
+    int gap = read(p[0], b, 16) == 2 && write(p[1], "c", 1) == 1;      /* epoll hiç "boş" görmedi */
+    check(ok && gap && ep_one(ep, p[0], 0) == EPOLLIN && read(p[0], b, 16) == 1 && ep_one(ep, p[0], 0) == 0, "epoll: EPOLLET her yeni veride bir kez, bitirip dolani da kacirmaz");
+
+    ok = ep_set(ep, EPOLL_CTL_MOD, p[0], EPOLLIN | EPOLLONESHOT) == 0 && write(p[1], "a", 1) == 1 && ep_one(ep, p[0], 0) == EPOLLIN && write(p[1], "b", 1) == 1 && ep_one(ep, p[0], 0) == 0 &&
+         ep_set(ep, EPOLL_CTL_MOD, p[0], EPOLLIN | EPOLLONESHOT) == 0 && ep_one(ep, p[0], 0) == EPOLLIN;
+    check(ok, "epoll: EPOLLONESHOT bir kez, MOD yeniden acar");
+
+    int file = open("/disk/fat0/bin/systest.elf", O_RDONLY);
+    ok = ep_set(ep, EPOLL_CTL_ADD, p[0], EPOLLIN) < 0 && errno == EEXIST && ep_set(ep, EPOLL_CTL_MOD, p[1], EPOLLOUT) < 0 && errno == ENOENT && ep_set(ep, EPOLL_CTL_DEL, p[1], 0) < 0 && errno == ENOENT &&
+         ep_set(ep, EPOLL_CTL_ADD, file, EPOLLIN) < 0 && errno == EPERM && ep_set(ep, EPOLL_CTL_ADD, ep, EPOLLIN) < 0 && errno == EINVAL && ep_set(ep, EPOLL_CTL_ADD, 999, EPOLLIN) < 0 && errno == EBADF &&
+         ep_set(p[0], EPOLL_CTL_ADD, p[1], EPOLLIN) < 0 && errno == EINVAL && ep_set(ep, 4, p[0], 0) < 0 && errno == EINVAL && epoll_create1(1) < 0 && errno == EINVAL;
+    check(ok, "epoll: yinelenen, olmayan, dosya, kendisi ve bozuk istekler reddedilir");
+    ok = epoll_wait(ep, (struct epoll_event *)(uintptr_t)KERNEL_ADDR, 1, 0) < 0 && errno == EFAULT && epoll_wait(ep, (struct epoll_event *)b, 0, 0) < 0 && errno == EINVAL &&
+         syscall3(ZX_SYS_EPOLL_CTL, ep, 1, KERNEL_ADDR) == -EFAULT && syscall2(ZX_SYS_EPOLL_WAIT, ep, KERNEL_ADDR) == -EFAULT;
+    check(ok, "epoll: kernel adresi -> EFAULT");
+    close(file);
+
+    /* Kayıt açık dosyaya bağlı: kopyası durdukça yaşar, son kopya kapanınca gider */
+    ep_set(ep, EPOLL_CTL_MOD, p[0], EPOLLIN);
+    int copy = dup(p[0]), was = p[0];
+    close(p[0]);
+    ok = ep_one(ep, was, 0) == EPOLLIN && close(copy) == 0 && ep_one(ep, was, 0) == 0;
+    close(p[1]);
+    ok = ok && pipe(q) == 0 && write(q[1], "x", 1) == 1 && ep_one(ep, was, 0) == 0;
+    check(ok, "epoll: son kopya kapaninca kayit silinir, yeni dosyaya gecmez");
+    ok = ep_set(ep, EPOLL_CTL_ADD, q[0], 0) == 0 && ep_one(ep, q[0], 0) == 0 && close(q[1]) == 0 && (ep_one(ep, q[0], 0) & EPOLLHUP);
+    check(ok && ep_set(ep, EPOLL_CTL_DEL, q[0], 0) == 0 && ep_one(ep, q[0], 0) == 0, "epoll: istenmese de EPOLLHUP, DEL sonrasi sessizlik");
+    close(q[0]);
+
+    enum { MANY = 100 };
+    int fd[MANY], n = 0, seen = 0;
+    char hit[1024] = { 0 };
+    while (n < MANY && (fd[n] = eventfd(1, 0)) >= 0 && ep_set(ep, EPOLL_CTL_ADD, fd[n], EPOLLIN) == 0) n++;
+    for (int i = 0; i < MANY / 10; i++) {
+        struct epoll_event e[10];
+        int k = epoll_wait(ep, e, 10, 0);
+        while (k-- > 0) { int at = e[k].data.fd & 1023; seen += !hit[at]; hit[at] = 1; }
+    }
+    struct pollfd pf = { ep, POLLIN, 0 };
+    check(n == MANY && seen == MANY && poll(&pf, 1, 0) == 1, "epoll: 100 hazir fd onar onar, hepsine sira gelir; epoll'un kendisi de beklenir");
+    while (n > 0) close(fd[--n]);
+    check(poll(&pf, 1, 0) == 0 && close(ep) == 0, "epoll: hepsi kapaninca bos");
+}
+
+static int sock_error(int s) {
+    int e = -1;
+    unsigned int len = sizeof(e);
+    return getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &len) == 0 ? e : -1;
+}
+static int poll_fd(int fd, int events, int ms) {
+    struct pollfd p = { fd, (short)events, 0 };
+    return poll(&p, 1, ms) == 1 ? p.revents : 0;
+}
+
+static void test_nonblock_net(void) {
+    int l = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0), c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0), a = -1, r, sent = 0, got = 0, bad = 0;
+    struct sockaddr_in to;
+    static char b[4096];
+    net_addr(&to, 0, 8097);
+    int ok = fcntl(l, F_GETFL) == (O_RDWR | O_NONBLOCK) && fcntl(l, F_GETFD) == FD_CLOEXEC && bind(l, (struct sockaddr *)&to, sizeof(to)) == 0 && listen(l, 2) == 0;
+    check(ok && accept(l, 0, 0) < 0 && errno == EAGAIN, "beklemeyen soket: gelen yokken accept EAGAIN");
+    net_addr(&to, LOOPBACK, 8097);
+    r = connect(c, (struct sockaddr *)&to, sizeof(to));
+    ok = (r == 0 || errno == EINPROGRESS) && poll_fd(c, POLLOUT, 3000) == POLLOUT && sock_error(c) == 0 && connect(c, (struct sockaddr *)&to, sizeof(to)) < 0 && errno == EISCONN;
+    check(ok, "beklemeyen soket: connect hemen doner, baglaninca POLLOUT");
+    if (poll_fd(l, POLLIN, 3000) == POLLIN) a = accept4(l, 0, 0, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    check(a >= 0 && fcntl(a, F_GETFD) == FD_CLOEXEC && read(a, b, 1) < 0 && errno == EAGAIN, "beklemeyen soket: accept4, veri yokken okuma EAGAIN");
+
+    /* Karşı taraf okumadan yaz: dolunca EAGAIN, okundukça sürer, hiçbir bayt kaybolmaz */
+    for (int full = 0, t0 = uptime_ms(); a >= 0 && got < 100000 && uptime_ms() - t0 < 20000; ) {
+        while (sent < 100000) {
+            for (int i = 0; i < 1000; i++) b[i] = (char)pattern(sent + i);
+            if ((r = write(c, b, 100000 - sent < 1000 ? 100000 - sent : 1000)) <= 0) { bad += errno != EAGAIN; full++; break; }
+            sent += r;
+        }
+        if (full == 1 && got == 0) poll_fd(c, POLLOUT, 100);
+        while ((r = read(a, b, sizeof(b))) > 0) {
+            for (int i = 0; i < r; i++) bad += b[i] != (char)pattern(got + i);
+            got += r;
+        }
+        bad += r == 0 || errno != EAGAIN || (got == 100000 && !full);
+        if (got < 100000) poll_fd(a, POLLIN, 100);
+    }
+    if (!check(sent == 100000 && got == 100000 && !bad, "beklemeyen soket: 100000 bayt eksiksiz, dolunca EAGAIN")) printf("       giden %d, gelen %d, bozuk %d\n", sent, got, bad);
+    if (a >= 0) close(a);
+    check(poll_fd(c, POLLIN, 3000) & POLLHUP && read(c, b, 1) == 0, "beklemeyen soket: karsi taraf kapatinca HUP ve EOF");
+    close(c); close(l);
+
+    c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    net_addr(&to, LOOPBACK, 7998);
+    r = connect(c, (struct sockaddr *)&to, sizeof(to));
+    ok = r < 0 && (errno == ECONNREFUSED || (errno == EINPROGRESS && (poll_fd(c, POLLOUT, 3000) & POLLERR) && sock_error(c) == ECONNREFUSED));
+    check(ok && sock_error(c) == 0, "beklemeyen soket: reddedilen baglanti POLLERR ve SO_ERROR verir");
+    close(c);
+
+    c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    net_addr(&to, htonl(0xC0000201u), 81);                 /* 192.0.2.1: belgelere ayrılmış, kimse yanıtlamaz */
+    int t0 = uptime_ms();
+    ok = connect(c, (struct sockaddr *)&to, sizeof(to)) < 0 && errno == EINPROGRESS && connect(c, (struct sockaddr *)&to, sizeof(to)) < 0 && errno == EALREADY &&
+         write(c, "x", 1) < 0 && errno == EAGAIN && uptime_ms() - t0 < 1000;
+    check(ok, "beklemeyen soket: baglanirken EALREADY, yazma EAGAIN");
+    r = poll_fd(c, POLLOUT, 15000);                        /* ağ geçidi reddedebilir de; ikisi de sonuçtur */
+    r = r & POLLERR ? sock_error(c) : -1;
+    if (!check(r == ETIMEDOUT || r == ECONNREFUSED, "beklemeyen soket: yanitsiz baglanti hatayla biter")) printf("       sonuc %d, %d ms\n", r, uptime_ms() - t0);
+    close(c);
+
+    c = udp_open(5603);
+    ok = c >= 0 && fcntl(c, F_SETFL, O_NONBLOCK) == 0 && read(c, b, 8) < 0 && errno == EAGAIN && recvfrom(c, b, 8, 0, 0, 0) < 0 && errno == EAGAIN;
+    ok = ok && getsockopt(c, 1, 99, b, &(unsigned int){ 4 }) < 0 && errno == ENOPROTOOPT && getsockopt(0, SOL_SOCKET, SO_ERROR, b, &(unsigned int){ 4 }) < 0;
+    check(ok, "beklemeyen soket: UDP okumasi EAGAIN, bilinmeyen secenek reddedilir");
+    close(c);
+}
+
+static void test_epoll_net(void) {
+    int ep = epoll_create1(0), a = udp_open(5602), c = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in to;
+    char b[8];
+    net_addr(&to, LOOPBACK, 5602);
+    int ok = a >= 0 && ep_set(ep, EPOLL_CTL_ADD, a, EPOLLIN | EPOLLET) == 0 && ep_one(ep, a, 0) == 0;
+    ok = ok && sendto(c, "1", 1, 0, &to, sizeof(to)) == 1 && ep_one(ep, a, 2000) == EPOLLIN && ep_one(ep, a, 0) == 0 && read(a, b, 8) == 1;
+    ok = ok && sendto(c, "2", 1, 0, &to, sizeof(to)) == 1 && ep_one(ep, a, 2000) == EPOLLIN && read(a, b, 8) == 1 && b[0] == '2';
+    check(ok, "epoll: UDP soketinde her paket bir kez bildirilir");
+    close(a); close(c); close(ep);
+}
+
 static void test_udp(void) {
     static unsigned char big[ZX_UDP_MAX + 1], back[ZX_UDP_MAX + 1];
     struct sockaddr_in to, from;
@@ -1683,6 +1881,9 @@ int main(int argc, char **argv) {
     test_mmap_file();
     test_many_fds();
     test_pio();
+    test_eventfd();
+    test_fcntl();
+    test_epoll();
     test_random();
     test_clock();
     test_shm();
@@ -1732,6 +1933,8 @@ int main(int argc, char **argv) {
 
     test_accept_address();
     test_udp();
+    test_epoll_net();
+    test_nonblock_net();
     test_dns();
     test_http_client();
     test_httpd();

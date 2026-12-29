@@ -360,7 +360,7 @@ Yalnızca kaynakta doğrulanan bulgular düzeltildi. (T) = regresyon testi var.
 - [ ] Kullanıcı alanı shell (`sh`): PATH, `$VAR`, `|`, `>`, iş kontrolü.
 - [ ] coreutils: `cp`, `mv`, `rm`, `mkdir`, `ps` (`/live` üzerinden)… Kernel shell komutları
       acil durum konsolu olarak küçültülür; kullanıcı alanındaki `ls`/`cat` ile tekrar eden kopyalar kalkar.
-- [ ] `fork`, sinyaller, `O_CLOEXEC`, gerçek tty katmanı.
+- [ ] `fork`, sinyaller, `O_CLOEXEC`, gerçek tty katmanı. _(2026-12-29: `O_CLOEXEC` yapıldı)_
 - [x] FAT32 uzun dosya adı (LFN) desteği; şu an yalnızca 8.3.
 
 ---
@@ -1438,7 +1438,7 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
       _(2026-12-28: 64 bitte var; kernel heap'i, yığınları ve verisi de çalıştırılamaz, testi "NX". 32 bitte yok, olmayacak)_
 - [ ] ★★★ VFS kilitleri: açık dosyanın konumu (`offset`) ve kapanış. Görevler bugün tek çekirdekte çalıştığından çekirdekler arası yarış yok, ama
   aynı açık dosyayı paylaşan iki işlem sırayı bozabilir; çok çekirdekli zamanlamadan önce bitmeli. Test: iki işlem aynı fd'ye yazar, hiçbir satır kaybolmaz
-- [ ] ★★ Oturum değişince (`sec_login`) açık kalan fd'ler: bugün `sudo` kendisi kapatıyor. Genel kural `O_CLOEXEC`; giriş ekranı ve telnet için test
+- [ ] ★★ Oturum değişince (`sec_login`) açık kalan fd'ler: bugün `sudo` kendisi kapatıyor. Genel kural `O_CLOEXEC`; giriş ekranı ve telnet için test _(2026-12-29: `O_CLOEXEC` hazır, bu programlar henüz kullanmıyor)_
 - [ ] ★★ Bozuk işaretçi testi: her sistem çağrısına geçersiz, sayfa sınırını aşan ve salt okunur adres (stress rastgele deniyor, tek tek liste yok)
 - [ ] ★★ Aygıt izinleri: uygulama ses, ağ, USB ya da kamera için ilk kullanımda sorar (bir kez / oturum / kalıcı); kararı kernel uygular
 - [ ] ★★ Ölçüm: dosya açma, program başlatma, çizim ve paket süreleri tek komutta (`olcum`); iyileştirme bundan sonra

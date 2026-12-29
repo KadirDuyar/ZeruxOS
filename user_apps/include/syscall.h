@@ -67,6 +67,7 @@
 #define O_TRUNC     ZX_O_TRUNC
 #define O_APPEND    ZX_O_APPEND
 #define O_NONBLOCK  ZX_O_NONBLOCK
+#define O_CLOEXEC   ZX_O_CLOEXEC
 
 #define SEEK_SET ZX_SEEK_SET
 #define SEEK_CUR ZX_SEEK_CUR
@@ -78,6 +79,10 @@
 #define AF_INET     2
 #define SOCK_STREAM 1
 #define SOCK_DGRAM  2
+#define SOCK_NONBLOCK ZX_O_NONBLOCK
+#define SOCK_CLOEXEC  ZX_O_CLOEXEC
+#define SOL_SOCKET  1
+#define SO_ERROR    4
 #define MSG_DONTWAIT ZX_MSG_DONTWAIT
 
 struct sockaddr {
@@ -114,6 +119,7 @@ int   lseek(int fd, int offset, int whence);
 int   dup(int fd);
 int   dup2(int oldfd, int newfd);
 int   pipe(int fds[2]);
+int   pipe2(int fds[2], int flags);          /* O_NONBLOCK | O_CLOEXEC */
 int   unlink(const char *path);
 int   mkdir(const char *path);
 int   rmdir(const char *path);
@@ -170,7 +176,9 @@ int socket(int domain, int type, int protocol);
 int bind(int sockfd, const struct sockaddr *addr, unsigned int addrlen);
 int listen(int sockfd, int backlog);
 int accept(int sockfd, struct sockaddr *addr, unsigned int *addrlen);
+int accept4(int sockfd, struct sockaddr *addr, unsigned int *addrlen, int flags);       /* SOCK_NONBLOCK | SOCK_CLOEXEC */
 int connect(int sockfd, const struct sockaddr *addr, unsigned int addrlen);
+int getsockopt(int sockfd, int level, int name, void *val, unsigned int *len);          /* yalnızca SO_ERROR */
 /* Yalnızca SOCK_DGRAM. sendto: to = NULL ise connect() adresine; recvfrom: from NULL olabilir */
 int sendto(int sockfd, const void *buf, int len, int flags, const struct sockaddr_in *to, unsigned int tolen);
 int recvfrom(int sockfd, void *buf, int len, int flags, struct sockaddr_in *from, unsigned int *fromlen);

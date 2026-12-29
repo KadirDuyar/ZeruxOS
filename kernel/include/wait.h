@@ -15,7 +15,7 @@
  * heap doluyken de çalışır. Bir görev aynı anda tek kuyrukta bekler. */
 /* wait_queue_head_t: task.h */
 
-#define INIT_WAIT_QUEUE_HEAD(name) { NULL, NULL }
+#define INIT_WAIT_QUEUE_HEAD(name) { NULL, NULL, 0 }
 
 /* Public API */
 void init_waitqueue_head(wait_queue_head_t *q);

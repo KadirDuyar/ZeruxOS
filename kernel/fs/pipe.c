@@ -24,6 +24,7 @@ static int32_t pipe_vfs_read_nl(struct vfs_node *node, uint32_t offset, uint32_t
     /* Veri ya da EOF gelene kadar uyu; sonra eldekini parça parça kopyala */
     while (pipe->size == 0) {
         if (pipe->write_closed) return 0;                  /* EOF */
+        if (node->nonblock) return -ZX_EAGAIN;
         wait_event_interruptible(&pipe->readers);
     }
 
@@ -61,6 +62,7 @@ static int32_t pipe_vfs_write_nl(struct vfs_node *node, uint32_t offset, uint32_
             return bytes_written > 0 ? (int32_t)bytes_written : -1;
         }
         uint32_t room = PIPE_BUF_SIZE - pipe->size;
+        if (room == 0 && node->nonblock) return bytes_written > 0 ? (int32_t)bytes_written : -ZX_EAGAIN;
         if (room == 0) { wait_event_interruptible(&pipe->writers); continue; }
 
         uint32_t chunk = PIPE_BUF_SIZE - pipe->head;
@@ -127,7 +129,13 @@ static int pipe_vfs_poll(struct vfs_node *node, short events) {
     return re & (events | POLLHUP | POLLERR);
 }
 
+static uint32_t pipe_vfs_pulse(struct vfs_node *node, short events) {
+    const pipe_t *pipe = (const pipe_t *)node->device_data;
+    return !pipe ? 0 : events & POLLIN ? pipe->readers.seq : pipe->writers.seq;
+}
+
 static vfs_node_ops_t pipe_ops = {
+    .pulse = pipe_vfs_pulse,
     .read = pipe_vfs_read,
     .write = pipe_vfs_write,
     .open = NULL,
@@ -165,8 +173,8 @@ int32_t pipe_create(int32_t *fd_read, int32_t *fd_write) {
     pipe->write_node = w_node;
     
     /* Kernel FD Tahsisi */
-    int r_fd = vfs_alloc_fd(r_node, 0); /* Read flags */
-    int w_fd = vfs_alloc_fd(w_node, 0); /* Write flags */
+    int r_fd = vfs_alloc_fd(r_node, ZX_O_RDONLY);
+    int w_fd = vfs_alloc_fd(w_node, ZX_O_WRONLY);
     
     if (r_fd < 0 || w_fd < 0) {
         /* Cleanup on failure: close callback'i atlamak için ops'u temizle */

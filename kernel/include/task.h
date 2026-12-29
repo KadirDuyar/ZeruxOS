@@ -61,6 +61,7 @@ struct task;
 typedef struct {
     struct task *head;
     struct task *tail;
+    uint32_t     seq;                    /* kaç kez uyandırıldı: epoll'ün kenar tetiklemesi */
 } wait_queue_head_t;
 
 /* İşlem: thread'lerinin ortak malı. Kernel thread'lerinin de birer tane vardır. */
@@ -81,6 +82,7 @@ typedef struct process {
     int32_t            *fds;                /* fd_cap yer; başta fds0. Okumak için proc_fd() */
     uint32_t            fd_cap;
     int32_t             fds0[TASK_FDS_INLINE];
+    uint32_t            cloexec[TASK_MAX_FDS / 32];     /* FD_CLOEXEC: fd başına bir bit */
     zx_handle_table_t   handle_table;       /* ZXAPI nesneleri */
     uintptr_t           heap_start;         /* sbrk */
     uintptr_t           heap_end;
@@ -96,6 +98,9 @@ typedef struct process {
 } process_t;
 
 static inline int32_t proc_fd(const process_t *p, uintptr_t fd) { return fd < p->fd_cap ? p->fds[fd] : TASK_FD_FREE; }
+static inline int proc_cloexec(const process_t *p, uint32_t fd) { return (p->cloexec[fd / 32] >> (fd % 32)) & 1u; }
+void proc_set_cloexec(process_t *p, uint32_t fd, int on);
+void proc_exec_fds(process_t *p);                     /* execve: FD_CLOEXEC olanları kapatır */
 int proc_fd_grow(process_t *p, uint32_t need);        /* tabloda en az need yer olsun: 0 | -errno */
 
 /* Thread: zamanlayıcının çalıştırdığı şey */

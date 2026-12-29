@@ -45,6 +45,7 @@ uint32_t events_dump(char *out, uint32_t max);
  * Bir şey hazır olabilir: poll() bekleyenler yeniden baksın. wake_up() ve
  * wake_up_all() kendiliğinden çağırır; sürücünün ayrıca bildirmesi gerekmez. */
 void    poll_notify(const void *queue);
+uint32_t poll_seq(void);                 /* bugüne dek kaç bildirim geldi */
 /* En çok ms uyur; bildirimle erken döner. Kesmeler kapalı çağrılmalıdır: denetim
  * ile uyku arasında gelen bildirim kaybolmaz. */
 void    poll_wait(uint32_t ms);

@@ -45,6 +45,7 @@ typedef struct {
     struct dirent* (*readdir)(struct vfs_node *node, uint32_t index);
     struct vfs_node* (*finddir)(struct vfs_node *node, const char *name);
     int      (*poll)(struct vfs_node *node, short events); /* Poll callback for epoll/select */
+    uint32_t (*pulse)(struct vfs_node *node, short events);    /* POLLIN ya da POLLOUT için yeni bir şey oldukça değişen sayı; NULL: genel sayaç */
     /* Dizin işlemleri (Linux inode_operations karşılığı). NULL = desteklenmiyor (EROFS).
      * Başarıda 0, hatada -ZX_Exxx döner. */
     int      (*create)(struct vfs_node *dir, const char *name);
@@ -60,6 +61,7 @@ typedef struct {
 typedef struct vfs_node {
     char            name[VFS_MAX_NAME_LEN];
     uint32_t        flags;
+    int             nonblock;   /* O_NONBLOCK: yalnızca düğümü tek açık dosyanın olanlar (boru, soket, eventfd, olay kanalı) bakar */
     uint32_t        inode;
     uint32_t        length;     /* Bayt cinsinden dosya boyutu */
     vfs_node_ops_t *ops;        /* Sürücüye özgü read/write/readdir fonksiyon tablosu */
@@ -90,7 +92,9 @@ struct dirent* vfs_readdir(int32_t fd, uint32_t index);
 /* Global fd'ye ek referans (dup / fork-benzeri miras). vfs_close() referansı
  * düşürür; node yalnızca son referans kapandığında gerçekten kapanır. */
 int32_t     vfs_fd_ref(int32_t fd);
+void        vfs_watch(int32_t fd);           /* son kapanışta epoll_forget() çağrılsın */
 uint32_t    vfs_fd_flags(int32_t fd);
+void        vfs_fd_set_flags(int32_t fd, uint32_t flags);   /* yalnızca O_NONBLOCK ve O_APPEND */
 int32_t     vfs_lseek(int32_t fd, int32_t offset, int whence);  /* yeni ofset | -errno */
 int         vfs_truncate(int32_t fd, uint32_t size);            /* boyunu ayarla: 0 | -errno */
 int32_t     vfs_seek_end(int32_t fd);                           /* O_APPEND için */

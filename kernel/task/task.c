@@ -442,6 +442,22 @@ static void proc_close_fds(process_t *p) {
     }
 }
 
+void proc_set_cloexec(process_t *p, uint32_t fd, int on) {
+    uint32_t fl = irq_save(), bit = 1u << (fd % 32);
+    p->cloexec[fd / 32] = on ? p->cloexec[fd / 32] | bit : p->cloexec[fd / 32] & ~bit;
+    irq_restore(fl);
+}
+
+void proc_exec_fds(process_t *p) {
+    for (uint32_t i = 0; i < p->fd_cap; i++) {
+        int32_t kfd = p->fds[i];
+        if (!proc_cloexec(p, i)) continue;
+        proc_set_cloexec(p, i, 0);
+        p->fds[i] = TASK_FD_FREE;
+        if (kfd >= 0) vfs_close(kfd);
+    }
+}
+
 uint32_t g_user_procs_max = SEC_USER_PROCS;
 
 uint32_t task_count_user(const char *user, int threads) {
@@ -515,7 +531,7 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
     t->page_directory = pdir;
     if (parent && parent->is_user) {
         for (uint32_t i = 0; i < fds; i++) {
-            int32_t kfd = parent->proc->fds[i];
+            int32_t kfd = proc_cloexec(parent->proc, i) ? TASK_FD_FREE : parent->proc->fds[i];
             if (kfd >= 0) {
                 p->fds[i] = (vfs_fd_ref(kfd) >= 0) ? kfd : TASK_FD_FREE;
             } else {

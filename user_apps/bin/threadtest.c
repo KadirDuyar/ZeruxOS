@@ -12,6 +12,8 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <sys/mman.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 
 #define PG 4096
 
@@ -363,6 +365,36 @@ static void test_close(void) {
 /* Thread biterken yığını kernel bırakır; 300 kez hiçbir şey eksilmemeli */
 static void *quick(void *arg) { __sync_fetch_and_add((volatile int *)arg, 1); return 0; }
 
+/* İki thread eventfd ile paslaşır, her biri kendi epoll'ünde uyur: kaçan uyandırma süreyi patlatır */
+static int g_ev[2];
+static void *ev_loop(void *arg) {
+    int me = (int)(intptr_t)arg, ep = epoll_create1(0);
+    struct epoll_event e = { EPOLLIN | EPOLLET, { .fd = g_ev[me] } };
+    uint64_t v = 1;
+    int bad = epoll_ctl(ep, EPOLL_CTL_ADD, g_ev[me], &e) != 0;
+    for (int i = 0; i < 1000 && !bad; i++) {
+        if (me) bad = write(g_ev[0], &v, 8) != 8;
+        if (!bad) bad = epoll_wait(ep, &e, 1, 5000) != 1 || e.data.fd != g_ev[me] || read(g_ev[me], &v, 8) != 8 || v != 1;
+        if (!me && !bad) bad = write(g_ev[1], &v, 8) != 8;
+    }
+    close(ep);
+    return (void *)(intptr_t)bad;
+}
+
+static void test_epoll(void) {
+    pthread_t t[2];
+    void *bad[2] = { (void *)1, (void *)1 };
+    g_ev[0] = eventfd(0, EFD_NONBLOCK);
+    g_ev[1] = eventfd(0, EFD_NONBLOCK);
+    int t0 = uptime_ms(), n = 0;
+    for (; n < 2; n++) if (pthread_create(&t[n], 0, ev_loop, (void *)(intptr_t)n)) break;
+    for (int i = 0; i < n; i++) pthread_join(t[i], &bad[i]);
+    int took = uptime_ms() - t0;
+    printf("       epoll: 2000 pas %d ms\n", took);
+    app_check(n == 2 && !bad[0] && !bad[1] && took < 20000, "epoll: thread'ler eventfd ile paslasir, uyandirma kacmaz");
+    close(g_ev[0]); close(g_ev[1]);
+}
+
 static void test_leak(void) {
     static volatile int ran;
     pthread_attr_t det = { 0, 1 };
@@ -644,6 +676,7 @@ int main(int argc, char **argv) {
     test_limit();
     test_shared();
     test_close();
+    test_epoll();
     test_leak();
     test_rw_sem();
     test_process();

@@ -22,6 +22,7 @@
 #include "scheduler.h"
 #include "pcm.h"
 #include "shm.h"
+#include "epoll.h"
 #include "random.h"
 #include "smp.h"
 #include "vfs.h"
@@ -129,8 +130,15 @@ static int fd_slot_alloc(task_t *t, int from) {
  * başka bir thread boş görünen yeri kapabilir. Yer kalmadıysa kapatılır. */
 static int fd_install(task_t *t, int32_t kfd) {
     int slot = fd_slot_alloc(t, 0);
-    if (slot < 0) vfs_close(kfd);
-    else t->proc->fds[slot] = kfd;
+    if (slot < 0) { vfs_close(kfd); return slot; }
+    t->proc->fds[slot] = kfd;
+    proc_set_cloexec(t->proc, (uint32_t)slot, 0);        /* numaranın eski sahibinden kalmasın */
+    return slot;
+}
+
+static int fd_install_flags(task_t *t, int32_t kfd, uint32_t flags) {
+    int slot = fd_install(t, kfd);
+    if (slot >= 0 && (flags & ZX_O_CLOEXEC)) proc_set_cloexec(t->proc, (uint32_t)slot, 1);
     return slot;
 }
 
@@ -227,7 +235,7 @@ static intptr_t sys_open_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
         vfs_close(kfd);
         return r;
     }
-    return fd_install(curr, kfd);
+    return fd_install_flags(curr, kfd, flags);
 }
 
 /* Açık dosyadan oku (write = 0) ya da yaz. at < 0: fd'nin kendi yerinden, yer ilerler */
@@ -252,7 +260,7 @@ static intptr_t file_rw(task_t *t, int32_t kfd, uintptr_t buf, uintptr_t len, in
     int32_t r = write ? at < 0 ? vfs_write(kfd, (const void *)buf, (uint32_t)len) : vfs_pwrite(kfd, (const void *)buf, (uint32_t)len, (uint32_t)at)
                       : at < 0 ? vfs_read(kfd, (void *)buf, (uint32_t)len) : vfs_pread(kfd, (void *)buf, (uint32_t)len, (uint32_t)at);
     if (is_file) cpu_cli();
-    if (!write) return r < 0 ? -ZX_EIO : r;
+    if (!write) return r == -1 ? -ZX_EIO : r;
     if (r == -1) return type == VFS_PIPE ? -ZX_EPIPE : -ZX_EIO;
     return r;   /* bayt sayısı ya da sürücünün verdiği -errno (ör. ENOSPC) */
 }
@@ -360,8 +368,8 @@ static intptr_t sys_pipe_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
 static intptr_t sys_socket_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr || fd_slot_alloc(curr, 0) < 0) return -1;
-    int kfd = socket((int)arg1, (int)arg2, (int)arg3);
-    return kfd < 0 || (kfd = fd_install(curr, kfd)) < 0 ? -1 : kfd;
+    int kfd = socket((int)arg1, (int)arg2 & ~ZX_O_CLOEXEC, (int)arg3);
+    return kfd < 0 || (kfd = fd_install_flags(curr, kfd, (uint32_t)arg2)) < 0 ? -1 : kfd;
 }
 
 static intptr_t sys_bind_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
@@ -393,7 +401,7 @@ static intptr_t sys_accept_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg
     if (fd_slot_alloc(curr, 0) < 0) return -1;
 
     int kfd = accept(curr->proc->fds[arg1], (struct sockaddr *)arg2, (uint32_t *)arg3);
-    return kfd < 0 || (kfd = fd_install(curr, kfd)) < 0 ? -1 : kfd;
+    return kfd < 0 ? kfd : fd_install(curr, kfd);
 }
 
 static intptr_t sys_connect_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
@@ -959,18 +967,52 @@ static intptr_t sys_lseek_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     return vfs_lseek(kfd, (int32_t)arg2, (int)arg3);
 }
 
+static int fd_dup(task_t *t, uintptr_t fd, int from, int cloexec) {
+    if (proc_fd(t->proc, fd) == TASK_FD_FREE) return -ZX_EBADF;
+    int slot = fd_slot_alloc(t, from);
+    if (slot < 0) return slot;
+    int32_t kfd = proc_fd(t->proc, fd);
+    if (kfd >= 0 && vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
+    t->proc->fds[slot] = kfd;
+    proc_set_cloexec(t->proc, (uint32_t)slot, cloexec);
+    return slot;
+}
+
 /* SYS_DUP (38): (fd) -> en küçük boş fd */
 static intptr_t sys_dup_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
-    if (!curr) return -ZX_ESRCH;
-    if (proc_fd(curr->proc, arg1) == TASK_FD_FREE) return -ZX_EBADF;
-    int slot = fd_slot_alloc(curr, 0);
-    if (slot < 0) return slot;
-    int32_t kfd = proc_fd(curr->proc, arg1);
-    if (kfd >= 0 && vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
-    curr->proc->fds[slot] = kfd;
-    return slot;
+    return curr ? fd_dup(curr, arg1, 0, 0) : -ZX_ESRCH;
+}
+
+/* SYS_FCNTL (77): (fd, ZX_F_*, değer) */
+static intptr_t sys_fcntl_handler(uintptr_t fd, uintptr_t cmd, uintptr_t arg) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    int32_t kfd = proc_fd(t->proc, fd);
+    if (kfd == TASK_FD_FREE) return -ZX_EBADF;
+    switch (cmd) {
+        case ZX_F_DUPFD: case ZX_F_DUPFD_CLOEXEC:
+            return arg >= TASK_MAX_FDS ? -ZX_EINVAL : fd_dup(t, fd, (int)arg, cmd == ZX_F_DUPFD_CLOEXEC);
+        case ZX_F_GETFD: return proc_cloexec(t->proc, (uint32_t)fd) ? ZX_FD_CLOEXEC : 0;
+        case ZX_F_SETFD: proc_set_cloexec(t->proc, (uint32_t)fd, (arg & ZX_FD_CLOEXEC) != 0); return 0;
+        case ZX_F_GETFL:
+            if (kfd < 0) return kfd == TASK_FD_CONSOLE_IN ? ZX_O_RDONLY : ZX_O_WRONLY;
+            return (intptr_t)(vfs_fd_flags(kfd) & (ZX_O_ACCMODE | ZX_O_APPEND | ZX_O_NONBLOCK));
+        case ZX_F_SETFL:
+            if (kfd < 0) return arg & ZX_O_NONBLOCK ? -ZX_EINVAL : 0;       /* konsol okuması hep bekler */
+            vfs_fd_set_flags(kfd, (uint32_t)arg);
+            return 0;
+        default: return -ZX_EINVAL;
+    }
+}
+
+/* SYS_SOCK_ERROR (78): (fd) */
+static intptr_t sys_sock_error_handler(uintptr_t fd, uintptr_t a2, uintptr_t a3) {
+    (void)a2; (void)a3;
+    task_t *t = task_get_current();
+    int32_t kfd = t ? proc_fd(t->proc, fd) : TASK_FD_FREE;
+    return kfd == TASK_FD_FREE ? -ZX_EBADF : socket_error(kfd);
 }
 
 /* SYS_DUP2 (39): (oldfd, newfd) -> newfd. newfd açıksa önce kapatılır. */
@@ -988,6 +1030,7 @@ static intptr_t sys_dup2_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     if (kfd >= 0 && vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
     if (curr->proc->fds[arg2] >= 0) vfs_close(curr->proc->fds[arg2]);
     curr->proc->fds[arg2] = kfd;
+    proc_set_cloexec(curr->proc, (uint32_t)arg2, 0);
     return (int32_t)arg2;
 }
 
@@ -1062,6 +1105,60 @@ static intptr_t sys_pcm_open_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     if (slot < 0) return slot;
     int32_t kfd = pcm_open();
     return kfd < 0 ? kfd : fd_install(curr, kfd);
+}
+
+/* SYS_FD_NEW (74): (ZX_FD_*, sayaç, bayrak) */
+static intptr_t sys_fd_new_handler(uintptr_t kind, uintptr_t count, uintptr_t flags) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    int slot = fd_slot_alloc(t, 0);
+    if (slot < 0) return slot;
+    uint32_t own = (uint32_t)flags & ~(uint32_t)ZX_O_CLOEXEC;
+    int32_t kfd = kind == ZX_FD_EPOLL && !own ? epoll_open() : kind == ZX_FD_EVENTFD ? eventfd_open(count, own) : -ZX_EINVAL;
+    return kfd < 0 ? kfd : fd_install_flags(t, kfd, (uint32_t)flags);
+}
+
+static vfs_node_t *epoll_node(const task_t *t, uintptr_t fd) {
+    int32_t kfd = proc_fd(t->proc, fd);
+    return kfd < 0 ? NULL : vfs_get_node(kfd);
+}
+
+/* SYS_EPOLL_CTL (75): (epfd, ZX_EPOLL_CTL_*, struct zx_epoll_ctl*) */
+static intptr_t sys_epoll_ctl_handler(uintptr_t epfd, uintptr_t op, uintptr_t arg) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (!user_readable(t, arg, sizeof(struct zx_epoll_ctl))) return -ZX_EFAULT;
+    struct zx_epoll_ctl c = *(const struct zx_epoll_ctl *)arg;
+    int32_t kfd = c.fd < 0 ? TASK_FD_FREE : proc_fd(t->proc, (uint32_t)c.fd);
+    if (proc_fd(t->proc, epfd) == TASK_FD_FREE || kfd == TASK_FD_FREE) return -ZX_EBADF;
+    vfs_node_t *ep = epoll_node(t, epfd);
+    if (!epoll_is(ep) || op < ZX_EPOLL_CTL_ADD || op > ZX_EPOLL_CTL_MOD) return -ZX_EINVAL;
+    if (kfd < 0) return -ZX_EPERM;                        /* konsol */
+    return epoll_ctl(ep, (int)op, c.fd, kfd, c.events, c.data);
+}
+
+/* SYS_EPOLL_WAIT (76): (epfd, struct zx_epoll_wait*) */
+static intptr_t sys_epoll_wait_handler(uintptr_t epfd, uintptr_t arg, uintptr_t arg3) {
+    (void)arg3;
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (!user_readable(t, arg, sizeof(struct zx_epoll_wait))) return -ZX_EFAULT;
+    struct zx_epoll_wait w = *(const struct zx_epoll_wait *)arg;
+    if (proc_fd(t->proc, epfd) == TASK_FD_FREE) return -ZX_EBADF;
+    vfs_node_t *ep = epoll_node(t, epfd);                 /* fd bu çağrı boyunca tutulur, bkz. uses_fd */
+    if (!epoll_is(ep) || w.max <= 0) return -ZX_EINVAL;
+    if (w.max > ZX_OPEN_MAX) w.max = ZX_OPEN_MAX;
+    if ((uintptr_t)w.events != w.events) return -ZX_EFAULT;
+    uint32_t start = timer_get_uptime_ms();
+    for (;;) {
+        /* Uyurken başka bir thread belleği kaldırmış olabilir */
+        if (!user_writable(t, (uintptr_t)w.events, (uint32_t)w.max * sizeof(struct zx_epoll_event))) return -ZX_EFAULT;
+        int n = epoll_collect(ep, (struct zx_epoll_event *)(uintptr_t)w.events, (uint32_t)w.max);
+        uint32_t passed = timer_get_uptime_ms() - start;
+        if (n || (w.timeout_ms >= 0 && passed >= (uint32_t)w.timeout_ms)) return n;
+        uint32_t left = w.timeout_ms < 0 ? POLL_RECHECK_MS : (uint32_t)w.timeout_ms - passed;
+        poll_wait(left < POLL_RECHECK_MS ? left : POLL_RECHECK_MS);
+    }
 }
 
 /* SYS_SHM (68): (ZX_SHM_*) */
@@ -1188,13 +1285,14 @@ static intptr_t sys_poll_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     int32_t timeout = (int32_t)arg3;
     if (nfds > ZX_POLL_MAX) return -ZX_EINVAL;
     if (nfds > 0 && !user_writable(curr, arg1, nfds * sizeof(struct zx_pollfd))) return -ZX_EFAULT;
-
     struct zx_pollfd *fds = (struct zx_pollfd *)arg1;
     uint32_t start = timer_get_uptime_ms(), step = POLL_RECHECK_MS;
     for (uint32_t i = 0; i < nfds; i++)                     /* konsolun bekleme kuyruğu yok */
         if (fds[i].fd >= 0 && proc_fd(curr->proc, (uint32_t)fds[i].fd) == TASK_FD_CONSOLE_IN) step = 10;
     for (;;) {
         int32_t count = 0;
+        /* Uyurken başka bir thread belleği kaldırmış olabilir */
+        if (nfds > 0 && !user_writable(curr, arg1, nfds * sizeof(struct zx_pollfd))) return -ZX_EFAULT;
         for (uint32_t i = 0; i < nfds; i++) {
             int16_t ev = fds[i].events;
             int16_t re = (int16_t)(poll_one(curr, fds[i].fd, ev) & (ev | ZX_POLLERR | ZX_POLLHUP | ZX_POLLNVAL));
@@ -1316,6 +1414,11 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_PREAD]    = sys_pread_handler;
     syscall_table[ZX_SYS_PWRITE]   = sys_pwrite_handler;
     syscall_table[ZX_SYS_FTRUNCATE] = sys_ftruncate_handler;
+    syscall_table[ZX_SYS_FD_NEW]   = sys_fd_new_handler;
+    syscall_table[ZX_SYS_FCNTL]    = sys_fcntl_handler;
+    syscall_table[ZX_SYS_SOCK_ERROR] = sys_sock_error_handler;
+    syscall_table[ZX_SYS_EPOLL_CTL]  = sys_epoll_ctl_handler;
+    syscall_table[ZX_SYS_EPOLL_WAIT] = sys_epoll_wait_handler;
     syscall_table[ZX_SYS_THREAD]   = sys_thread_handler;
     syscall_table[ZX_SYS_FUTEX]    = sys_futex_handler;
     syscall_table[ZX_SYS_SHM]      = sys_shm_handler;
@@ -1369,7 +1472,7 @@ static int uses_fd(uint32_t n) {
     switch (n) {
         case SYS_READ: case SYS_WRITE: case SYS_READDIR: case ZX_SYS_BIND: case ZX_SYS_LISTEN: case ZX_SYS_ACCEPT: case ZX_SYS_CONNECT:
         case ZX_SYS_FSTAT: case ZX_SYS_LSEEK: case ZX_SYS_SENDTO: case ZX_SYS_RECVFROM:
-        case ZX_SYS_PREAD: case ZX_SYS_PWRITE: case ZX_SYS_FTRUNCATE: return 1;
+        case ZX_SYS_PREAD: case ZX_SYS_PWRITE: case ZX_SYS_FTRUNCATE: case ZX_SYS_EPOLL_CTL: case ZX_SYS_EPOLL_WAIT: return 1;
         default: return 0;
     }
 }

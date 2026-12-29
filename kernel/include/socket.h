@@ -40,6 +40,7 @@ struct sock_ops {
     int (*sendmsg)(struct socket *sock, const void *buf, size_t len, int flags);
     int (*recvmsg)(struct socket *sock, void *buf, size_t len, int flags);
     int (*poll)(struct socket *sock, short events);
+    uint32_t (*pulse)(struct socket *sock, short events);      /* bkz. vfs_node_ops_t.pulse */
     int (*close)(struct socket *sock);
 };
 
@@ -53,6 +54,7 @@ struct socket {
 
 /* fd bir soketse protokol tablosundaki sırası, değilse -1. type: SOCK_STREAM | SOCK_DGRAM */
 int socket_index(int fd, int *type);
+int socket_error(int sockfd);       /* bekleyen hata (errno) ve sıfırlar | 0 | -errno */
 
 int socket(int domain, int type, int protocol);
 int bind(int sockfd, const struct sockaddr *addr, uint32_t addrlen);

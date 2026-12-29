@@ -103,7 +103,10 @@ static int32_t sub_read(vfs_node_t *node, uint32_t off, uint32_t size, uint8_t *
     (void)off;
     if (size < EVENT_LINE) return -ZX_EINVAL;             /* yarım satır verilmez */
     uint32_t fl = irq_save(), n = 0;
-    while (s->next == g_head) wait_event_interruptible(&g_event_wait);
+    while (s->next == g_head) {
+        if (s->node.nonblock) { irq_restore(fl); return -ZX_EAGAIN; }
+        wait_event_interruptible(&g_event_wait);
+    }
 
     if ((int32_t)(s->next - oldest()) < 0) {
         n = put_str((char *)buf, 0, size, "0 0 event lost ");
@@ -134,13 +137,15 @@ static int sub_poll(vfs_node_t *node, short events) {
     return (re | POLLOUT) & events;
 }
 
+static uint32_t sub_pulse(vfs_node_t *node, short events) { (void)node; return events & POLLIN ? g_head : 0; }
+
 static void sub_release(sub_t *s) {
     s->owner[0] = '\0';
     s->open = 0;
 }
 static void sub_close(vfs_node_t *node) { sub_release(node->device_data); }
 
-static vfs_node_ops_t g_sub_ops = { .read = sub_read, .write = sub_write, .close = sub_close, .poll = sub_poll };
+static vfs_node_ops_t g_sub_ops = { .read = sub_read, .write = sub_write, .close = sub_close, .poll = sub_poll, .pulse = sub_pulse };
 
 int32_t event_open(int history) {
     uint32_t fl = irq_save();
@@ -196,9 +201,15 @@ void events_tick(void) {
 
 /* ── poll() ve pencere olayları ─────────────────────────────────────────── */
 
+static uint32_t g_poll_seq;
+
 void poll_notify(const void *queue) {
-    if (g_poll_wait.head && queue != &g_poll_wait) wake_up_all(&g_poll_wait);
+    if (queue == &g_poll_wait) return;
+    g_poll_seq++;
+    if (g_poll_wait.head) wake_up_all(&g_poll_wait);
 }
+
+uint32_t poll_seq(void) { return g_poll_seq; }
 
 void poll_wait(uint32_t ms) { wait_event_timeout(&g_poll_wait, ms < POLL_RECHECK_MS ? ms : POLL_RECHECK_MS); }
 

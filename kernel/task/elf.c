@@ -311,6 +311,7 @@ int elf_execve(const char *path, const char *const *argv, const char *const *env
     vmm_switch_page_directory(pdir);
     vmm_free_dir(old);
 
+    proc_exec_fds(t->proc);
     fpu_reset(t);
     t->proc->heap_start = brk;
     t->proc->heap_end   = brk;

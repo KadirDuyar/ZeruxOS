@@ -204,6 +204,40 @@ struct zx_futex {
 #define ZX_FILE_MAX         0x7FFFFFFFu          /* konum ve boy sınırı */
 struct zx_pio { uint64_t buf, len, off; };
 
+/* epoll ve eventfd (kernel/fs/epoll.c). Sayılar Linux'taki gibi */
+#define ZX_SYS_FD_NEW       74   /* (ZX_FD_*, sayaç, bayrak) -> fd | -errno */
+#define ZX_FD_EPOLL         0
+#define ZX_FD_EVENTFD       1
+#define ZX_EFD_SEMAPHORE    1    /* okuyan 1 alır, sayaç 1 azalır */
+#define ZX_EFD_NONBLOCK     0x4000                /* ZX_O_NONBLOCK: beklemek yerine -EAGAIN */
+#define ZX_SYS_EPOLL_CTL    75   /* (epfd, ZX_EPOLL_CTL_*, struct zx_epoll_ctl*) -> 0 | -errno */
+#define ZX_SYS_EPOLL_WAIT   76   /* (epfd, struct zx_epoll_wait*) -> hazır sayısı | 0: süre doldu | -errno */
+#define ZX_EPOLL_CTL_ADD    1
+#define ZX_EPOLL_CTL_DEL    2
+#define ZX_EPOLL_CTL_MOD    3
+#define ZX_EPOLLIN          0x001
+#define ZX_EPOLLPRI         0x002
+#define ZX_EPOLLOUT         0x004
+#define ZX_EPOLLERR         0x008                 /* ERR ve HUP istenmese de bildirilir */
+#define ZX_EPOLLHUP         0x010
+#define ZX_EPOLLRDHUP       0x2000
+#define ZX_EPOLLONESHOT     0x40000000u           /* bir kez bildirilir, MOD yeniden açar */
+#define ZX_EPOLLET          0x80000000u           /* yalnızca yeni bir şey olunca */
+struct zx_epoll_event { uint32_t events; uint64_t data; } __attribute__((packed));
+struct zx_epoll_ctl   { int32_t fd; uint32_t events; uint64_t data; };
+struct zx_epoll_wait  { uint64_t events; int32_t max, timeout_ms; };       /* timeout_ms < 0: süresiz */
+
+/* fd bayrakları (kernel/arch/syscall.c). Komut sayıları Linux'taki gibi */
+#define ZX_SYS_FCNTL        77   /* (fd, ZX_F_*, değer) -> değer | -errno */
+#define ZX_F_DUPFD          0    /* değerden küçük olmayan en küçük boş fd'ye kopyalar */
+#define ZX_F_GETFD          1
+#define ZX_F_SETFD          2
+#define ZX_F_GETFL          3
+#define ZX_F_SETFL          4    /* yalnızca O_NONBLOCK ve O_APPEND değişir */
+#define ZX_F_DUPFD_CLOEXEC  1030
+#define ZX_FD_CLOEXEC       1    /* fd'nindir, kopyasına geçmez: başlatılan programa ve execve'den sonrasına kalmaz */
+#define ZX_SYS_SOCK_ERROR   78   /* (fd) -> bekleyen hata (errno) ve sıfırlar | 0 | -errno: SO_ERROR */
+
 #define ZX_SYS_MAX          80
 
 /* ── Hata kodları (Linux errno değerleriyle birebir) ───────────────────── */
@@ -243,9 +277,14 @@ struct zx_pio { uint64_t buf, len, off; };
 #define ZX_EPROTONOSUPPORT 93
 #define ZX_EOPNOTSUPP   95
 #define ZX_EADDRINUSE   98
+#define ZX_ENOPROTOOPT  92
+#define ZX_ECONNRESET   104
+#define ZX_EISCONN      106
 #define ZX_ENOTCONN     107
 #define ZX_ETIMEDOUT    110
 #define ZX_ECONNREFUSED 111
+#define ZX_EALREADY     114
+#define ZX_EINPROGRESS  115
 
 /* ── open() bayrakları (kernel/include/fcntl.h ile aynı değerler) ──────── */
 #define ZX_O_RDONLY    0x0000
@@ -256,7 +295,8 @@ struct zx_pio { uint64_t buf, len, off; };
 #define ZX_O_EXCL      0x0200
 #define ZX_O_TRUNC     0x1000
 #define ZX_O_APPEND    0x2000
-#define ZX_O_NONBLOCK  0x4000
+#define ZX_O_NONBLOCK  0x4000    /* socket() türüne de eklenir */
+#define ZX_O_CLOEXEC   0x8000
 
 /* ── lseek() whence ─────────────────────────────────────────────────────── */
 #define ZX_SEEK_SET 0

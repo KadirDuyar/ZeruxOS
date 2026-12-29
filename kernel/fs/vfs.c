@@ -12,6 +12,7 @@
 
 #include "klog.h"
 #include "vfs.h"
+#include "epoll.h"
 #include "kheap.h"
 #include "serial.h"
 #include "poll.h"
@@ -38,7 +39,8 @@ typedef struct {
     vfs_node_t *node;
     uint32_t    offset;
     uint32_t    flags;
-    int         used;
+    uint8_t     used;
+    uint8_t     watched;                 /* bir epoll izliyor */
     uint32_t    refs;    /* dup / miras referans sayısı; 0 olunca node kapanır */
     char        owner[ZX_USER_MAX];      /* açan kullanıcı (sec_quota_take) */
 } fd_entry_t;
@@ -200,6 +202,7 @@ static int32_t vfs_alloc_fd_nl(vfs_node_t *node, uint32_t flags) {
     g_fd_table[fd].flags  = flags;
     g_fd_table[fd].used   = 1;
     g_fd_table[fd].refs   = 1;
+    node->nonblock = (flags & ZX_O_NONBLOCK) != 0;
 
     return fd;
 }
@@ -273,6 +276,7 @@ static int32_t vfs_close_nl(int32_t fd) {
         return 0;
     }
 
+    if (g_fd_table[fd].watched) epoll_forget(fd);
     vfs_node_t *node = g_fd_table[fd].node;
     if (node && node->ops && node->ops->close) {
         node->ops->close(node);
@@ -281,6 +285,7 @@ static int32_t vfs_close_nl(int32_t fd) {
     g_fd_table[fd].node   = NULL;
     g_fd_table[fd].offset = 0;
     g_fd_table[fd].used   = 0;
+    g_fd_table[fd].watched = 0;
     g_fd_table[fd].refs   = 0;
     g_fd_table[fd].owner[0] = '\0';
     return 0;
@@ -317,9 +322,22 @@ int32_t vfs_fd_ref(int32_t fd) {
     return r;
 }
 
+void vfs_watch(int32_t fd) { if (vfs_get_node(fd)) g_fd_table[fd].watched = 1; }
+
 uint32_t vfs_fd_flags(int32_t fd) {
     if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return 0;
     return g_fd_table[fd].flags;
+}
+
+void vfs_fd_set_flags(int32_t fd, uint32_t flags) {
+    const uint32_t can = ZX_O_NONBLOCK | ZX_O_APPEND;
+    uint32_t fl = irq_save();
+    vfs_node_t *node = vfs_get_node(fd);
+    if (node) {
+        g_fd_table[fd].flags = (g_fd_table[fd].flags & ~can) | (flags & can);
+        node->nonblock = (flags & ZX_O_NONBLOCK) != 0;
+    }
+    irq_restore(fl);
 }
 
 uint32_t vfs_node_type(const vfs_node_t *node) {
