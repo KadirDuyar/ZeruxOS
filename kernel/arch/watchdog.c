@@ -40,7 +40,7 @@ static volatile uint32_t g_fired_tick, g_fired;      /* NMI gönderildiğinde sa
 static uint32_t          g_limit, g_boss;            /* denetim sayısı; ilk çekirdeğin APIC kimliği */
 static int               g_reset;                    /* panic_reboot açık: NMI de sonuçsuzsa sıfırla */
 
-/* watchdog_stub çağırır: yalnızca nöbetçi çekirdekte, kernel modunda gelir */
+/* watchdog_stub çağırır: yalnızca nöbetçi çekirdekte; program kodunu da kesebilir, yazmaçlardan başka bir şeye dokunmaz */
 void watchdog_tick(void) {
     static uint32_t s_tick, s_same;
     uint32_t now = timer_get_ticks();

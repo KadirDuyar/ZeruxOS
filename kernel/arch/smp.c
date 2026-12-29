@@ -12,11 +12,14 @@
 #include "arch.h"
 #include "boot_cfg.h"
 #include "cpu.h"
+#include "fpu.h"
 #include "gdt.h"
 #include "idt.h"
 #include "kheap.h"
 #include "klog.h"
 #include "ports.h"
+#include "scheduler.h"
+#include "task.h"
 #include "timer.h"
 #include "vmm.h"
 #include <stddef.h>
@@ -39,9 +42,11 @@
 #define ICR_STARTUP     0x4600u
 #define ICR_PENDING     0x1000u
 
-#define VEC_IPI         0xF0u
 #define VEC_SPURIOUS    0xFFu
 #define MSR_APIC_BASE   0x1Bu
+
+#define LAPIC_EOI       0x0B0u
+#define SHARE_TICKS     2u               /* bekleyen varken bir programın öteki çekirdekteki süresi: 20 ms */
 
 extern void smp_ipi_stub(void);
 extern void smp_spurious_stub(void);
@@ -52,6 +57,12 @@ typedef struct {
     volatile uint32_t busy;              /* smp_call alır, iş bitince çekirdek bırakır */
     void (*volatile   fn)(void *);
     void *volatile    arg;
+    /* Program devri */
+    task_t           *task;              /* bu çekirdeğe verilen (yalnızca ilk çekirdek yazar) */
+    uint32_t          since, given;
+    task_t *volatile  give, *volatile back;   /* posta kutuları: gidiş ve dönüş */
+    task_t           *cur;               /* buradaki (yalnızca bu çekirdek yazar) */
+    uintptr_t         loop_sp;
 } cpu_info_t;
 
 volatile uint8_t *g_lapic = NULL;        /* smp_asm.asm de kullanır */
@@ -70,8 +81,8 @@ int smp_cpu_online(void) {
     return n;
 }
 
-int smp_cpu_index(void) {
-    if (!g_lapic) return 0;
+/* Çekirdeğin kendi GDT/TSS'i yüklenmeden önce; sonrası smp_cpu_index (gdt.c) */
+static int lapic_index(void) {
     uint8_t id = (uint8_t)(lapic_read(LAPIC_ID) >> 24);
     for (int i = 1; i < g_cpu_count; i++) if (g_cpu[i].apic_id == id) return i;
     return 0;
@@ -134,20 +145,24 @@ void smp_halt_self(void) {
     for (;;) cpu_hlt();
 }
 
+static void run_user(cpu_info_t *me);
+
 /* Trampolinden, kernel sayfa tablosu ve kendi yığınıyla gelinir */
 static void smp_ap_main(void) {
-    gdt_load_cpu();
+    int cpu = lapic_index();
+    gdt_load_cpu(cpu);
     idt_load_cpu();
     vmm_init_cpu();
     lapic_write(LAPIC_SVR, SVR_ENABLE | VEC_SPURIOUS);
     lapic_write(LAPIC_LINT0, LVT_MASKED);                    /* PIC kesmeleri ilk çekirdeğindir */
     lapic_write(LAPIC_LINT1, LVT_MASKED);
 
-    tss_load_ap(smp_cpu_index());
-    cpu_info_t *me = &g_cpu[smp_cpu_index()];
+    tss_load_ap(cpu);
+    cpu_info_t *me = &g_cpu[cpu];
     me->online = 1;
     for (;;) {
         cpu_cli();
+        if (me->give) { run_user(me); continue; }        /* işten önce: ilk çekirdek onu geri bekliyor olabilir */
         void (*fn)(void *) = me->fn;
         if (!fn) {
             /* sti bir komut gecikmeyle açar: denetim ile hlt arasına gelen IPI kaybolmaz */
@@ -237,4 +252,144 @@ int smp_wait(int cpu, uint32_t timeout_ms) {
         cpu_relax();
     }
     return 0;
+}
+
+/* ── Program devri ────────────────────────────────────────────────────────
+ * İlk çekirdek görevi 'give'e koyar, çekirdek onu kaldığı kesme dönüşünden sürdürür. Program kernel'e
+ * girince yığını kendi kernel yığınıdır: yazmaçlar oraya kaydedilir, çekirdek kendi döngüsüne geçer ve
+ * görevi 'back'e koyar. Bu arada hiçbir kernel verisine dokunulmaz. */
+
+static void run_user(cpu_info_t *me) {
+    task_t *t = me->give;
+    me->give = NULL;
+    me->cur = t;
+    vmm_switch_page_directory(t->page_directory);        /* eski TLB girdileri de gider */
+    tss_set_kernel_stack((int)(me - g_cpu), t->kernel_stack_top);
+    arch_set_tls(t->tls);
+    __asm__ volatile ("clts");
+    if (t->fpu_used) arch_fpu_load(t->fpu); else arch_fpu_init();
+    arch_switch(&me->loop_sp, t->sp);
+
+    /* smp_go_home() buraya döndürür. Görev artık dokunulmaz: ilk çekirdek onu bitirip silebilir */
+    vmm_switch_page_directory(vmm_get_kernel_page_directory());
+    __sync_synchronize();
+    me->back = t;
+    send_ipi(g_cpu[0].apic_id, ICR_FIXED | VEC_IPI);
+}
+
+void smp_go_home(int in_user) {
+    cpu_info_t *me = &g_cpu[smp_cpu_index()];
+    task_t *t = me->cur;
+    t->cr2 = cpu_read_cr2();
+    t->in_user = (uint8_t)in_user;
+    arch_fpu_save(t->fpu);
+    t->fpu_used = 1;
+    arch_switch(&t->sp, me->loop_sp);
+    /* İlk çekirdekte (yalnızca süresi dolduysa başka birinde de olabilir) */
+    t->in_user = 0;
+    cpu_write_cr2(t->cr2);
+    if (smp_cpu_index() == 0) smp_share();               /* boşalan çekirdek saat vuruşunu beklemesin */
+}
+
+void smp_ipi(int from_user) {
+    lapic_write(LAPIC_EOI, 0);
+    if (smp_cpu_index() == 0) smp_collect();
+    else if (from_user) smp_go_home(1);
+}
+
+/* Çekirdek kernel kodunda hata verip durdu: programın yazmaçları gitti */
+static void lost(void) { task_exit(-1); }
+
+void smp_collect(void) {
+    for (int i = 1; i < g_cpu_count; i++) {
+        cpu_info_t *c = &g_cpu[i];
+        task_t *t = c->task;
+        if (!t || (!c->back && c->online)) continue;
+        if (!c->back) {
+            t->sp = arch_thread_frame(t->kernel_stack_top, lost, lost);
+            t->in_user = 0;
+        }
+        c->back = NULL;
+        c->task = NULL;
+        t->cpu = 0;
+        t->ready_tick = timer_get_ticks();
+        task_make_ready(t);
+        if (t->in_user) t->woken = 0;                    /* isteği yok, sırasını beklesin */
+    }
+}
+
+static int shareable(const task_t *t) {
+    return t->in_user && t->state == TASK_STATE_READY && !t->proc->exiting && t != task_get_current();
+}
+
+/* En uzun bekleyen */
+static task_t *next_shareable(void) {
+    task_t *head = task_get_list_head(), *t = head, *best = NULL;
+    uint32_t now = timer_get_ticks();
+    if (t) do {
+        if (shareable(t) && (!best || now - t->ready_tick > now - best->ready_tick)) best = t;
+        t = t->next;
+    } while (t != head);
+    return best;
+}
+
+void smp_share(void) {
+    for (int i = 1; i < g_cpu_count; i++) {
+        cpu_info_t *c = &g_cpu[i];
+        if (!c->online || c->task || c->busy) continue;
+        task_t *t = next_shareable();
+        if (!t) return;
+        fpu_take_out(t);
+        t->state = TASK_STATE_RUNNING;                   /* zamanlayıcı yalnızca kendi çalıştırdığı RUNNING'i seçer */
+        t->cpu = (uint8_t)i;
+        c->task = t;
+        c->since = timer_get_ticks();
+        c->given++;
+        __sync_synchronize();
+        c->give = t;
+        send_ipi(c->apic_id, ICR_FIXED | VEC_IPI);
+    }
+}
+
+void smp_tick(void) {
+    uint32_t now = timer_get_ticks();
+    if (g_cpu_count < 2) return;
+    smp_share();
+    if (!next_shareable()) return;
+    for (int i = 1; i < g_cpu_count; i++) {
+        cpu_info_t *c = &g_cpu[i];
+        if (!c->task || now - c->since < SHARE_TICKS) continue;
+        c->since = now;
+        send_ipi(c->apic_id, ICR_FIXED | VEC_IPI);
+    }
+}
+
+/* Program kodunda kesmeler hep açıktır: çekirdek birkaç mikrosaniyede döner */
+static void recall(cpu_info_t *c) {
+    uint32_t fl = irq_save();
+    for (uint32_t spin = 0; c->task && !c->back && c->online; spin++) {
+        if (spin % 1000000u == 0) send_ipi(c->apic_id, ICR_FIXED | VEC_IPI);
+        cpu_relax();
+    }
+    smp_collect();
+    irq_restore(fl);
+}
+
+void smp_recall(task_t *t) { if (t->cpu) recall(&g_cpu[t->cpu]); }
+
+void smp_recall_space(const page_directory_t *pdir) {
+    for (int i = 1; i < g_cpu_count; i++)
+        if (g_cpu[i].task && g_cpu[i].task->page_directory == pdir) recall(&g_cpu[i]);
+}
+
+void smp_recall_partners(const task_t *t) {
+    for (int i = 1; i < g_cpu_count; i++) {
+        const task_t *o = g_cpu[i].task;
+        if (o && (o->proc == t->proc || (o->proc->shares && t->proc->shares))) recall(&g_cpu[i]);
+    }
+}
+
+const task_t *smp_task_on(int cpu, uint32_t *given) {
+    *given = g_cpu[cpu].given;
+    return g_cpu[cpu].task;
 }

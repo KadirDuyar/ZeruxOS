@@ -88,9 +88,6 @@ bool net_uses_dhcp(void);
 bool net_is_up(void);                /* kablo takılı ve adres belli (sabit ya da DHCP'den alınmış) */
 void net_get_mac(uint8_t out[6]);
 
-/* Protokol kimlikleri (TCP ISN, DNS/DHCP işlem no) için dışarıdan tahmin edilmesi
- * zor sayı. Kriptografik DEĞİLDİR: parola/anahtar üretmekte kullanmayın. */
-uint32_t net_random(void);
 void net_receive_packet(const uint8_t *data, uint32_t len);
 
 /* Global Network Statistics */

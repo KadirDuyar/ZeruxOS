@@ -3,9 +3,10 @@ LD = ld
 AS = nasm
 AR = ar
 
-# Hedef mimari üst Makefile'dan gelir; değişince eski nesne dosyaları silinir
+# Hedef mimari üst Makefile'dan gelir; o ya da bayrakları değişince eski nesne dosyaları silinir
 ARCH ?= x86
-CPU_x86    = -m32 -march=i686 -fno-pie -fno-pic
+CPU_x86    = -m32 -march=i686 -mno-mmx -mno-sse -mno-sse2 -fno-pie -fno-pic
+# SSE2 her 64 bit işlemcide vardır, yazmaçlarını kernel görev başına saklar (kernel/arch/fpu.c)
 # Program 4 GB'ın üstüne yüklenir: adresler RIP'e göre (-fpie), yer yine sabit
 CPU_x86_64 = -m64 -march=x86-64 -fpie -fvisibility=hidden -fno-asynchronous-unwind-tables
 EMU_x86    = elf_i386
@@ -13,18 +14,20 @@ EMU_x86_64 = elf_x86_64
 BASE_x86_64 = --defsym=USER_BASE=0x8000000000
 OBJ_x86    = elf32
 OBJ_x86_64 = elf64
-ifneq ($(shell cat .arch 2>/dev/null),$(ARCH))
-$(shell find . \( -name '*.o' -o -name '*.d' -o -name '*.a' -o -name '*.elf' \) -delete; echo $(ARCH) > .arch)
+ifneq ($(shell cat .arch 2>/dev/null),$(ARCH) $(CPU_$(ARCH)))
+$(shell find . \( -name '*.o' -o -name '*.d' -o -name '*.a' -o -name '*.elf' \) -delete; echo "$(ARCH) $(CPU_$(ARCH))" > .arch)
 endif
 
-CFLAGS = -MMD -MP $(CPU_$(ARCH)) -mno-mmx -mno-sse -mno-sse2 -ffreestanding -O2 -Wall -Wextra -Iinclude -I../include -fno-stack-protector -fno-builtin
+CFLAGS = -MMD -MP $(CPU_$(ARCH)) -ffreestanding -O2 -Wall -Wextra -Iinclude -I../include -fno-stack-protector -fno-builtin -ftls-model=local-exec
 LDFLAGS = -m $(EMU_$(ARCH)) $(BASE_$(ARCH)) -T linker.ld -nostdlib
 ASFLAGS = -f $(OBJ_$(ARCH))
 
-LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/zwin.o libc/kctl.o libc/lang.o
+LIBC_OBJS = libc/crt0.o libc/syscalls.o libc/stdio.o libc/string.o libc/env.o libc/malloc.o libc/zwin.o libc/kctl.o libc/lang.o libc/tls.o
 
 # Ağ kütüphanesi (DNS, HTTP): arşiv olduğu için yalnızca kullanan programa eklenir
 NET_LIB = libc/libznet.a
+# pthread.h
+THR_LIB = libc/libpthread.a
 # Dosya işlemleri (gezgin ve masaüstü), çıktı yönlendirme ve Tab ile tamamlama (terminal ve telnetd)
 FILE_LIB = libc/libfiles.a
 # Ağ ve ses durumu, genel ses düzeyi (/live/netstats, /live/sound)
@@ -47,9 +50,6 @@ API_OBJS = $(API_SRCS:.c=.o)
 #   bin/<ad>.c        tek dosyalık program
 #   apps/<ad>/*.c     çok dosyalı uygulama (dosyalar yalnızca o programa bağlanır)
 APP_DIRS := $(patsubst apps/%/,%,$(sort $(dir $(wildcard apps/*/*.c))))
-# cc yalnızca 32 bit makine kodu üretir
-SKIP_x86_64 = cc
-APP_DIRS := $(filter-out $(SKIP_$(ARCH)),$(APP_DIRS))
 APPS := $(patsubst %.c,%.elf,$(wildcard bin/*.c)) $(APP_DIRS:%=bin/%.elf)
 
 .SECONDARY:
@@ -64,6 +64,10 @@ libc/%.o: libc/%.asm
 	$(AS) $(ASFLAGS) $< -o $@
 
 $(NET_LIB): libc/resolv.o libc/http.o
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(THR_LIB): libc/pthread.o
 	rm -f $@
 	$(AR) rcs $@ $^
 
@@ -87,14 +91,14 @@ $(SND_LIB): $(SND_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(NET_LIB) $(FILE_LIB) $(SYS_LIB) $(ACC_LIB) $(UI_LIB) $(SND_LIB) linker.ld
+RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(THR_LIB) $(NET_LIB) $(FILE_LIB) $(SYS_LIB) $(ACC_LIB) $(UI_LIB) $(SND_LIB) linker.ld
 
 bin/%.elf: bin/%.o $(RUNTIME)
-	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(SYS_LIB) $(ACC_LIB) $(FILE_LIB) $(NET_LIB) -o $@
+	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(SYS_LIB) $(ACC_LIB) $(FILE_LIB) $(NET_LIB) $(THR_LIB) -o $@
 
 define APP_RULE
 bin/$(1).elf: $(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)) $(RUNTIME)
-	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(SYS_LIB) $$(ACC_LIB) $$(FILE_LIB) $$(NET_LIB) -o $$@
+	$$(LD) $$(LDFLAGS) $$(LIBC_OBJS) $$(API_OBJS) $$(filter apps/%,$$^) $$(UI_LIB) $$(SND_LIB) $$(SYS_LIB) $$(ACC_LIB) $$(FILE_LIB) $$(NET_LIB) $$(THR_LIB) -o $$@
 endef
 $(foreach a,$(APP_DIRS),$(eval $(call APP_RULE,$(a))))
 

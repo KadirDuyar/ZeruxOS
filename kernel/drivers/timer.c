@@ -19,13 +19,42 @@ static volatile uint32_t g_timer_ticks   = 0;
 static uint32_t          g_timer_freq_hz = KERNEL_HERTZ;
 static uint32_t          g_ms_per_tick   = 10;
 
+#define CAL_TICKS 32u                    /* hız bu kadar vuruşta bir ölçülür; ikinin kuvveti */
+static uint64_t          g_tick_tsc, g_cal_tsc;      /* son vuruşta ve son ölçümde TSC */
+static uint32_t          g_per_tick, g_ns_mult;      /* bir vuruştaki TSC; TSC başına ns << 22 */
+
 /* =============================================================================
  * timer_callback() — IRQ0 Interrupt Service Routine (ISR)
  * =============================================================================
  * Her 10 ms'de (100 Hz modunda) donanım tarafından çağrılır.
  */
 void timer_increment_tick(void) {
+    uint64_t now = cpu_rdtsc();
     g_timer_ticks++;
+    g_tick_tsc = now;
+    if (g_timer_ticks % CAL_TICKS) return;
+    /* TSC'nin hızı bilinmez, sürekli yeniden ölçülür. Kayıp vuruş yalnızca hızı büyük gösterir: saat ileri kaçmaz */
+    uint64_t per_tick = (now - g_cal_tsc) / CAL_TICKS;
+    if (g_cal_tsc && per_tick >= 100000u && per_tick < 0xFFFFFFFFu) {
+        g_per_tick = (uint32_t)per_tick;
+        g_ns_mult  = cpu_div64(((uint64_t)g_ms_per_tick * 1000000u) << 22, g_per_tick);
+    }
+    g_cal_tsc = now;
+}
+
+/* =============================================================================
+ * timer_get_ns() — açılıştan beri geçen süre (ns), hiç geri gitmez
+ * =============================================================================
+ * Son vuruşun zamanı + o andan beri geçen TSC. Bir sonraki vuruşu geçemez; böylece
+ * timer_get_uptime_ms() ile hep aynı 10 ms'nin içindedir. İlk 0,6 sn'de vuruş adımlıdır.
+ */
+uint64_t timer_get_ns(void) {
+    uint32_t fl = irq_save();
+    uint64_t base = (uint64_t)g_timer_ticks * g_ms_per_tick * 1000000u, past = cpu_rdtsc() - g_tick_tsc;
+    if (past >= g_per_tick) past = g_per_tick ? g_per_tick - 1 : 0;
+    uint64_t ns = base + ((past * g_ns_mult) >> 22);
+    irq_restore(fl);
+    return ns;
 }
 
 /* =============================================================================

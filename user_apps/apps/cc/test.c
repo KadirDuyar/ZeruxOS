@@ -41,6 +41,16 @@ static const struct { const char *what, *src, *in, *out; int code; } RUNS[] = {
       " printf(\"%d %d %d\\n\", *p++, *p, p - ilk); s[1] = 'B'; strcat(t, s); { int s = 4; bos[99999] = s; } printf(\"%s %s %d %d %d %.1f %.1f\\n\", s, t, strcmp(\"a\", \"b\"), sizeof(s), sizeof(int), f[1], f[2]);"
       " printf(\"%d %d %d %d %c %d %d\\n\", fib(15), m[1][1], m[1][2], bos[99999], ad[2], TOPLAM * 2, strlen(s)); int *y = malloc(400); y[99] = 8; char k[8]; sprintf(k, \"%03d\", y[99]); puts(k); return p == ilk + 2 && p != 0; }",
       "", "1 3 5 7 9 3 5 2\naBc xaBc -1 4 4 2.5 0.0\n610 5 0 4 r 12 77\n008\n", 1 },
+    { "isaretciler: tablo, geri sayma, bosluk, islevden gecirme",
+      "char *adlar[] = { \"bir\", \"iki\", 0 }; int *g; char **gg = 0; int say[3] = { -1, 2, -3 };\n"
+      "char *son(char **t) { char *r = 0; while (*t) r = *t++; return r; }\nvoid *aynen(void *p, int x, float f, void *q) { return x < 0 && f < 0 ? q : p; }\n"
+      "int main(int n, char **a) { int i, eksi = -1, x = 5; char *yer = malloc(5000), b[24], c[24]; int *p = &x, *orta = say + 1; float *f = malloc(40);\n"
+      " for (i = 0; i < 5000; i++) yer[i] = i; g = say + 2; p = aynen(p, eksi, -2.5, g); printf(\"%s %s %d %d\\n\", adlar[1], son(adlar), *p, g == p);"
+      " printf(\"%d %d %d %d %d\\n\", orta[eksi], *(orta + eksi), *(eksi + orta), g - say, say - g); p = say; p += 2; p -= 1; --p; p++; printf(\"%d %d\\n\", *p, &p[1] - &p[-1]);"
+      " f[9] = 1.5; f[8] = f[9] * eksi; printf(\"%.1f %d %d\\n\", f[8], yer[4999], yer + 4999 > yer && !(yer < (char *)0));"
+      " sprintf(b, \"%p\", yer); sprintf(c, \"%p\", yer + 1); printf(\"%d %d\\n\", strlen(b) >= 8, strcmp(b, c) != 0);"
+      " printf(\"%d%d%d%d %d\\n\", gg == 0, !yer, yer && 1, (yer ? yer : 0) == yer, sizeof(yer) == sizeof(&x) && sizeof(adlar) == 3 * sizeof(char *)); return a[0] != 0 && a[n] == 0 ? 3 : 4; }",
+      "", "iki iki -3 1\n-1 -1 -1 2 -2\n2 2\n-1.5 -121 1\n1 1\n1011 1\n", 3 },
     { "okuma: scanf, getchar, fgets, girdi sonu",
       "int main() { int a, n; float f; char s[8]; char satir[32]; n = scanf(\"%d %f %7s\", &a, &f, s); printf(\"%d %d %.2f %s\\n\", n, a, f, s); printf(\"%d\\n\", getchar());"
       " fgets(satir, 32, stdin); printf(\"[%s]\", satir); n = scanf(\"%d\", &a); printf(\"%d %c\", n, getchar()); printf(\"%d %d\\n\", scanf(\"%d\", &a), getchar()); return 0; }",
@@ -112,6 +122,19 @@ int cc_test(const char *self) {
         printf("       '%s' bekleniyordu, cikis %d: %s\n", ERRORS[i].error, c, out);
     }
     app_check(!wrong, "cc: hatali programlar satiriyla bildirilir, dosya olusmaz");
+
+    /* Öteki sistem için: burada çalışmaz, dosyanın biçimine bakılır */
+    static const char *const how[2] = { "-m32", "-m64" };
+    for (int m64 = 0; m64 < 2; m64++) {
+        const char *cross[] = { "cc", how[m64], SRC, "-o", ELF, 0 };
+        unsigned char h[20] = { 0 };
+        int fd = -1, ok = source("int main() { return 6; }") && run(me, cross, "", out, sizeof(out)) == 0 && (fd = open(ELF, O_RDONLY)) >= 0 && read(fd, h, 20) == 20;
+        if (fd >= 0) close(fd);
+        ok = ok && h[4] == 1 + m64 && h[18] == (m64 ? 62 : 3) && (run(ELF, start, "", out, sizeof(out)) == 6) == (m64 == (sizeof(void *) == 8));
+        const char *other[] = { "cc", how[m64], "-r", SRC, 0 };
+        ok = ok && run(me, other, "", out, sizeof(out)) == (m64 == (sizeof(void *) == 8) ? 6 : 1);
+        app_check(ok, m64 ? "cc: -m64 64 bit program uretir" : "cc: -m32 32 bit program uretir");
+    }
 
     const char *direct[] = { "cc", "-r", SRC, "bir", "iki", 0 };
     app_check(source("int main(int n, char **a) { printf(\"%d %s\\n\", n, a[2]); return 9; }") && run(me, direct, "", out, sizeof(out)) == 9 &&

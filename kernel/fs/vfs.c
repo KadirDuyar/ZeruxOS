@@ -240,6 +240,11 @@ int32_t vfs_read(int32_t fd, void *buffer, uint32_t size) {
     return bytes_read;
 }
 
+int32_t vfs_pread(int32_t fd, void *buffer, uint32_t size, uint32_t offset) {
+    vfs_node_t *node = vfs_get_node(fd);
+    return node && node->ops && node->ops->read ? node->ops->read(node, offset, size, (uint8_t *)buffer) : -1;
+}
+
 int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size) {
     if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -1;
 
@@ -251,6 +256,11 @@ int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size) {
         g_fd_table[fd].offset += bytes_written;
     }
     return bytes_written;
+}
+
+int32_t vfs_pwrite(int32_t fd, const void *buffer, uint32_t size, uint32_t offset) {
+    vfs_node_t *node = vfs_get_node(fd);
+    return node && node->ops && node->ops->write ? node->ops->write(node, offset, size, (const uint8_t *)buffer) : -1;
 }
 
 static int32_t vfs_close_nl(int32_t fd) {
@@ -338,11 +348,11 @@ int32_t vfs_lseek(int32_t fd, int32_t offset, int whence) {
     return (int32_t)pos;
 }
 
-int vfs_truncate(int32_t fd) {
+int vfs_truncate(int32_t fd, uint32_t size) {
     vfs_node_t *node = vfs_get_node(fd);
     if (!node) return -ZX_EBADF;
-    if (vfs_node_type(node) != VFS_FILE || !node->ops || !node->ops->truncate) return 0;   /* /live, /wire: anlamsız */
-    return node->ops->truncate(node);
+    if (vfs_node_type(node) != VFS_FILE || !node->ops || !node->ops->truncate) return size ? -ZX_EINVAL : 0;   /* /live, /wire: anlamsız */
+    return node->ops->truncate(node, size);
 }
 
 int32_t vfs_seek_end(int32_t fd) {

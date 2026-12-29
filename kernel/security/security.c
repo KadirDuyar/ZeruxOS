@@ -35,6 +35,7 @@ static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "terminal.elf", ZX_CAP_ALL, 0 },              /* bilgisayarın başındaki kullanıcı */
     { "telnetd.elf",  ZX_CAP_ALL, 0 },              /* parolayla girilen yönetim oturumu */
     { "systest.elf",  ZX_CAP_ALL, P_SYS },          /* aşağıdaki programları kendi yetkileriyle sınar */
+    { "testall.elf",  ZX_CAP_ALL, P_SYS },          /* bütün testleri koşar, kernel testini başlatır */
     { "sudo.elf",     ZX_CAP_ALL, P_SUID },         /* yöneticinin parolasını sorar, komutu system olarak çalıştırır */
     { "conlock.elf",  ZX_CAP_ACCOUNT | ZX_CAP_USERS, P_SYS },    /* seri konsolun parolası */
     { "httpd.elf",    0, P_SYS },
@@ -50,6 +51,7 @@ static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "explorer.elf", FILE_ALL, 0 },
     { "editor.elf",   FILE_ALL, 0 },
     { "abitest.elf",  FILE_ALL, 0 },
+    { "threadtest.elf", FILE_ALL, 0 },
     /* Bunlar yalnızca terminal ve telnetten çalışınca geçerli olur */
     { "cat.elf",      ZX_CAP_SECRETS | ZX_CAP_ACCOUNT | FILE_ALL, 0 },
     { "ls.elf",       FILE_ALL, 0 },
@@ -144,7 +146,7 @@ uint32_t sec_path_need(const char *path, int write) {
     if (same(path, "/live/ctl")) return ZX_CAP_CONTROL | ZX_CAP_NETWORK | ZX_CAP_UI_SYSTEM | ZX_CAP_ACCOUNT;   /* komutu procfs ayrıca süzer */
     if (same(path, "/live/pcap") || same(path, "/wire/kbd")) return ZX_CAP_MONITOR;
     if (same(path, "/wire/serial0")) return ZX_CAP_CONTROL;                /* seri konsola sahte satır basılmasın */
-    if (same(path, "/live/dmesg")) return ZX_CAP_CONTROL | ZX_CAP_USERS;
+    if (same(path, "/live/dmesg") || same(path, "/live/klog")) return ZX_CAP_CONTROL | ZX_CAP_USERS;
     if (inside(path, VAR_DIR "/log")) return ZX_CAP_USERS;
     const char *cfg = inside(path, CFG_DIR);
     if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* eski sürümden kalmış düz parola olabilir */
@@ -218,17 +220,17 @@ static void copy_text(char *out, uint32_t cap, const char *in) {
 void sec_set_identity(task_t *t, const char *path, const task_t *launcher) {
     uint32_t caps = sec_image_caps(path);
     /* system'in yetkisiz bir programı sudo ile yetki kazanamasın: SUID yalnızca öteki hesaplar içindir */
-    int suid = (flags(path) & P_SUID) && launcher && kstrcmp(launcher->user, KENV_USER);
-    if (launcher && launcher->is_user && !suid) caps &= launcher->caps;
-    t->caps = caps;
-    copy_text(t->app, sizeof(t->app), path);
-    t->client[0] = '\0';
-    if (launcher != t) copy_text(t->user, sizeof(t->user), launcher && launcher->is_user ? launcher->user : KENV_USER);
+    int suid = (flags(path) & P_SUID) && launcher && kstrcmp(launcher->proc->user, KENV_USER);
+    if (launcher && launcher->is_user && !suid) caps &= launcher->proc->caps;
+    t->proc->caps = caps;
+    copy_text(t->proc->app, sizeof(t->proc->app), path);
+    t->proc->client[0] = '\0';
+    if (launcher != t) copy_text(t->proc->user, sizeof(t->proc->user), launcher && launcher->is_user ? launcher->proc->user : KENV_USER);
 }
 
 const char *sec_quota_user(void) {
     const task_t *t = task_get_current();
-    return t && t->is_user && kstrcmp(t->user, KENV_USER) ? t->user : "";
+    return t && t->is_user && kstrcmp(t->proc->user, KENV_USER) ? t->proc->user : "";
 }
 
 int sec_quota_take(char owner[ZX_USER_MAX], const char *first, uint32_t stride, uint32_t n, uint32_t mine, uint32_t all) {
@@ -248,7 +250,7 @@ int sec_quota_take(char owner[ZX_USER_MAX], const char *first, uint32_t stride, 
 
 int sec_has(uint32_t need) {
     const task_t *t = task_get_current();
-    return !t || !t->is_user || (t->caps & need) != 0;
+    return !t || !t->is_user || (t->proc->caps & need) != 0;
 }
 
 /* Saniyede en çok AUDIT_MAX satır: izinsiz isteği döngüde tekrarlayan program logu dolduramaz */
@@ -279,7 +281,7 @@ static void audit(uint32_t need, const char *object, int denied) {
 
     const task_t *t = task_get_current();
     char app[64], obj[64];
-    printable(app, sizeof(app), t->app);
+    printable(app, sizeof(app), t->proc->app);
     printable(obj, sizeof(obj), object);
     uint32_t bit = 0;
     while (bit < sizeof(g_cap_names) / sizeof(g_cap_names[0]) - 1 && !(need & (1u << bit))) bit++;
@@ -300,8 +302,8 @@ int sec_check_path(const char *path, int write) {
     const task_t *t = task_get_current();
     if (!t || !t->is_user) return 0;
     uint32_t need = sec_path_need(path, write);
-    if (need == ZX_CAP_FILES && sec_owns_path(t->user, t->app, path)) return 0;
-    int r = need ? sec_check(need, path) : 0, foreign = r == 0 ? sec_path_foreign(t->user, path, write) : 0;
+    if (need == ZX_CAP_FILES && sec_owns_path(t->proc->user, t->proc->app, path)) return 0;
+    int r = need ? sec_check(need, path) : 0, foreign = r == 0 ? sec_path_foreign(t->proc->user, path, write) : 0;
     return foreign == 2 ? refuse(ZX_CAP_USERS, path) : foreign ? sec_check(ZX_CAP_USERS, path) : r;
 }
 
@@ -319,11 +321,11 @@ int sec_login(task_t *t, const char *user, uint32_t keep) {
     if (!n) return -ZX_EINVAL;
     int r = sec_check(ZX_CAP_USERS, "login");
     if (r < 0) return r;
-    if (!kstrcmp(user, KENV_USER) && kstrcmp(t->user, KENV_USER) && !(flags(t->app) & P_SUID)) return refuse(ZX_CAP_USERS, "login system");
-    kinfo("audit", "pid %u: user '%s' -> '%s'", t->pid, t->user, user);
-    copy_text(t->user, sizeof(t->user), user);
-    t->caps &= keep;
-    return (int)t->caps;
+    if (!kstrcmp(user, KENV_USER) && kstrcmp(t->proc->user, KENV_USER) && !(flags(t->proc->app) & P_SUID)) return refuse(ZX_CAP_USERS, "login system");
+    kinfo("audit", "pid %u: user '%s' -> '%s'", t->pid, t->proc->user, user);
+    copy_text(t->proc->user, sizeof(t->proc->user), user);
+    t->proc->caps &= keep;
+    return (int)t->proc->caps;
 }
 
 /* ── Port ve pencere ────────────────────────────────────────────────────── */
@@ -331,16 +333,16 @@ int sec_login(task_t *t, const char *user, uint32_t keep) {
 int sec_check_port(uint32_t port) {
     const task_t *t = task_get_current();
     int service = (port && port < 1024) || port == 2121 || port == 2122;   /* ftp_common.h */
-    return !service || !t || !t->is_user || !kstrcmp(t->user, KENV_USER) ? 0 : refuse(ZX_CAP_NETWORK, "service port");
+    return !service || !t || !t->is_user || !kstrcmp(t->proc->user, KENV_USER) ? 0 : refuse(ZX_CAP_NETWORK, "service port");
 }
 
 int sec_check_window(int32_t owner_pid) {
     const task_t *t = task_get_current();
-    if (!t || owner_pid == (int32_t)t->pid) return 0;
+    if (!t || owner_pid == (int32_t)t->proc->pid) return 0;
     uint32_t fl = irq_save();
     const task_t *head = task_get_list_head(), *o = head;
     while (o && (int32_t)o->pid != owner_pid) if ((o = o->next) == head) o = NULL;
-    int own = o && o->is_user && !kstrcmp(o->app, t->app) && !kstrcmp(o->user, t->user);
+    int own = o && o->is_user && !kstrcmp(o->proc->app, t->proc->app) && !kstrcmp(o->proc->user, t->proc->user);
     irq_restore(fl);
     return own ? 0 : sec_check(ZX_CAP_UI_SYSTEM, "foreign window");
 }
@@ -357,7 +359,7 @@ int sec_can_exec(const char *user, const char *path) {
 
 int sec_check_exec(const char *path) {
     const task_t *t = task_get_current();
-    return !t || !t->is_user || sec_can_exec(t->user, path) ? 0 : refuse(ZX_CAP_SYSFILES, path);
+    return !t || !t->is_user || sec_can_exec(t->proc->user, path) ? 0 : refuse(ZX_CAP_SYSFILES, path);
 }
 
 /* ── stat() görünümü ────────────────────────────────────────────────────── */

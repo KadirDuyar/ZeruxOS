@@ -11,20 +11,26 @@ global _start
 extern main
 extern exit
 extern environ
+extern __tls_setup
+extern __thread_main
+global __thread_start
 
 section .text
 _start:
 %ifidn __OUTPUT_FORMAT__, elf64
-    mov rdi, [rsp]          ; argc
-    mov rsi, [rsp + 8]      ; argv
-    mov rdx, [rsp + 16]     ; envp
-    mov [rel environ], rdx
+    mov rbx, rsp
     xor ebp, ebp            ; yığın çerçeve zincirinin sonu
     and rsp, -16
+    call __tls_setup
+    mov rdi, [rbx]          ; argc
+    mov rsi, [rbx + 8]      ; argv
+    mov rdx, [rbx + 16]     ; envp
+    mov [rel environ], rdx
     call main
     mov edi, eax            ; main'in dönüş değeri = çıkış kodu
     call exit
 %else
+    call __tls_setup        ; yığın kernel'den 16 bayt hizalı gelmeyebilir, bu işlev aldırmaz
     mov eax, [esp]          ; argc
     mov ebx, [esp + 4]      ; argv
     mov ecx, [esp + 8]      ; envp
@@ -44,3 +50,14 @@ _start:
 
 .halt:
     jmp .halt
+
+; Yeni thread'in ilk komutu (libc/pthread.c): yığının başında struct pthread adresi durur
+__thread_start:
+%ifidn __OUTPUT_FORMAT__, elf64
+    pop rdi
+    call __thread_main
+%else
+    xor ebp, ebp
+    call __thread_main      ; [esp] zaten parametredir
+%endif
+    jmp $

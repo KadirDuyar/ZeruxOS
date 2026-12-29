@@ -8,6 +8,7 @@
 #include "vmm.h"
 #include "klog.h"
 #include "pmm.h"
+#include "smp.h"
 #include <stddef.h>
 
 typedef uint32_t pt_entry_t;           /* arch_dir_entry_t: arch.h */
@@ -67,11 +68,13 @@ int vmm_map_ram(page_directory_t *pdir, uintptr_t start, uintptr_t end) {
 static int is_lazy(pt_entry_t e) { return (e & (VMM_FLAG_LAZY | VMM_FLAG_PRESENT)) == VMM_FLAG_LAZY; }
 
 /* Sayfa girdisini yazar; eski girdi bir sözse sayıdan düşer */
-static void set_leaf(pt_entry_t *e, uintptr_t virt, pt_entry_t value) {
+static void set_leaf(const page_directory_t *pdir, pt_entry_t *e, uintptr_t virt, pt_entry_t value) {
+    pt_entry_t old = *e;
     if (is_lazy(*e)) vmm_lazy_count(-1);
     if (is_lazy(value)) vmm_lazy_count(1);
     *e = value;
     vmm_flush_tlb_entry(virt);
+    if (old & VMM_FLAG_PRESENT) smp_recall_space(pdir);      /* öteki çekirdeklerin TLB'si */
 }
 
 /* Sayfanın girdisi; tablo yoksa oluşturulur. NULL: bellek yok ya da kernel'in ortak tablosu */
@@ -108,17 +111,14 @@ static pt_entry_t *leaf(page_directory_t *pdir, uintptr_t virt_addr, uint32_t fl
 int vmm_reserve_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t flags) {
     pt_entry_t *e = leaf(pdir, virt_addr, flags);
     if (!e) return -1;
-    set_leaf(e, virt_addr, (flags & 0xFFFu & ~(uint32_t)VMM_FLAG_PRESENT) | VMM_FLAG_LAZY);
+    set_leaf(pdir, e, virt_addr, (flags & 0xFFFu & ~(uint32_t)VMM_FLAG_PRESENT) | VMM_FLAG_LAZY);
     return 0;
 }
 
 int vmm_map_page(page_directory_t *pdir, uintptr_t virt_addr, uintptr_t phys_addr, uint32_t flags) {
     pt_entry_t *e = leaf(pdir, virt_addr, flags);
     if (!e) return -1;
-    set_leaf(e, virt_addr, (phys_addr & 0xFFFFF000) | flags | VMM_FLAG_PRESENT);
-
-    /* TLB Önbelleğini Temizle */
-    vmm_flush_tlb_entry(virt_addr);
+    set_leaf(pdir, e, virt_addr, (phys_addr & 0xFFFFF000) | flags | VMM_FLAG_PRESENT);
     return 0;
 }
 
@@ -136,7 +136,7 @@ int vmm_unmap_page(page_directory_t *pdir, uintptr_t virt_addr) {
     if (!(pde & VMM_FLAG_PRESENT)) return -1;
 
     page_table_t *pt = (page_table_t*)(pde & 0xFFFFF000);
-    set_leaf(&pt->entries[pt_idx], virt_addr, 0);
+    set_leaf(pdir, &pt->entries[pt_idx], virt_addr, 0);
     return 0;
 }
 
@@ -190,8 +190,8 @@ void vmm_free_dir(page_directory_t *pdir) {
             /* Free all physical frames mapped by this Page Table */
             for (int j = 0; j < 1024; j++) {
                 if (is_lazy(pt->entries[j])) vmm_lazy_count(-1);
-                /* Yalnızca bu işleme ayrılmış (USER) ve paylaşılmayan sayfalar bizimdir */
-                if ((pt->entries[j] & (VMM_FLAG_PRESENT | VMM_FLAG_USER)) == (VMM_FLAG_PRESENT | VMM_FLAG_USER) &&
+                /* Yalnızca bu işleme ayrılmış (USER ya da erişimi kapatılmış) ve paylaşılmayan sayfalar bizimdir */
+                if ((pt->entries[j] & VMM_FLAG_PRESENT) && (pt->entries[j] & (VMM_FLAG_USER | VMM_FLAG_LAZY)) &&
                     (pt->entries[j] & VMM_FLAG_SHARED) == 0) {
                     uintptr_t frame_phys = pt->entries[j] & 0xFFFFF000;
                     pmm_free_block((void*)frame_phys);

@@ -13,7 +13,6 @@ AP_BASE equ 0x6000                       ; context.c: AP_TRAMP_PHYS
 global ap_tramp_start
 global ap_tramp_params
 global ap_tramp_end
-global smp_ipi_stub
 global smp_spurious_stub
 global watchdog_stub
 extern g_lapic
@@ -73,14 +72,6 @@ ap_tramp_params:
 ap_tramp_end:
 
 default rel
-; "İş var" kesmesi: tek görevi hlt'yi bitirmek. İşi smp_ap_main döngüsü yapar
-smp_ipi_stub:
-    push rax
-    mov rax, [g_lapic]
-    mov dword [rax + 0xB0], 0            ; EOI
-    pop rax
-    iretq
-
 ; Nöbetçi çekirdeğin APIC sayacı (watchdog.c)
 watchdog_stub:
     push rax

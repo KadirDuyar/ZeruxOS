@@ -461,13 +461,34 @@ Organlar kernel'den çıktıkça kilitlenecek kod azalır.
 **Bugünkü sınır:** görevler hâlâ yalnızca ilk çekirdekte çalışır. Programların paralel çalışması için sıra:
 
 - [x] ★★★ **a.** Yukarıdaki temel Kali'de geçsin: `make test`, `make test TEST_SMP=1`, `make test TEST_SMP=2`
-- [ ] ★★★ **b.** Çekirdek başına veri: çalışan görev, TSS, GDT'de TSS girdisi, boşta görevi, `schedule()` sayaçları
-- [ ] ★★★ **c.** Büyük kernel kilidi: syscall, kesme ve hata girişinde alınır, kullanıcıya dönerken bırakılır.
+- [x] ★★★ **b.** Çekirdek başına veri: çalışan görev, TSS, GDT'de TSS girdisi, boşta görevi, `schedule()` sayaçları
+- [x] ★★★ **c.** Büyük kernel kilidi: syscall, kesme ve hata girişinde alınır, kullanıcıya dönerken bırakılır.
       Derinliği görev başına tutulur; `task_block`/`task_sleep_ms` kilidi bırakıp uyanınca geri alır
       (`irq_save` bölgeleri uyuyabildiği için düz spinlock'a çevrilemez)
-- [ ] ★★★ **d.** Çekirdek başına LAPIC zamanlayıcısı ve ortak hazır kuyruğundan görev seçme
-- [ ] ★★★ **e.** Görev başına FPU/SSE kaydı (bugün hiç yok) ve sayfa tablosu değişince TLB kesmesi
+- [x] ★★★ **d.** Çekirdek başına LAPIC zamanlayıcısı ve ortak hazır kuyruğundan görev seçme
+- [x] ★★★ **e.** Görev başına FPU/SSE kaydı (bugün hiç yok) ve sayfa tablosu değişince TLB kesmesi
 - [ ] ★★ **f.** IOAPIC: aygıt kesmeleri 8259 yerine APIC'ten. **g.** Kilidi inceltme (bölüm 10, madde 6)
+
+### 10.2 Önerilen ilk adım: öteki çekirdekler yalnızca program kodu çalıştırır (2026-12-29)
+
+Kernel'de 172 `irq_save` bölgesi, açıkça kesme açan 10 kadar yer ve tek işlemciye güvenen ortak veri var. Hepsini bir anda kilide çevirmek panik
+riskini büyütür. Daha küçük ve güvenli yol: **kernel kodu yine yalnızca ilk çekirdekte çalışır**, öteki çekirdekler hazır bir programı alıp
+kullanıcı kodunu yürütür. Program sistem çağrısı yaptığında, hata verdiğinde ya da süresi dolduğunda ilk çekirdeğe geri verilir.
+
+- Kazanç: hesap yapan programlar ve thread'ler gerçekten yan yana çalışır. Kernel'e büyük kilit gerekmez.
+- Bedel: sık sistem çağrısı yapan program her seferinde el değiştirir. Bu yüzden yalnızca zaman dilimini sonuna kadar kullananlar verilir.
+
+- [x] ★★★ **a.** Devir: kullanıcı kodundayken süresi dolan görev, yazmaçları kaydedilmiş hâlde öteki çekirdeğe verilir; dönüşte ilk çekirdek kaldığı yerden sürdürür
+- [x] ★★★ **b.** Öteki çekirdeğin çağrı, hata ve kesme girişi hiçbir kernel verisine dokunmadan görevi bırakır (çekirdek başına TSS yığını)
+- [x] ★★★ **c.** FPU/SSE: verirken ve alırken tam kayıt; ilk çekirdekteki tembel kayıt sürer
+- [x] ★★★ **d.** TLB: işlemin bir thread'i başka çekirdekteyken `munmap`/`mprotect` önce onu geri çağırır, sonra tabloyu değiştirir
+- [x] ★★ **e.** Thread'e özel veri (FS/GS) ve sayfa tablosu öteki çekirdekte de yüklenir; `kill` çalışan görevi önce geri çağırır
+- [ ] ★★ **f.** Bekçi öteki çekirdekleri de izler; `smp=0` hepsini kapatır; `make test` 1, 2 ve 4 çekirdekle
+- [x] ★ **g.** Ölçüm: 4 hesap thread'i tek çekirdeğe göre kaç kat hızlı. Kernel darboğaz olursa 10.1'deki büyük kilide geçilir
+
+_(2026-12-29: a-e ve g yapıldı. Kali'nin 2 çekirdeğinde 4 sanal çekirdekle hesap 1,9-2,3 kat hızlandı; H55'te `threadtest test` ölçecek.)_ Tasarımdan farkı: zaman dilimini bitirmeyi beklemeden, kullanıcı kodundayken kesilen her program verilebilir. Bir program
+çağrı yaparken belleğine başka çekirdekten yazabilecek herkes geri alınır (thread'leri ve `memfd` paylaşanlar): sınanan yapı okunurken değişemez.
+Bunun dışında kalanlar: `read`, `write`, `futex`, thread, saat ve uyku çağrıları. Çok sık başka çağrı yapan thread'li programda bu geri alma yavaşlatır.
 
 ---
 
@@ -491,7 +512,7 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
       yokluyor; bekleme kuyruklarıyla olaya bağlı uyandırma olmalı (CPU ve gecikme kazancı).
 - [ ] ★★ **Öncelikli zamanlama:** `priority` alanı var ama kullanılmıyor (saf round-robin);
       CPU kullanım istatistiği (görev yöneticisi için).
-- [ ] ★★ **Kullanıcı alanı thread'leri** (`SYS_THREAD` taslak), mutex/koşul değişkeni.
+- [x] ★★ **Kullanıcı alanı thread'leri** (`SYS_THREAD` taslak), mutex/koşul değişkeni. _(2026-12-29: `pthread.h`)_
 - [ ] ★ İşlem grupları/oturumlar, kaynak sınırları.
 
 ### Zaman
@@ -553,7 +574,7 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
 - [x] ★★★ **Kimlik doğrulama:** `httpd --remote-admin` şifresizdir. Aşama E'deki kullanıcı/yetki
       modeliyle birlikte parola + oturum eklenmeli; ftpd'nin sabit parolası da kaldırılmalı.
       → `--remote-admin` kaldırıldı, ftpd ve telnetd `LOGIN.CFG` kullanıyor (2.2). Kullanıcı modeli Aşama E'de.
-- [ ] `net_random()` kriptografik değildir; parola/anahtar işlerinden önce gerçek bir CSPRNG gerekir.
+- [x] `net_random()` kriptografik değildir; parola/anahtar işlerinden önce gerçek bir CSPRNG gerekir. _(2026-12-29: `kernel/security/random.c`; `net_random` kalktı, ağ numaraları da oradan)_
 - [ ] Mutex sahibi ölürse mutex kilitli kalır (Windows'taki `WAIT_ABANDONED` karşılığı yok).
 - [ ] Pencere yöneticisinde kilit yok; pencereyi masaüstü thread'i dışından açan kod dikkatli olmalı.
 - [x] `.gitignore` UTF-16 kodlu; git bu dosyayı okuyamaz, UTF-8 olarak kaydedilmeli.
@@ -1264,7 +1285,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [x] ★★ Bakım girişi `cfg/login.cfg` hâlâ düz metin; hesap parolası konunca kapatılabilmeli
 - [ ] ★★ Seri konsol parola sormaz; disk şifreli değildir
 - [ ] ★★ Ekran kilidi; aynı anda iki oturum (kullanıcı değiştirme)
-- [ ] ★ Parola tuzu CSPRNG'den değil zamanlayıcı oynamasından gelir (tuz için yeterli, anahtar üretmek için değil)
+- [x] ★ Parola tuzu CSPRNG'den değil zamanlayıcı oynamasından gelir (tuz için yeterli, anahtar üretmek için değil) _(2026-12-29: artık CSPRNG'den)_
 - [ ] ★ Görev Yöneticisi'nde kullanıcı sütunu; hesap başına FTP kök klasörü; hesap resmi
 - [ ] ★ Ayarlar'a yeni bölümler geldikçe `ayar` tablosuna da eklenmeli (görünüm, klavye, saat, servisler)
 
@@ -1332,10 +1353,12 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [x] ★★ İstenen bellek hemen değil, ilk dokunuşta ayrılsın (durak D ile) _(2026-12-28: `malloc`, `sbrk`, `VirtualAlloc`; iki mimaride)_.
       Verilen sözlerin toplamı boş RAM'i aşamaz: bellek yetmezse `malloc` boş döner, program çalışırken öldürülmez. Söz sayısı `/live/meminfo` "Reserved Pages"
 - [x] ★★ Aynı yol program yığınına (32 KB sabit; dokundukça büyüsün) ve ELF'in sıfırlı verisine de uygulansın _(2026-12-28: yığın 8 MB'a kadar büyür)_
-- [ ] ★★ Firefox'un 16 GB'lık boş ayırması (`PROT_NONE`) için söz tablosu değil bölge listesi gerekir: sayfa başına 8 baytla 32 MB tablo tutardı (durak D, `mmap` ile)
-- [ ] ★★ SSE'yi programlara açmak: kernel yazmaçları artık saklıyor (`fxsave`, testi var), derleme hâlâ `-mno-sse`
-- [ ] ★★ `cc` yalnızca 32 bit kod üretiyor, 64 bit imajda yok (`Belgeler` içindeki örnek `.c` dosyaları yine duruyor)
-- [ ] ★★ Program alanı 3 GB (512 GB'ın hemen üstünde); Firefox için bütün 47 bitlik alan gerekecek (durak D)
+- [x] ★★ Firefox'un 16 GB'lık boş ayırması (`PROT_NONE`) için söz tablosu değil bölge listesi gerekir: sayfa başına 8 baytla 32 MB tablo tutardı (durak D, `mmap` ile) _(2026-12-29: `kernel/mm/region.c`; 19 GB ayırmak 1 MB'tan az RAM harcıyor)_
+- [x] ★★ SSE'yi programlara açmak: kernel yazmaçları artık saklıyor (`fxsave`, testi var), derleme hâlâ `-mno-sse` _(2026-12-28: 64 bit programlar
+      SSE2 ile derlenir; kernel ve 32 bit programlar kullanmaz)_
+- [ ] ★ SSE hatası (#XM, sıfıra bölme) QEMU'da üretilemiyor, `systest` orada "[SKIP]" yazar: H55'te `systest` çalıştırılıp bakılmalı
+- [x] ★★ `cc` yalnızca 32 bit kod üretiyor, 64 bit imajda yok (`Belgeler` içindeki örnek `.c` dosyaları yine duruyor) _(2026-12-29: `-m32` ve `-m64`; iki sistemde üretilen dosyalar bayt bayt aynı)_
+- [x] ★★ Program alanı 3 GB (512 GB'ın hemen üstünde); Firefox için bütün 47 bitlik alan gerekecek (durak D) _(2026-12-29: `mmap` 1 TB – 128 TB arasını kullanır; program, heap ve yığın yine 3 GB'lık alanda)_
 - Kazanç: 6 GB RAM'in tamamı ve NX. i3-540 64 bittir. Sıra: 1. adım hemen başlayabilir; 3. adım görevleri çekirdeklere dağıtmaktan
   (bölüm 10) **önce** gelmeli, yoksa o kod iki kez yazılır
 
@@ -1523,7 +1546,7 @@ Açık maddeler tek tek koda ve test kayıtlarına bakılarak denetlendi. Sonrad
 çıkması, hesaplar ve giriş ekranı, USB klavye ve hub, Türkçe yazı tipi, "Doğrulanmadı" satırları...) işaretlendi. Yarısı yapılmış maddeler
 açık bırakıldı; eksik kalan parçaları:
 
-- `rename`, dosya tarihleri ve USB ayırma var; `ftruncate` ve `fsync` yok (bölüm 11)
+- `rename`, dosya tarihleri ve USB ayırma var; `ftruncate` ve `fsync` yok (bölüm 11) _(2026-12-29: `ftruncate`, `pread`, `pwrite` yazıldı; `fsync` yok)_
 - Program kodu salt okunur; veri ve yığın için NX yok (11, 39)
 - Gezgin'de sütuna göre sıralama var; simge görünümü yok (5.3)
 - `wget` Downloads klasörüne indirir; Aurora henüz indirmez (38)
@@ -1591,3 +1614,36 @@ Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapı
 - [ ] ★★★ Kernel yükleyicisi parça parça okuyup her parçayı 1 MB'ın üstüne taşıyor; sınır 400 KB yerine 1021 KB (`boot2.asm`). QEMU'da ve H55'te açılış denemesi gerekir _(QEMU'da geçti; H55 kaldı)_
 - [ ] ★★★ Ses kartının dökümü kendiliğinden `var/log/sound.log` dosyasına yazılıyor. H55'te bir şarkı çalınıp USB bellekten bu dosya alınacak
 - [ ] ★★★ Adres türleri 64 bite hazır; yalnızca 32 bit donanım dosyaları kaldı (`gdt`, `idt`, `tss`, `isr`, `smp`, `usermode`, `vmm`): 2. adımda ayrılacak _(2026-12-28: ayrıldı, `kernel/arch/x86/`; QEMU'da bütün testler geçti: 895 çekirdek testi, ağ, USB, disk, ekran, ses. H55'te denenmedi)_
+- [ ] ★★★ **`testall`** (2026-12-28): bütün testleri çalışan makinede koşar, çıktıyı `var/log/test.log` dosyasına yazar; disk hızı, ağ geçidi ve ses
+      ayrıca denenir. QEMU'da `make test-testall` ile sınanır. H55'te yeni yazılmış imajla çalıştırılıp dosya alınacak. Dışarıdan bağlanan testler
+      (`test-net`, `test-lan`, `test-usb`, `test-fault`) kapsamında değildir: ikinci bir bilgisayar ya da sanal aygıt isterler
+- [x] ★★ Disk kilidi: art arda işlem yapan görev kilidi bırakır bırakmaz geri alıyor, bekleyenlere (log, öteki programlar) uzun süre sıra gelmiyordu _(2026-12-28)_
+- [x] ★ Olmayan sistem çağrılarını durmadan deneyen program kernel logunu dolduramaz: saniyede en çok 10 satır _(2026-12-28)_
+- [ ] ★★ Sistem USB bellekten açılınca disk işleri QEMU'da çok yavaş (4 MB: yazma yaklaşık 80 KB/sn, okuma 200 KB/sn). Kartta `testall`'un yazdığı hıza bakılacak;
+      yavaşsa küçük yazmalar birleştirilmeli
+- [x] ★★★ **`mmap`, `munmap`, `mprotect`** (boş bellek): bölge listesi, `PROT_NONE`, `MAP_FIXED`, izin değiştirme; 100.000 rastgele işlem testi iki mimaride _(2026-12-29)_
+- [x] ★★★ `mmap` devamı: dosyadan özel eşleme (`MAP_PRIVATE` + fd) _(2026-12-29: içerik çağrı sırasında okunur)_
+- [ ] ★★★ Sayfa önbelleği: dosya dokundukça okunsun, aynı dosyayı açan programlar RAM'i paylaşsın; `MAP_SHARED` ve adla açılan paylaşımlı bellek bunun üstüne
+      _(2026-12-29: RAM'deki dosya için `MAP_SHARED` ve `memfd_create` yapıldı, programlar arası `futex` ile; kalan: diskteki dosya ve adla açma)_
+- [ ] ★★★ Thread'ler: aynı bellekte ikinci görev, `futex`, thread'e özel veri (TLS). Sonra görevlerin çekirdeklere dağıtılması (bölüm 10): programlar bugün tek çekirdekte
+      _(2026-12-29: thread, futex ve TLS yapıldı, `threadtest`; kalan: çekirdeklere dağıtmak)_
+- [ ] ★★ Thread'lerin devamı: `pthread_rwlock`, semafor, mutlak saatli `pthread_cond_timedwait`; ZXAPI `CreateThread`; çok thread'li bir programın işlemciden daha çok pay alması
+      _(2026-12-29: `pthread_rwlock` ve semafor yapıldı: `semaphore.h`)_
+      (sıra thread başına dönüyor)
+- [ ] ★★ Thread'li uzun deneme: 1 saat `threadtest` döngüsü (kartta `testall` ile birlikte)
+- [ ] ★★ `mprotect` yalnızca `mmap` bölgelerinde çalışır; program kodu, heap ve yığın için `-ENOMEM`. Paylaşılan kütüphane yükleyicisi gelince genişletilecek
+- [x] ★★★ Kartta bütün loglar diske (2026-12-29): `boot.log` kesintisiz, önceki 9 açılış durur, `hardware.log` eklendi. Panik, donma ya da reset'ten
+      sonra son satırlar RAM'den kurtarılır (`make test-konsol` QEMU'da sıfırlayarak sınar; H55'in BIOS'u belleği siliyor mu, denenmedi)
+- [ ] ★ `munmap` boşalan sayfa tablolarını hemen vermez, program bitince döner (2 MB adres başına 4 KB)
+- [ ] ★ `malloc` büyük istekleri `mmap` ile alsın: bugün heap'in ortasında kalan boşluk sisteme dönmüyor
+
+### 49.2 Kartta toplu deneme
+
+Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonra `var/log` klasörünün tamamı alınır.
+
+- [ ] 64 bit imaj H55'te açılıyor mu, masaüstü, klavye ve fare çalışıyor mu
+- [ ] `sudo testall` sonuna kadar (yeni yazılmış imajda; diski USB bellek olduğu için uzun sürebilir)
+- [ ] Bir MP3 ya da sistem sesi çalmak: ses duyulmasa da `sound.log` için gerekli
+- [ ] Denemenin sonunda sistem çalışırken **reset düğmesine** basıp yeniden açmak (fişi çekmeden): `boot-1.log` içinde "kept in RAM" satırı varsa H55 belleği silmiyor demektir.
+      Donma ya da panik olursa da fiş çekilmez, reset'e basılır
+- [ ] Kapatırken menüden kapatmak: güç gerçekten kesiliyor mu

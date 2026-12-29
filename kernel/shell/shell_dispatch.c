@@ -53,8 +53,8 @@ int shell_run_elf(const char *path, int argc, char **argv, int *exit_code) {
     if (self) {
         /* Çocuk cwd'yi ebeveynden alır: shell'in g_cwd'sini görev yapısına yansıt */
         uint32_t i = 0;
-        for (; g_cwd[i] && i < TASK_CWD_MAX - 1; i++) self->cwd[i] = g_cwd[i];
-        self->cwd[i] = '\0';
+        for (; g_cwd[i] && i < TASK_CWD_MAX - 1; i++) self->proc->cwd[i] = g_cwd[i];
+        self->proc->cwd[i] = '\0';
     }
     const char *vec[ZX_ARGV_MAX + 1];
     if (argc > ZX_ARGV_MAX) argc = ZX_ARGV_MAX;
@@ -124,7 +124,7 @@ static const shell_command_t g_commands[] = {
     { "loglevel",    cmd_loglevel,    "Show/set UART log level (err|warn|info|debug)" },
     { "keymap",      cmd_keymap,      "Show/set keyboard layout (keymap trq|us)" },
     { "paniclang",   cmd_paniclang,   "Show/set the crash screen language (paniclang en|tr)" },
-    { "selftest",    cmd_selftest,    "Run kernel regression tests (output on UART)" },
+    { "selftest",    cmd_selftest,    "Run the kernel tests (every test, saved to a file: testall)" },
     { "reboot",      cmd_reboot,      "Reboot computer via 8042 controller" },
     { "shutdown",    cmd_shutdown,    "Power off computer via ACPI/APM" },
 

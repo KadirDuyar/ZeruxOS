@@ -7,6 +7,7 @@
 #include "klog.h"
 #include "udp.h"
 #include "net.h"
+#include "random.h"
 #include "serial.h"
 #include "kheap.h"
 #include "cpu.h"
@@ -249,7 +250,7 @@ int udp_sock_bind(int id, uint16_t port) {
     else if (port) { if (udp_port_used(port)) r = -ZX_EADDRINUSE; }
     else {                                               /* tahmin edilemeyen boş port */
         for (int k = 0; k < 64 && !port; k++) {
-            uint16_t p = (uint16_t)(49152u + (net_random() & 16383u));
+            uint16_t p = (uint16_t)(49152u + (random_u32() & 16383u));
             if (!udp_port_used(p)) port = p;
         }
         if (!port) r = -ZX_EADDRINUSE;

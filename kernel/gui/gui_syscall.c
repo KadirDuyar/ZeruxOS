@@ -62,7 +62,7 @@ static int copy_user_str(task_t *t, const char *ustr, char *dst, uint32_t max_le
 static window_t *get_owned_window(task_t *curr, int32_t win_id) {
     if (!curr || win_id < 0 || win_id >= WM_MAX_WINDOWS) return NULL;
     window_t *w = wm_get_window(win_id);
-    if (!w || !w->is_user || w->owner_pid != (int32_t)curr->pid || w->close_requested) {
+    if (!w || !w->is_user || w->owner_pid != (int32_t)curr->proc->pid || w->close_requested) {
         return NULL;
     }
     return w;
@@ -164,13 +164,13 @@ intptr_t sys_win_create_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) 
 
     int32_t id = wm_create_window_ex(req.title, req.x, req.y, req.w, req.h,
                                      req.flags, req.layer, true,
-                                     (int32_t)curr->pid, curr->page_directory);
+                                     (int32_t)curr->proc->pid, curr->page_directory);
     if (id < 0) return -ZX_ENOMEM;
 
     /* Süreç ölürse otomatik kapatılması için handle tablosuna bağla */
     zx_kernel_object_t *obj = zx_obj_create(ZX_OBJ_WINDOW, win_tag(wm_get_window(id)), gui_user_win_release);
     if (!obj) return -ZX_ENOMEM;       /* zx_obj_create pencereyi kapattı */
-    uint32_t h = zx_handle_alloc(&curr->handle_table, obj);
+    uint32_t h = zx_handle_alloc(&curr->proc->handle_table, obj);
     zx_obj_deref(obj);
     if (h == 0xFFFFFFFFu) {
         /* zx_obj_deref zaten gui_user_win_release çağırarak pencereyi kapatır */
@@ -191,9 +191,9 @@ intptr_t sys_win_destroy_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     /* Handle kapanınca gui_user_win_release eşlemeyi kaldırır; pencereyi masaüstü thread'i yok eder */
     void *tag = win_tag(w);
     for (uint32_t i = 1; i < MAX_HANDLES_PER_PROCESS; i++) {
-        zx_kernel_object_t *obj = curr->handle_table.objects[i];
+        zx_kernel_object_t *obj = curr->proc->handle_table.objects[i];
         if (obj && obj->type == ZX_OBJ_WINDOW && obj->ptr == tag) {
-            zx_handle_close(&curr->handle_table, ZX_HANDLE_BASE + i);
+            zx_handle_close(&curr->proc->handle_table, ZX_HANDLE_BASE + i);
             return 0;
         }
     }
@@ -360,7 +360,7 @@ intptr_t sys_win_set_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     }
 
     /* Diğer ayarlar yalnızca pencere sahibine açıktır */
-    if (!w->is_user || w->owner_pid != (int32_t)curr->pid) return -ZX_EPERM;
+    if (!w->is_user || w->owner_pid != (int32_t)curr->proc->pid) return -ZX_EPERM;
 
     switch (cmd) {
         case ZX_WIN_SET_TITLE: {

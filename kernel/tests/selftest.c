@@ -64,6 +64,7 @@
 #include "vbe.h"
 #include "surface.h"
 #include "smp.h"
+#include "random.h"
 #include "spinlock.h"
 #include "zerux/abi.h"
 #include <stdbool.h>
@@ -290,6 +291,77 @@ static void test_vmm(void) {
     *vmm_dir_entry(u, h) ^= 0x20u;
     vmm_free_dir(u);
     check(pmm_get_free_blocks() == before && vmm_lazy_pages() == owed, "dizin silinince yalnizca kendi sayfalari geri verildi");
+}
+
+/* mmap'in kernel yüzü: bölge listesi, izinler, sayım. Kesmeler kapalı çağrılır */
+static void test_shared_frames(void) {
+    uint32_t before = pmm_get_free_blocks();
+    void *p = pmm_alloc_block();
+    int ok = p && pmm_ref_block(p) == 0 && pmm_ref_block(p) == 0;
+    pmm_free_block(p);
+    pmm_free_block(p);
+    ok = ok && pmm_get_free_blocks() == before - 1;
+    for (uint32_t i = 0; i < 0xFFFFu; i++) ok = ok && pmm_ref_block(p) == 0;
+    ok = ok && pmm_ref_block(p) < 0;
+    for (uint32_t i = 0; i < 0x10000u; i++) pmm_free_block(p);
+    check(ok && pmm_get_free_blocks() == before && pmm_ref_block(p) < 0, "pmm: ortak cerceve son sahibi birakinca bosalir, sayac tasmaz");
+}
+
+static void test_regions(void) {
+    enum { P = 4096 };
+    const uint32_t RW = ZX_PROT_READ | ZX_PROT_WRITE, FIX = ZX_MAP_FIXED;
+    uint32_t used = kheap_get_used_size(), page;
+    vm_regions_t g = { NULL, 0, 0 };
+    page_directory_t *u = vmm_create_user_dir();
+    if (!check(u != NULL, "bolge: dizin")) return;
+    uintptr_t lo = VMM_MMAP_BASE + 0x400000u, hi = lo + 0x800000u;
+    uint32_t fl = irq_save(), before = pmm_get_free_blocks(), owed = vmm_lazy_pages();
+#define MAP(at, n, prot, flags) vmm_mmap(u, &g, lo, hi, at, (uintptr_t)(n) * P, prot, flags)
+#define UNMAP(at, n)            vmm_munmap(u, &g, lo, hi, at, (uintptr_t)(n) * P)
+
+    uintptr_t a = (uintptr_t)MAP(0, 16, ZX_PROT_NONE, 0), b = (uintptr_t)MAP(0, 16, ZX_PROT_NONE, 0);
+    bool top = a == hi - 16 * P && b == a - 16 * P && g.count == 1 && pmm_get_free_blocks() == before && vmm_lazy_pages() == owed;
+    bool none = !vmm_user_range_ok(u, a, 1, 0) && vmm_fault_in(u, a) == 0;
+    bool open = vmm_mprotect(u, &g, b + 15 * P, 2 * P, RW) == 0 && vmm_lazy_pages() == owed + 2 && vmm_user_range_ok(u, a - P, 2 * P, 1) &&
+                !vmm_user_range_ok(u, a - P, 2 * P + 1, 0) && vmm_fault_in(u, a) == 1 && vmm_lazy_pages() == owed + 1;
+    uintptr_t phys = vmm_get_physical_address(u, a);
+    uint32_t left = pmm_get_free_blocks();
+    vmm_mprotect(u, &g, b, 32 * P, ZX_PROT_NONE);
+    vmm_page(u, a, &page);
+    bool shut = phys && vmm_lazy_pages() == owed && pmm_get_free_blocks() == left && !vmm_user_range_ok(u, a, 1, 0) && vmm_fault_in(u, a) == 0 &&
+                !(page & VMM_FLAG_USER) && vmm_get_physical_address(u, a) == phys;
+    bool back = vmm_mprotect(u, &g, a, P, ZX_PROT_READ) == 0 && vmm_get_physical_address(u, a) == phys && vmm_user_range_ok(u, a, P, 0) && !vmm_user_range_ok(u, a, P, 1);
+    bool split = UNMAP(a + 4 * P, 1) == 0 && g.count == 2 && vmm_mprotect(u, &g, a, 8 * P, RW) == -ZX_ENOMEM && vmm_lazy_pages() == owed &&
+                 MAP(a + 3 * P, 1, RW, ZX_MAP_FIXED_NOREPLACE) == -ZX_EEXIST && MAP(a + 4 * P, 1, RW, ZX_MAP_FIXED_NOREPLACE) == (intptr_t)(a + 4 * P) && g.count == 1;
+    bool gap = UNMAP(a + 2 * P, 3) == 0 && MAP(0, 3, 0, 0) == (intptr_t)(a + 2 * P) && MAP(0, 1, 0, 0) == (intptr_t)(b - P) && g.count == 1;
+    bool bad = MAP(lo - P, 1, 0, FIX) == -ZX_EINVAL && MAP(hi - P, 2, 0, FIX) == -ZX_EINVAL && MAP(a + 1, 1, 0, FIX) == -ZX_EINVAL && MAP(0, 0, 0, 0) == -ZX_EINVAL &&
+               MAP(0, 0x800, 0, 0) == -ZX_ENOMEM && UNMAP(hi, 1) == -ZX_EINVAL && UNMAP(a, 17) == -ZX_EINVAL && UNMAP(a + 1, 1) == -ZX_EINVAL && UNMAP(a, 0) == -ZX_EINVAL &&
+               !vmm_regions_hit(&g, lo, b - P) && vmm_regions_hit(&g, lo, b - P + 1);
+    /* Dokunulmamış, dolu ve kapatılmış sayfa bir arada: biri munmap'le, kalanlar dizinle gider */
+    MAP(lo, 3, RW, FIX);
+    vmm_fault_in(u, lo + P);
+    vmm_fault_in(u, lo + 2 * P);
+    vmm_mprotect(u, &g, lo + 2 * P, P, ZX_PROT_NONE);
+    left = pmm_get_free_blocks();
+    bool drop = UNMAP(lo + P, 2) == 0 && pmm_get_free_blocks() == left + 2 && vmm_lazy_pages() == owed + 1;
+    vmm_fault_in(u, lo);
+    vmm_mprotect(u, &g, lo, P, ZX_PROT_NONE);
+    vmm_free_dir(u);
+    vmm_regions_free(&g);
+    bool clean = pmm_get_free_blocks() == before + 1 && vmm_lazy_pages() == owed;            /* +1: dizinin kendisi */
+    irq_restore(fl);
+#undef MAP
+#undef UNMAP
+    check(top, "bolge: yukaridan asagi dizilir, degenler birlesir, bos ayirma RAM ve soz harcamaz");
+    check(none, "bolge: acilmamis alan programa ve kernel'e kapali");
+    check(open, "bolge: acilan sayfa soz olur, ilk dokunusta gelir");
+    check(shut, "bolge: kapatilan sayfa cercevesini korur, soz geri alinir");
+    check(back, "bolge: yeniden acilinca ayni cerceve, yalnizca okunur");
+    check(split, "bolge: ortadan silinince bolunur, dolunca birlesir, arasi bos aralik acilmaz");
+    check(gap, "bolge: en ustteki yeterli bosluk secilir");
+    check(bad, "bolge: sinir disi, hizasiz ve bos istekler reddedilir");
+    check(drop, "bolge: birakilan dolu ve kapali sayfalar geri verildi");
+    check(clean && kheap_get_used_size() == used, "bolge: program bitince kapali sayfalar dahil hepsi geri verildi");
 }
 
 static void test_heap(void) {
@@ -595,12 +667,13 @@ static void test_disk(void) {
 /* ── Bellekteki disk: bölüm tablosu, bağlama, çıkarma ───────────────────── */
 
 #define RAM_SECTORS 520u
-typedef struct { uint8_t *d; uint32_t writes, flushes, reads; } ramdisk_t;
+typedef struct { uint8_t *d; uint32_t writes, flushes, reads; volatile int slow; } ramdisk_t;
 
 static int ram_read(blk_dev_t *b, uint32_t lba, uint32_t n, uint8_t *buf) {
     ramdisk_t *r = (ramdisk_t *)b->priv;
     const uint8_t *s = r->d + lba * 512;
     r->reads++;
+    if (r->slow) task_sleep_ms(10);
     for (uint32_t i = 0; i < n * 512; i++) buf[i] = s[i];
     return 0;
 }
@@ -608,6 +681,7 @@ static int ram_write(blk_dev_t *b, uint32_t lba, uint32_t n, const uint8_t *buf)
     ramdisk_t *r = (ramdisk_t *)b->priv;
     for (uint32_t i = 0; i < n * 512; i++) r->d[lba * 512 + i] = buf[i];
     r->writes++;
+    if (r->slow) task_sleep_ms(10);
     return 0;
 }
 static int ram_flush(blk_dev_t *b) { ((ramdisk_t *)b->priv)->flushes++; return 0; }
@@ -738,10 +812,18 @@ static void test_ata_native(void) {
     if (s) kfree(s);
 }
 
+static volatile int g_disk_hog;
+static void thread_disk_hog(void) {
+    for (uint32_t t0 = timer_get_uptime_ms(); g_disk_hog && timer_get_uptime_ms() - t0 < 3000; ) {
+        vfs_create("/disk/ktest/hog.txt");
+        vfs_unlink("/disk/ktest/hog.txt");
+    }
+}
+
 static void test_blk(void) {
     test_ata_native();
     test_fat_stamp();
-    ramdisk_t ram = { kmalloc(RAM_SECTORS * 512), 0, 0, 0 };
+    ramdisk_t ram = { kmalloc(RAM_SECTORS * 512), 0, 0, 0, 0 };
     blk_dev_t dev = { .name = "ram", .sectors = RAM_SECTORS, .read = ram_read, .write = ram_write, .flush = ram_flush, .priv = &ram };
     uint8_t *data = kmalloc(60000), *back = kmalloc(60000);
     blk_part_t p[BLK_MAX_PART];
@@ -859,6 +941,28 @@ static void test_blk(void) {
     ok = ok && vfs_unlink(path) == 0 && !vfs_lookup(path);
     path[19] = '1';
     check(ok && vfs_lookup(path) && !vfs_lookup("/disk/ktest/cok/yok.txt"), "silinen bulunmaz, komsusu bulunur");
+
+    /* Vnode havuzu (256): daha fazla dosya art arda oluşturulup silinebilmeli */
+    char name[] = "/disk/ktest/f000.tmp";
+    ok = true;
+    for (int i = 0; i < 300 && ok; i++) {
+        name[13] = (char)('0' + i / 100); name[14] = (char)('0' + i / 10 % 10); name[15] = (char)('0' + i % 10);
+        ok = vfs_create(name) == 0 && vfs_unlink(name) == 0;
+    }
+    check(ok, "300 dosya olustur/sil (vnode yeniden kullanimi)");
+
+    /* Yavaş diskte durmadan çalışan görev varken ötekine de sıra gelmeli */
+    ram.slow = g_disk_hog = 1;
+    int pid = spawn_thread(thread_disk_hog, "t-disk", NULL);
+    int32_t st;
+    task_sleep_ms(100);
+    uint32_t t0 = timer_get_uptime_ms();
+    ok = vfs_create("/disk/ktest/sira.txt") == 0;
+    t0 = timer_get_uptime_ms() - t0;
+    g_disk_hog = 0;
+    ok = pid > 0 && wait_child(pid, &st, 20000) && ok;
+    ram.slow = 0;
+    if (!check(ok && t0 < 1000, "disk kilidi: bekleyen goreve sira gelir")) serial_printf("       bekleme: %u ms\n", t0);
     check(fat32_unmount("/disk/ktest") == 0, "kalabalik bellek cikarildi");
     check(fat32_unmount("/disk/fat0") == -ZX_EBUSY && fat32_unmount("/yok") == -ZX_EINVAL, "sistem diski cikarilamaz");
 
@@ -1017,17 +1121,6 @@ static void test_fat32(void) {
     check(vfs_rmdir(T_DIR) == -ZX_ENOTEMPTY, "dolu dizin silinmez");
     check(vfs_unlink(T_FILE) == 0 && !vfs_lookup(T_FILE), "dosya silindi");
 
-    /* Vnode havuzu (256): daha fazla dosya art arda oluşturulup silinebilmeli */
-    bool ok = true;
-    char name[] = T_DIR "/f000.tmp";
-    uint32_t d = sizeof(T_DIR) + 1;        /* "F000" içindeki ilk rakam */
-    for (int i = 0; i < 300 && ok; i++) {
-        name[d]     = (char)('0' + i / 100);
-        name[d + 1] = (char)('0' + i / 10 % 10);
-        name[d + 2] = (char)('0' + i % 10);
-        ok = vfs_create(name) == 0 && vfs_unlink(name) == 0;
-    }
-    check(ok, "300 dosya olustur/sil (vnode yeniden kullanimi)");
     check(vfs_rmdir(T_DIR) == 0, "bos dizin silindi");
 }
 
@@ -1475,6 +1568,22 @@ static void test_ping(void) {
         check(len < 300 && log[0] == '[' && has_text(log, "dmesg son satir"), "dmesg: kucuk tamponda da en son satirlar");
         kfree(log);
     }
+    /* Yeniden başlatmadan sağ çıkan halka: diske inmemiş son satırlar */
+    klog_ring_t *ring = kmalloc(sizeof(klog_ring_t));
+    if (check(ring, "bellek")) {
+        static const char TAIL[] = "son satir\x01\n";
+        ring->magic = KLOG_MAGIC;
+        ring->total = KLOG_RING + 5;                     /* halkanın sonunu aşan metin */
+        ring->saved = ring->total - 11;
+        ring->check = ~(ring->magic ^ ring->total * 3u ^ ring->saved * 5u);
+        for (uint32_t i = 0; i < 11; i++) ring->buf[(ring->saved + i) % KLOG_RING] = TAIL[i];
+        char got[12] = { 0 };
+        check(klog_recover(ring, got, 11) == 11 && !kstrcmp(got, "son satir?\n"), "log: diske inmemis satirlar RAM'den kurtarilir");
+        check(klog_recover(ring, got, 3) == 3 && got[2] == '\n', "log: yer azsa en son satirlar");
+        ring->total++;
+        check(klog_recover(ring, got, 11) == 0, "log: bozulmus RAM log sanilmaz");
+        kfree(ring);
+    }
     uint32_t t0 = timer_get_uptime_ms();
     check(cmd_ping(2, argv, NULL, 0) == 0 && timer_get_uptime_ms() - t0 < 10000,
           "konsolda sayi verilmeden de kendiliginden biter");
@@ -1771,6 +1880,54 @@ static void smp_t_count(void *arg) {
     }
 }
 
+static bool hex_is(const uint8_t *p, const char *hex) {
+    for (; *hex; hex += 2, p++)
+        for (int k = 0; k < 2; k++) {
+            int d = k ? *p & 15 : *p >> 4;
+            if (hex[k] != "0123456789abcdef"[d]) return false;
+        }
+    return true;
+}
+
+static void test_random(void) {
+    static uint8_t in[200], out[8192];
+    uint8_t h[64];
+    uint32_t key[8];
+    for (uint32_t i = 0; i < sizeof(in); i++) in[i] = (uint8_t)i;
+    for (uint32_t i = 0; i < 32; i++) ((uint8_t *)key)[i] = (uint8_t)i;
+    blake2s(h, "abc", 3);
+    bool ok = hex_is(h, "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
+    blake2s(h, in, 200);
+    ok = ok && hex_is(h, "6d244e1a06ce4ef578dd0f63aff0936706735119ca9c8d22d86c801414ab9741");
+    blake2s(h, "", 0);
+    check(ok && hex_is(h, "69217a3079908094e11121d042354a7c1f55b6482ca1a51e1b250dfd1ed0eef9"), "BLAKE2s: bilinen ozetler");
+    chacha20_block(h, key, 1, (const uint32_t[3]){ 0x09000000, 0x4A000000, 0 });
+    check(hex_is(h, "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e"),
+          "ChaCha20: RFC 8439 ornegi");
+
+    uint32_t t0 = timer_get_uptime_ms(), ones = 0, same = 0;
+    random_wait();
+    note(random_ready() ? "hazir" : "HAZIR DEGIL");
+    check(timer_get_uptime_ms() - t0 < 30000, "belirsizlik toplandi");
+    static uint32_t seen[1024];
+    for (int i = 0; i < 1024; i++) seen[i] = random_u32();
+    for (int i = 0; i < 1024; i++) for (int k = 0; k < i; k++) if (seen[i] == seen[k]) same++;
+    /* 65536 bitte beklenen 32768, standart sapma 128: on sapma pay */
+    uint32_t count[256] = { 0 }, far = 0;
+    random_bytes(out, sizeof(out));
+    for (uint32_t i = 0; i < sizeof(out); i++) { count[out[i]]++; for (int b = 0; b < 8; b++) ones += out[i] >> b & 1; }
+    for (int i = 0; i < 256; i++) if (count[i] == 0 || count[i] > 90) far++;            /* beklenen 32 */
+    check(same <= 2 && ones > 31488 && ones < 34048 && !far, "cikti yinelenmiyor, bitler ve baytlar dengeli");
+    uint8_t guard[40];
+    ok = true;
+    for (uint32_t n = 0; n <= 34; n++) {                     /* istenenden fazlası yazılmaz */
+        for (uint32_t i = 0; i < sizeof(guard); i++) guard[i] = 0xA5;
+        random_bytes(guard + 2, n);
+        for (uint32_t i = 0; i < sizeof(guard); i++) if ((i < 2 || i >= 2 + n) && guard[i] != 0xA5) ok = false;
+    }
+    check(ok, "tampon disina yazilmaz");
+}
+
 static void test_acpi(void) {
     uint8_t typ[2] = { 9, 9 };
     static const uint8_t H55[] = { 0x10, 0x00, 0x08, '\\', '_', 'S', '5', '_', 0x12, 0x0A, 0x04, 0x0A, 0x07, 0x0A, 0x07, 0x00, 0x00 };
@@ -1921,28 +2078,29 @@ static void test_security(void) {
           sec_path_foreign("ali", SCFG "GIRIS.CFG", 1) == 2 && !sec_path_foreign("ali", SCFG "giris.cfg", 0) && !sec_path_foreign(KENV_USER, SCFG "giris.cfg", 1),
           "uzak baglanti ve otomatik giris dosyalari");
     bool ok;
-    static task_t p, c;                       /* yığına konmayacak kadar büyük */
+    static process_t pp, cp;                  /* yığına konmayacak kadar büyük */
+    static task_t p = { .proc = &pp }, c = { .proc = &cp };
     p.is_user = c.is_user = 1;
-    p.caps = ZX_CAP_PROCESS;
+    pp.caps = ZX_CAP_PROCESS;
     sec_set_identity(&c, SBIN "terminal.elf", &p);
-    bool cut = c.caps == ZX_CAP_PROCESS && !kstrcmp(c.app, SBIN "terminal.elf");
+    bool cut = cp.caps == ZX_CAP_PROCESS && !kstrcmp(cp.app, SBIN "terminal.elf");
     sec_set_identity(&c, SBIN "ls.elf", &p);
-    check(cut && c.caps == 0 && !kstrcmp(c.user, p.user), "yetki = programin izni ile baslatanin yetkisinin kesisimi");
+    check(cut && cp.caps == 0 && !kstrcmp(cp.user, pp.user), "yetki = programin izni ile baslatanin yetkisinin kesisimi");
     sec_set_identity(&p, SBIN "terminal.elf", NULL);
-    ok = !kstrcmp(p.user, KENV_USER) && p.caps == ZX_CAP_ALL && sec_login(&p, "Ali", ZX_CAP_ALL) == -ZX_EINVAL && sec_login(&p, "", ZX_CAP_ALL) == -ZX_EINVAL &&
+    ok = !kstrcmp(pp.user, KENV_USER) && pp.caps == ZX_CAP_ALL && sec_login(&p, "Ali", ZX_CAP_ALL) == -ZX_EINVAL && sec_login(&p, "", ZX_CAP_ALL) == -ZX_EINVAL &&
          sec_login(&p, "a/b", ZX_CAP_ALL) == -ZX_EINVAL && sec_login(&p, "onaltiharfuzunad", ZX_CAP_ALL) == -ZX_EINVAL &&
          sec_login(&p, "ali", ZX_CAP_FILES | ZX_CAP_USERS) == (ZX_CAP_FILES | ZX_CAP_USERS);
     sec_set_identity(&c, SBIN "terminal.elf", &p);
-    check(ok && !kstrcmp(c.user, "ali") && c.caps == (ZX_CAP_FILES | ZX_CAP_USERS), "giris yapan kullanici ve kalan yetki cocuklara gecer");
-    check(sec_login(&p, KENV_USER, ZX_CAP_ALL) == -ZX_EPERM && !kstrcmp(p.user, "ali"), "baska kullanici system olamaz");
-    p.caps = 0;
+    check(ok && !kstrcmp(cp.user, "ali") && cp.caps == (ZX_CAP_FILES | ZX_CAP_USERS), "giris yapan kullanici ve kalan yetki cocuklara gecer");
+    check(sec_login(&p, KENV_USER, ZX_CAP_ALL) == -ZX_EPERM && !kstrcmp(pp.user, "ali"), "baska kullanici system olamaz");
+    pp.caps = 0;
     sec_set_identity(&c, SBIN "sudo.elf", &p);
-    ok = c.caps == ZX_CAP_ALL && !kstrcmp(c.user, "ali") && sec_login(&c, KENV_USER, ZX_CAP_ALL) == ZX_CAP_ALL && !kstrcmp(c.user, KENV_USER);
+    ok = cp.caps == ZX_CAP_ALL && !kstrcmp(cp.user, "ali") && sec_login(&c, KENV_USER, ZX_CAP_ALL) == ZX_CAP_ALL && !kstrcmp(cp.user, KENV_USER);
     sec_set_identity(&c, "/disk/fat0/users/ali/sudo.elf", &p);
-    ok = ok && c.caps == 0;
-    kstrcpy(p.user, KENV_USER);
+    ok = ok && cp.caps == 0;
+    kstrcpy(pp.user, KENV_USER);
     sec_set_identity(&c, SBIN "sudo.elf", &p);
-    check(ok && c.caps == 0, "SUID: yalnizca bin/sudo.elf; system'in yetkisiz programina guc vermez");
+    check(ok && cp.caps == 0, "SUID: yalnizca bin/sudo.elf; system'in yetkisiz programina guc vermez");
     check(sec_can_exec("ali", SBIN "ls.elf") && sec_can_exec("ali", UDIR "ali/a.elf") && !sec_can_exec("ali", UDIR "veli/a.elf") && !sec_can_exec("ali", "/disk/usb0/a.elf") &&
           !sec_can_exec("ali", "/disk/fat0/var/a.elf") && !sec_can_exec("ali", "/disk/fat0/a.elf") && !sec_can_exec("ali", SBIN "Init.elf") && !sec_can_exec("ali", SBIN "httpd.elf") &&
           sec_can_exec(KENV_USER, SBIN "init.elf") && !sec_can_exec(KENV_USER, "/disk/usb0/a.elf") && !sec_can_exec(KENV_USER, "/disk/fat0/var/a.elf"), "calistirma: bin ve kendi klasoru");
@@ -1963,8 +2121,8 @@ static void test_security(void) {
 static void act_as(const char *user) {
     task_t *t = task_get_current();
     uint32_t n = 0;
-    for (; user && user[n] && n < ZX_USER_MAX - 1; n++) t->user[n] = user[n];
-    t->user[n] = '\0';
+    for (; user && user[n] && n < ZX_USER_MAX - 1; n++) t->proc->user[n] = user[n];
+    t->proc->user[n] = '\0';
     t->is_user = user != NULL;
 }
 
@@ -2010,14 +2168,14 @@ static void test_quota(void) {
     for (int i = 0; i < 3; i++) pid[i] = elf_spawn(SBIN "cat.elf", av, NULL, 0);
     act_as(NULL);
     g_user_procs_max = SEC_USER_PROCS;
-    check(pid[0] > 0 && pid[1] > 0 && pid[2] == -ZX_EAGAIN && task_count_user("t-ali") == 2, "islem siniri: ucuncu program baslamadi");
+    check(pid[0] > 0 && pid[1] > 0 && pid[2] == -ZX_EAGAIN && task_count_user("t-ali", 0) == 2, "islem siniri: ucuncu program baslamadi");
     for (int i = 0; i < 3; i++) {
         int32_t st;
         if (pid[i] <= 0) continue;
         task_kill(pid[i]);
         if (!wait_child(pid[i], &st, 3000)) left++;
     }
-    check(!left && task_count_user("t-ali") == 0, "islem siniri: bitenler sayidan dustu");
+    check(!left && task_count_user("t-ali", 0) == 0, "islem siniri: bitenler sayidan dustu");
 }
 
 static void test_events(void) {
@@ -2034,11 +2192,14 @@ static const test_group_t g_groups[] = {
     { "pmm",      test_pmm      },
     { "ram",      test_ram      },
     { "vmm",      test_vmm      },
+    { "ortak",    test_shared_frames },
+    { "bolge",    test_regions  },
     { "heap",     test_heap     },
     { "gorev",    test_tasks    },
     { "fpu",      test_fpu      },
     { "sync",     test_sync     },
     { "smp",      test_smp      },
+    { "rastgele", test_random   },
     { "acpi",     test_acpi     },
     { "oops",     test_oops     },
     { "vfs",      test_vfs      },
@@ -2088,7 +2249,7 @@ static void check_leak(uint32_t free_pages, uint32_t heap_used) {
 }
 
 int selftest_run(void) {
-    if (task_get_current()->is_user) return -1;   /* /live/ctl: kullanici adres alaninda calisamaz */
+    if (task_get_current()->is_user) return -1;   /* /live/ctl: kullanici adres alaninda calisamaz, selftest_start kullanilir */
     uint32_t fl = irq_save();
     bool busy = g_running;
     g_running = true;
@@ -2108,6 +2269,13 @@ int selftest_run(void) {
     int fails = g_fail;
     g_running = false;
     return fails;
+}
+
+static void background_thread(void) { selftest_run(); }
+
+int selftest_start(void) {
+    if (g_running) return -1;
+    return kthread_create(background_thread, "selftest") ? 0 : -1;
 }
 
 /* ── Test modu (make test) ──────────────────────────────────────────────── */

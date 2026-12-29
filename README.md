@@ -137,9 +137,10 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Depolama | ✅ | SATA (AHCI, DMA) ve ATA/IDE (PIO); açılış diskini kendisi bulur, öteki disklere dokunmaz |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |
 | FTP | ✅ | Ring 3 istemci + sunucu |
-| SMP / Çok çekirdek | ❌ | Planlanmadı |
+| Thread | ✅ | `pthread.h`: thread, mutex, koşul değişkeni, `__thread`; işlem başına 256 |
+| SMP / Çok çekirdek | ✅ | programlar ve thread'ler bütün çekirdeklerde; kernel kodu yalnızca ilk çekirdekte |
 | TLS / HTTPS | ❌ | Yol haritasında |
-| 64-bit (x86_64) | 🔶 | `make ARCH=x86_64`; QEMU'da açılıyor, gerçek donanımda denenmedi, 64 GB'a kadar RAM, `cc` yok |
+| 64-bit (x86_64) | 🔶 | `make ARCH=x86_64`; QEMU'da açılıyor, gerçek donanımda denenmedi, 64 GB'a kadar RAM |
 
 ---
 
@@ -277,7 +278,7 @@ Sektör 2048+    fat32_partition.img (32 MB FAT32 birimi)
       her 3 tick : wm_update() → compositor_compose() → vbe_refresh_screen()
       her döngü  : net_poll() → tcp_timer_poll() → hlt
       her 1 sn   : uptime güncelle
-      her 5 sn   : klog_flush_to_disk()
+      her 2 sn   : klog_flush_to_disk() (klogd)
 ```
 
 ---
@@ -661,7 +662,7 @@ dummy err_code + int_no push → pusha → push ds
 | 19 | `SYS_CREAT` | path | Yalnızca `/disk/fat0/` önekli, alt dizin yasak |
 | 20 | `SYS_CLOSE_HANDLE` | handle | Nesne yöneticisi |
 | 21–23 | VirtualAlloc / Free / Protect | | Win32-vari bellek API'si |
-| 25 | `SYS_THREAD` | action | Thread oluşturma *(stub)* |
+| 25 | `SYS_THREAD` | action | Kullanılmıyor; thread için 66 ve 67 (`pthread.h`, bkz. docs/ABI.md) |
 | 26 | `SYS_SYNC` | action, ... | Mutex / Semaphore / Event / Wait |
 | 27 | `SYS_IPC` | action, ... | SharedMem / Pipe / Event |
 | 28 | `SYS_DEVICE_EXT` | handle, code, args | IoControl *(stub)* |
@@ -1424,6 +1425,9 @@ için disk başka bir bilgisayara takılmalıdır. Kernel log satırları kilitl
 | İşlevler | `printf sprintf scanf puts putchar getchar fgets`, `strlen strcpy strcat strcmp atoi atof`, `isdigit isalpha isspace toupper tolower`, `abs rand srand time malloc free exit`, `sqrt sin cos fabs`, `sleep(ms)` |
 | **Yok** | `struct`, `double`, `unsigned`, `short`, `enum`, `typedef`, `goto`, işlev işaretçisi, birden çok kaynak dosya, dosya açma |
 
+- `cc -m32 program.c` 32 bit, `cc -m64 program.c` 64 bit program üretir; seçenek en başa yazılır. Yazılmazsa çalıştığı sistemin türü üretilir.
+  Öteki tür burada **çalışmaz** (64 bit kernel 32 bit program açmaz, tersi de öyle): dosya o sisteme kopyalanır, `-r` de bunu söyleyip durur.
+  `int` ve `float` ikisinde de 32 bittir, işaretçi 4 ya da 8 bayttır: işaretçiyi `int` içinde saklayan program 64 bitte bozulur.
 - İlk hatada durur ve satırını yazar: `hello.c:12: error: ';' expected`. Hatalı kaynaktan program dosyası oluşmaz.
 - Üretilen programın **hiçbir yetkisi yoktur**: dosyaları okur ama diske yazamaz, ağ ve hesap ayarlarına dokunamaz.
 - Bir işlevin yerel değişkenleri en çok 16 KB olabilir: büyük dizileri işlevin dışında tanımlayın. `free` bir şey yapmaz; bellek program bitince geri verilir.
@@ -1484,6 +1488,23 @@ play · music →  libsound (WAV/MP3 çözme, hız çevirme, karıştırma)     
 - Sistem sesleri dosya değildir, hesapla üretilir: açılış (`services.cfg` içindeki `sound` satırı; istemiyorsanız `never`), kapanış, hata
 - Genel ses düzeyi sürücüde uygulanır, bütün programları etkiler ve `cfg/sound.cfg` içinde saklanır. Değiştirmek `ZX_CAP_SOUND` ister
 - `sound` bulunan çıkışları gösterir, `sound 50`, `sound mute`, `sound unmute` düzeyi değiştirir, `sound all` kartın bütün parçalarını döker. Aynı döküm açılışta ve ses çalarken kendiliğinden `var/log/sound.log` dosyasına yazılır; dosya, disk başka bir bilgisayara takılınca oradan okunabilir. `boot.cfg` içinde `sound=0` sesi bütünüyle kapatır
+
+---
+
+### 10.3 Diskteki loglar (`var/log`)
+
+Seri portu izlenmeyen bir makinede her şey diskten okunabilir: disk ya da USB bellek başka bir bilgisayara takılır, `var/log` klasörü alınır.
+
+| Dosya | İçerik |
+|---|---|
+| `boot.log` | Bu açılışın bütün kernel satırları (ekrana basılmayan DEBUG dahil), kesintisiz; en geç 2 saniyede bir diske iner |
+| `boot-1.log` … `boot-9.log` | Önceki açılışlar, en yenisi 1. Bir dosya 1 MB'a varınca da yenisine geçilir |
+| `hardware.log` | Açılıştan 20 sn sonra: sürüm, bellek, PCI, USB, diskler, ağ |
+| `sound.log` | Ses kartının dökümü: açılışta ve ses çalarken; önceki açılışlarınki de durur (256 KB'a kadar) |
+| `test.log`, `test-old.log` | `testall` çıktısı ve bir önceki koşu |
+
+Makine panik verir, donar ya da reset düğmesiyle kapatılırsa diske inmemiş son satırlar (en çok 16 KB, panik raporu dahil) RAM'den kurtarılıp
+o oturumun dosyasına eklenir. Bunun için makine **fişi çekilmeden**, reset düğmesiyle yeniden başlatılmalıdır; BIOS belleği siliyorsa satırlar yine kaybolur.
 
 ---
 
@@ -1570,7 +1591,7 @@ CWD yardımcıları: `path_join()` · `resolve_path()` · `is_fat32_cwd()` · `i
 | `netstat` | `netstat` | `ss` çıktısı ve ağ sayaçları |
 | `host` | `host <ad> [sunucu[:port]]` | DNS çözümlemesi (program: `host.elf`) |
 | `wget` | `wget <url> [dosya]` | HTTP indirici (program: `wget.elf`); `-` ekrana yazar, yönlendirme ve chunked destekler |
-| `cc` | `cc <dosya.c> [-o <dosya.elf>]`, `cc -r <dosya.c>` | Küçük C derleyicisi (program: `cc.elf`); `-r` derleyip çalıştırır. Bkz. 9.12 |
+| `cc` | `cc [-m32 \| -m64] <dosya.c> [-o <dosya.elf>]`, `cc -r <dosya.c>` | Küçük C derleyicisi (program: `cc.elf`); `-r` derleyip çalıştırır. Bkz. 9.12 |
 | `tcp` | `tcp <ip> <port>` | Ham TCP bağlantı testi |
 | `tcpdump` | `tcpdump` | Son 10 paketi zaman damgası + ilk 16 baytın hex dökümüyle listeler |
 | `firewall` | `firewall list \| status \| add <ip[/bit]\|any> [seçenekler] \| del <id> \| flush \| policy allow\|drop` | Argümansız: pencere açılır |
@@ -1800,7 +1821,8 @@ make test TEST_MEM=128M   # başka bir bellek miktarıyla
 make test TEST_SMP=1      # tek çekirdekle (varsayılan 4)
 make test-mem    # sırayla 128 MB, 256 MB, 1 GB ve 6 GB RAM ile
 make test-lan    # ZeruX ile bu bilgisayar aynı yerel ağda: DHCP, HTTP, FTP, telnet, güvenlik duvarı (sudo gerekmez)
-make test-konsol # seri konsolun parolası
+make test-konsol # seri konsolun parolası, sıfırlanan makinenin loglarının kurtarılması
+make test-testall # "testall" komutu, dağıtılan imajla
 make test-ekran  # panik ekranı (iki dilde), klavye ışıkları, PS/2 ve USB fare tekerleği
 make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk sektör
 make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
@@ -1814,8 +1836,10 @@ make test-fault  # kernel'e bilerek hata yaptırır (NULL, yığın taşması, k
 | Test | Doğruladığı şey |
 |---|---|
 | `selftest` (`kernel/tests/selftest.c`) | Bellek, görevler, oops kurtarma, VFS, pipe, FAT32, ELF, TCP, firewall, DNS, GUI, PNG, HTML + sızıntı ölçümü |
+| `threadtest` (`user_apps/bin/threadtest.c`) | Thread, futex, TLS, ortak bellek ve fd yarışları, çok thread'li işlemin bitişi |
 | `abitest` (`user_apps/bin/abitest.c`) | Syscall ABI'si: dosya, dizin, fd, exec, ortam, errno |
 | `systest` (`user_apps/bin/systest.c`) | malloc, hatalı işaretçiler, işlemler, httpd, ftpd, ftp istemcisi, telnetd + sızıntı ölçümü |
+| `testall` (`user_apps/bin/testall.c`) | Çalışan makinede (gerçek donanımda da) hepsini koşar, çıktıyı `var/log/test.log` dosyasına yazar; disk, ağ ve sesi ayrıca dener |
 | `sectest` (`user_apps/bin/sectest.c`) | Yetkisiz programın reddedildiği; `systest` başlatır |
 | `test-net` (`tools/test_net.py`) | Telnet ve FTP, dışarıdan ve standart istemciyle; web yönetiminin kapalı olduğu |
 | `test-lan` (`tools/test_lan.py`) | NAT olmadan aynı Ethernet üzerinde DHCP, ARP, HTTP, FTP, telnet, DNS ve güvenlik duvarı; `dnsmasq`, `curl`, `nmap` ister |
@@ -1975,8 +1999,8 @@ zerux/
 │   ├── linker.ld               0x100000, .entry ilk
 │   ├── arch/                   GDT · TSS · IDT · ISR · PIC · IRQ · syscall · usermode
 │   │                           acpi · smp (diğer çekirdekleri bulma ve uyandırma)
-│   ├── mm/                     pmm.c · vmm.c · kheap.c
-│   ├── task/                   task.c · scheduler.c · elf.c · sync.c · wait.c · object.c
+│   ├── mm/                     pmm.c · vmm.c · region.c · kheap.c
+│   ├── task/                   task.c · thread.c · scheduler.c · elf.c · sync.c · wait.c · object.c
 │   ├── fs/                     vfs · rootfs · fat32 · devfs · procfs · userfs · pipe
 │   ├── net/                    net · tcp · tcp_timer · udp · dhcp · dns · socket
 │   │                           firewall
@@ -2021,14 +2045,14 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 ### Mimari
 
 - **PAE yok** → 4 GB fiziksel bellek tavanı
-- **SMP yok** — tek çekirdek
+- **Kernel tek çekirdekte** — programlar bütün çekirdeklerde çalışır, sistem çağrıları ilk çekirdekte sıraya girer
 - Shadow buffer statik `1024×768` boyutunda (BSS'te 3 MB); daha büyük çözünürlük için yeniden boyutlandırma gerekir
 
 ### Bellek ve Süreç
 
 - `sys_virtual_free` sanal haritayı kaldırıyor ama **fiziksel frame'i PMM'e iade etmiyor** (kod içinde yorumla belirtilmiş sızıntı)
 - `sys_virtual_protect` her zaman başarı döndürüyor (uygulanmadı)
-- `SYS_THREAD` create henüz stub — gerçek `kthread_create`'e bağlanmamış
+- ZXAPI `CreateThread` hâlâ "desteklenmiyor" döner; thread için `pthread.h` kullanılır
 - `SYS_TIME` tarih sorgusu sabit değer döndürüyor (2026/9/5) — RTC'ye bağlanmamış
 - `SYS_ENV` her zaman `-1` döndürüyor
 - **`kthread_create` dönüş adresi kurmuyor** — thread'ler `return` yapamaz, manuel ZOMBIE işaretlemesi gerekir
@@ -2081,7 +2105,7 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 ## Yol Haritası
 
 - [ ] ZXAPI syscall numarası uyuşmazlığının düzeltilmesi
-- [ ] `SYS_THREAD` create'in gerçek `kthread_create`'e bağlanması
+- [x] Kullanıcı thread'leri: `pthread.h`, futex, thread'e özel veri
 - [ ] `sys_virtual_free` fiziksel frame iadesi
 - [x] FAT32 uzun dosya adı (LFN) desteği
 - [x] Aurora: chunked transfer-encoding çözücü

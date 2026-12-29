@@ -8,6 +8,7 @@
 #include "syscall.h"
 #include "string.h"
 #include "stdlib.h"
+#include <pthread.h>
 
 typedef struct mblk {
     uint32_t     size;     /* yük boyutu (başlık hariç), 8'in katı */
@@ -21,6 +22,7 @@ typedef struct mblk {
 
 static mblk_t *g_head = 0;
 static mblk_t *g_tail = 0;
+static int g_lock;                 /* blok listesini aynı anda tek thread değiştirir */
 
 void *sbrk(int increment) {
     intptr_t r = syscall1(SYS_SBRK, increment);
@@ -28,8 +30,7 @@ void *sbrk(int increment) {
     return (void *)r;
 }
 
-void *malloc(size_t n) {
-    if (n == 0) return 0;
+static void *take(size_t n) {
     uint32_t need = ALIGN8((uint32_t)n);
 
     for (mblk_t *b = g_head; b; b = b->next) {
@@ -60,6 +61,14 @@ void *malloc(size_t n) {
     return b + 1;
 }
 
+void *malloc(size_t n) {
+    if (n == 0) return 0;
+    __lock(&g_lock);
+    void *p = take(n);
+    __unlock(&g_lock);
+    return p;
+}
+
 #define TRIM_MIN  (256u * 1024u)     /* bundan küçüğü için sistem çağrısına değmez */
 #define TRIM_KEEP (64u * 1024u)
 
@@ -81,8 +90,7 @@ static void trim(void) {
     if (sbrk(-(int)(b->size - TRIM_KEEP)) != (void *)-1) b->size = TRIM_KEEP;
 }
 
-void free(void *p) {
-    if (!p) return;
+static void give(void *p) {
     mblk_t *b = (mblk_t *)p - 1;
     if (b->magic != MBLK_MAGIC || b->free) return;   /* bozuk veya çift free: yok say */
     b->free = 1;
@@ -95,6 +103,13 @@ void free(void *p) {
         if (g_tail == n) g_tail = b;
     }
     if (!b->next && b->size >= TRIM_MIN) trim();
+}
+
+void free(void *p) {
+    if (!p) return;
+    __lock(&g_lock);
+    give(p);
+    __unlock(&g_lock);
 }
 
 void *calloc(size_t count, size_t size) {

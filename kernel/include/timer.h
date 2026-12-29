@@ -30,6 +30,7 @@ void     timer_init(uint32_t frequency_hz);
 void     timer_increment_tick(void);
 uint32_t timer_get_ticks(void);
 uint32_t timer_get_uptime_ms(void);
+uint64_t timer_get_ns(void);
 void     timer_sleep_ms(uint32_t ms);
 
 #endif /* TIMER_H */

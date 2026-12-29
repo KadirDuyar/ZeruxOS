@@ -120,6 +120,7 @@ isr_common_stub:
     mov ds, ax
     mov es, ax
     mov fs, ax
+    mov ax, 0x3B    ; GDT_TLS_SEL | 3: kernel GS kullanmaz, hep programınki yüklenir
     mov gs, ax
 
     ; 6. Genel Amaçlı Register'ları Geri Yükle

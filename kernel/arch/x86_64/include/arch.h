@@ -19,6 +19,9 @@
 #define ARCH_KSTACK_BASE 0xFFFF810000000000ull
 #define ARCH_USER_BASE   0x8000000000ull             /* user_apps/Makefile: BASE_x86_64 */
 #define ARCH_USER_END    0x80C0000000ull             /* 3 GB */
+#define ARCH_DIR_SPAN    0x40000000ull               /* vmm_dir_entry() NULL ise boş olan alan: 1 GB */
+#define ARCH_MMAP_BASE   0x10000000000ull            /* 1 TB: program alanından ayrı */
+#define ARCH_MMAP_END    0x7FFFFFFFF000ull           /* 47 bitin sonu; son sayfa boş kalır */
 #define ARCH_MMIO_MIN    0x100000u
 
 #define ARCH_STACK_SIZE  0x6000u                     /* çerçeveler 32 bittekinden büyüktür */
@@ -56,6 +59,10 @@ static inline void regs_start_program(registers_t *r, uintptr_t entry, uintptr_t
 void arch_switch(uintptr_t *save_sp, uintptr_t next_sp);
 uintptr_t arch_thread_frame(uintptr_t stack_top, void (*entry)(void), void (*on_return)(void));
 uintptr_t arch_user_frame(uintptr_t stack_top, uintptr_t entry, uintptr_t user_sp);
+/* Ring 3'ün FS tabanı. Program FS'i yeniden yükleyip tabanı silebilir: her geçişte yazılır */
+static inline void arch_set_tls(uintptr_t base) {
+    __asm__ volatile ("wrmsr" : : "c"(0xC0000100u), "a"((uint32_t)base), "d"((uint32_t)(base >> 32)));
+}
 
 /* ── Sayfa tabloları: sayfa tablosunu gösteren dizin girdisi ────────────── */
 typedef uint64_t arch_dir_entry_t;

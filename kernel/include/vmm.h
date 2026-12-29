@@ -20,7 +20,8 @@
 #define VMM_FLAG_WRITABLE       (1 << 1)  /* 1 = Okunabilir & Yazılabilir, 0 = Read Only */
 #define VMM_FLAG_SHARED        0x200   /* yazılıma ayrılmış bit: çerçeve başkasının, serbest bırakma */
 #define VMM_FLAG_NOEXEC        0x400   /* bu sayfadan kod çalışmaz (işlemci desteklemiyorsa etkisiz) */
-#define VMM_FLAG_LAZY          0x800   /* girdi boş ama sayfa programa söz verildi: ilk dokunuşta ayrılır */
+#define VMM_FLAG_LAZY          0x800   /* girdi boş ama sayfa programa söz verildi: ilk dokunuşta ayrılır.
+                                        * PRESENT ile birlikte: çerçeve programın, ama erişimi kapalı (ZX_PROT_NONE) */
 #define VMM_FLAG_USER           (1 << 2)  /* 1 = User Mode (Ring 3), 0 = Kernel (Ring 0) */
 #define VMM_FLAG_WRITETHROUGH   (1 << 3)  /* Write-Through Caching */
 #define VMM_FLAG_CACHE_DISABLE  (1 << 4)  /* Cache Disable */
@@ -70,12 +71,15 @@ arch_dir_entry_t *vmm_dir_entry(page_directory_t *pdir, uintptr_t virt_addr);
  *   HEAP_START_VIRT_ADDR ..       : kernel heap'i (kheap.h)
  *   KSTACK_BASE ..                : koruma sayfalı kernel yığınları
  *   VMM_USER_BASE .. VMM_USER_END : kullanıcı programı, heap'i ve yığını
+ *   VMM_MMAP_BASE .. VMM_MMAP_END : mmap bölgeleri (32 bitte program alanının içinde)
  *   aygıt belleği                 : birebir (framebuffer, ağ kartı)
  * Kernel her çerçeveye birebir haritadan eriştiği için VMM_RAM_LIMIT'in
  * üstündeki RAM kullanılmaz. */
 #define VMM_RAM_LIMIT     ARCH_RAM_LIMIT
 #define VMM_USER_BASE     ARCH_USER_BASE    /* program yükleme adresi (user_apps/linker.ld) */
 #define VMM_USER_END      ARCH_USER_END
+#define VMM_MMAP_BASE     ARCH_MMAP_BASE
+#define VMM_MMAP_END      ARCH_MMAP_END
 #define KSTACK_BASE       ARCH_KSTACK_BASE
 #define KSTACK_SLOT       ARCH_STACK_SLOT
 #define KSTACK_MAX        1024u         /* aynı anda en çok görev */
@@ -94,6 +98,29 @@ int              vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr);   /*
  * Taşan ve boş (len == 0) aralıklar için 0. Söz verilmiş sayfa
  * geçerlidir: kernel dokununca da dolar. */
 int              vmm_user_range_ok(page_directory_t *pdir, uintptr_t addr, uintptr_t len, int write);
+
+/* ── Bölgeler: kernel/mm/region.c ─────────────────────────────────────────── */
+typedef struct { uintptr_t start, end; uint32_t keep; } vm_region_t;        /* keep: içeriği dosyadan ya da ortak, madvise atamaz */
+typedef struct { vm_region_t *r; uint32_t count, cap; } vm_regions_t;      /* sıfırlanmış hâli boş listedir */
+#define VMM_REGIONS_MAX 8192u           /* işlem başına; liste kernel heap'indedir */
+
+/* Aralığın sayfalarını bırakır (paylaşılan pencere yüzeyi dışında) */
+void             vmm_user_unmap(page_directory_t *pdir, uintptr_t start, uintptr_t end);
+/* Boş aralığın sayfalarını söz verir (sıfırlı çerçeve ilk dokunuşta gelir); hepsi ya da hiçbiri. 0 | -1 (bellek yok) */
+int              vmm_user_map(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t flags);
+
+/* [lo, hi): bölgelerin konabileceği yer; prot ve flags: ZX_PROT_*, ZX_MAP_*. Kesmeler kapalı çağrılır. adres | 0 | -errno */
+intptr_t         vmm_mmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi,
+                          uintptr_t addr, uintptr_t len, uint32_t prot, uint32_t flags);
+/* Paylaşılan bellek dosyasını (shm.h) eşler: çerçeveler dosyanındır, her eşleme pay tutar */
+struct vfs_node;
+intptr_t         vmm_mmap_shared(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len,
+                                 uint32_t prot, uint32_t flags, struct vfs_node *file, uint64_t offset);
+int              vmm_munmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len);
+int              vmm_mprotect(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t prot);
+int              vmm_madvise(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t advice);
+int              vmm_regions_hit(const vm_regions_t *g, uintptr_t start, uintptr_t end);    /* aralıkta bölge var mı */
+void             vmm_regions_free(vm_regions_t *g);      /* yalnızca listeyi: sayfalar dizinle gider */
 
 static inline void vmm_flush_tlb_entry(uintptr_t virt_addr) {
     __asm__ __volatile__("invlpg (%0)" : : "r"(virt_addr) : "memory");

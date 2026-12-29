@@ -47,7 +47,8 @@
 #define ZX_SYS_CLOSE_HANDLE 20   /* (handle) ZXAPI nesne handle'ı; fd verilirse close() gibi davranır */
 /* 21..32: ZXAPI (Win32 tarzı) nesne çağrıları — bkz. user_apps/api */
 #define ZX_SYS_GUI          29
-#define ZX_SYS_TIME         30
+#define ZX_SYS_TIME         30   /* (0) -> 10 ms'lik vuruş sayısı; (1, uint16_t[7]) -> takvim; (ZX_TIME_NS, uint64_t*) */
+#define ZX_TIME_NS          2    /* açılıştan beri geçen ns: 0 | -errno. Geri gitmez, 10 ms'lik vuruşlarla hep uyumludur */
 #define ZX_SYS_INFO         31
 #define ZX_SYS_ENV          32   /* Kullanılmıyor: ortam değişkenleri libc'de (environ) yönetilir */
 
@@ -124,7 +125,86 @@
 #define ZX_SYS_UMOUNT       60   /* (yol)  USB belleği güvenle ayır; ZX_CAP_FILES -> 0 | -EBUSY: açık dosya var */
 #define ZX_SYS_PCM_OPEN     61   /* ()     48 kHz 16 bit stereo ses çıkışı; açanlar karıştırılır -> fd | -ENOENT: aygıt yok | -EBUSY: 8 program açık */
 #define ZX_SYS_EVENT_OPEN   62   /* (gecmis) kernel olayları: satır satır metin, bkz. docs/ABI.md -> fd | -EBUSY: 16 dinleyici var */
-#define ZX_SYS_MAX          64
+
+/* ── Bellek bölgeleri (sıfırlı, işleme özel; sayfalar ilk dokunuşta ayrılır) ─ */
+struct zx_mmap {
+    uint64_t addr;                       /* 0 ya da öneri; ZX_MAP_FIXED ile tam adres (4096'nın katı) */
+    uint64_t len;                        /* sayfaya yuvarlanır */
+    uint32_t prot, flags;                /* ZX_PROT_*, ZX_MAP_* */
+    int32_t  fd;                         /* ANONYMOUS ile kullanılmaz; yoksa okunabilen bir dosya */
+    uint32_t reserved;
+    uint64_t offset;                     /* dosyadaki yeri, 4096'nın katı */
+};
+#define ZX_SYS_MMAP         63   /* (const struct zx_mmap*)   -> adres | -errno */
+#define ZX_SYS_MUNMAP       64   /* (addr, len)               -> 0 | -errno; boş yerler de verilebilir */
+#define ZX_SYS_MPROTECT     65   /* (addr, len, ZX_PROT_*)    -> 0 | -ENOMEM: tamamı mmap ile ayrılmamış ya da bellek yok */
+#define ZX_SYS_MADVISE      69   /* (addr, len, ZX_MADV_*)    -> 0 | -ENOMEM: tamamı ayrılmamış | -EINVAL: bilinmeyen öneri */
+#define ZX_MADV_NORMAL      0    /* DONTNEED ve FREE dışındakiler kabul edilir ama etkisizdir (değerler Linux'taki gibi) */
+#define ZX_MADV_RANDOM      1
+#define ZX_MADV_SEQUENTIAL  2
+#define ZX_MADV_WILLNEED    3
+#define ZX_MADV_DONTNEED    4    /* RAM'i geri ver, izinler kalsın; sonra sıfır okunur. Dosyadan ya da ortak bellekte içerik kalır */
+#define ZX_MADV_FREE        8    /* DONTNEED ile aynı */
+#define ZX_MADV_HUGEPAGE    14
+#define ZX_MADV_NOHUGEPAGE  15
+#define ZX_MADV_DONTDUMP    16
+#define ZX_MADV_DODUMP      17
+#define ZX_PROT_NONE        0    /* yalnızca adres ayrılır: RAM'e sayılmaz */
+#define ZX_PROT_READ        1
+#define ZX_PROT_WRITE       2
+#define ZX_PROT_EXEC        4
+#define ZX_PROT_ALL         7
+#define ZX_MAP_SHARED       0x01       /* fd: ZX_SHM_CREATE'ten; diskteki dosya henüz olmaz (-EOPNOTSUPP) */
+#define ZX_MAP_PRIVATE      0x02
+#define ZX_MAP_FIXED        0x10       /* tam o adres; oradaki eski bölgenin yerine geçer */
+#define ZX_MAP_ANONYMOUS    0x20
+#define ZX_MAP_NORESERVE    0x4000     /* kabul edilir, etkisizdir: büyük boş alan için ZX_PROT_NONE */
+#define ZX_MAP_FIXED_NOREPLACE 0x100000 /* tam o adres; doluysa -EEXIST */
+
+/* ── Thread'ler ─────────────────────────────────────────────────────────────
+ * Bir işlemin thread'leri bellek, fd'ler, çalışma dizini, pencereler ve yetkileri paylaşır.
+ * getpid hepsinde aynıdır; exit ve programı düşüren hata hepsini bitirir. */
+struct zx_thread {
+    uint64_t entry, sp;                  /* yazmaçlar sıfır başlar: parametre yığına konur */
+    uint64_t tls;                        /* FS (64 bit) ya da GS (32 bit) tabanı */
+    uint64_t tid_addr;                   /* 0 değilse: buraya numarası yazılır; biterken sıfırlanıp futex ile uyandırılır */
+};
+#define ZX_SYS_THREAD       66   /* (ZX_THREAD_*, a, b) */
+#define ZX_THREAD_CREATE    0    /* (const struct zx_thread*)   -> thread numarası | -EAGAIN: sınır */
+#define ZX_THREAD_EXIT      1    /* (yığın, boy)                -> dönmez; boy 0 değilse o mmap bölgesi bırakılır */
+#define ZX_THREAD_SELF      2    /* ()                          -> thread numarası (ilk thread'de pid) */
+#define ZX_THREAD_TLS       3    /* (taban)                     -> 0 | -errno */
+#define ZX_THREADS_MAX      256  /* bir işlemde */
+
+/* Bekleme sözcüğü: değer hâlâ val ise uyur. Sahte uyanma olabilir, çağıran koşulu yeniden sınar */
+struct zx_futex {
+    uint64_t addr;                       /* 4'ün katı */
+    uint32_t op;                         /* ZX_FUTEX_* */
+    uint32_t val;                        /* WAIT: beklenen değer; WAKE: en çok kaç thread */
+    int32_t  timeout_ms;                 /* WAIT: <0 süresiz */
+    uint32_t bits;                       /* WAKE, bitleri kesişen bekleyenleri uyandırır; her zamanki değer: hepsi 1 */
+};
+#define ZX_SYS_FUTEX        67   /* (const struct zx_futex*)  -> 0 / uyanan sayısı | -EAGAIN: değer başka | -ETIMEDOUT */
+#define ZX_FUTEX_WAIT       0
+#define ZX_FUTEX_WAKE       1
+
+/* Paylaşılan bellek: sayfaları RAM'de duran adsız dosya. fd çocuklara geçer, ZX_MAP_SHARED ile eşlenir */
+#define ZX_SYS_SHM          68   /* (işlem) */
+#define ZX_SHM_CREATE       0    /* -> fd (boş, okunur ve yazılır; boyu ZX_SYS_FTRUNCATE verir) | -errno */
+#define ZX_SHM_MAX          0x40000000u      /* bir dosyada en çok 1 GB */
+
+/* Anahtar üretmeye uygun rastgele baytlar. Açılışta yeterli belirsizlik toplanana dek bekler */
+#define ZX_SYS_RANDOM       70   /* (void*, boy <= 256, ZX_RANDOM_*) -> boy | -EINVAL: çok büyük | -EAGAIN */
+#define ZX_RANDOM_NONBLOCK  1    /* hazır değilse beklemez: -EAGAIN */
+
+/* Dosyanın verilen yerinden oku/yaz; fd'nin yeri değişmez. Boru ve soket: -ESPIPE */
+#define ZX_SYS_PREAD        71   /* (fd, struct zx_pio*) -> bayt | -errno */
+#define ZX_SYS_PWRITE       72
+#define ZX_SYS_FTRUNCATE    73   /* (fd, boy) -> 0 | -errno; büyüyen yer sıfırdır. Diskteki dosya, RAM dosyası ve memfd */
+#define ZX_FILE_MAX         0x7FFFFFFFu          /* konum ve boy sınırı */
+struct zx_pio { uint64_t buf, len, off; };
+
+#define ZX_SYS_MAX          80
 
 /* ── Hata kodları (Linux errno değerleriyle birebir) ───────────────────── */
 #define ZX_EPERM         1
@@ -143,6 +223,7 @@
 #define ZX_EBUSY        16
 #define ZX_EEXIST       17
 #define ZX_EXDEV        18
+#define ZX_ENODEV       19
 #define ZX_ENOTDIR      20
 #define ZX_EISDIR       21
 #define ZX_EINVAL       22
@@ -157,6 +238,7 @@
 #define ZX_ENOSYS       38
 #define ZX_ENOTEMPTY    39
 #define ZX_EPROTO       71
+#define ZX_EOVERFLOW    75
 #define ZX_EMSGSIZE     90
 #define ZX_EPROTONOSUPPORT 93
 #define ZX_EOPNOTSUPP   95
@@ -199,7 +281,7 @@
 #define ZX_ARG_MAX       8192   /* argv + envp toplamı (dizeler + işaretçiler) */
 #define ZX_ARGV_MAX      64     /* En fazla argüman sayısı */
 #define ZX_ENVP_MAX      64     /* En fazla ortam değişkeni sayısı */
-#define ZX_OPEN_MAX      16     /* İşlem başına fd sayısı */
+#define ZX_OPEN_MAX      1024   /* İşlem başına fd sayısı */
 
 /* ── Paylaşılan yapılar ─────────────────────────────────────────────────── */
 struct zx_stat {
@@ -231,7 +313,7 @@ struct zx_msg {
 #define ZX_POLLERR   0x008
 #define ZX_POLLHUP   0x010
 #define ZX_POLLNVAL  0x020
-#define ZX_POLL_MAX  16
+#define ZX_POLL_MAX  ZX_OPEN_MAX
 
 struct zx_pollfd {
     int32_t fd;

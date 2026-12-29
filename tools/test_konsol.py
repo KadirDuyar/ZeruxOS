@@ -5,6 +5,7 @@ ZeruX OS — "make test-konsol": seri konsolun parolası (cfg/console.cfg).
 Kullanım: test_konsol.py <disk imajı> <FAT başlangıç sektörü> <build dizini> <bellek>
 
 Aynı disk iki kez açılır: ilkinde kilit açılır, ikincisinde makine kilitli başlar ve kilit kapatılır.
+Üçüncü açılışta makine log yazarken sıfırlanır: diske inmemiş satırlar sonraki açılışta boot-1.log'a eklenmelidir.
 Seri hattan geçen her bayt build/test-konsol.log dosyasındadır; parola orada hiç görünmemelidir.
 """
 import os
@@ -21,12 +22,12 @@ ASK = "system password: "
 
 
 class Console:
-    def __init__(self, image, build, mem, log):
+    def __init__(self, image, build, mem, log, extra=(), reset=False):
         path = os.path.join(build, "konsol.sock")
         if os.path.exists(path):
             os.unlink(path)
-        self.qemu = subprocess.Popen([os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-no-reboot", "-display", "none",
-                                      "-serial", f"unix:{path},server"], stdin=subprocess.DEVNULL)
+        self.qemu = subprocess.Popen([os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-smp", "2", *([] if reset else ["-no-reboot"]), "-display", "none",
+                                      "-serial", f"unix:{path},server", *extra], stdin=subprocess.DEVNULL)
         self.sock = socket.socket(socket.AF_UNIX)
         for _ in range(100):
             try:
@@ -92,8 +93,32 @@ def main():
             rep.check(c.expect(ASK, 60) and PROMPT not in c.text, "konsol: yeniden acilista kilitli")
             rep.check(c.ask(PASSWORD, PROMPT) and "= no" in (c.ask("config console.password no", PROMPT) or "") and
                       re.search(r"^system\s*$", c.ask("whoami", PROMPT) or "", re.M), "konsol: kilit kapatildi")
+            time.sleep(4)                        # bu açılışın logu da diske insin
         finally:
             c.stop()
+        monitor = os.path.join(build, "konsol-monitor.sock")
+        if os.path.exists(monitor):
+            os.unlink(monitor)
+        c = Console(image, build, mem, log, ("-monitor", f"unix:{monitor},server,nowait"), reset=True)
+        try:
+            c.expect(PROMPT, 60)
+            with socket.socket(socket.AF_UNIX) as m:
+                m.connect(monitor)
+                for letter in "yarim-kalan-satir-" * 3:      # yankısı loga girer; son harfler diske inmeden sıfırlanır
+                    c.sock.sendall(letter.encode())
+                    time.sleep(0.02)
+                m.sendall(b"system_reset\n")
+                time.sleep(0.5)
+            c.mark = len(c.text)
+            rep.check(c.expect(PROMPT, 60), "log: sifirlamadan sonra yeniden acildi")
+            time.sleep(6)
+        finally:
+            c.stop()
+        from test_testall import read_file       # o da buradaki Console'u kullanır
+        now, old = (read_file(image, fat_lba, f"var/log/{name}.log") or "" for name in ("boot", "boot-1"))
+        rep.check(old.startswith("=== ZeruX") and re.search(r"kept in RAM ===\n.*-satir-", old, re.S) and "\0" not in old, "log: yarim kalan oturumun son satirlari boot-1.log'a eklendi", repr(old[-300:]))
+        rep.check(now.startswith("=== ZeruX") and "did not shut down" in now and "kernel" in now, "log: yeni acilisin kendi dosyasi var", repr(now[:300]))
+        rep.check(read_file(image, fat_lba, "var/log/boot-3.log"), "log: onceki acilislarin dosyalari duruyor")
     rep.line(f"=== SONUC: {rep.passed}/{rep.passed + rep.failed} konsol testi basarili ===")
     return 1 if rep.failed else 0
 

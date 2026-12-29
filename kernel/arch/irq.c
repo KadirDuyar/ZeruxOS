@@ -14,7 +14,10 @@
 #include "gdt.h"
 #include "idt.h"
 #include "serial.h"
+#include "random.h"
 #include "scheduler.h"
+#include "smp.h"
+#include "task.h"
 #include "ports.h"
 #include "timer.h"
 #include <stddef.h>
@@ -105,6 +108,14 @@ void irq_install_handler(uint8_t irq, irq_handler_t handler) {
     kerr("irq", "IRQ%u is shared by too many drivers", irq);
 }
 
+/* Görev değişebilir. Program kodundayken kesilen görev buradan başka bir çekirdekte de dönebilir */
+static void irq_leave(int user) {
+    task_t *t = task_get_current();
+    if (t && user) t->in_user = 1;
+    if (!irq_in_handler()) scheduler_irq_exit();
+    if (t && user) t->in_user = 0;
+}
+
 /* =============================================================================
  * irq_handler() — Ana C IRQ Dispatcher
  * =============================================================================
@@ -112,6 +123,13 @@ void irq_install_handler(uint8_t irq, irq_handler_t handler) {
  */
 void irq_handler(registers_t *regs) {
     if (!regs) return;
+    int user = regs_from_user(regs);
+    if (regs->int_no == VEC_IPI) {
+        smp_ipi(user);
+        if (smp_cpu_index() != 0) return;
+        irq_leave(user);
+        return;
+    }
 
     uint8_t irq = (uint8_t)(regs->int_no - 32);
 
@@ -120,6 +138,7 @@ void irq_handler(registers_t *regs) {
      * EOI önceden gönderilmeli ki 8259A PIC kilitlenmesin!
      */
     pic_send_eoi(irq);
+    random_irq(irq);
 
     /* 2. Kayıtlı sürücü handler'larını çalıştır. İşleyici içinde hata olursa
      * isr_handler() buraya döner: suçlu, kesilen görev değil işleyicidir. */
@@ -137,7 +156,7 @@ void irq_handler(registers_t *regs) {
         }
     }
 
-    scheduler_irq_exit();
+    irq_leave(user);
 }
 
 int irq_in_handler(void) { return g_irq_recover != NULL; }

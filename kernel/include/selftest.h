@@ -8,8 +8,11 @@
 
 /* Tüm kernel testlerini çalıştırır (kesmeler açık, bir thread içinde çağrılmalı).
  * Dönüş: başarısız test sayısı; -1 = çalıştırılamadı (zaten çalışıyor
- * veya bir kullanıcı işlemi üzerinden, /live/ctl ile istendi). */
+ * veya bir kullanıcı işleminin içinden çağrıldı). */
 int  selftest_run(void);
+
+/* Aynı testleri kendi thread'inde başlatır ve beklemez; sonuçlar kernel loguna yazılır. 0 | -1 */
+int  selftest_start(void);
 
 /* boot.cfg'de test=1 ise çağrılır: kernel testleri + abitest.elf + systest.elf
  * çalışır, sonuç QEMU'nun isa-debug-exit aygıtına yazılır (bkz. "make test"). */

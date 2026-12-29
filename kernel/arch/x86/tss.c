@@ -52,8 +52,10 @@ void tss_init(uint16_t kernel_ss, uint32_t kernel_esp) {
  * Her görev değişiminde (context switch) çağrılarak TSS.esp0 güncellenir.
  * Böylece Ring 3'te çalışan görev bir kesme aldığında CPU bu stack'e zıplar.
  */
-void tss_set_kernel_stack(uintptr_t esp0) {
-    g_tss.esp0 = esp0;
+static tss_entry_t g_ap_tss[SMP_MAX_CPUS];
+
+void tss_set_kernel_stack(int cpu, uintptr_t esp0) {
+    (cpu ? &g_ap_tss[cpu] : &g_tss)->esp0 = esp0;
 }
 
 /* =============================================================================
@@ -73,7 +75,6 @@ uint16_t tss_get_tr(void) {
  * üçüncü hata makineyi raporsuz sıfırlardı; görev kapısı ayrı yığına geçer.
  */
 static tss_entry_t g_df_tss;
-static tss_entry_t g_ap_tss[SMP_MAX_CPUS];
 static uint8_t     g_df_stack[8192] __attribute__((aligned(16)));
 
 extern void double_fault_entry(void);        /* isr_asm.asm */
@@ -96,6 +97,6 @@ void tss_load_ap(int cpu) {
     if (cpu <= 0 || cpu >= SMP_MAX_CPUS) return;
     g_ap_tss[cpu].ss0 = GDT_KERNEL_DATA_SEL;
     g_ap_tss[cpu].iomap_base = sizeof(tss_entry_t);
-    gdt_set_gate(GDT_AP_TSS_FIRST + cpu, (uint32_t)&g_ap_tss[cpu], sizeof(tss_entry_t) - 1, 0x89, 0x00);
-    __asm__ volatile ("ltr %w0" : : "r"((GDT_AP_TSS_FIRST + cpu) * 8));
+    gdt_set_gate_on(cpu, GDT_TSS_SEL / 8, (uint32_t)&g_ap_tss[cpu], sizeof(tss_entry_t) - 1, 0x89, 0x00);
+    __asm__ volatile ("ltr %w0" : : "r"(GDT_TSS_SEL));
 }

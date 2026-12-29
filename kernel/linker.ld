@@ -138,6 +138,9 @@ SECTIONS {
         __bss_end = .;
     }
 
+    /* Açılışta sıfırlanmayan veri: kernel logunun halkası (klog.c) */
+    .noinit (NOLOAD) : { *(.noinit) }
+
     _kernel_end = .;
 
     /*

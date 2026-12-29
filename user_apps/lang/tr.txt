@@ -29,6 +29,7 @@
 ; its files stay in /disk/fat0/users	; dosyaları /disk/fat0/users içinde kaldı
 ; to set a password: config user password NAME	; parola için: config user password AD
 <title>Start</title><h1>Aurora</h1><p>The ZeruX web browser. Type an address in the address bar and press Enter.</p><ul><li><a href=\"/index.html\">Feature test page</a> (from the disk)<li><a href=\"/notes.txt\">notes.txt</a> (plain text)<li><a href=\"http://example.com/\">example.com</a> (needs an internet connection)</ul><h3>Shortcuts</h3><table><tr><th>Key</th><th>Action</th></tr><tr><td>Ctrl+L</td><td>Address bar</td></tr><tr><td>F5</td><td>Reload</td></tr><tr><td>Alt+Left, Alt+Right</td><td>Back, forward</td></tr><tr><td>Esc</td><td>Stop loading</td></tr></table><p><small>HTTPS, CSS and JavaScript are not supported.</small></p>	<title>Başlangıç</title><h1>Aurora</h1><p>ZeruX web tarayıcısı. Adres çubuğuna bir adres yazıp Enter'a basın.</p><ul><li><a href=\"/index.html\">Özellik testi sayfası</a> (diskten)<li><a href=\"/notes.txt\">notes.txt</a> (düz metin)<li><a href=\"http://example.com/\">example.com</a> (internet bağlantısı gerekir)</ul><h3>Kısayollar</h3><table><tr><th>Tuş</th><th>İşlev</th></tr><tr><td>Ctrl+L</td><td>Adres çubuğu</td></tr><tr><td>F5</td><td>Yenile</td></tr><tr><td>Alt+Sol, Alt+Sağ</td><td>Geri, ileri</td></tr><tr><td>Esc</td><td>Yüklemeyi durdur</td></tr></table><p><small>HTTPS, CSS ve JavaScript desteklenmez.</small></p>
+Value too large	Değer çok büyük
 [exit code %d]\n	[çıkış kodu %d]\n
 [sudo] password for %s: 	[sudo] %s parolası: 
 \n[ZeruX is here]\n	\n[ZeruX burada]\n
@@ -259,6 +260,7 @@ No track selected	Parça seçilmedi
 none	yok
 none: no account has a password	yok: parolalı hesap yok
 Not a directory	Klasör değil
+Not possible with this kind of file	Bu tür dosyayla yapılamaz
 Not a sound file, or it is damaged	Ses dosyası değil ya da bozuk
 Not an executable file	Çalıştırılabilir dosya değil
 not available yet	henüz yok
@@ -515,3 +517,13 @@ System disk	Sistem diski
 All files	Bütün dosyalar
 Type	Tür
  (opened at %d x %d)	 (%d x %d açıldı)
+      %d passed, %d failed, %d s\n	      %d geçti, %d kaldı, %d sn\n
+\nDone: %d passed, %d failed, %d skipped. Saved: %s\n	\nBitti: %d geçti, %d kaldı, %d atlandı. Dosya: %s\n
+System information	Sistem bilgisi
+Hardware	Donanım
+Kernel	Kernel
+System calls	Sistem çağrıları
+Programs and network	Programlar ve ağ
+Random system calls	Rastgele sistem çağrıları
+testall: only system can run this (sudo testall)\n	testall: bunu yalnızca system çalıştırabilir (sudo testall)\n
+Running every test; this takes a few minutes. Do not use the computer meanwhile, windows will open and close.\n	Bütün testler koşuyor, birkaç dakika sürer. Bu sırada bilgisayarı kullanmayın; pencereler açılıp kapanacak.\n

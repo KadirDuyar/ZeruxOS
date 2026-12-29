@@ -29,7 +29,7 @@ static void load(int cpu) {
 
 void tss_init(void) { load(0); }
 
-void tss_set_kernel_stack(uintptr_t sp) { g_tss[0].rsp[0] = sp; }
+void tss_set_kernel_stack(int cpu, uintptr_t sp) { g_tss[cpu].rsp[0] = sp; }
 
 void tss_init_double_fault(uintptr_t cr3) {
     (void)cr3;                                   /* kapı sayfa tablosunu değiştirmez */

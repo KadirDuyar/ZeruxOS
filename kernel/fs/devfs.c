@@ -8,6 +8,7 @@
  *   - /dev/kbd     -> PS/2 Klavye Karakter Cihazı
  *   - /dev/null    -> Unix Data Sink (Tüm yazılanları yutar)
  *   - /dev/zero    -> Unix Zero Generator (Sürekli 0x00 üretir)
+ *   - /dev/random  -> Güvenli rastgele baytlar (hazır olana dek bekler)
  * =============================================================================
  */
 
@@ -17,8 +18,9 @@
 #include "serial.h"
 #include "keyboard.h"
 #include "kheap.h"
+#include "random.h"
 
-#define DEVFS_MAX_DEVICES 4
+#define DEVFS_MAX_DEVICES 5
 
 static vfs_node_t g_dev_nodes[DEVFS_MAX_DEVICES];
 static struct dirent g_dev_dirents[DEVFS_MAX_DEVICES];
@@ -79,11 +81,19 @@ static int32_t zero_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8
     return size;
 }
 
+static int32_t random_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node; (void)offset;
+    random_wait();
+    for (uint32_t done = 0; done < size; done += 256) random_bytes(buffer + done, size - done < 256 ? size - done : 256);
+    return size;
+}
+
 /* Device Operations Structs */
 static vfs_node_ops_t g_serial0_ops = { .write = serial0_write };
 static vfs_node_ops_t g_kbd_ops     = { .read  = kbd_read };
 static vfs_node_ops_t g_null_ops    = { .read  = null_read, .write = null_write };
 static vfs_node_ops_t g_zero_ops    = { .read  = zero_read };
+static vfs_node_ops_t g_random_ops  = { .read  = random_read };
 
 /* =============================================================================
  * /dev Directory Callbacks (finddir & readdir)
@@ -125,40 +135,20 @@ static vfs_node_t g_devfs_root = {
  * =============================================================================
  */
 void devfs_init(void) {
-    /* 1. /dev/serial0 */
-    kstrncpy(g_dev_nodes[0].name, "serial0", VFS_MAX_NAME_LEN);
-    g_dev_nodes[0].flags  = VFS_CHARDEVICE;
-    g_dev_nodes[0].inode  = 1;
-    g_dev_nodes[0].ops    = &g_serial0_ops;
-    kstrncpy(g_dev_dirents[0].name, "serial0", VFS_MAX_NAME_LEN);
-    g_dev_dirents[0].ino  = 1;
-
-    /* 2. /dev/kbd */
-    kstrncpy(g_dev_nodes[1].name, "kbd", VFS_MAX_NAME_LEN);
-    g_dev_nodes[1].flags  = VFS_CHARDEVICE;
-    g_dev_nodes[1].inode  = 2;
-    g_dev_nodes[1].ops    = &g_kbd_ops;
-    kstrncpy(g_dev_dirents[1].name, "kbd", VFS_MAX_NAME_LEN);
-    g_dev_dirents[1].ino  = 2;
-
-    /* 3. /dev/null */
-    kstrncpy(g_dev_nodes[2].name, "null", VFS_MAX_NAME_LEN);
-    g_dev_nodes[2].flags  = VFS_CHARDEVICE;
-    g_dev_nodes[2].inode  = 3;
-    g_dev_nodes[2].ops    = &g_null_ops;
-    kstrncpy(g_dev_dirents[2].name, "null", VFS_MAX_NAME_LEN);
-    g_dev_dirents[2].ino  = 3;
-
-    /* 4. /dev/zero */
-    kstrncpy(g_dev_nodes[3].name, "zero", VFS_MAX_NAME_LEN);
-    g_dev_nodes[3].flags  = VFS_CHARDEVICE;
-    g_dev_nodes[3].inode  = 4;
-    g_dev_nodes[3].ops    = &g_zero_ops;
-    kstrncpy(g_dev_dirents[3].name, "zero", VFS_MAX_NAME_LEN);
-    g_dev_dirents[3].ino  = 4;
+    static const struct { const char *name; vfs_node_ops_t *ops; } dev[DEVFS_MAX_DEVICES] = {
+        { "serial0", &g_serial0_ops }, { "kbd", &g_kbd_ops }, { "null", &g_null_ops }, { "zero", &g_zero_ops }, { "random", &g_random_ops },
+    };
+    for (uint32_t i = 0; i < DEVFS_MAX_DEVICES; i++) {
+        kstrncpy(g_dev_nodes[i].name, dev[i].name, VFS_MAX_NAME_LEN);
+        g_dev_nodes[i].flags = VFS_CHARDEVICE;
+        g_dev_nodes[i].inode = i + 1;
+        g_dev_nodes[i].ops   = dev[i].ops;
+        kstrncpy(g_dev_dirents[i].name, dev[i].name, VFS_MAX_NAME_LEN);
+        g_dev_dirents[i].ino = i + 1;
+    }
 
     /* VFS'e "/wire" olarak mount et */
     vfs_register_mount("/wire", &g_devfs_root);
 
-    kdbg("vfs", "Mounted dynamic devices: /wire/serial0, /wire/kbd, /wire/null, /wire/zero");
+    kdbg("vfs", "Mounted dynamic devices: /wire/serial0, /wire/kbd, /wire/null, /wire/zero, /wire/random");
 }

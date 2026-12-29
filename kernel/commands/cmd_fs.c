@@ -228,7 +228,7 @@ int cmd_edit(int argc, char **argv, char *out, uint32_t max) {
 
     int r = vfs_create(full_path);
     int wfd = (r == 0 || r == -ZX_EEXIST) ? vfs_open(full_path, 1) : -1;
-    bool ok = wfd >= 0 && vfs_truncate(wfd) == 0 &&
+    bool ok = wfd >= 0 && vfs_truncate(wfd, 0) == 0 &&
               (edit_pos == 0 || vfs_write(wfd, edit_buf, edit_pos) == (int32_t)edit_pos);
     if (wfd >= 0) vfs_close(wfd);
     if (!ok) {

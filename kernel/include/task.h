@@ -35,7 +35,8 @@
 #define USER_STACK_BOTTOM     (USER_STACK_TOP - USER_STACK_PAGES * 4096u)
 
 #define TASK_STACK_SIZE   ARCH_STACK_SIZE  /* kernel yığını */
-#define TASK_MAX_FDS      16    /* Maksimum açık dosya sayısı (per-process) == ZX_OPEN_MAX */
+#define TASK_MAX_FDS      1024  /* Maksimum açık dosya sayısı (per-process) == ZX_OPEN_MAX */
+#define TASK_FDS_INLINE   16    /* bu kadarı işlemin içindedir; fazlası gerekince ayrılır */
 #define TASK_CWD_MAX      256
 
 /* fds[] içindeki özel değerler: konsol (stdin/stdout/stderr) ve boş slot */
@@ -54,34 +55,81 @@ typedef enum {
     TASK_STATE_ZOMBIE       /* Sonlandı / Temizlenecek */
 } task_state_t;
 
-/* Process Control Block (PCB / task_t Yapısı) */
+struct task;
+
+/* Bekleme kuyruğu (wait.h) */
+typedef struct {
+    struct task *head;
+    struct task *tail;
+} wait_queue_head_t;
+
+/* İşlem: thread'lerinin ortak malı. Kernel thread'lerinin de birer tane vardır. */
+typedef struct process {
+    uint32_t            pid;                /* işlem numarası = ilk thread'in numarası */
+    struct task        *leader;             /* ilk thread; işlem bitmeden serbest bırakılmaz */
+    uint32_t            threads;            /* yaşayan (ZOMBIE olmayan) thread sayısı */
+    uint32_t            refs;               /* belleği duran thread sayısı; sıfırda bu yapı da gider */
+    int32_t             exit_code;
+    uint8_t             exiting;            /* bitiyor: yeni thread açılmaz, sistem çağrısından dönen durur */
+    uint8_t             shares;             /* memfd ile başka işlemle bellek paylaşıyor olabilir */
+
+    /* Bellek haritası kilidi (thread.c): değiştiren tek başınadır, dosya okuyup yazanlar birlikte girer */
+    struct task        *mm_owner;
+    uint32_t            mm_pins, mm_writers;
+    wait_queue_head_t   mm_wait;
+
+    int32_t            *fds;                /* fd_cap yer; başta fds0. Okumak için proc_fd() */
+    uint32_t            fd_cap;
+    int32_t             fds0[TASK_FDS_INLINE];
+    zx_handle_table_t   handle_table;       /* ZXAPI nesneleri */
+    uintptr_t           heap_start;         /* sbrk */
+    uintptr_t           heap_end;
+    vm_regions_t        regions;            /* mmap ile ayrılan aralıklar; hepsi heap_end'in üstündedir */
+    char                cwd[TASK_CWD_MAX];  /* göreli yollar buna göre çözülür */
+    char               *env_block;          /* Başlangıç ortamı: "A=1\0B=2\0\0" (kmalloc) */
+    uint32_t            env_size;
+
+    uint32_t            caps;               /* ZX_CAP_* (bkz. security.h) */
+    char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */
+    char                user[ZX_USER_MAX];  /* oturumun kullanıcısı; başlatandan miras */
+    char                client[ZX_USER_MAX];  /* servis kime hizmet ediyor (ZX_SEC_CLIENT); miras kalmaz */
+} process_t;
+
+static inline int32_t proc_fd(const process_t *p, uintptr_t fd) { return fd < p->fd_cap ? p->fds[fd] : TASK_FD_FREE; }
+int proc_fd_grow(process_t *p, uint32_t need);        /* tabloda en az need yer olsun: 0 | -errno */
+
+/* Thread: zamanlayıcının çalıştırdığı şey */
 typedef struct task {
-    uint32_t            pid;                /* Benzersiz Görev Kimliği (Process ID) */
-    uint32_t            parent_pid;         /* Ebeveyn Sürecin PID'si (PID 0 veya 1 = Init/Kernel) */
-    char                name[TASK_NAME_MAX_LEN]; /* Görev İsmi (örn. "Task A") */
-    task_state_t        state;              /* READY, RUNNING, SLEEPING, ZOMBIE */
+    uint32_t            pid;                /* thread numarası; ilk thread'de işlem numarasıyla aynı */
+    uint32_t            parent_pid;         /* ebeveyn işlem; sonradan açılan thread'lerde 1 (reaper toplar) */
+    process_t          *proc;
+    char                name[TASK_NAME_MAX_LEN];
+    task_state_t        state;
     uint32_t            priority;           /* Öncelik Seviyesi (default 1) */
     uint32_t            time_slice;         /* Kalan zaman dilimi (tick sayısı) */
     uintptr_t           sp;                 /* çalışmıyorken kernel yığın göstergesi (arch_switch) */
-    page_directory_t   *page_directory;     /* Görevin Sanal Bellek Dizini (Paging CR3) */
-    void               *kernel_stack;       /* koruma alanlı 16 KB kernel yığınının tabanı */
-    uintptr_t           kernel_stack_top;   /* Çekirdek stack tepesi (tepe noktası) */
+    page_directory_t   *page_directory;     /* işlemin bütün thread'lerinde aynıdır */
+    void               *kernel_stack;       /* koruma alanlı kernel yığınının tabanı */
+    uintptr_t           kernel_stack_top;
     uint32_t            wake_tick;          /* Görevin uyanacağı PIT tick zamanı (Non-blocking sleep queue) */
-    int32_t             exit_code;          /* sys_exit() ile dönen çıkış kodu */
-    int32_t             fds[TASK_MAX_FDS];  /* Dosya Tanımlayıcıları (File Descriptors) */
-    
-    /* ZXAPI Handle Table (Phase 0) */
-    zx_handle_table_t   handle_table;
+    uint8_t             is_user;            /* Ring 3 programı mı */
 
-    /* User Heap (sbrk) Pointers */
-    uintptr_t           heap_start;
-    uintptr_t           heap_end;
+    /* Kullanıcı thread'i */
+    uintptr_t           tls;                /* FS (64 bit) / GS (32 bit) tabanı */
+    uintptr_t           tid_addr;           /* biterken sıfırlanıp futex ile uyandırılan sözcük; 0: yok */
+    uintptr_t           futex_key;          /* beklediği sözcüğün fiziksel adresi */
+    uint32_t            futex_bits;
 
-    /* Aşama 1 — POSIX işlem durumu */
-    uint8_t             is_user;            /* Ring 3 işlemi mi (fd/cwd mirası için) */
-    char                cwd[TASK_CWD_MAX];  /* Çalışma dizini (göreli yollar buna göre çözülür) */
-    char               *env_block;          /* Başlangıç ortamı: "A=1\0B=2\0\0" (kmalloc) */
-    uint32_t            env_size;           /* env_block bayt sayısı */
+    /* Öteki çekirdeklere devir (smp.c) */
+    uint8_t             cpu;                /* 0: kernel'in çekirdeğinde ya da bekliyor; üstü: o çekirdekte program kodu yürütüyor */
+    uint8_t             in_user;            /* program kodundayken kesildi: yığınında yalnızca dönüş çerçevesi var, devredilebilir */
+    uint32_t            ready_tick;         /* bu hâlde beklemeye başladığı an */
+    uintptr_t           cr2;                /* öteki çekirdekteki sayfa hatasının adresi */
+
+    /* Sistem çağrısı sürerken tutulanlar; thread öldürülürse task_drop_held() bırakır */
+    uint8_t             mm_state;           /* MM_* (thread.c) */
+    int32_t             held_fd;            /* kernel fd'si + 1: başka thread kapatsa da çağrı bitene dek durur */
+    zx_kernel_object_t *held_obj;
 
     /* Kernel thread desteği */
     void               *karg;               /* kthread_create_arg() ile verilen argüman */
@@ -93,22 +141,21 @@ typedef struct task {
     struct task        *prev;               /* Dairesel bağlı liste için önceki görev */
 
     struct task        *wait_next;          /* bekleme kuyruğundaki sıradaki görev */
+    void               *wait_q;             /* Beklediği wait_queue_head_t (yoksa NULL): görev
+                                               öldürülürse kuyrukta sarkan işaretçi kalmasın */
     uint8_t             woken;              /* yeni uyandırıldı: sıradaki seçimde öne alınır */
     uint8_t             wait_child;         /* task_wait() içinde: biten çocuk uyandırır */
     uint8_t             oops_count;         /* bu görevde kaç kernel hatası yakalandı */
     uint8_t             fpu_used;           /* fpu[] geçerli mi */
-    uint8_t             fpu[ARCH_FPU_SIZE]; /* x87 durumu, yalnızca kullananlarda */
+    uint8_t             fpu[ARCH_FPU_SIZE]; /* x87/SSE durumu, yalnızca kullananlarda */
     void              **recover;            /* kritik görevin hatadan sonra döneceği nokta
                                                (__builtin_setjmp) */
-
-    void               *wait_q;             /* Beklediği wait_queue_head_t (yoksa NULL): görev
-                                               öldürülürse kuyrukta sarkan işaretçi kalmasın */
-
-    uint32_t            caps;               /* ZX_CAP_* (kullanıcı işlemi; bkz. security.h) */
-    char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */
-    char                user[ZX_USER_MAX];  /* oturumun kullanıcısı; başlatandan miras */
-    char                client[ZX_USER_MAX];  /* servis kime hizmet ediyor (ZX_SEC_CLIENT); miras kalmaz */
 } task_t;
+
+/* Listede bir işlemi temsil eden tek kayıt mı ve işlem yaşıyor mu? */
+static inline int task_is_process(const task_t *t) {
+    return t->is_user && t == t->proc->leader && t->proc->threads > 0;
+}
 
 /* Public API Bildirimleri */
 void     task_init(void);
@@ -145,14 +192,14 @@ int      user_process_create(uintptr_t entry, uintptr_t brk, const char *path, p
 /* Ortam bloğunu (env_block) args->envp'den doldurur. */
 int      task_set_env(task_t *t, const task_args_t *args);
 
-/* Tüm açık fd'leri kapatır (çıkışta ve execve'de değil — yalnızca çıkışta). */
-void     task_close_all_fds(task_t *t);
 task_t*  task_get_current(void);
 void     task_set_current(task_t *t);
-void     task_exit(int32_t exit_code);
+void     task_exit(int32_t exit_code);       /* çağıranın işlemini bütün thread'leriyle bitirir */
+void     task_exit_thread(void);            /* yalnızca çağıran thread; sonuncuysa işlem 0 koduyla biter */
+void     task_kill_siblings(page_directory_t *pdir);   /* execve: çağıran tek thread kalır, işlemin dizini pdir olur */
 void     task_exit_raw(void);               /* temizlik de hata verdiyse: hiçbir şeye dokunmadan bitir */
 void     task_make_ready(task_t *t);        /* uyuyan görevi hazır yapar ve öne alır (IRQ'da güvenli) */
-uint32_t task_count_user(const char *user);          /* kullanıcının işlem sayısı */
+uint32_t task_count_user(const char *user, int threads);   /* kullanıcının işlem ya da thread sayısı */
 extern uint32_t g_user_procs_max;                    /* SEC_USER_PROCS; test küçültür */
 void     task_kill(int32_t pid);
 /* Kullanıcı programını sonlandırır. by: isteyen görev, NULL ise yetki sorulmaz. 0 | -errno */
@@ -165,7 +212,16 @@ int32_t  task_waitpid(int32_t pid);
  * nohang: bitmiş çocuk yoksa beklemeden 0 döner. */
 int32_t  task_wait(int32_t pid, int32_t *status, int nohang);
 
-/* Adım 3.1 Doğrulama Testi */
+/* ── Thread'ler (thread.c, task.c) ── */
+int      user_thread_create(const struct zx_thread *a);              /* thread numarası | -errno */
+int      futex_op(const struct zx_futex *f);
+int      futex_wake(uintptr_t addr, uint32_t count, uint32_t bits);  /* uyananlar | -errno */
+/* Çağıranın işleminin bellek haritası. Sırayla: değiştirmeden önce lock; program belleğine kesmeler
+ * açıkken dokunacaklar pin. İkisi de drop ile bırakılır. */
+void     mm_lock(void);
+void     mm_pin(void);
+void     mm_drop(task_t *t);
+void     task_drop_held(task_t *t);         /* kesmeler kapalı: bu çağrının tuttuğu her şey */
 
 /* Task listesini dolaşmak için (read-only) */
 task_t *task_get_list_head(void);

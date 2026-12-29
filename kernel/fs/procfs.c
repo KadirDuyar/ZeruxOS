@@ -22,7 +22,7 @@
 #include "serial.h"
 #include "cpu.h"
 
-#define PROCFS_MAX_ENTRIES 10
+#define PROCFS_MAX_ENTRIES 11
 
 static vfs_node_t g_proc_nodes[PROCFS_MAX_ENTRIES];
 static struct dirent g_proc_dirents[PROCFS_MAX_ENTRIES];
@@ -101,6 +101,7 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
     if (curr) {
         task_t *t = curr;
         do {
+            if (t != t->proc->leader) { t = t->next; continue; }     /* işlem başına bir satır */
             const char *p1 = "[PCB] PID: ";
             for (int i = 0; p1[i] && len < TASKS_FULL; i++) text[len++] = p1[i];
             if (len < TASKS_FULL) len += itoa_dec(t->pid, text + len);
@@ -112,13 +113,17 @@ static int32_t proc_tasks_read(vfs_node_t *node, uint32_t offset, uint32_t size,
             const char *p3 = "  State: ";
             for (int i = 0; p3[i] && len < TASKS_FULL; i++) text[len++] = p3[i];
             const char *st_names[] = {"READY", "RUNNING", "SLEEPING", "WAITING", "BLOCKED", "ZOMBIE"};
-            const char *st = (t->state >= 0 && t->state <= 5) ? st_names[t->state] : "UNKNOWN";
+            task_state_t s = t->state == TASK_STATE_ZOMBIE && t->proc->threads ? TASK_STATE_WAITING : t->state;
+            const char *st = (uint32_t)s <= 5 ? st_names[s] : "UNKNOWN";
             for (int i = 0; st[i] && len < TASKS_FULL; i++) text[len++] = st[i];
 
             if (t->is_user) {
                 const char *p4 = "  User: ";
                 for (int i = 0; p4[i] && len < TASKS_FULL; i++) text[len++] = p4[i];
-                for (int i = 0; t->user[i] && len < TASKS_FULL; i++) text[len++] = t->user[i];
+                for (int i = 0; t->proc->user[i] && len < TASKS_FULL; i++) text[len++] = t->proc->user[i];
+                const char *p5 = "  Threads: ";
+                for (int i = 0; p5[i] && len < TASKS_FULL; i++) text[len++] = p5[i];
+                if (len < TASKS_FULL) len += itoa_dec(t->proc->threads, text + len);
             }
             if (len < ZX_TASKS_TEXT - 1) text[len++] = '\n';
             t = t->next;
@@ -243,12 +248,18 @@ static void pb_u32(pbuf_t *b, uint32_t v) {
 #include "smp.h"
 static int32_t proc_cpus_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
     (void)node;
-    char text[512];
+    char text[1024];
     pbuf_t b = { text, 0, sizeof(text) };
     for (int i = 0; i < smp_cpu_found(); i++) {
+        uint32_t given, fl = irq_save();
+        const task_t *t = smp_task_on(i, &given);
         pb_str(&b, "cpu ");
         pb_u32(&b, (uint32_t)i);
-        pb_str(&b, i == 0 ? ": tasks\n" : smp_is_online(i) ? ": idle\n" : ": off\n");
+        pb_str(&b, i == 0 ? ": kernel" : !smp_is_online(i) ? ": off" : t ? ": " : ": idle");
+        if (t) pb_str(&b, t->name);
+        if (i) { pb_str(&b, ", given "); pb_u32(&b, given); }
+        pb_str(&b, "\n");
+        irq_restore(fl);
     }
     return proc_slice(text, b.len, offset, size, buffer);
 }
@@ -265,6 +276,12 @@ static int32_t proc_dmesg_read(vfs_node_t *node, uint32_t offset, uint32_t size,
     int32_t r = proc_slice(text, len, offset, size, buffer);
     kfree(text);
     return r;
+}
+
+/* /live/klog: aynı log, dosya konumu açılıştan beri yazılan bayt olarak; sonu gelince 0, yeni satır gelince devam */
+static int32_t proc_klog_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    return (int32_t)klog_read(offset, (char *)buffer, size);
 }
 
 /* /live/events: son olaylar; canlı dinlemek için ZX_SYS_EVENT_OPEN */
@@ -472,7 +489,7 @@ static int32_t proc_ctl_write(vfs_node_t *node, uint32_t offset, uint32_t size, 
     }
     char saved_cwd[sizeof(g_cwd)];
     kstrncpy(saved_cwd, g_cwd, sizeof(saved_cwd));
-    kstrncpy(g_cwd, t->cwd, sizeof(g_cwd));
+    kstrncpy(g_cwd, t->proc->cwd, sizeof(g_cwd));
     g_ctl_out[0] = '\0';
     shell_execute_command_to_buffer(cmd, g_ctl_out, CTL_OUT_MAX);
     kstrncpy(g_cwd, saved_cwd, sizeof(g_cwd));
@@ -498,6 +515,7 @@ static vfs_node_ops_t g_proc_meminfo_ops  = { .read = proc_meminfo_read };
 static vfs_node_ops_t g_proc_cpus_ops     = { .read = proc_cpus_read };
 static vfs_node_ops_t g_proc_version_ops  = { .read = proc_version_read };
 static vfs_node_ops_t g_proc_dmesg_ops    = { .read = proc_dmesg_read };
+static vfs_node_ops_t g_proc_klog_ops     = { .read = proc_klog_read };
 static vfs_node_ops_t g_proc_events_ops   = { .read = proc_events_read };
 static vfs_node_ops_t g_proc_netstats_ops = { .read = proc_netstats_read };
 static vfs_node_ops_t g_proc_sound_ops    = { .read = proc_sound_read, .write = proc_sound_write };
@@ -510,6 +528,7 @@ static const struct { const char *name; vfs_node_ops_t *ops; } g_proc_table[PROC
     { "version",  &g_proc_version_ops },
     { "cpus",     &g_proc_cpus_ops },
     { "dmesg",    &g_proc_dmesg_ops },
+    { "klog",     &g_proc_klog_ops },
     { "events",   &g_proc_events_ops },
     { "netstats", &g_proc_netstats_ops },
     { "sound",    &g_proc_sound_ops },
@@ -563,5 +582,5 @@ void procfs_init(void) {
         g_proc_dirents[i].ino = (uint32_t)(i + 1);
     }
     vfs_register_mount("/live", &g_procfs_root);
-    kdbg("vfs", "/live: tasks meminfo version dmesg netstats sound pcap ctl");
+    kdbg("vfs", "/live: tasks meminfo version dmesg klog netstats sound pcap ctl");
 }

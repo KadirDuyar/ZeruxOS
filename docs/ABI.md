@@ -78,8 +78,9 @@ Servisler (telnetd gibi) kernel iç yapısına bağlanmaz; her şey dosya üzeri
 
 | Yol | Erişim | İçerik |
 |---|---|---|
-| `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus` | oku | görevler, bellek, sürüm, işlemciler |
+| `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus` | oku | görevler, bellek, sürüm, işlemciler (üzerindeki program ve bugüne dek verilen program sayısı) |
 | `/live/dmesg` | oku | kernel log halkası (DEBUG dahil) |
+| `/live/klog` | oku | aynı log, izlemek için: konum açılıştan beri yazılan bayttır, sona gelince 0 döner ve yeni satırlarla sürer; halkadan silinmiş baytlar `\0` okunur |
 | `/live/netstats` | oku | IP, maske, ağ geçidi, DNS, MAC, kablo/adres durumu, sayaçlar (JSON) |
 | `/live/sound` | oku / yaz | ses kartının durumu, adı, çıkışları, genel düzey, ses çalan programlar `"a.elf, b.elf"` (JSON). Yazma: `volume 0-100` ya da `mute 0` / `mute 1`; `ZX_CAP_SOUND` yoksa `-EACCES` |
 | `/live/events` | oku | son 64 kernel olayı, satır satır metin (aşağıda) |
@@ -144,7 +145,7 @@ kullanıcıda klasör `/disk/fat0/users/<kullanıcı>/data/<ad>/` olur.
 | `users/<ad>/` | okuma, yazma, çalıştırma: yalnızca sahibi (ve `sudo`) |
 | `cfg/parola/<ad>` | yalnızca system; hesabın kendisi `sudo --parola` ile değiştirir |
 | `cfg/` | okuma: `users` `theme` `sound` `net` `uzak` `giris` `hostname`.cfg herkese açık, ötekiler system; yazma: system |
-| `var/`, `/live/dmesg` | yalnızca system |
+| `var/`, `/live/dmesg`, `/live/klog` | yalnızca system |
 | USB bellekler | `ZX_CAP_FILES` olan herkes; program çalıştırılamaz |
 | diskin geri kalanı | okuma: herkes; yazma: system |
 | 1024 altı portlar, 2121, 2122 | dinleme (`bind`): yalnızca system; ötekiler `-EPERM` |
@@ -202,7 +203,63 @@ Bu çağrılar `-errno` değil, `user_apps/api/core/zx_error.h` kodlarının neg
 Henüz yazılmamış işlevler (VirtualProtect, CreateThread, DeviceIoControl, paylaşılan bellek, adlı pipe)
 **-50** döndürür. `VirtualAlloc/Free` yalnızca işlemin heap bölgesinde çalışır.
 
+## Bellek bölgeleri (63–65, 69)
+
+`mmap(const struct zx_mmap *)`, `munmap(addr, len)`, `mprotect(addr, len, prot)`; C'de `<sys/mman.h>`.
+
+- `MAP_PRIVATE | MAP_ANONYMOUS`: sıfırlı ve işleme özel.
+- `MAP_SHARED` + `fd`: yalnızca paylaşılan bellek dosyası (aşağıda). Diskteki dosya `-EOPNOTSUPP`. `fd`'siz istenirse özel bellekten farkı yoktur (`fork` yok).
+- `MAP_PRIVATE` + `fd`: dosyanın kopyası. İçerik çağrı sırasında **tamamı** okunur (dokundukça değil); sonra dosya değişse, kapansa ya da silinse de
+  eşleme aynı kalır, yazılan dosyaya geçmez. `offset` 4096'nın katı olmalıdır (`-EINVAL`); dosyanın sonundan ötesi sıfırdır (Linux'taki `SIGBUS` yok).
+  Okunabilir açılmamış `fd` `-EACCES`, dosya olmayan (dizin, aygıt, boru, soket) `-ENODEV`, okuma hatası `-EIO` döndürür.
+- Sayfalar ilk dokunuşta ayrılır, ama erişilebilen alanın tamamı boş RAM'e sığmalıdır; sığmazsa `-ENOMEM`.
+  `PROT_NONE` alan hesaba yazılmaz: büyük alan böyle ayrılıp parça parça `mprotect` ile açılır. `MAP_NORESERVE` etkisizdir.
+- `PROT_NONE` yapılan sayfanın içeriği korunur ve RAM'de kalır; RAM'i geri vermek için `madvise`, `munmap` ya da `MAP_FIXED` ile yeniden `mmap`.
+- `madvise(addr, len, öneri)`: `MADV_DONTNEED` ve `MADV_FREE` sayfaları hemen boşaltır, izinler kalır, sonra sıfır okunur. Dosyadan ve ortak
+  eşlemede içerik kalır (Linux özel dosya eşlemesini dosyadan yeniden okur). Öteki öneriler etkisizdir; bilinmeyen (`GUARD_INSTALL` gibi) `-EINVAL`.
+- `mprotect` yalnızca `mmap` ile ayrılmış, arası boş olmayan aralıkta çalışır, değilse `-ENOMEM`. Yasak erişim programı bitirir;
+  sistem çağrısına verilen erişilemez adres `-EFAULT` döndürür. 32 bitte `PROT_EXEC` ayrımı yoktur (NX yok).
+- İşlem başına en çok 8192 ayrı bölge; değen bölgeler tek sayılır. 64 bitte adresler 1 TB'ın, 32 bitte heap'in üstündedir.
+
+### Paylaşılan bellek (`ZX_SYS_SHM` 68)
+
+C'de `memfd_create(ad, 0)` ve `ftruncate(fd, boy)`. Sayfaları RAM'de duran adsız bir dosyadır: `read`, `write`, `lseek` çalışır, `fd` çocuk
+programlara geçer, `MAP_SHARED` ile eşleyen herkes aynı sayfaları görür. `futex` de bu sayfalarda programlar arasında çalışır.
+
+- Boş yer RAM harcamaz; `MAP_SHARED` istenen sayfaların hepsini baştan ayırır, sığmazsa `-ENOMEM`. Bir dosya en çok 1 GB.
+- Dosyanın dışını eşlemek `-EINVAL` (Linux'ta dokununca `SIGBUS`). Küçülünce ve kapanınca eşlenmiş sayfalar yaşar, son eşleme bırakılınca boşalır.
+
+## Thread'ler (`ZX_SYS_THREAD` 66, `ZX_SYS_FUTEX` 67)
+
+Programlar `pthread.h` kullanır; aşağıdakiler onun altındaki çağrılardır.
+
+| İşlem | Parametre | Dönüş |
+|---|---|---|
+| `ZX_THREAD_CREATE` | `struct zx_thread*`: giriş, yığın, TLS tabanı, numara adresi | thread numarası / `-EAGAIN` (işlemde 256, kullanıcıda 512 thread) / `-EFAULT` |
+| `ZX_THREAD_EXIT` | bırakılacak `mmap` bölgesi ve boyu (0: yok) | dönmez |
+| `ZX_THREAD_SELF` | – | thread numarası; ilk thread'de pid ile aynı |
+| `ZX_THREAD_TLS` | taban | 0; 64 bitte FS, 32 bitte GS bu adresi gösterir |
+| `ZX_SYS_FUTEX`, `ZX_FUTEX_WAIT` | `struct zx_futex*`: adres, beklenen değer, süre (ms), bit maskesi | 0 / `-EAGAIN` (değer başka) / `-ETIMEDOUT` |
+| `ZX_SYS_FUTEX`, `ZX_FUTEX_WAKE` | adres, en çok kaç thread, bit maskesi | uyanan sayısı |
+
+- **Ortak olanlar:** bellek, fd'ler, çalışma dizini, pencereler, handle'lar, yetkiler, pid. Yazmaçlar, yığın, `errno` ve `__thread` değişkenleri thread'indir.
+- `exit`, programı düşüren hata ve `kill` bütün thread'leri bitirir. İlk thread kendi başına bitebilir; işlem son thread'e kadar sürer.
+- Biten thread `tid_addr` sözcüğünü sıfırlar ve orada bekleyeni uyandırır: `pthread_join` budur.
+- `execve` yalnızca ilk thread'den çağrılır (`-EPERM`); ötekiler biter.
+- Bir thread okurken başkası aynı fd'yi kapatırsa okuma sürer, dosya o çağrı bitince kapanır.
+- Süreler 10 ms'ye yuvarlanır (saat adımı).
+
+## Rastgele sayı (`ZX_SYS_RANDOM` 70)
+
+`getrandom_all(buf, boy)` ya da `/wire/random`: anahtar üretmeye uygun baytlar. Kernel kesmelerin geliş anından en az 256 bit belirsizlik
+toplayana dek bekletir (açılıştan sonra birkaç saniye); sonra hiç beklemez. Çağrı bir kerede en çok 256 bayt verir.
+Belirsizlik diske saklanmaz, her açılışta yeniden toplanır.
+
 ## Dosya sistemi notları
+
+- `pread(fd, buf, boy, yer)`, `pwrite(...)` (71, 72): fd'nin yerini değiştirmez; yalnızca dosyada çalışır, boru ve sokette `-ESPIPE`.
+- `ftruncate(fd, boy)` (73): diskteki dosya, `/user` ve `memfd`. Büyüyen yer sıfırdır; diske sığmazsa dosya eski boyunda kalır (`-ENOSPC`).
+- Bir program en çok 1024 fd açar. Tablo gerektikçe büyür; sistemde 2048 açık dosya vardır, `system` dışındaki bir kullanıcı 1280 alabilir.
 
 - `/disk/fat0` (FAT32): adlar en çok 127 bayt UTF-8, yazıldığı harflerle saklanır, aranırken ASCII harf büyüklüğüne bakılmaz.
   `" * / : < > ? \ |`, denetim karakterleri, baştaki boşluk, sondaki nokta ya da boşluk: `EINVAL`. Uzun ad: `ENAMETOOLONG`.
@@ -240,7 +297,7 @@ yeni çağrılar 50–57 numaralı yuvaları kullanır.
 | Pencere tablosu ve z-order | `kernel/gui/window.c`, `window.h` | **Kullanılacak + genişletilecek** | 16 pencere yuvası ve `irq_save` korumalı z-order korunur; katman (`desktop`/`normal`/`taskbar`), `minimized`, en küçük boyut, `owner_pid`/`owner_pdir`, pencere başına olay kuyruğu ve `shared` yüzey eklenir. |
 | Hasar takibi ve birleştirme | `kernel/gui/compositor.c`, `dirty_rect.c` | **Kullanılacak + güncellenecek** | `damage_add`, `g_prev[]`, `dirty_mark` ve `repaint()` mantığı korunur; katman sırası, `minimized` atlama ve kullanıcı yüzeyleri için pencere kilidi eklenir. |
 | Çizim ve framebuffer | `kernel/drivers/{surface,gfx2d,framebuffer,vbe}.c` | **Kullanılacak + küçük ek** | `gfx_surface_t`, `gfx_blit`, `vbe_flush_rect` ve imleç kaydet/geri yükle aynen kalır; paylaşılan yüzeyler için sayfa hizalı fiziksel çerçeve (`pmm_alloc_block`) desteği eklenir. |
-| Paylaşılan bellek koruması | `kernel/mm/vmm.c` | **Küçük ek (`0x200` biti)** | `vmm_free_dir()` ve `syscall.c`'deki `user_pages_unmap()` yazılıma ayrılmış `0x200` (`VMM_FLAG_SHARED`) bitli PTE'leri serbest bırakmadan atlar; çerçeveleri `wm_destroy_window()` tek bir kez serbest bırakır. |
+| Paylaşılan bellek koruması | `kernel/mm/vmm.c` | **Küçük ek (`0x200` biti)** | `vmm_free_dir()` ve `region.c`'deki `vmm_user_unmap()` yazılıma ayrılmış `0x200` (`VMM_FLAG_SHARED`) bitli PTE'leri serbest bırakmadan atlar; çerçeveleri `wm_destroy_window()` tek bir kez serbest bırakır. |
 | Klavye girdisi | `kernel/drivers/keyboard.c` | **Genişletilecek** | `keyboard_getchar()` korunur; yanında tuş kodu, Ctrl/Shift/Caps ve `0xE0` genişletilmiş tuşları taşıyan ayrı bir olay halkası eklenir. |
 | Fare girdisi | `kernel/drivers/{mouse,usb_hid}.c` | **Genişletilecek** | Mevcut `mouse_x/y` ve düğme durumları korunur; `wm_update()` düğme geçişlerinden `DOWN/UP/MOVE` olayları üretir; 4 baytlık USB HID raporundan tekerlek (`wheel`) okunur. |
 | Eski `SYS_GUI` (29) | `kernel/arch/syscall.c`, `user_apps/api/gui/zx_gui.c` | **Korunacak** | Mevcut `abitest`/`systest` uyumluluğu bozulmaz; yeni arayüz 50–56 çağrılarıyla gelir. |

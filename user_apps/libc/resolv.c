@@ -139,14 +139,7 @@ static int parse_reply(const uint8_t *m, int len, const uint8_t *q, int qlen, ui
     return -1;
 }
 
-static uint32_t tsc(void) {
-    uint32_t lo, hi;
-    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
-    return lo ^ hi;
-}
-
 int dns_query(const char *host, uint32_t server, int port, int timeout_ms, uint32_t *addr) {
-    static uint32_t mix = 2166136261u;
     uint8_t q[DNS_MSG], m[DNS_MSG];
     struct sockaddr_in sa;
 
@@ -167,9 +160,7 @@ int dns_query(const char *host, uint32_t server, int port, int timeout_ms, uint3
 
     int err = ETIMEDOUT;
     for (int attempt = 0; attempt < 3; attempt++) {
-        mix = (mix ^ tsc()) * 16777619u;
-        q[0] = (uint8_t)(mix >> 24);
-        q[1] = (uint8_t)(mix >> 13);
+        if (getrandom_all(q, 2) < 0) { err = errno; break; }   /* sorgu numarası */
         if (write(s, q, qlen) != qlen) { err = errno; break; }
         /* En fazla 8 ilgisiz paket atlanır; sahte paket yağmuru denemeyi uzatamaz */
         for (int k = 0; k < 8; k++) {

@@ -10,8 +10,9 @@
 #include "lang.h"
 #include <errno.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 
-int errno = 0;
+__thread int errno;
 
 intptr_t syscall0(intptr_t eax) {
     intptr_t ret;
@@ -52,9 +53,32 @@ static int sc_ret(intptr_t r) {
     return (int)r;
 }
 
+/* ── Bellek bölgeleri ──────────────────────────────────────────────────── */
+void *mmap(void *addr, size_t len, int prot, int flags, int fd, long offset) {
+    struct zx_mmap m = { (uintptr_t)addr, len, (uint32_t)prot, (uint32_t)flags, fd, 0, (uint64_t)offset };
+    intptr_t r = syscall1(ZX_SYS_MMAP, (intptr_t)&m);
+    if (r > 0) return (void *)r;
+    errno = (int)-r;
+    return MAP_FAILED;
+}
+int munmap(void *addr, size_t len)             { return sc_ret(syscall2(ZX_SYS_MUNMAP, (intptr_t)addr, (intptr_t)len)); }
+int madvise(void *addr, size_t len, int advice) { return sc_ret(syscall3(ZX_SYS_MADVISE, (intptr_t)addr, (intptr_t)len, advice)); }
+int mprotect(void *addr, size_t len, int prot) { return sc_ret(syscall3(ZX_SYS_MPROTECT, (intptr_t)addr, (intptr_t)len, prot)); }
+int memfd_create(const char *name, unsigned flags) {
+    (void)name;
+    return flags ? sc_ret(-EINVAL) : sc_ret(syscall1(ZX_SYS_SHM, ZX_SHM_CREATE));
+}
+
 /* ── Dosya G/Ç ─────────────────────────────────────────────────────────── */
 int write(int fd, const void *buf, int count) { return sc_ret(syscall3(SYS_WRITE, fd, (intptr_t)buf, count)); }
 int read(int fd, void *buf, int count)        { return sc_ret(syscall3(SYS_READ, fd, (intptr_t)buf, count)); }
+static int pio(int call, int fd, const void *buf, int count, long offset) {
+    struct zx_pio p = { (uintptr_t)buf, count < 0 ? ~0ull : (unsigned)count, offset < 0 ? ~0ull : (unsigned long)offset };
+    return sc_ret(syscall2(call, fd, (intptr_t)&p));
+}
+int pread(int fd, void *buf, int count, long offset)        { return pio(ZX_SYS_PREAD, fd, buf, count, offset); }
+int pwrite(int fd, const void *buf, int count, long offset) { return pio(ZX_SYS_PWRITE, fd, buf, count, offset); }
+int ftruncate(int fd, long length)            { return sc_ret(syscall2(ZX_SYS_FTRUNCATE, fd, (intptr_t)length)); }
 int open(const char *path, int flags)         { return sc_ret(syscall2(SYS_OPEN, (intptr_t)path, flags)); }
 int close(int fd)                             { return sc_ret(syscall1(SYS_CLOSE, fd)); }
 int creat(const char *path)                   { return open(path, O_CREAT | O_WRONLY | O_TRUNC); }
@@ -107,6 +131,14 @@ int  getpid(void)  { return syscall0(SYS_GETPID); }
 int  getppid(void) { return syscall0(SYS_GETPPID); }
 void yield(void)   { syscall0(SYS_YIELD); }
 void sleep(int ms) { syscall1(SYS_SLEEP, ms); }
+int getrandom_all(void *buf, uint32_t len) {
+    for (uint32_t done = 0, part; done < len; done += part) {
+        part = len - done < 256 ? len - done : 256;
+        if (sc_ret(syscall3(ZX_SYS_RANDOM, (intptr_t)buf + (intptr_t)done, part, 0)) != (int)part) return -1;
+    }
+    return 0;
+}
+uint64_t uptime_ns(void) { uint64_t ns = 0; syscall2(ZX_SYS_TIME, ZX_TIME_NS, (intptr_t)&ns); return ns; }
 int  uptime_ms(void) { return syscall1(ZX_SYS_TIME, 0) * 10; }
 
 void exit(int status) {
@@ -259,6 +291,7 @@ const char *strerror(int e) {
         case EBUSY:        return tr("In use");
         case EEXIST:       return tr("File already exists");
         case EXDEV:        return tr("The target is on another disk");
+        case ENODEV:       return tr("Not possible with this kind of file");
         case ENOTDIR:      return tr("Not a directory");
         case EISDIR:       return tr("Is a directory");
         case EINVAL:       return tr("Invalid argument");
@@ -274,6 +307,7 @@ const char *strerror(int e) {
         case ENOTEMPTY:    return tr("Directory not empty");
         case EPROTO:       return tr("Damaged or incomplete response");
         case EMSGSIZE:     return tr("Packet too large");
+        case EOVERFLOW:    return tr("Value too large");
         case EPROTONOSUPPORT: return tr("Protocol not supported (no HTTPS)");
         case EOPNOTSUPP:   return tr("Not supported on this socket");
         case EADDRINUSE:   return tr("Port in use");

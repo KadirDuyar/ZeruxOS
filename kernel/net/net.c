@@ -219,21 +219,6 @@ const char *net_nic_name(void) {
     return g_use_8168 ? "RTL8168" : "RTL8139";
 }
 
-uint32_t net_random(void) {
-    static uint32_t state = 0x9E3779B9u;
-    uint32_t lo, hi;
-    uint32_t fl = irq_save();
-    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
-    state ^= lo ^ (hi << 13) ^ (timer_get_uptime_ms() * 2654435761u);
-    if (state == 0) state = 0x9E3779B9u;
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    uint32_t r = state * 2654435769u;
-    irq_restore(fl);
-    return r;
-}
-
 void net_get_mac(uint8_t out[6]) {
     for (int i = 0; i < 6; i++) out[i] = g_my_mac[i];
 }

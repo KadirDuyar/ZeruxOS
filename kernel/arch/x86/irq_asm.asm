@@ -47,6 +47,13 @@ IRQ_STUB 13, 45   ; IRQ 13 -> FPU
 IRQ_STUB 14, 46   ; IRQ 14 -> Primary ATA Hard Disk
 IRQ_STUB 15, 47   ; IRQ 15 -> Secondary ATA Hard Disk
 
+; Çekirdekler arası kesme (smp.h: VEC_IPI)
+global smp_ipi_stub
+smp_ipi_stub:
+    push dword 0
+    push dword 0xF0
+    jmp irq_common_stub
+
 ; =============================================================================
 ; irq_common_stub — Tüm IRQ'ların Ortak Bağlantı Noktası
 ; =============================================================================
@@ -77,6 +84,7 @@ irq_common_stub:
     mov ds, ax
     mov es, ax
     mov fs, ax
+    mov ax, 0x3B    ; GDT_TLS_SEL | 3: kernel GS kullanmaz, hep programınki yüklenir
     mov gs, ax
 
     ; 6. Genel Amaçlı Register'ları Geri Yükle

@@ -12,7 +12,6 @@ AP_BASE equ 0x6000                       ; smp.c: AP_TRAMP_PHYS
 global ap_tramp_start
 global ap_tramp_params
 global ap_tramp_end
-global smp_ipi_stub
 global smp_spurious_stub
 extern g_lapic
 extern watchdog_tick
@@ -65,15 +64,6 @@ align 4
 ap_tramp_params:
     dd 0, 0, 0, 0, 0                     ; CR3, CR4, CR0, ESP, giriş
 ap_tramp_end:
-
-; "İş var" kesmesi: tek görevi hlt'yi bitirmek. İşi smp_ap_main döngüsü yapar.
-; Yalnızca kernel modundaki çekirdeklere gönderilir (segmentler zaten doğru).
-smp_ipi_stub:
-    push eax
-    mov eax, [g_lapic]
-    mov dword [eax + 0xB0], 0            ; EOI
-    pop eax
-    iretd
 
 ; Nöbetçi çekirdeğin APIC sayacı (watchdog.c)
 watchdog_stub:

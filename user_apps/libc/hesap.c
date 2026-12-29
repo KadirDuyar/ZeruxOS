@@ -225,25 +225,6 @@ int hesap_check(const char *ad, const char *parola) {
     return diff == 0;
 }
 
-/* Tuzun işi her parolanın özetini farklı kılmaktır: tahmin edilemez değil, yinelenmez olması gerekir */
-static void make_salt(uint8_t salt[SALT_LEN]) {
-    uint8_t mix[SHA256_LEN];
-    uint16_t now[7];
-    sha256_t c;
-    sha256_init(&c);
-    syscall2(ZX_SYS_TIME, 1, (intptr_t)now);
-    sha256_add(&c, now, sizeof(now));
-    for (int i = 0; i < 16; i++) {
-        uint32_t lo, hi;
-        sleep(1);                                            /* zamanlayıcı ile işlemci sayacı arasındaki oynama */
-        __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
-        sha256_add(&c, &lo, 4);
-        sha256_add(&c, &hi, 4);
-    }
-    sha256_end(&c, mix);
-    memcpy(salt, mix, SALT_LEN);
-}
-
 int hesap_password(const char *ad, const char *parola) {
     char path[64], text[160], salt_hex[SALT_LEN * 2 + 1], hash_hex[SHA256_LEN * 2 + 1];
     uint8_t salt[SALT_LEN], hash[SHA256_LEN];
@@ -255,7 +236,7 @@ int hesap_password(const char *ad, const char *parola) {
         return unlink(path);
     }
     if (strlen(parola) >= HESAP_PASS_MAX) { errno = EINVAL; return -1; }
-    make_salt(salt);
+    if (getrandom_all(salt, SALT_LEN) < 0) return -1;
     pbkdf2_sha256(parola, salt, SALT_LEN, ROUNDS, hash);
     to_hex(salt, SALT_LEN, salt_hex);
     to_hex(hash, SHA256_LEN, hash_hex);

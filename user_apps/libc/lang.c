@@ -4,6 +4,7 @@
  * =============================================================================
  * Dosya biçimi: satır başına "İngilizce<TAB>çeviri"; \n, \" ve \\ kaçışları; # açıklama.
  */
+#include <pthread.h>
 #include "errno.h"
 #include "kctl.h"
 #include "lang.h"
@@ -108,13 +109,18 @@ static void load(const char *code) {
 }
 
 const char *lang_code(void) {
+    static int lock;
+    if (g_code[0]) return g_code;
+    __lock(&lock);
     if (!g_code[0]) {
         int e = errno;                                       /* strerror(errno) sırasında da çağrılır */
-        strcpy(g_code, LANGS[wanted()].code);
+        const char *code = LANGS[wanted()].code;
         g_slot = 0;
-        if (strcmp(g_code, LANGS[0].code)) load(g_code);
+        if (strcmp(code, LANGS[0].code)) load(code);
+        strcpy(g_code, code);                                /* en son: öteki thread'ler tablo hazırken görür */
         errno = e;
     }
+    __unlock(&lock);
     return g_code;
 }
 

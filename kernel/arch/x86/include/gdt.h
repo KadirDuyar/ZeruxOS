@@ -21,7 +21,8 @@
 #define GDT_TSS_SEL         0x28  /* Index 5: Task State Segment (TR) */
 
 #define GDT_DF_TSS_SEL      0x30  /* Index 6: çift hata (#DF) görevi */
-#define GDT_AP_TSS_FIRST    7
+#define GDT_TLS_SEL         0x38  /* Index 7: çalışan thread'in GS'i (RPL=3 -> 0x3B, asm dosyalarında) */
+#define GDT_NUM_ENTRIES     8
 
 /* 8-Byte GDT Descriptor Yapısı */
 typedef struct {
@@ -41,7 +42,8 @@ typedef struct {
 
 /* Public API Bildirimleri */
 void gdt_init(void);
-void gdt_load_cpu(void);          /* hazır GDT'yi bu çekirdeğe yükler (TSS'siz) */
+void gdt_load_cpu(int cpu);          /* hazır GDT'yi bu çekirdeğe yükler (TSS'siz) */
+void gdt_set_gate_on(int cpu, int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran);
 void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran);
 
 #endif /* GDT_H */

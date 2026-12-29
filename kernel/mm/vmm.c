@@ -148,9 +148,14 @@ static uint32_t user_flags(page_directory_t *pdir, uintptr_t va) {
     return flags;
 }
 
+/* Programın adres alanı: program bölgesi ve mmap bölgesi. İkisine birden taşan aralık olmaz */
+static int user_space(uintptr_t addr, uintptr_t len) {
+    return (addr >= VMM_USER_BASE && addr < VMM_USER_END && len <= VMM_USER_END - addr) ||
+           (addr >= VMM_MMAP_BASE && addr < VMM_MMAP_END && len <= VMM_MMAP_END - addr);
+}
+
 int vmm_user_range_ok(page_directory_t *pdir, uintptr_t addr, uintptr_t len, int write) {
-    if (!pdir || len == 0) return 0;
-    if (addr < VMM_USER_BASE || addr >= VMM_USER_END || len > VMM_USER_END - addr) return 0;
+    if (!pdir || len == 0 || !user_space(addr, len)) return 0;
 
     uint32_t need = VMM_FLAG_USER | (write ? VMM_FLAG_WRITABLE : 0);
     uintptr_t last = (addr + len - 1) & ~(uintptr_t)0xFFF;
@@ -184,11 +189,11 @@ static void *zero_frame(void) {
 void *vmm_new_user_frame(void) { return vmm_pages_available() > VMM_USER_RESERVE ? zero_frame() : NULL; }
 
 int vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr) {
-    if (!pdir || virt_addr < VMM_USER_BASE || virt_addr >= VMM_USER_END) return 0;
+    if (!pdir || !user_space(virt_addr, 1)) return 0;
     uint32_t flags = user_flags(pdir, virt_addr);
-    if (!(flags & VMM_FLAG_LAZY)) return 0;
+    if ((flags & (VMM_FLAG_LAZY | VMM_FLAG_PRESENT)) != VMM_FLAG_LAZY) return 0;
     /* Yığının 8 MB'ı hesaba yazılmaz: başkasına söz verilen bellekten alınamaz */
-    void *frame = virt_addr >= USER_STACK_LIMIT ? vmm_new_user_frame() : zero_frame();
+    void *frame = virt_addr >= USER_STACK_LIMIT && virt_addr < USER_STACK_TOP ? vmm_new_user_frame() : zero_frame();
     if (!frame) return -1;
     if (vmm_map_page(pdir, virt_addr & ~(uintptr_t)0xFFF, (uintptr_t)frame, (flags & ~(uint32_t)VMM_FLAG_LAZY) | VMM_FLAG_PRESENT) == 0) return 1;
     pmm_free_block(frame);

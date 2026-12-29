@@ -4,7 +4,8 @@
  * =============================================================================
  * Görev değişiminde yalnızca CR0.TS kurulur. Görev ilk x87 komutunda #NM alır;
  * eski sahibin yazmaçları o zaman kaydedilir. Ondalıklı sayı kullanmayan
- * görevler hiçbir bedel ödemez. Görevler yalnızca ilk çekirdekte çalışır.
+ * görevler hiçbir bedel ödemez. Bu yalnızca ilk çekirdek içindir; ötekiler her devirde
+ * tam kaydeder ve yükler (smp.c).
  */
 #include "fpu.h"
 #include "cpu.h"
@@ -32,6 +33,15 @@ int fpu_handle_nm(void) {
     else             arch_fpu_init();
     g_owner = t;
     return 1;
+}
+
+void fpu_take_out(task_t *t) {
+    if (g_owner != t) return;
+    __asm__ volatile ("clts");
+    arch_fpu_save(t->fpu);
+    t->fpu_used = 1;
+    g_owner = NULL;
+    write_cr0(cpu_read_cr0() | CR0_TS);
 }
 
 void fpu_release(task_t *t) {

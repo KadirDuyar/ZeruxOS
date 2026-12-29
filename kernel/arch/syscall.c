@@ -21,6 +21,9 @@
 #include "events.h"
 #include "scheduler.h"
 #include "pcm.h"
+#include "shm.h"
+#include "random.h"
+#include "smp.h"
 #include "vfs.h"
 #include "fat32.h"
 #include "pipe.h"
@@ -80,7 +83,7 @@ static int strnlen_user(task_t *t, const char *str, uint32_t max_len) {
 static intptr_t sys_getpid_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg1; (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
-    return curr ? (int32_t)curr->pid : -1;
+    return curr ? (int32_t)curr->proc->pid : -1;
 }
 
 /* SYS_YIELD (3): Voluntarily Relinquish CPU to Next Task */
@@ -115,17 +118,26 @@ static intptr_t sys_exit_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
 #include "zerux/abi.h"
 
 static int fd_slot_alloc(task_t *t, int from) {
-    if (from < 0) from = 0;
-    for (int i = from; i < TASK_MAX_FDS; i++) {
-        if (t->fds[i] == TASK_FD_FREE) return i;
-    }
-    return -ZX_EMFILE;
+    process_t *p = t->proc;
+    uint32_t i = from < 0 ? 0 : (uint32_t)from;
+    while (i < p->fd_cap && p->fds[i] != TASK_FD_FREE) i++;
+    int r = proc_fd_grow(p, i + 1);
+    return r < 0 ? r : (int)i;
+}
+
+/* Açılmış kernel fd'sini tabloya koyar. Yer açarken değil şimdi aranır: açma uyuyabilir ve
+ * başka bir thread boş görünen yeri kapabilir. Yer kalmadıysa kapatılır. */
+static int fd_install(task_t *t, int32_t kfd) {
+    int slot = fd_slot_alloc(t, 0);
+    if (slot < 0) vfs_close(kfd);
+    else t->proc->fds[slot] = kfd;
+    return slot;
 }
 
 /* Kullanıcı yol dizesini doğrular ve cwd'ye göre normalize eder */
 static int user_path_resolve(task_t *t, const char *upath, char *out) {
     if (strnlen_user(t, upath, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
-    return vfs_path_normalize(t->cwd[0] == '/' ? t->cwd : "/", upath, out, ZX_PATH_MAX);
+    return vfs_path_normalize(t->proc->cwd[0] == '/' ? t->proc->cwd : "/", upath, out, ZX_PATH_MAX);
 }
 
 static void console_put(char c) {
@@ -160,7 +172,7 @@ static int console_has_key(void) { return !fb_is_ready() && keyboard_has_char();
  * len dolunca döner. Tam tty katmanı Aşama 2'de (kullanıcı shell'i ile) gelecek. */
 static int32_t console_read(char *buf, uint32_t len) {
     uint32_t n = 0;
-    int hidden = g_hidden_pid && g_hidden_pid == task_get_current()->pid;
+    int hidden = g_hidden_pid && g_hidden_pid == task_get_current()->proc->pid;
     while (n < len) {
         char c;
         if (console_has_key())       c = keyboard_getchar();
@@ -211,12 +223,38 @@ static intptr_t sys_open_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     int32_t kfd = vfs_open(path, flags);
     if (kfd < 0) return -ZX_ENFILE;
     /* Dosya yerinde sıfırlanır: aynı dosyayı açık tutan diğer fd'ler geçerli kalır */
-    if ((flags & ZX_O_TRUNC) && acc != ZX_O_RDONLY && (r = vfs_truncate(kfd)) < 0) {
+    if ((flags & ZX_O_TRUNC) && acc != ZX_O_RDONLY && (r = vfs_truncate(kfd, 0)) < 0) {
         vfs_close(kfd);
         return r;
     }
-    curr->fds[slot] = kfd;
-    return slot;
+    return fd_install(curr, kfd);
+}
+
+/* Açık dosyadan oku (write = 0) ya da yaz. at < 0: fd'nin kendi yerinden, yer ilerler */
+static intptr_t file_rw(task_t *t, int32_t kfd, uintptr_t buf, uintptr_t len, int write, int64_t at) {
+    if (kfd < 0) return -ZX_EBADF;
+    vfs_node_t *node = vfs_get_node(kfd);
+    uint32_t type = vfs_node_type(node);
+    if (type == VFS_DIRECTORY) return -ZX_EISDIR;
+    int is_file = type == VFS_FILE;
+    if (is_file && (vfs_fd_flags(kfd) & ZX_O_ACCMODE) == (write ? ZX_O_RDONLY : ZX_O_WRONLY)) return -ZX_EBADF;
+    if (at >= 0 && !is_file) return -ZX_ESPIPE;
+    if (write && at < 0 && (vfs_fd_flags(kfd) & ZX_O_APPEND)) vfs_seek_end(kfd);
+    if (len > ZX_FILE_MAX) len = ZX_FILE_MAX;
+
+    /* Syscall kapısı kesmeleri kapatır; uzun disk okuması sırasında zamanlayıcı,
+     * ağ ve fare durmasın. Tampon kullanıcınındır, FAT32'nin kendi kilidi var. */
+    if (is_file) {
+        mm_pin();
+        if (!(write ? user_readable(t, buf, len) : user_writable(t, buf, len))) return -ZX_EFAULT;
+        cpu_sti();
+    }
+    int32_t r = write ? at < 0 ? vfs_write(kfd, (const void *)buf, (uint32_t)len) : vfs_pwrite(kfd, (const void *)buf, (uint32_t)len, (uint32_t)at)
+                      : at < 0 ? vfs_read(kfd, (void *)buf, (uint32_t)len) : vfs_pread(kfd, (void *)buf, (uint32_t)len, (uint32_t)at);
+    if (is_file) cpu_cli();
+    if (!write) return r < 0 ? -ZX_EIO : r;
+    if (r == -1) return type == VFS_PIPE ? -ZX_EPIPE : -ZX_EIO;
+    return r;   /* bayt sayısı ya da sürücünün verdiği -errno (ör. ENOSPC) */
 }
 
 /* SYS_READ (9): (fd, buf, len) -> bayt | 0 (EOF) | -errno */
@@ -224,25 +262,10 @@ static intptr_t sys_read_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg3 == 0) return 0;
-    if (arg1 >= TASK_MAX_FDS) return -ZX_EBADF;
     if (!user_writable(curr, arg2, arg3)) return -ZX_EFAULT;
-
-    int32_t kfd = curr->fds[arg1];
+    int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd == TASK_FD_CONSOLE_IN) return console_read((char *)arg2, (uint32_t)arg3);
-    if (kfd < 0) return -ZX_EBADF;
-
-    vfs_node_t *node = vfs_get_node(kfd);
-    if (node && vfs_node_type(node) == VFS_DIRECTORY) return -ZX_EISDIR;
-    if (node && vfs_node_type(node) == VFS_FILE &&
-        (vfs_fd_flags(kfd) & ZX_O_ACCMODE) == ZX_O_WRONLY) return -ZX_EBADF;
-
-    /* Syscall kapısı kesmeleri kapatır; uzun disk okuması sırasında zamanlayıcı,
-     * ağ ve fare durmasın. Tampon kullanıcınındır, FAT32'nin kendi kilidi var. */
-    int is_file = node && vfs_node_type(node) == VFS_FILE;
-    if (is_file) cpu_sti();
-    int32_t r = vfs_read(kfd, (void *)arg2, (uint32_t)arg3);
-    if (is_file) cpu_cli();
-    return r < 0 ? -ZX_EIO : r;
+    return file_rw(curr, kfd, arg2, arg3, 0, -1);
 }
 
 /* SYS_WRITE (1): (fd, buf, len) -> bayt | -errno */
@@ -250,29 +273,47 @@ static intptr_t sys_write_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (arg3 == 0) return 0;
-    if (arg1 >= TASK_MAX_FDS) return -ZX_EBADF;
     if (!user_readable(curr, arg2, arg3)) return -ZX_EFAULT;
-
-    int32_t kfd = curr->fds[arg1];
+    int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd == TASK_FD_CONSOLE_OUT || kfd == TASK_FD_CONSOLE_ERR) {
-        const char *buf = (const char *)arg2;
-        console_write(buf, (uint32_t)arg3, curr->pid);
+        console_write((const char *)arg2, (uint32_t)arg3, curr->proc->pid);
         return (int32_t)arg3;
     }
-    if (kfd < 0) return -ZX_EBADF;
+    return file_rw(curr, kfd, arg2, arg3, 1, -1);
+}
 
-    vfs_node_t *node = vfs_get_node(kfd);
-    if (node && vfs_node_type(node) == VFS_DIRECTORY) return -ZX_EISDIR;
-    if (node && vfs_node_type(node) == VFS_FILE &&
-        (vfs_fd_flags(kfd) & ZX_O_ACCMODE) == ZX_O_RDONLY) return -ZX_EBADF;
-    if (vfs_fd_flags(kfd) & ZX_O_APPEND) vfs_seek_end(kfd);
+/* SYS_PREAD (71) / SYS_PWRITE (72): (fd, struct zx_pio*) */
+static intptr_t pio(uintptr_t fd, uintptr_t arg, int write) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (!user_readable(t, arg, sizeof(struct zx_pio))) return -ZX_EFAULT;
+    struct zx_pio p = *(const struct zx_pio *)arg;       /* denetlenen ile kullanılan aynı olsun */
+    int32_t kfd = proc_fd(t->proc, fd);
+    if (kfd == TASK_FD_FREE) return -ZX_EBADF;
+    if (kfd < 0) return -ZX_ESPIPE;                      /* konsol */
+    if (p.off > ZX_FILE_MAX || (uintptr_t)p.len != p.len) return -ZX_EINVAL;
+    if (!p.len) return 0;
+    if ((uintptr_t)p.buf != p.buf) return -ZX_EFAULT;
+    if (!(write ? user_readable(t, (uintptr_t)p.buf, (uintptr_t)p.len) : user_writable(t, (uintptr_t)p.buf, (uintptr_t)p.len))) return -ZX_EFAULT;
+    return file_rw(t, kfd, (uintptr_t)p.buf, (uintptr_t)p.len, write, (int64_t)p.off);
+}
+static intptr_t sys_pread_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3)  { (void)a3; return pio(a1, a2, 0); }
+static intptr_t sys_pwrite_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) { (void)a3; return pio(a1, a2, 1); }
 
-    int is_file = node && vfs_node_type(node) == VFS_FILE;
-    if (is_file) cpu_sti();
-    int32_t r = vfs_write(kfd, (const void *)arg2, (uint32_t)arg3);
-    if (is_file) cpu_cli();
-    if (r == -1) return (node && vfs_node_type(node) == VFS_PIPE) ? -ZX_EPIPE : -ZX_EIO;
-    return r;   /* bayt sayısı ya da sürücünün verdiği -errno (ör. ENOSPC) */
+/* SYS_FTRUNCATE (73): (fd, boy) */
+static intptr_t sys_ftruncate_handler(uintptr_t fd, uintptr_t size, uintptr_t arg3) {
+    (void)arg3;
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    int32_t kfd = proc_fd(t->proc, fd);
+    if (kfd == TASK_FD_FREE) return -ZX_EBADF;
+    vfs_node_t *node = kfd < 0 ? NULL : vfs_get_node(kfd);
+    if (vfs_node_type(node) != VFS_FILE || !node->ops || !node->ops->truncate || size > ZX_FILE_MAX ||
+        (vfs_fd_flags(kfd) & ZX_O_ACCMODE) == ZX_O_RDONLY) return -ZX_EINVAL;
+    cpu_sti();                                           /* büyütmek diske sıfır yazar: uzun sürebilir */
+    int r = vfs_truncate(kfd, (uint32_t)size);
+    cpu_cli();
+    return r;
 }
 
 /* SYS_CLOSE (10): (fd) -> 0 | -errno. 0/1/2 de kapatılabilir (POSIX). */
@@ -280,11 +321,11 @@ static intptr_t sys_close_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
-    int kfd = curr->fds[arg1], r = 0;
+    if (proc_fd(curr->proc, arg1) == TASK_FD_FREE) return -ZX_EBADF;
+    int kfd = curr->proc->fds[arg1], r = 0;
+    curr->proc->fds[arg1] = TASK_FD_FREE;                /* önce: iki thread aynı fd'yi iki kez kapatmasın */
     if (kfd >= 0 && (vfs_fd_flags(kfd) & ZX_O_ACCMODE) != ZX_O_RDONLY) r = vfs_sync(kfd);
     if (kfd >= 0) vfs_close(kfd);
-    curr->fds[arg1] = TASK_FD_FREE;
     return r;                      /* hata olsa da fd kapanmıştır */
 }
 
@@ -299,24 +340,13 @@ static intptr_t sys_pipe_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     
     if (!user_writable(curr, (uintptr_t)fds, 2 * sizeof(int))) return -1; // -EFAULT
     
-    /* İki boş Task FD bul */
-    int tfd0 = -1, tfd1 = -1;
-    for (int i = 0; i < TASK_MAX_FDS; i++) {
-        if (curr->fds[i] == -1) {
-            if (tfd0 == -1) tfd0 = i;
-            else if (tfd1 == -1) { tfd1 = i; break; }
-        }
-    }
-    
-    if (tfd0 == -1 || tfd1 == -1) return -1;
-    
-    /* VFS/Pipe Kernel FDs yarat */
     int kfd_read, kfd_write;
     if (pipe_create(&kfd_read, &kfd_write) < 0) return -1;
-    
-    curr->fds[tfd0] = kfd_read;
-    curr->fds[tfd1] = kfd_write;
-    
+    int tfd0 = fd_install(curr, kfd_read);
+    if (tfd0 < 0) { vfs_close(kfd_write); return -1; }
+    int tfd1 = fd_install(curr, kfd_write);
+    if (tfd1 < 0) { curr->proc->fds[tfd0] = TASK_FD_FREE; vfs_close(kfd_read); return -1; }
+
     fds[0] = tfd0;
     fds[1] = tfd1;
     
@@ -329,71 +359,48 @@ static intptr_t sys_pipe_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
  */
 static intptr_t sys_socket_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
-    if (!curr) return -1;
-    
-    int task_fd = -1;
-    for (int i = 0; i < TASK_MAX_FDS; i++) {
-        if (curr->fds[i] == -1) {
-            task_fd = i;
-            break;
-        }
-    }
-    if (task_fd == -1) return -1;
-    
-    int kernel_fd = socket((int)arg1, (int)arg2, (int)arg3);
-    if (kernel_fd < 0) return -1;
-    
-    curr->fds[task_fd] = kernel_fd;
-    return task_fd;
+    if (!curr || fd_slot_alloc(curr, 0) < 0) return -1;
+    int kfd = socket((int)arg1, (int)arg2, (int)arg3);
+    return kfd < 0 || (kfd = fd_install(curr, kfd)) < 0 ? -1 : kfd;
 }
 
 static intptr_t sys_bind_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
-    if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
+    if (!curr || proc_fd(curr->proc, arg1) < 0) return -1;
     struct sockaddr_in a;
     if (arg3 < sizeof(a)) return -ZX_EINVAL;
     if (!user_readable(curr, arg2, sizeof(a))) return -1;
     a = *(const struct sockaddr_in *)arg2;               /* denetlenen ile kullanılan aynı olsun */
     int r = sec_check_port(ntohs(a.sin_port));
-    return r < 0 ? r : bind(curr->fds[arg1], (const struct sockaddr *)&a, sizeof(a));
+    return r < 0 ? r : bind(curr->proc->fds[arg1], (const struct sockaddr *)&a, sizeof(a));
 }
 
 static intptr_t sys_listen_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
-    if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
-    return listen(curr->fds[arg1], (int)arg2);
+    if (!curr || proc_fd(curr->proc, arg1) < 0) return -1;
+    return listen(curr->proc->fds[arg1], (int)arg2);
 }
 
 static intptr_t sys_accept_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
-    if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
+    if (!curr || proc_fd(curr->proc, arg1) < 0) return -1;
     
     /* Uzunluk alanı okunur ve yazılır; adres istenmişse ikisi de zorunlu */
     if (arg3 && !user_writable(curr, arg3, sizeof(uint32_t))) return -ZX_EFAULT;
     if (arg2 && (!arg3 || !user_writable(curr, arg2, sizeof(struct sockaddr_in)))) return -ZX_EFAULT;
     
-    int task_fd = -1;
-    for (int i = 0; i < TASK_MAX_FDS; i++) {
-        if (curr->fds[i] == -1) {
-            task_fd = i;
-            break;
-        }
-    }
-    if (task_fd == -1) return -1;
-    
-    int kernel_fd = accept(curr->fds[arg1], (struct sockaddr *)arg2, (uint32_t *)arg3);
-    if (kernel_fd < 0) return -1;
-    
-    curr->fds[task_fd] = kernel_fd;
-    return task_fd;
+    if (fd_slot_alloc(curr, 0) < 0) return -1;
+
+    int kfd = accept(curr->proc->fds[arg1], (struct sockaddr *)arg2, (uint32_t *)arg3);
+    return kfd < 0 || (kfd = fd_install(curr, kfd)) < 0 ? -1 : kfd;
 }
 
 static intptr_t sys_connect_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
-    if (!curr || arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -1;
+    if (!curr || proc_fd(curr->proc, arg1) < 0) return -1;
     if (!user_readable(curr, arg2, arg3)) return -1;
-    return connect(curr->fds[arg1], (const struct sockaddr *)arg2, (uint32_t)arg3);
+    return connect(curr->proc->fds[arg1], (const struct sockaddr *)arg2, (uint32_t)arg3);
 }
 
 /* SYS_SENDTO (48) / SYS_RECVFROM (49): (fd, struct zx_msg*) — UDP paketleri */
@@ -401,25 +408,25 @@ static intptr_t sys_sendto_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -ZX_EBADF;
+    if (proc_fd(curr->proc, arg1) < 0) return -ZX_EBADF;
     if (!user_readable(curr, arg2, sizeof(struct zx_msg))) return -ZX_EFAULT;
     struct zx_msg m = *(const struct zx_msg *)arg2;
     if (m.len && !user_readable(curr, m.buf, m.len)) return -ZX_EFAULT;
-    return sendto(curr->fds[arg1], (const void *)m.buf, m.len, ntohl(m.addr), ntohs(m.port));
+    return sendto(curr->proc->fds[arg1], (const void *)m.buf, m.len, ntohl(m.addr), ntohs(m.port));
 }
 
 static intptr_t sys_recvfrom_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -ZX_EBADF;
+    if (proc_fd(curr->proc, arg1) < 0) return -ZX_EBADF;
     if (!user_writable(curr, arg2, sizeof(struct zx_msg))) return -ZX_EFAULT;
     struct zx_msg *m = (struct zx_msg *)arg2;
     uintptr_t buf = m->buf;
     uint32_t len = m->len, ip = 0;
     uint16_t port = 0;
     if (len && !user_writable(curr, buf, len)) return -ZX_EFAULT;
-    int r = recvfrom(curr->fds[arg1], (void *)buf, len, &ip, &port, !(m->flags & ZX_MSG_DONTWAIT));
+    int r = recvfrom(curr->proc->fds[arg1], (void *)buf, len, &ip, &port, !(m->flags & ZX_MSG_DONTWAIT));
     if (r < 0) return r;
     m->addr = htonl(ip);
     m->port = htons(port);
@@ -428,26 +435,33 @@ static intptr_t sys_recvfrom_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t a
 
 /* SYS_SPAWN (6): (path, argv) — ortam ebeveynden miras alınır. pid | -errno */
 #include "elf.h"
-static intptr_t sys_spawn_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
-    (void)arg3;
+/* Yol önce kernel'e kopyalanır: başlatma sırasında kesmeler açılır, başka bir thread değiştirebilirdi */
+static int copy_path(task_t *t, uintptr_t upath, char *out) {
+    int n = strnlen_user(t, (const char *)upath, ZX_PATH_MAX);
+    if (n < 0) return -ZX_EFAULT;
+    kmemcpy(out, (const char *)upath, (uint32_t)n + 1);
+    return 0;
+}
+
+static intptr_t spawn(uintptr_t upath, uintptr_t argv, uintptr_t envp) {
     task_t *curr = task_get_current();
-    if (!curr) return -ZX_ESRCH;
-    if (strnlen_user(curr, (const char *)arg1, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
+    char path[ZX_PATH_MAX];
+    int32_t r = curr ? copy_path(curr, upath, path) : -ZX_ESRCH;
+    if (r < 0) return r;
     cpu_sti();
-    int32_t r = elf_spawn((const char *)arg1, (const char *const *)arg2, NULL, 1);
+    r = elf_spawn(path, (const char *const *)argv, (const char *const *)envp, 1);
     cpu_cli();
     return r;
 }
 
+static intptr_t sys_spawn_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
+    (void)arg3;
+    return spawn(arg1, arg2, 0);
+}
+
 /* SYS_SPAWNVE (33): (path, argv, envp) — envp NULL ise miras. pid | -errno */
 static intptr_t sys_spawnve_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
-    task_t *curr = task_get_current();
-    if (!curr) return -ZX_ESRCH;
-    if (strnlen_user(curr, (const char *)arg1, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
-    cpu_sti();
-    int32_t r = elf_spawn((const char *)arg1, (const char *const *)arg2, (const char *const *)arg3, 1);
-    cpu_cli();
-    return r;
+    return spawn(arg1, arg2, arg3);
 }
 
 /* SYS_READDIR (11): (fd, index, struct zx_dirent *out) -> 1 | 0 (son) | -errno */
@@ -457,9 +471,9 @@ static intptr_t sys_readdir_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t ar
 
     struct zx_dirent *out = (struct zx_dirent *)arg3;
     if (!user_writable(curr, arg3, sizeof(struct zx_dirent))) return -ZX_EFAULT;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] < 0) return -ZX_EBADF;
+    if (proc_fd(curr->proc, arg1) < 0) return -ZX_EBADF;
 
-    int32_t kfd = curr->fds[arg1];
+    int32_t kfd = proc_fd(curr->proc, arg1);
     vfs_node_t *node = vfs_get_node(kfd);
     if (!node || vfs_node_type(node) != VFS_DIRECTORY) return -ZX_ENOTDIR;
 
@@ -487,33 +501,7 @@ static intptr_t sys_waitpid_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t ar
  */
 static uintptr_t page_up(uintptr_t a) { return (a + 0xFFFu) & ~(uintptr_t)0xFFFu; }
 
-/* 256 KB'ta bir: GB'larca bellek isteyen program sistemi dondurmasın */
-static void pages_breathe(uintptr_t va) { if ((va & 0x3FFFFu) == 0) cpu_irq_window(); }
-
-static void user_pages_unmap(task_t *t, uintptr_t start, uintptr_t end) {
-    for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
-        pages_breathe(va);
-        uint32_t flags;
-        uintptr_t phys = vmm_page(t->page_directory, va, &flags);
-        if (!(flags & VMM_FLAG_USER) || (flags & VMM_FLAG_SHARED)) continue;   /* boş ya da paylaşılan pencere yüzeyi */
-        vmm_unmap_page(t->page_directory, va);
-        if (flags & VMM_FLAG_PRESENT) pmm_free_block((void *)phys);
-    }
-}
-
-/* Sayfaların sözünü verir (sıfırlı çerçeve ilk dokunuşta gelir); hepsi ya da hiçbiri. 0 | -1 (bellek yok) */
-static int user_pages_map(task_t *t, uintptr_t start, uintptr_t end) {
-    uint32_t pages = (uint32_t)((end - start) / VMM_PAGE_SIZE);
-    uint32_t tables = pages / (ARCH_TABLE_SPAN / VMM_PAGE_SIZE) + 3;
-    if (pages + tables + VMM_USER_RESERVE > vmm_pages_available()) return -1;
-    for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
-        pages_breathe(va);
-        if (vmm_reserve_page(t->page_directory, va, VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_NOEXEC) == 0) continue;
-        user_pages_unmap(t, start, va);
-        return -1;
-    }
-    return 0;
-}
+#define USER_RW (VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_NOEXEC)
 
 /* SYS_VIRTUAL_ALLOC (21): (addr, size, bayraklar) -> adres | -ZXE_*
  * addr 0 ise heap'in sonundan verilir; değilse aralığın tamamı heap bölgesinde
@@ -524,17 +512,19 @@ static intptr_t sys_virtual_alloc_handler(uintptr_t arg1, uintptr_t arg2, uintpt
     if (!curr || !curr->is_user) return -ZXE_NOT_SUPPORTED;
 
     uintptr_t heap_cap = (USER_GUI_BASE < USER_HEAP_LIMIT) ? USER_GUI_BASE : USER_HEAP_LIMIT;
-    uintptr_t start = arg1 ? (arg1 & ~(uintptr_t)0xFFFu) : page_up(curr->heap_end);
-    if (arg2 == 0 || start < page_up(curr->heap_start) || start >= heap_cap) return -ZXE_INVALID_PARAMETER;
+    uintptr_t start = arg1 ? (arg1 & ~(uintptr_t)0xFFFu) : page_up(curr->proc->heap_end);
+    if (arg2 == 0 || start < page_up(curr->proc->heap_start) || start >= heap_cap) return -ZXE_INVALID_PARAMETER;
     uintptr_t lead = arg1 & 0xFFFu;       /* sayfa içinden başlayan istek son sayfayı da kapsasın */
     if (arg2 > heap_cap - start - lead) return arg1 ? -ZXE_INVALID_PARAMETER : -ZXE_NO_MEMORY;
     uintptr_t end = page_up(start + lead + arg2);
 
+    /* Heap'in sonu bir mmap bölgesinin üstüne geçemez */
+    if (vmm_regions_hit(&curr->proc->regions, start < curr->proc->heap_end ? start : curr->proc->heap_end, end)) return arg1 ? -ZXE_INVALID_PARAMETER : -ZXE_NO_MEMORY;
     for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
         if (vmm_user_range_ok(curr->page_directory, va, 1, 0)) return -ZXE_INVALID_PARAMETER;
     }
-    if (user_pages_map(curr, start, end) < 0) return -ZXE_NO_MEMORY;
-    if (end > curr->heap_end) curr->heap_end = end;
+    if (vmm_user_map(curr->page_directory, start, end, USER_RW) < 0) return -ZXE_NO_MEMORY;
+    if (end > curr->proc->heap_end) curr->proc->heap_end = end;
     return (intptr_t)start;
 }
 
@@ -546,10 +536,10 @@ static intptr_t sys_virtual_free_handler(uintptr_t arg1, uintptr_t arg2, uintptr
     task_t *curr = task_get_current();
     if (!curr || !curr->is_user) return -ZXE_NOT_SUPPORTED;
 
-    uintptr_t limit = page_up(curr->heap_end);
-    if (arg2 == 0 || arg1 < page_up(curr->heap_start) || arg1 >= limit || arg2 > limit - arg1 ||
+    uintptr_t limit = page_up(curr->proc->heap_end);
+    if (arg2 == 0 || arg1 < page_up(curr->proc->heap_start) || arg1 >= limit || arg2 > limit - arg1 ||
         !user_writable(curr, arg1, arg2)) return -ZXE_INVALID_PARAMETER;
-    user_pages_unmap(curr, arg1 & ~(uintptr_t)0xFFFu, page_up(arg1 + arg2));
+    vmm_user_unmap(curr->page_directory, arg1 & ~(uintptr_t)0xFFFu, page_up(arg1 + arg2));
     return 0;
 }
 
@@ -557,7 +547,7 @@ static intptr_t sys_virtual_free_handler(uintptr_t arg1, uintptr_t arg2, uintptr
  * Tablo doluysa nesne yok edilir. handle | -ZXE_NO_MEMORY */
 static int32_t handle_give(task_t *t, zx_kernel_object_t *obj) {
     if (!obj) return -ZXE_NO_MEMORY;
-    uint32_t h = zx_handle_alloc(&t->handle_table, obj);
+    uint32_t h = zx_handle_alloc(&t->proc->handle_table, obj);
     zx_obj_deref(obj);
     return h == 0xFFFFFFFFu ? -ZXE_NO_MEMORY : (int32_t)h;
 }
@@ -571,17 +561,19 @@ static intptr_t sys_sync_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
         case 0:   /* CREATE_MUTEX: (initial_owner, ad — kullanılmıyor) */
             return handle_give(curr, k_mutex_create(arg2 != 0));
         case 1:   /* RELEASE_MUTEX: (handle) */
-            return k_mutex_unlock(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_MUTEX));
+            return k_mutex_unlock(zx_handle_get(&curr->proc->handle_table, (uint32_t)arg2, ZX_OBJ_MUTEX));
         case 2: { /* CREATE_SEMAPHORE: (initial, max); max 0 = sınırsız */
             int32_t initial = (int32_t)arg2, max = (int32_t)arg3;
             if (initial < 0 || max < 0 || (max > 0 && initial > max)) return -ZXE_INVALID_PARAMETER;
             return handle_give(curr, k_sem_create(initial, max));
         }
         case 3:   /* RELEASE_SEMAPHORE: (handle, adet) */
-            return k_sem_release(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_SEMAPHORE), (int32_t)arg3, NULL);
+            return k_sem_release(zx_handle_get(&curr->proc->handle_table, (uint32_t)arg2, ZX_OBJ_SEMAPHORE), (int32_t)arg3, NULL);
         case 4: { /* WAIT_SINGLE_OBJECT: (handle, ms) */
-            zx_kernel_object_t *obj = zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_UNKNOWN);
+            zx_kernel_object_t *obj = zx_handle_get(&curr->proc->handle_table, (uint32_t)arg2, ZX_OBJ_UNKNOWN);
             if (!obj) return -ZXE_INVALID_HANDLE;
+            zx_obj_ref(obj);                 /* beklerken başka bir thread handle'ı kapatabilir */
+            curr->held_obj = obj;
             switch (obj->type) {
                 case ZX_OBJ_MUTEX:     return k_mutex_lock(obj, (uint32_t)arg3);
                 case ZX_OBJ_SEMAPHORE: return k_sem_wait(obj, (uint32_t)arg3);
@@ -600,13 +592,13 @@ static intptr_t sys_ipc_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) 
     if (!curr) return -ZXE_NOT_SUPPORTED;
     switch (arg1) {
         case 7:  return handle_give(curr, k_event_create(arg2 != 0, arg3 != 0));
-        case 8:  return k_event_set(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_EVENT));
-        case 9:  return k_event_reset(zx_handle_get(&curr->handle_table, (uint32_t)arg2, ZX_OBJ_EVENT));
+        case 8:  return k_event_set(zx_handle_get(&curr->proc->handle_table, (uint32_t)arg2, ZX_OBJ_EVENT));
+        case 9:  return k_event_reset(zx_handle_get(&curr->proc->handle_table, (uint32_t)arg2, ZX_OBJ_EVENT));
         default: return -ZXE_NOT_SUPPORTED;
     }
 }
 
-/* VirtualProtect (23), Thread (25), DeviceIoControl (28): henüz yazılmadı.
+/* VirtualProtect (23), Thread (25), DeviceIoControl (28): ZXAPI karşılıkları yazılmadı (thread için: 66).
  * Başarı döndürmek programı var olmayan bir korumaya/thread'e inandırırdı. */
 static intptr_t sys_not_supported_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     (void)arg1; (void)arg2; (void)arg3;
@@ -621,18 +613,142 @@ static intptr_t sys_sbrk_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     if (!curr || !curr->is_user) return -1;
 
     uintptr_t heap_cap = (USER_GUI_BASE < USER_HEAP_LIMIT) ? USER_GUI_BASE : USER_HEAP_LIMIT;
-    uintptr_t old_end = curr->heap_end;
+    uintptr_t old_end = curr->proc->heap_end;
     uintptr_t new_end = old_end + (uintptr_t)(intptr_t)increment;
     if (increment > 0 && (new_end < old_end || new_end > heap_cap)) return -1;
-    if (increment < 0 && (new_end > old_end || new_end < curr->heap_start)) return -1;
+    if (increment < 0 && (new_end > old_end || new_end < curr->proc->heap_start)) return -1;
 
     if (increment > 0) {
-        if (user_pages_map(curr, page_up(old_end), page_up(new_end)) < 0) return -1;
+        if (vmm_regions_hit(&curr->proc->regions, old_end, page_up(new_end))) return -1;
+        if (vmm_user_map(curr->page_directory, page_up(old_end), page_up(new_end), USER_RW) < 0) return -1;
     } else {
-        user_pages_unmap(curr, page_up(new_end), page_up(old_end));
+        vmm_user_unmap(curr->page_directory, page_up(new_end), page_up(old_end));
     }
-    curr->heap_end = new_end;
+    curr->proc->heap_end = new_end;
     return (intptr_t)old_end;
+}
+
+/* =============================================================================
+ * mmap / munmap / mprotect (kernel/mm/region.c)
+ * =============================================================================
+ */
+/* Bölgelerin konabileceği yer: 64 bitte ayrı alan, 32 bitte heap'in sonu ile pencereler arası */
+static uintptr_t mmap_lo(const task_t *t) { return VMM_MMAP_BASE == VMM_USER_BASE ? page_up(t->proc->heap_end) : VMM_MMAP_BASE; }
+static uintptr_t mmap_hi(void)            { return VMM_MMAP_BASE == VMM_USER_BASE ? USER_GUI_BASE : VMM_MMAP_END; }
+
+/* Dosyadan özel eşleme: içerik bir kez okunur, sonrası programın kendi belleğidir. Dosyanın sonundan ötesi sıfırdır */
+static intptr_t mmap_file(task_t *t, const struct zx_mmap *m, int32_t kfd) {
+    vfs_node_t *node = kfd < 0 ? NULL : vfs_get_node(kfd);
+    if (!node || vfs_node_type(node) != VFS_FILE) return -ZX_ENODEV;
+    if ((vfs_fd_flags(kfd) & ZX_O_ACCMODE) == ZX_O_WRONLY) return -ZX_EACCES;
+    if ((m->offset & 0xFFFu) || (m->prot & ~(uint32_t)ZX_PROT_ALL)) return -ZX_EINVAL;
+
+    intptr_t at = vmm_mmap(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), (uintptr_t)m->addr, (uintptr_t)m->len,
+                           ZX_PROT_READ | ZX_PROT_WRITE, m->flags);
+    if (at <= 0) return at;
+    uintptr_t len = page_up((uintptr_t)m->len), done = 0;
+    int32_t r = 1;
+    cpu_sti();                                   /* bkz. sys_read_handler */
+    while (r > 0 && done < len && m->offset + done <= 0xFFFFFFFFu) {
+        uint32_t part = len - done < 65536u ? (uint32_t)(len - done) : 65536u;
+        r = vfs_pread(kfd, (void *)((uintptr_t)at + done), part, (uint32_t)(m->offset + done));
+        if (r > 0) done += (uint32_t)r;
+    }
+    cpu_cli();
+    if (r >= 0 && m->prot != (ZX_PROT_READ | ZX_PROT_WRITE)) r = vmm_mprotect(t->page_directory, &t->proc->regions, (uintptr_t)at, len, m->prot);
+    if (r >= 0) return at;
+    vmm_munmap(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), (uintptr_t)at, len);
+    return -ZX_EIO;
+}
+
+static intptr_t sys_mmap_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
+    (void)arg2; (void)arg3;
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (!user_readable(t, arg1, sizeof(struct zx_mmap))) return -ZX_EFAULT;
+    struct zx_mmap m = *(const struct zx_mmap *)arg1;
+    uint32_t kind = m.flags & ~(uint32_t)(ZX_MAP_FIXED | ZX_MAP_FIXED_NOREPLACE | ZX_MAP_NORESERVE | ZX_MAP_ANONYMOUS);
+    if (kind != ZX_MAP_PRIVATE && kind != ZX_MAP_SHARED) return -ZX_EINVAL;
+    if ((uintptr_t)m.addr != m.addr) return -ZX_EINVAL;
+    if ((uintptr_t)m.len != m.len) return -ZX_ENOMEM;
+    if (!(m.flags & ZX_MAP_ANONYMOUS)) {
+        if (m.fd < 0 || proc_fd(t->proc, (uint32_t)m.fd) == TASK_FD_FREE) return -ZX_EBADF;
+        int32_t kfd = t->proc->fds[m.fd];
+        if (kfd >= 0 && t->proc->threads > 1 && vfs_fd_ref(kfd) >= 0) t->held_fd = kfd + 1;      /* bkz. uses_fd */
+        if (kind == ZX_MAP_PRIVATE) return mmap_file(t, &m, kfd);
+        vfs_node_t *file = kfd < 0 ? NULL : vfs_get_node(kfd);
+        if (!shm_is(file)) return -ZX_EOPNOTSUPP;
+        t->proc->shares = 1;
+        return vmm_mmap_shared(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), (uintptr_t)m.addr, (uintptr_t)m.len, m.prot, m.flags, file, m.offset);
+    }
+    /* Adsız ortak bellek çocuklara geçmez (fork yok): özel bellekten farkı kalmaz */
+    return vmm_mmap(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), (uintptr_t)m.addr, (uintptr_t)m.len, m.prot, m.flags);
+}
+
+static intptr_t sys_munmap_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
+    (void)arg3;
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    return vmm_munmap(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), arg1, arg2);
+}
+
+static intptr_t sys_mprotect_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (arg3 & ~(uintptr_t)ZX_PROT_ALL) return -ZX_EINVAL;
+    return vmm_mprotect(t->page_directory, &t->proc->regions, arg1, arg2, (uint32_t)arg3);
+}
+
+static intptr_t sys_madvise_handler(uintptr_t addr, uintptr_t len, uintptr_t advice) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    return vmm_madvise(t->page_directory, &t->proc->regions, addr, len, advice > 0xFFFFu ? 0xFFFFu : (uint32_t)advice);
+}
+
+static intptr_t sys_random_handler(uintptr_t buf, uintptr_t len, uintptr_t flags) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (len > 256 || (flags & ~(uintptr_t)ZX_RANDOM_NONBLOCK)) return -ZX_EINVAL;
+    if (!random_ready() && flags) return -ZX_EAGAIN;
+    random_wait();                                   /* adres bundan sonra sınanır: uyurken kaldırılabilir */
+    if (!len) return 0;
+    if (!user_writable(t, buf, len)) return -ZX_EFAULT;
+    random_bytes((void *)buf, (uint32_t)len);
+    return (intptr_t)len;
+}
+
+/* SYS_THREAD (66): (ZX_THREAD_*, a, b) */
+static intptr_t sys_thread_handler(uintptr_t op, uintptr_t a, uintptr_t b) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    switch (op) {
+        case ZX_THREAD_CREATE: {
+            if (!user_readable(t, a, sizeof(struct zx_thread))) return -ZX_EFAULT;
+            struct zx_thread arg = *(const struct zx_thread *)a;
+            return user_thread_create(&arg);
+        }
+        case ZX_THREAD_EXIT:                 /* bağımsız thread'in yığınını bekleyen yok: burada bırakılır */
+            if (b) vmm_munmap(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), a, b);
+            task_exit_thread();
+            return 0;
+        case ZX_THREAD_SELF: return (int32_t)t->pid;
+        case ZX_THREAD_TLS:
+            if (a && !user_writable(t, a, sizeof(uintptr_t))) return -ZX_EFAULT;
+            t->tls = a;
+            arch_set_tls(a);
+            return 0;
+        default: return -ZX_EINVAL;
+    }
+}
+
+/* SYS_FUTEX (67): (const struct zx_futex*) */
+static intptr_t sys_futex_handler(uintptr_t a, uintptr_t b, uintptr_t c) {
+    (void)b; (void)c;
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (!user_readable(t, a, sizeof(struct zx_futex))) return -ZX_EFAULT;
+    struct zx_futex f = *(const struct zx_futex *)a;
+    return futex_op(&f);
 }
 
 /* SYS_CREAT_LEGACY (19): ESKİ arayüz — dosyayı (yoksa) oluşturur, 0 | -errno döner.
@@ -654,7 +770,7 @@ static intptr_t sys_close_handle_handler(uintptr_t arg1, uintptr_t arg2, uintptr
     }
 
     extern int zx_handle_close(zx_handle_table_t *table, uint32_t handle);
-    int res = zx_handle_close(&curr->handle_table, handle);
+    int res = zx_handle_close(&curr->proc->handle_table, handle);
     if (res < 0) {
         return -6; /* -ZX_ERROR_INVALID_HANDLE (ZXAPI hata alanı) */
     }
@@ -733,6 +849,11 @@ static intptr_t sys_time_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     (void)arg3;
     task_t *curr = task_get_current();
     if (arg1 == 0) return (int32_t)timer_get_ticks();
+    if (arg1 == ZX_TIME_NS) {
+        if (!curr || !user_writable(curr, arg2, sizeof(uint64_t))) return -ZX_EFAULT;
+        *(uint64_t *)arg2 = timer_get_ns();
+        return 0;
+    }
     if (arg1 != 1 || !curr) return -ZXE_NOT_SUPPORTED;
     if (!user_writable(curr, arg2, 7 * sizeof(uint16_t))) return -ZXE_INVALID_PARAMETER;
 
@@ -814,10 +935,10 @@ static intptr_t sys_fstat_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
     if (!user_writable(curr, arg2, sizeof(struct zx_stat))) return -ZX_EFAULT;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
+    if (proc_fd(curr->proc, arg1) == TASK_FD_FREE) return -ZX_EBADF;
 
     struct zx_stat *st = (struct zx_stat *)arg2;
-    int32_t kfd = curr->fds[arg1];
+    int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd < 0) {   /* konsol */
         st->st_ino = 0; st->st_size = 0; st->st_nlink = 1; st->st_mode = ZX_S_IFCHR;
         return 0;
@@ -832,8 +953,8 @@ static intptr_t sys_fstat_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
 static intptr_t sys_lseek_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
-    int32_t kfd = curr->fds[arg1];
+    if (proc_fd(curr->proc, arg1) == TASK_FD_FREE) return -ZX_EBADF;
+    int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd < 0) return -ZX_ESPIPE;   /* konsol */
     return vfs_lseek(kfd, (int32_t)arg2, (int)arg3);
 }
@@ -843,12 +964,12 @@ static intptr_t sys_dup_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) 
     (void)arg2; (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
+    if (proc_fd(curr->proc, arg1) == TASK_FD_FREE) return -ZX_EBADF;
     int slot = fd_slot_alloc(curr, 0);
     if (slot < 0) return slot;
-    int32_t kfd = curr->fds[arg1];
+    int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd >= 0 && vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
-    curr->fds[slot] = kfd;
+    curr->proc->fds[slot] = kfd;
     return slot;
 }
 
@@ -857,14 +978,16 @@ static intptr_t sys_dup2_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     (void)arg3;
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    if (arg1 >= TASK_MAX_FDS || curr->fds[arg1] == TASK_FD_FREE) return -ZX_EBADF;
+    if (proc_fd(curr->proc, arg1) == TASK_FD_FREE) return -ZX_EBADF;
     if (arg2 >= TASK_MAX_FDS) return -ZX_EBADF;
     if (arg1 == arg2) return (int32_t)arg2;
+    int r = proc_fd_grow(curr->proc, (uint32_t)arg2 + 1);
+    if (r < 0) return r;
 
-    int32_t kfd = curr->fds[arg1];
+    int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd >= 0 && vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
-    if (curr->fds[arg2] >= 0) vfs_close(curr->fds[arg2]);
-    curr->fds[arg2] = kfd;
+    if (curr->proc->fds[arg2] >= 0) vfs_close(curr->proc->fds[arg2]);
+    curr->proc->fds[arg2] = kfd;
     return (int32_t)arg2;
 }
 
@@ -881,8 +1004,8 @@ static intptr_t sys_chdir_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     if (!node) return -ZX_ENOENT;
     if (vfs_node_type(node) != VFS_DIRECTORY) return -ZX_ENOTDIR;
     uint32_t i = 0;
-    for (; path[i] && i < TASK_CWD_MAX - 1; i++) curr->cwd[i] = path[i];
-    curr->cwd[i] = '\0';
+    for (; path[i] && i < TASK_CWD_MAX - 1; i++) curr->proc->cwd[i] = path[i];
+    curr->proc->cwd[i] = '\0';
     return 0;
 }
 
@@ -893,7 +1016,7 @@ static intptr_t sys_getcwd_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg
     if (!curr) return -ZX_ESRCH;
     if (arg2 == 0) return -ZX_EINVAL;
     if (!user_writable(curr, arg1, arg2)) return -ZX_EFAULT;
-    const char *cwd = curr->cwd[0] == '/' ? curr->cwd : "/";
+    const char *cwd = curr->proc->cwd[0] == '/' ? curr->proc->cwd : "/";
     uint32_t len = 0;
     while (cwd[len]) len++;
     if (len + 1 > arg2) return -ZX_ERANGE;
@@ -938,9 +1061,21 @@ static intptr_t sys_pcm_open_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     int slot = fd_slot_alloc(curr, 0);
     if (slot < 0) return slot;
     int32_t kfd = pcm_open();
-    if (kfd < 0) return kfd;
-    curr->fds[slot] = kfd;
-    return slot;
+    return kfd < 0 ? kfd : fd_install(curr, kfd);
+}
+
+/* SYS_SHM (68): (ZX_SHM_*) */
+static intptr_t sys_shm_handler(uintptr_t op, uintptr_t arg2, uintptr_t arg3) {
+    (void)arg2; (void)arg3;
+    task_t *t = task_get_current();
+    if (!t || !t->is_user) return -ZX_EPERM;
+    if (op == ZX_SHM_CREATE) {
+        int slot = fd_slot_alloc(t, 0);
+        if (slot < 0) return slot;
+        int32_t kfd = shm_create();
+        return kfd < 0 ? kfd : fd_install(t, kfd);
+    }
+    return -ZX_EINVAL;
 }
 
 /* SYS_EVENT_OPEN (62): (gecmis) */
@@ -951,9 +1086,7 @@ static intptr_t sys_event_open_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3)
     int slot = fd_slot_alloc(curr, 0);
     if (slot < 0) return slot;
     int32_t kfd = event_open(a1 != 0);
-    if (kfd < 0) return kfd;
-    curr->fds[slot] = kfd;
-    return slot;
+    return kfd < 0 ? kfd : fd_install(curr, kfd);
 }
 
 /* SYS_RENAME (57): (oldpath, newpath) */
@@ -984,13 +1117,13 @@ static intptr_t sys_sec_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     if (!curr) return -ZX_ESRCH;
     if (a1 == ZX_SEC_DATA_DIR) {
         if (!a3 || !user_writable(curr, a2, a3)) return -ZX_EFAULT;
-        return sec_data_dir(curr->user, curr->app, (char *)a2, (uint32_t)a3);
+        return sec_data_dir(curr->proc->user, curr->proc->app, (char *)a2, (uint32_t)a3);
     }
     if (a1 == ZX_SEC_USER) {
-        uint32_t n = (uint32_t)kstrlen(curr->user) + 1;
+        uint32_t n = (uint32_t)kstrlen(curr->proc->user) + 1;
         if (a3 < n) return -ZX_ERANGE;
         if (!user_writable(curr, a2, n)) return -ZX_EFAULT;
-        kmemcpy((void *)a2, curr->user, n);
+        kmemcpy((void *)a2, curr->proc->user, n);
         return (int32_t)n - 1;
     }
     if (a1 == ZX_SEC_LOGIN) {
@@ -1007,8 +1140,8 @@ static intptr_t sys_sec_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
         if (n < 0) return -ZX_EFAULT;
         int r = sec_check(ZX_CAP_USERS, "client name");
         if (r < 0) return r;
-        kmemcpy(curr->client, (const char *)a2, (uint32_t)n);
-        curr->client[n] = '\0';
+        kmemcpy(curr->proc->client, (const char *)a2, (uint32_t)n);
+        curr->proc->client[n] = '\0';
         return 0;
     }
     if (a1 == ZX_SEC_OWNER) {
@@ -1021,23 +1154,23 @@ static intptr_t sys_sec_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
         return 0;
     }
     if (a1 > ZX_SEC_DROP) return -ZX_EINVAL;
-    if (a1 == ZX_SEC_DROP) curr->caps &= ~a2;
-    return (int32_t)curr->caps;
+    if (a1 == ZX_SEC_DROP) curr->proc->caps &= ~a2;
+    return (int32_t)curr->proc->caps;
 }
 
 /* SYS_GETPPID (45) */
 static intptr_t sys_getppid_handler(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a1; (void)a2; (void)a3;
     task_t *curr = task_get_current();
-    return curr ? (int32_t)curr->parent_pid : -ZX_ESRCH;
+    return curr ? (int32_t)curr->proc->leader->parent_pid : -ZX_ESRCH;
 }
 
 /* SYS_POLL (46): (struct zx_pollfd *fds, nfds, timeout_ms)
  * timeout_ms: 0 = hemen dön, <0 = süresiz bekle. Dönüş: revents != 0 olan fd sayısı. */
 static int16_t poll_one(task_t *t, int32_t fd, int16_t events) {
     if (fd < 0) return 0;                                   /* POSIX: negatif fd yok sayılır */
-    if (fd >= TASK_MAX_FDS || t->fds[fd] == TASK_FD_FREE) return ZX_POLLNVAL;
-    int32_t kfd = t->fds[fd];
+    if (proc_fd(t->proc, (uint32_t)fd) == TASK_FD_FREE) return ZX_POLLNVAL;
+    int32_t kfd = t->proc->fds[fd];
     if (kfd == TASK_FD_CONSOLE_IN) {
         return (console_has_key() || serial_has_char()) ? (int16_t)(events & ZX_POLLIN) : 0;
     }
@@ -1059,7 +1192,7 @@ static intptr_t sys_poll_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     struct zx_pollfd *fds = (struct zx_pollfd *)arg1;
     uint32_t start = timer_get_uptime_ms(), step = POLL_RECHECK_MS;
     for (uint32_t i = 0; i < nfds; i++)                     /* konsolun bekleme kuyruğu yok */
-        if (fds[i].fd >= 0 && fds[i].fd < TASK_MAX_FDS && curr->fds[fds[i].fd] == TASK_FD_CONSOLE_IN) step = 10;
+        if (fds[i].fd >= 0 && proc_fd(curr->proc, (uint32_t)fds[i].fd) == TASK_FD_CONSOLE_IN) step = 10;
     for (;;) {
         int32_t count = 0;
         for (uint32_t i = 0; i < nfds; i++) {
@@ -1099,14 +1232,9 @@ static intptr_t sys_execve_placeholder(uintptr_t a1, uintptr_t a2, uintptr_t a3)
 static int32_t sys_execve_regs(registers_t *regs) {
     task_t *curr = task_get_current();
     if (!curr) return -ZX_ESRCH;
-    const char *upath = (const char *)regs_arg1(regs);
-    if (strnlen_user(curr, upath, ZX_PATH_MAX) < 0) return -ZX_EFAULT;
-
-    /* Yol dizesi eski adres alanında: execve öncesi kernel'e kopyala */
-    char path[ZX_PATH_MAX];
-    uint32_t i = 0;
-    for (; upath[i] && i < ZX_PATH_MAX - 1; i++) path[i] = upath[i];
-    path[i] = '\0';
+    char path[ZX_PATH_MAX];                  /* eski adres alanı yok edilecek */
+    int32_t c = copy_path(curr, regs_arg1(regs), path);
+    if (c < 0) return c;
 
     uintptr_t entry = 0, esp = 0;
     cpu_sti();
@@ -1180,6 +1308,17 @@ void syscall_init(void) {
     syscall_table[ZX_SYS_UMOUNT]  = sys_umount_handler;
     syscall_table[ZX_SYS_PCM_OPEN] = sys_pcm_open_handler;
     syscall_table[ZX_SYS_EVENT_OPEN] = sys_event_open_handler;
+    syscall_table[ZX_SYS_MMAP]     = sys_mmap_handler;
+    syscall_table[ZX_SYS_MUNMAP]   = sys_munmap_handler;
+    syscall_table[ZX_SYS_MPROTECT] = sys_mprotect_handler;
+    syscall_table[ZX_SYS_MADVISE]  = sys_madvise_handler;
+    syscall_table[ZX_SYS_RANDOM]   = sys_random_handler;
+    syscall_table[ZX_SYS_PREAD]    = sys_pread_handler;
+    syscall_table[ZX_SYS_PWRITE]   = sys_pwrite_handler;
+    syscall_table[ZX_SYS_FTRUNCATE] = sys_ftruncate_handler;
+    syscall_table[ZX_SYS_THREAD]   = sys_thread_handler;
+    syscall_table[ZX_SYS_FUTEX]    = sys_futex_handler;
+    syscall_table[ZX_SYS_SHM]      = sys_shm_handler;
     syscall_table[ZX_SYS_KILL]    = sys_kill_handler;
     syscall_table[ZX_SYS_SEC]     = sys_sec_handler;
     syscall_table[ZX_SYS_GETPPID] = sys_getppid_handler;
@@ -1212,12 +1351,54 @@ void syscall_init(void) {
     kdbg("cpu", "int 0x80 gate ready: %d system calls (ABI: include/zerux/abi.h)", n);
 }
 
+/* Olmayan çağrıları durmadan deneyen program logu dolduramasın: saniyede en çok 10 satır */
+static void log_unknown(uint32_t num) {
+    static uint32_t since, shown, hidden;
+    uint32_t now = timer_get_uptime_ms(), more = hidden;
+    if (now - since >= 1000) {
+        since = now;
+        shown = hidden = 0;
+        if (more) kwarn("sys", "%u more unknown syscalls not shown", more);
+    }
+    if (shown++ < 10) kwarn("sys", "pid %d: unknown syscall %u -> ENOSYS", sys_getpid_handler(0,0,0), num);
+    else hidden++;
+}
+
+/* İlk parametresi fd olan ve uyuyabilen çağrılar: fd çağrı bitene dek açık tutulur */
+static int uses_fd(uint32_t n) {
+    switch (n) {
+        case SYS_READ: case SYS_WRITE: case SYS_READDIR: case ZX_SYS_BIND: case ZX_SYS_LISTEN: case ZX_SYS_ACCEPT: case ZX_SYS_CONNECT:
+        case ZX_SYS_FSTAT: case ZX_SYS_LSEEK: case ZX_SYS_SENDTO: case ZX_SYS_RECVFROM:
+        case ZX_SYS_PREAD: case ZX_SYS_PWRITE: case ZX_SYS_FTRUNCATE: return 1;
+        default: return 0;
+    }
+}
+
+/* Bellek haritasını değiştirenler: işlemde teker teker */
+static int changes_map(uint32_t n, uintptr_t arg1) {
+    switch (n) {
+        case SYS_SBRK: case 21: case 22: case ZX_SYS_MMAP: case ZX_SYS_MUNMAP: case ZX_SYS_MPROTECT: case ZX_SYS_MADVISE: case ZX_SYS_WIN_MAP: return 1;
+        case ZX_SYS_THREAD: return arg1 == ZX_THREAD_EXIT;
+        default: return 0;
+    }
+}
+
+/* Program belleğini bir kez okuyan ya da yalnızca veri taşıyan sık çağrılar. Ötekiler başlarken bu belleğe
+ * başka çekirdekten yazabilecek herkes geri alınır: sınanan yol ya da yapı, okunurken değişmesin */
+static int safe_beside(uint32_t n) {
+    switch (n) {
+        case SYS_READ: case SYS_WRITE: case ZX_SYS_PREAD: case ZX_SYS_PWRITE: case ZX_SYS_FUTEX: case ZX_SYS_THREAD: case SYS_GETPID: case ZX_SYS_TIME: case SYS_YIELD: case SYS_SLEEP: return 1;
+        default: return 0;
+    }
+}
+
 /* =============================================================================
  * syscall_handler_c() — Assembly Stub Tarafından Çağrılan Ana C Dispatcher
  * =============================================================================
  */
 void syscall_handler_c(registers_t *regs) {
     if (!regs) return;
+    if (smp_cpu_index() != 0) smp_go_home(0);
 
     uint32_t syscall_num = regs_sys_no(regs);
     uintptr_t arg1 = regs_arg1(regs);
@@ -1225,10 +1406,16 @@ void syscall_handler_c(registers_t *regs) {
     uintptr_t arg3 = regs_arg3(regs);
 
     if (syscall_num == 0 || syscall_num >= MAX_SYSCALLS || syscall_table[syscall_num] == NULL) {
-        kwarn("sys", "pid %d: unknown syscall %u -> ENOSYS", sys_getpid_handler(0,0,0), syscall_num);
+        log_unknown(syscall_num);
         regs_set_result(regs, -ZX_ENOSYS);
         return;
     }
+
+    task_t *t = task_get_current();
+    int32_t kfd = uses_fd(syscall_num) ? proc_fd(t->proc, arg1) : -1;
+    if (kfd >= 0 && t->proc->threads > 1 && vfs_fd_ref(kfd) >= 0) t->held_fd = kfd + 1;
+    if (changes_map(syscall_num, arg1)) mm_lock();
+    if ((t->proc->threads > 1 || t->proc->shares) && !safe_beside(syscall_num)) smp_recall_partners(t);
 
     intptr_t ret;
     if (syscall_num == ZX_SYS_EXECVE) {
@@ -1237,6 +1424,8 @@ void syscall_handler_c(registers_t *regs) {
         ret = syscall_table[syscall_num](arg1, arg2, arg3);
     }
 
+    if (t->held_fd || t->held_obj || t->mm_state) task_drop_held(t);
+    if (t->is_user && t->proc->exiting) task_exit(-1);   /* işlem bitiyor: programa dönülmez */
     regs_set_result(regs, ret);
 }
 

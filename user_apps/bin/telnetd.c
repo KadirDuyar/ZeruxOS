@@ -405,7 +405,7 @@ static int run_line(const char *line) {
         if (chdir(n > 1 ? w[1] : home ? home : "/") < 0) { out_str("cd: "); out_str(strerror(errno)); out_str("\n"); }
         return 1;
     }
-    if (!strcmp(w[0], "edit") || !strcmp(w[0], "selftest")) {
+    if (!strcmp(w[0], "edit")) {
         out_str(tr("This command only works on the local console.\n"));
         return 1;
     }

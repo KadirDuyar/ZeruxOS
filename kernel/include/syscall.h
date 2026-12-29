@@ -37,7 +37,7 @@
 #define SYS_PIPE    12
 #define SYS_SBRK    13
 
-#define MAX_SYSCALLS 64
+#define MAX_SYSCALLS ZX_SYS_MAX
 
 /* Public API Bildirimleri */
 void syscall_init(void);

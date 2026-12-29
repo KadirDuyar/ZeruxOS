@@ -8,6 +8,7 @@
 #include "cpu.h"
 #include <stdbool.h>
 #include "net.h"
+#include "random.h"
 #include "wait.h"
 #include "fcntl.h"
 #include "timer.h"
@@ -335,7 +336,7 @@ static int tcp_connect_nl(int socket_id, uint32_t remote_ip, uint16_t remote_por
     sock->local_ip = g_local_ip;
     
     /* ISN tahmin edilememeli: bağlantıya dışarıdan veri sokulabilirdi */
-    uint32_t isn = net_random();
+    uint32_t isn = random_u32();
     sock->snd_nxt = isn;
     sock->snd_una = isn;
 
@@ -803,7 +804,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                     child->last_activity_tick = timer_get_uptime_ms();
                     
                     child->rcv_nxt = seq + 1;
-                    child->snd_nxt = net_random();
+                    child->snd_nxt = random_u32();
                     child->snd_una = child->snd_nxt;
                     child->state = TCP_STATE_SYN_RECEIVED;
                     

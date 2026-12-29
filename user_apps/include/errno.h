@@ -3,7 +3,7 @@
 
 #include <zerux/abi.h>
 
-extern int errno;
+extern __thread int errno;      /* her thread'in kendisininki */
 
 #define EPERM        ZX_EPERM
 #define ENOENT       ZX_ENOENT
@@ -21,6 +21,7 @@ extern int errno;
 #define EBUSY        ZX_EBUSY
 #define EEXIST       ZX_EEXIST
 #define EXDEV        ZX_EXDEV
+#define ENODEV       ZX_ENODEV
 #define ENOTDIR      ZX_ENOTDIR
 #define EISDIR       ZX_EISDIR
 #define EINVAL       ZX_EINVAL
@@ -35,6 +36,7 @@ extern int errno;
 #define ENOSYS       ZX_ENOSYS
 #define ENOTEMPTY    ZX_ENOTEMPTY
 #define EPROTO       ZX_EPROTO
+#define EOVERFLOW    ZX_EOVERFLOW
 #define EMSGSIZE     ZX_EMSGSIZE
 #define EPROTONOSUPPORT ZX_EPROTONOSUPPORT
 #define EOPNOTSUPP   ZX_EOPNOTSUPP

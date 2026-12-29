@@ -20,11 +20,8 @@
 #include "serial.h"
 #include "cpu.h"
 
-/* 6: çift hata TSS'i, 7..: diğer çekirdeklerin TSS'leri */
-#define GDT_NUM_ENTRIES (GDT_AP_TSS_FIRST + SMP_MAX_CPUS)
-
-static gdt_entry_t gdt_entries[GDT_NUM_ENTRIES];
-static gdt_ptr_t   gdt_ptr;
+/* 6: çift hata TSS'i, 7: TLS. Son girdi çalışan thread'indir: her çekirdeğin tablosu ayrıdır */
+static gdt_entry_t g_gdt[SMP_MAX_CPUS][GDT_NUM_ENTRIES];
 
 /* Low-level assembly fırlatma fonksiyonları (gdt_asm.asm'de tanımlı) */
 extern void gdt_flush(gdt_ptr_t *ptr);
@@ -33,7 +30,8 @@ extern void gdt_flush(gdt_ptr_t *ptr);
  * gdt_set_gate() — GDT Kapısı Oluşturur
  * =============================================================================
  */
-void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran) {
+void gdt_set_gate_on(int cpu, int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran) {
+    gdt_entry_t *gdt_entries = g_gdt[cpu];
     gdt_entries[num].base_low    = (base & 0xFFFF);
     gdt_entries[num].base_middle = (base >> 16) & 0xFF;
     gdt_entries[num].base_high   = (base >> 24) & 0xFF;
@@ -45,16 +43,28 @@ void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_
     gdt_entries[num].access      = access;
 }
 
-void gdt_load_cpu(void) { gdt_flush(&gdt_ptr); }
+void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran) { gdt_set_gate_on(0, num, base, limit, access, gran); }
+
+int smp_cpu_index(void) {
+    gdt_ptr_t p;
+    __asm__ volatile ("sgdt %0" : "=m"(p));
+    uint32_t off = p.base - (uint32_t)g_gdt;
+    return off < sizeof(g_gdt) ? (int)(off / sizeof(g_gdt[0])) : 0;          /* tablo yüklenmeden önce 0 */
+}
+
+void arch_set_tls(uintptr_t base) { gdt_set_gate_on(smp_cpu_index(), GDT_TLS_SEL / 8, base, 0xFFFFF, 0xF2, 0xCF); }
+
+void gdt_load_cpu(int cpu) {
+    for (int i = 0; cpu && i < GDT_NUM_ENTRIES; i++) g_gdt[cpu][i] = g_gdt[0][i];
+    gdt_ptr_t p = { sizeof(g_gdt[0]) - 1, (uint32_t)g_gdt[cpu] };
+    gdt_flush(&p);
+}
 
 /* =============================================================================
  * gdt_init() — Dinamik GDT ve TSS Kurulumunu Gerçekleştirir
  * =============================================================================
  */
 void gdt_init(void) {
-    gdt_ptr.limit = (sizeof(gdt_entry_t) * GDT_NUM_ENTRIES) - 1;
-    gdt_ptr.base  = (uint32_t)&gdt_entries;
-
     /* 0x00: Null Descriptor */
     gdt_set_gate(0, 0, 0, 0, 0);
 
@@ -70,8 +80,10 @@ void gdt_init(void) {
     /* 0x20: User Data Segment (Ring 3, Base=0, Limit=4GB, Access=0xF2, Gran=0xCF) -> RPL=3 -> 0x23 */
     gdt_set_gate(4, 0, 0xFFFFF, 0xF2, 0xCF);
 
+    arch_set_tls(0);
+
     /* Assembly `lgdt` ile GDT'yi yükle ve CS/DS segmentlerini güncelle */
-    gdt_flush(&gdt_ptr);
+    gdt_load_cpu(0);
 
     /* TSS Yapısını Kur ve GDT Index 5 (0x28)'e bağla */
     uint32_t current_esp;

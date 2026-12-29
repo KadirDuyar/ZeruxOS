@@ -142,11 +142,14 @@ static void fat_lock(vol_t *v) {
 
 static void fat_unlock(vol_t *v) {
     uint32_t fl = irq_save();
+    int waited = 0;
     if (v->depth > 0 && --v->depth == 0) {
+        waited = v->waiters.head != NULL;
         v->owner = 0;
         wake_up(&v->waiters);
     }
     irq_restore(fl);
+    if (waited) schedule();      /* art arda işlem yapan görev kilidi hemen geri alırsa bekleyene hiç sıra gelmez */
 }
 
 /* Düğümün birimini kilitler. NULL: bellek çıkarılmış ya da dosya silinmiş */
@@ -798,6 +801,20 @@ static int32_t write_run(vol_t *v, fat32_real_file_t *file, uint32_t offset, uin
     return done ? (int32_t)done : r;
 }
 
+/* Dosyayı sıfırla büyütür: aradaki boşlukta eski dosyaların verisi görünmesin */
+static int32_t fill_to(vol_t *v, vfs_node_t *node, uint32_t size) {
+    fat32_real_file_t *file = (fat32_real_file_t *)node->device_data;
+    int32_t r = 0;
+    if (!file->first_cluster) {
+        if ((r = alloc_cluster(v, &file->first_cluster, 0)) < 0) return r;
+        node->inode = file->first_cluster;
+    }
+    file->changed = v->lazy = 1;      /* hiç yazılamasa da ilk cluster kayda geçmeli, yoksa sahipsiz kalır */
+    while (file->size < size && r >= 0)
+        if ((r = write_run(v, file, file->size, size - file->size, NULL)) > 0) node->length = file->size += (uint32_t)r;
+    return r;
+}
+
 static int32_t file_write_nl(vol_t *v, vfs_node_t *node, uint32_t offset, uint32_t size, const uint8_t *buffer) {
     fat32_real_file_t *file = (fat32_real_file_t *)node->device_data;
     if (!buffer) return -ZX_EINVAL;
@@ -806,31 +823,36 @@ static int32_t file_write_nl(vol_t *v, vfs_node_t *node, uint32_t offset, uint32
     uint64_t end = (uint64_t)offset + size;
     if (end > (uint64_t)v->clusters * cluster_bytes(v) || end > 0xFFFFFFFFu) return -ZX_ENOSPC;
 
-    int32_t r = 0;
-    if (!file->first_cluster) {
-        if ((r = alloc_cluster(v, &file->first_cluster, 0)) < 0) return r;
-        node->inode = file->first_cluster;
-    }
-    /* Dosya sonunun ötesine yazılıyor: aradaki boşlukta eski dosyaların verisi görünmesin */
-    while (file->size < offset && r >= 0)
-        if ((r = write_run(v, file, file->size, offset - file->size, NULL)) > 0) node->length = file->size += (uint32_t)r;
+    int32_t r = fill_to(v, node, offset);
     if (r >= 0) r = write_run(v, file, offset, size, buffer);
     if (r > 0 && offset + (uint32_t)r > file->size) node->length = file->size = offset + (uint32_t)r;
-    file->changed = v->lazy = 1;      /* hiç yazılamasa da ilk cluster kayda geçmeli, yoksa sahipsiz kalır */
     return r;
 }
 
-/* Dosyayı 0 bayta indir: ilk cluster kalır (kayıt hep geçerli bir zincire işaret
- * eder), gerisi boşaltılır. Önce dizin kaydı güncellenir. */
-static int truncate_nl(vol_t *v, vfs_node_t *node) {
+/* Kısaltınca en az ilk cluster kalır (kayıt hep geçerli bir zincire işaret eder), gerisi boşaltılır.
+ * Önce dizin kaydı güncellenir. Büyütmeye yer yetmezse dosya eski boyuna döner. */
+static int truncate_nl(vol_t *v, vfs_node_t *node, uint32_t size) {
     fat32_real_file_t *file = (fat32_real_file_t *)node->device_data;
-    if (file->size == 0) return 0;
-    file->size = file->pos_cluster = 0;
-    node->length = 0;
+    uint32_t csize = cluster_bytes(v), old = file->size;
+    if (size == old) return 0;
+    if (size > old) {
+        if (size > (uint64_t)v->clusters * csize) return -ZX_ENOSPC;
+        int r = fill_to(v, node, size);
+        if (r < 0) truncate_nl(v, node, old);
+        return r < 0 ? r : 0;
+    }
+    file->size = node->length = size;
+    file->pos_cluster = 0;
     int r = update_entry(v, file);
     if (r < 0 || !IS_CLUSTER(v, file->first_cluster)) return r;
-    uint32_t rest = chain_next(v, file->first_cluster);
-    if (write_fat(v, file->first_cluster, FAT32_EOF) != 0) return -ZX_EIO;
+    uint32_t last = file->first_cluster;
+    for (uint32_t left = size ? (size - 1) / csize : 0; left; left--) {
+        last = chain_next(v, last);
+        if (!IS_CLUSTER(v, last)) return -ZX_EIO;
+    }
+    uint32_t rest = chain_next(v, last);
+    if (rest == FAT32_EOF) return 0;
+    if (write_fat(v, last, FAT32_EOF) != 0) return -ZX_EIO;
     free_chain(v, rest);
     return 0;
 }
@@ -1051,9 +1073,9 @@ static int op_sync(vfs_node_t *node) {
     return v ? leave(v, 0) : -ZX_EIO;
 }
 
-static int op_truncate(vfs_node_t *node) {
+static int op_truncate(vfs_node_t *node, uint32_t size) {
     vol_t *v = enter(node);
-    return v ? leave(v, truncate_nl(v, node)) : -ZX_EIO;
+    return v ? leave(v, truncate_nl(v, node, size)) : -ZX_EIO;
 }
 
 static int op_create(vfs_node_t *dir, const char *name) {

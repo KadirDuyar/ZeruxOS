@@ -24,7 +24,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define KLOG_BUF_SIZE 16384 /* 16 KB Ring Buffer for Kernel Logs */
+#define KLOG_RING     65536 /* halka: /live/klog okuyan program geciktiğinde satır kaçırmasın */
+#define KLOG_BUF_SIZE 16384 /* dmesg: açılışın ilk, halkanın son bu kadar baytı */
 
 #define LOG_ERR    0
 #define LOG_WARN   1
@@ -37,11 +38,22 @@ void klog_putchar(char c);
 /* Logs the ring buffer to `out`. Returns the number of bytes written. */
 uint32_t klog_dump(char *out, uint32_t max_len);
 
+/* Açılıştan beri pos'uncu bayttan okur (/live/klog): izleyen program hiçbir satırı iki kez almaz.
+ * Halkadan çoktan silinen baytlar '\0' gelir. Okunan bayt; 0 = yeni bir şey yok */
+uint32_t klog_read(uint32_t pos, char *out, uint32_t max);
+
 /* Açılıştan beri ilk KLOG_BUF_SIZE bayt; halka sarsa da durur */
 const char *klog_boot(uint32_t *len);
 
-/* Açılış satırlarını ve dmesg halkasını /disk/fat0/var/log/boot.log dosyasına yazar */
-void klog_flush_to_disk(void);
+/* Yeni satırları /disk/fat0/var/log/boot.log dosyasına ekler (önceki açılışlar: boot-1.log ..).
+ * last: makine kapanıyor ya da yeniden başlıyor. Görevden çağrılır, uyuyabilir */
+void klog_flush_to_disk(int last);
+
+/* Halkanın RAM'deki biçimi. saved: diske inen bayt; check açılışta RAM'in sağlam kaldığını gösterir */
+#define KLOG_MAGIC 0x5A4C4F47u
+typedef struct { uint32_t magic, total, saved, check; char buf[KLOG_RING]; } klog_ring_t;
+/* Diske inmemiş son satırlar (en çok max bayt) | 0: halka geçersiz ya da hepsi diskte */
+uint32_t klog_recover(const klog_ring_t *r, char *out, uint32_t max);
 
 /* ── Seviyeli günlük ─────────────────────────────────────────────────────── */
 void        klog_set_level(int level);

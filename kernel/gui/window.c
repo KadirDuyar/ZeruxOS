@@ -801,9 +801,11 @@ void wm_update(void) {
         int32_t rw = g_windows[i].resize_req_w;
         int32_t rh = g_windows[i].resize_req_h;
         if (rw > 0 && rh > 0) {
-            g_windows[i].resize_req_w = 0;
-            g_windows[i].resize_req_h = 0;
             wm_resize_content(i, rw, rh);
+            /* İsteyen bunun sıfırlanmasını bekler: iş bittikten sonra, arada yeni istek gelmediyse */
+            uint32_t fl = irq_save();
+            if (g_windows[i].resize_req_w == rw && g_windows[i].resize_req_h == rh) g_windows[i].resize_req_w = g_windows[i].resize_req_h = 0;
+            irq_restore(fl);
         }
     }
 

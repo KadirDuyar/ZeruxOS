@@ -24,6 +24,9 @@
 #define ARCH_KSTACK_BASE 0x48000000u
 #define ARCH_USER_BASE   0x50000000u
 #define ARCH_USER_END    0x80000000u
+#define ARCH_DIR_SPAN    ARCH_TABLE_SPAN             /* vmm_dir_entry() NULL ise boş olan alan */
+#define ARCH_MMAP_BASE   ARCH_USER_BASE              /* mmap: heap ile pencere bölgesi arasında, yukarıdan aşağı */
+#define ARCH_MMAP_END    ARCH_USER_END
 #define ARCH_MMIO_MIN    0x80000000u                 /* aygıt belleği bunun altında birebir haritalanamaz */
 
 #define ARCH_STACK_SIZE  0x4000u                     /* kernel yığını */
@@ -71,6 +74,7 @@ void arch_switch(uintptr_t *save_sp, uintptr_t next_sp);
 /* Hiç çalışmamış görevin ilk çerçevesi; dönen değer arch_switch'e verilecek next_sp */
 uintptr_t arch_thread_frame(uintptr_t stack_top, void (*entry)(void), void (*on_return)(void));
 uintptr_t arch_user_frame(uintptr_t stack_top, uintptr_t entry, uintptr_t user_sp);
+void arch_set_tls(uintptr_t base);                   /* gdt.c: Ring 3'ün GS tabanı; Ring 3'e dönüşte yüklenir */
 
 /* ── Sayfa tabloları: sayfa tablosunu gösteren dizin girdisi ────────────── */
 typedef uint32_t arch_dir_entry_t;

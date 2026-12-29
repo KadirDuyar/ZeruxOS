@@ -10,7 +10,7 @@
 #define NEST_MAX  40                 /* iç içe geçme sınırı: derleyicinin kendi özyinelemesi */
 
 enum { S_LOCAL, S_GLOBAL, S_FUNC };
-typedef struct { char name[NAME_MAX]; int kind, type, val; } sym_t;     /* val: ebp'ye uzaklık | adres | işlev sırası */
+typedef struct { char name[NAME_MAX]; int kind, type, val; } sym_t;     /* val: ebp'ye uzaklık | program tabanına uzaklık | işlev sırası */
 typedef struct { char name[NAME_MAX]; int ret, n, any, at, param[PARAM_MAX]; } func_t;
 
 static sym_t  g_syms[SYM_MAX];
@@ -147,7 +147,7 @@ static val_t expr(void) {
 
 static val_t call(int index) {
     int at, n = 0;
-    E(0x81, 0xEC);                                                      /* sub esp, bağımsız değişkenler */
+    W(0x81, 0xEC);                                                      /* sub esp, bağımsız değişkenler */
     at = g_code_n;
     put32(0);
     for (; g_tok != ')'; n++) {
@@ -155,19 +155,20 @@ static val_t call(int index) {
         val_t v = rvalue(assign());
         if (n < g_funcs[index].n) convert(v, g_funcs[index].param[n], 0);
         else if (!g_funcs[index].any) die("too many arguments for '%s'", g_funcs[index].name);
-        E(0x89, 0x84, 0x24);
-        put32((uint32_t)n * 4);
+        else if (v.t == INT) widen();                                   /* sistem çağrısı yazmacın tamamına bakar */
+        W(0x89, 0x84, 0x24);
+        put32((uint32_t)(n * WORD));
     }
     lex_next();
     if (n < g_funcs[index].n) die("too few arguments for '%s'", g_funcs[index].name);
-    n *= 4;
+    n *= WORD;
     memcpy(g_code + at, &n, 4);
     if (g_fix_n == FIX_MAX) die("too many calls");
     E(0xE8);
     g_fix[g_fix_n].at = g_code_n;
     g_fix[g_fix_n++].func = index;
     put32(0);
-    E(0x81, 0xC4);
+    W(0x81, 0xC4);
     put32((uint32_t)n);
     return (val_t){ g_funcs[index].ret, 0, 0 };
 }
@@ -186,7 +187,7 @@ static val_t primary(void) {
     if (g_tok == T_STR) {
         v.t = type_make(ARR, CHAR, g_str_len + 1);
         v.lv = 1;
-        load_imm(ro_string(g_str, g_str_len));
+        load_address(ro_string(g_str, g_str_len));
         lex_next();
         return v;
     }
@@ -208,7 +209,7 @@ static val_t primary(void) {
         return call(s->val);
     }
     if (g_tok == '(') die("'%s' is not a function", name);
-    if (s->kind == S_LOCAL) load_local(s->val); else load_imm((uint32_t)s->val);
+    if (s->kind == S_LOCAL) load_local(s->val); else load_address((uint32_t)s->val);
     return (val_t){ s->type, 1, 0 };
 }
 
@@ -219,7 +220,7 @@ static void need_variable(val_t v) {
 /* ++ ve --: eax'te değişkenin adresi var */
 static val_t step(val_t v, int op, int post) {
     need_variable(v);
-    E(0x89, 0xC1);
+    W(0x89, 0xC1);
     val_t old = rvalue(v);
     E(0x50, 0x51, 0x50);                                                /* eski değer; adres; işlemin solu */
     load_imm(1);
@@ -433,8 +434,8 @@ static void init(int t, int at, int global) {
         if (g_str_len > ty->len) die("text is longer than the array");
         if (global) memcpy(g_data + at, g_str, n);                      /* lex sonuna 0 koymaz: aşağıda */
         else {
-            E(0xBE); put32(ro_string(g_str, g_str_len));                /* mov esi; lea edi; mov ecx; rep movsb */
-            E(0x8D, 0xBD); put32((uint32_t)at);
+            W(0xBE); put_word(BASE + ro_string(g_str, g_str_len));      /* mov esi; lea edi; mov ecx; rep movsb */
+            W(0x8D, 0xBD); put32((uint32_t)at);
             E(0xB9); put32((uint32_t)n);
             E(0xF3, 0xA4);
         }
@@ -457,15 +458,15 @@ static void init(int t, int at, int global) {
         store(t);
     } else if (g_tok == T_STR) {
         if (ty->kind != PTR || ty->ref != CHAR) die("number expected, but this is text");
-        uint32_t a = ro_string(g_str, g_str_len);
-        memcpy(g_data + at, &a, 4);
+        uint64_t a = BASE + ro_string(g_str, g_str_len);
+        memcpy(g_data + at, &a, WORD);
         lex_next();
     } else {
         const_t c = const_expr(1);
         if (ty->kind == PTR && (c.is_float || c.i)) die("pointer expected, but this is a number");
         if (t == FLOAT) { float f = (float)c.d; memcpy(g_data + at, &f, 4); }
         else {
-            int v = c.is_float ? (int)c.d : c.i;
+            int64_t v = c.is_float ? (int)c.d : c.i;
             memcpy(g_data + at, &v, ty->size);
         }
     }
@@ -484,23 +485,23 @@ static void variable(int t, const char *name) {
     int size = g_types[t].size, has = open || lex_accept('=');
     if (g_in_func) {
         if (size > FRAME_MAX - g_local) die("local variables are bigger than %d KB; move the array out of the function", FRAME_MAX / 1024);
-        g_local += (size + 3) & ~3;
+        g_local += (size + WORD - 1) & -WORD;
         if (g_local > g_frame) g_frame = g_local;
         declare(name, S_LOCAL, t, -g_local);
         if (has && g_types[t].kind == ARR) {
-            E(0x8D, 0xBD); put32((uint32_t)-g_local);                   /* lea edi; mov ecx; xor eax, eax; rep stosb */
+            W(0x8D, 0xBD); put32((uint32_t)-g_local);                   /* lea edi; mov ecx; xor eax, eax; rep stosb */
             E(0xB9); put32((uint32_t)size);
             E(0x31, 0xC0, 0xF3, 0xAA);
         }
         if (has) init(t, -g_local, 0);
         return;
     }
-    size = (size + 3) & ~3;
+    size = (size + WORD - 1) & -WORD;
     int *used = has ? &g_data_n : &g_bss_n;
     if (size > (has ? DATA_MAX : BSS_MAX) - *used) die("global variables are too big");
     int at = *used;
     *used += size;
-    declare(name, S_GLOBAL, t, (int)((has ? DATA_BASE : BSS_BASE) + (uint32_t)at));
+    declare(name, S_GLOBAL, t, (int)((has ? DATA_AT : BSS_AT) + (uint32_t)at));
     if (has) init(t, at, 1);
 }
 
@@ -758,9 +759,11 @@ static void function(int ret, const char *name) {                       /* '(' o
     g_local = g_frame = 0;
     for (int i = 0; i < f.n; i++) {
         if (!names[i][0]) die("parameter %d has no name", i + 1);
-        declare(names[i], S_LOCAL, f.param[i], 8 + i * 4);
+        declare(names[i], S_LOCAL, f.param[i], (2 + i) * WORD);
     }
-    E(0x55, 0x89, 0xE5, 0x81, 0xEC);                                    /* push ebp; mov ebp, esp; sub esp, yerel */
+    E(0x55);
+    W(0x89, 0xE5);
+    W(0x81, 0xEC);                                                      /* push ebp; mov ebp, esp; sub esp, yerel */
     int frame = g_code_n;
     put32(0);
     block();
@@ -810,8 +813,10 @@ uint32_t parse_finish(void) {
         int rel = at - (g_fix[i].at + 4);
         memcpy(g_code + g_fix[i].at, &rel, 4);
     }
-    uint32_t entry = CODE_BASE + (uint32_t)g_code_n;
-    E(0x8B, 0x04, 0x24, 0x8B, 0x4C, 0x24, 0x04, 0x31, 0xED, 0x51, 0x50);   /* eax = argc, ecx = argv; ebp = 0; push */
+    uint32_t entry = CODE_AT + (uint32_t)g_code_n;
+    W(0x8B, 0x04, 0x24);                                                /* eax = argc, ecx = argv; ebp = 0; push */
+    if (g_m64) E(0x48, 0x8B, 0x4C, 0x24, 0x08); else E(0x8B, 0x4C, 0x24, 0x04);
+    E(0x31, 0xED, 0x51, 0x50);
     call_to(start);
     E(0x50);
     call_to(resolve("exit", 0, g_user_func));

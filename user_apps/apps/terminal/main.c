@@ -73,7 +73,7 @@ static void run_line(const char *line) {
         if (chdir(n > 1 ? w[1] : getenv("HOME") ? getenv("HOME") : "/") < 0) error_line("cd");
         return;
     }
-    if (!strcmp(w[0], "edit") || !strcmp(w[0], "selftest")) {
+    if (!strcmp(w[0], "edit")) {
         scr_puts(tr("This command only works on the UART console.\n"));
         return;
     }

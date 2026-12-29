@@ -3,12 +3,19 @@
  * derleyici de her çalıştığında sınanmış olur. __asm: komut baytları (küçük uçtan, sıfıra kadar). */
 #include "cc.h"
 
+/* __sys(numara, a, b, c): yazmaçları doldurup int 0x80. __sysp aynısıdır, sonucu işaretçidir
+ * sqrt, sin, cos: fld [x]; fsqrt | fsin | fcos; fstp [x] */
+#define SYS32 " { __asm(0x08458B); __asm(0x0C5D8B); __asm(0x104D8B); __asm(0x14558B); __asm(0xC3C980CD); }"
+#define SYS64 " { __asm(0x10458B48); __asm(0x185D8B48); __asm(0x204D8B48); __asm(0x28558B48); __asm(0xC3C980CD); }"
+#define MATH(name, op, load, save) "float " name "(float x) { __asm(" load "); __asm(" op "); __asm(" save "); return x; }"
+#define MATHS(load, save) MATH("sqrt", "0xFAD9", load, save) MATH("sin", "0xFED9", load, save) MATH("cos", "0xFFD9", load, save)
+
+const char RUNTIME_32[] = "int __sys(int n, ...)" SYS32 "char *__sysp(int n, ...)" SYS32 MATHS("0x0845D9", "0x085DD9");
+const char RUNTIME_64[] = "int __sys(int n, ...)" SYS64 "char *__sysp(int n, ...)" SYS64 MATHS("0x1045D9", "0x105DD9");
+
 const char RUNTIME[] =
 "int stdin; int stdout = 1; int stderr = 2;"
 "char __o[512]; int __on; char *__s; char __i[256]; int __ip; int __in; int __back; int __seed = 1;"
-
-/* mov eax,[ebp+8]; ebx,[ebp+12]; ecx,[ebp+16]; edx,[ebp+20]; int 0x80; leave; ret */
-"int __sys(int n, ...) { __asm(0x08458B); __asm(0x0C5D8B); __asm(0x104D8B); __asm(0x14558B); __asm(0xC3C980CD); }"
 
 "int fflush(int f) { int i = 0;"
 "  while (i < __on) { int n = __sys(1, 1, __o + i, __on - i); if (n <= 0) break; i += n; }"
@@ -40,13 +47,9 @@ const char RUNTIME[] =
 "int abs(int n) { return n < 0 ? -n : n; }"
 "void srand(int s) { __seed = s; }"
 "int rand() { __seed = __seed * 1103515245 + 12345; return (__seed >> 16) & 32767; }"
-"void *malloc(int n) { int p; if (n <= 0) return 0; p = __sys(13, (n + 7) & ~7, 0, 0); return p == -1 ? (void *)0 : (void *)p; }"
+"void *malloc(int n) { char *p; if (n <= 0) return 0; p = __sysp(13, (n + 7) & ~7, 0, 0); return p == (char *)-1 ? 0 : p; }"
 "void free(void *p) { }"                                    /* bellek program bitince geri verilir */
 
-/* fld [ebp+8]; fsqrt | fsin | fcos; fstp [ebp+8] */
-"float sqrt(float x) { __asm(0x0845D9); __asm(0xFAD9); __asm(0x085DD9); return x; }"
-"float sin(float x)  { __asm(0x0845D9); __asm(0xFED9); __asm(0x085DD9); return x; }"
-"float cos(float x)  { __asm(0x0845D9); __asm(0xFFD9); __asm(0x085DD9); return x; }"
 "float fabs(float x) { return x < 0 ? -x : x; }"
 
 /* ── Yazma ── */
@@ -70,25 +73,29 @@ const char RUNTIME[] =
 "  if (prec) { char *d = __dec(t + 15, part); int n = prec - strlen(d); *p++ = '.'; while (n-- > 0) *p++ = '0'; strcpy(p, d); }"
 "  else *p = 0;"
 "  return b; }"
-"int __print(char *f, int *a) {"
+/* a: değişken sayıdaki değerlerin yığındaki yeri; her biri bir işaretçi kadar yer tutar */
+"int __print(char *f, char **a) {"
 "  int count = 0; char b[80];"
 "  while (*f) {"
 "    int left = 0, zero = 0, width = 0, prec = -1, c, n; char *s;"
 "    if (*f != '%') { __put(*f++); count++; continue; }"
 "    f++;"
 "    while (*f == '-' || *f == '0') { if (*f == '-') left = 1; else zero = 1; f++; }"
-"    if (*f == '*') { width = *a++; f++; } else while (isdigit(*f)) width = width * 10 + (*f++ - '0');"
+"    if (*f == '*') { width = *(int *)a++; f++; } else while (isdigit(*f)) width = width * 10 + (*f++ - '0');"
 "    if (*f == '.') { f++; prec = 0; while (isdigit(*f)) prec = prec * 10 + (*f++ - '0'); }"
 "    while (*f == 'l') f++;"
 "    c = *f; if (!c) break; f++;"
 "    s = b;"
 "    if (c == '%') { b[0] = c; b[1] = 0; }"
-"    else if (c == 'c') { b[0] = *a++; b[1] = 0; zero = 0; }"
-"    else if (c == 's') { s = (char *)*a++; if (!s) s = \"(null)\"; zero = 0; }"
-"    else if (c == 'd' || c == 'i') { n = *a++; s = __dec(b + 30, n < 0 ? -n : n); if (n < 0) *--s = '-'; }"
-"    else if (c == 'u') s = __dec(b + 30, *a++);"
-"    else if (c == 'x' || c == 'p') s = __hex(b + 30, *a++, 'a');"
-"    else if (c == 'X') s = __hex(b + 30, *a++, 'A');"
+"    else if (c == 'c') { b[0] = *(int *)a++; b[1] = 0; zero = 0; }"
+"    else if (c == 's') { s = *a++; if (!s) s = \"(null)\"; zero = 0; }"
+"    else if (c == 'd' || c == 'i') { n = *(int *)a++; s = __dec(b + 30, n < 0 ? -n : n); if (n < 0) *--s = '-'; }"
+"    else if (c == 'u') s = __dec(b + 30, *(int *)a++);"
+"    else if (c == 'x') s = __hex(b + 30, *(int *)a++, 'a');"
+"    else if (c == 'p') {"
+"      int *q = (int *)a++; char k; s = __hex(b + 30, q[0], 'a');"
+"      if (sizeof(char *) == 8 && q[1]) { while (s > b + 22) *--s = '0'; k = b[22]; s = __hex(b + 22, q[1], 'a'); b[22] = k; } }"
+"    else if (c == 'X') s = __hex(b + 30, *(int *)a++, 'A');"
 "    else if (c == 'f' || c == 'g') s = __flt(b, *(float *)a++, prec < 0 ? 6 : prec);"
 "    else { b[0] = '%'; b[1] = c; b[2] = 0; }"
 "    n = strlen(s); if (c == 's' && prec >= 0 && n > prec) n = prec;"
@@ -99,8 +106,8 @@ const char RUNTIME[] =
 "    while (width-- > 0) { __put(' '); count++; }"
 "  }"
 "  return count; }"
-"int printf(char *f, ...) { __s = 0; return __print(f, (int *)&f + 1); }"
-"int sprintf(char *out, char *f, ...) { int n; __s = out; n = __print(f, (int *)&f + 1); *__s = 0; __s = 0; return n; }"
+"int printf(char *f, ...) { __s = 0; return __print(f, &f + 1); }"
+"int sprintf(char *out, char *f, ...) { int n; __s = out; n = __print(f, &f + 1); *__s = 0; __s = 0; return n; }"
 
 /* ── Okuma ── */
 "int getchar() {"
@@ -112,7 +119,7 @@ const char RUNTIME[] =
 "  while (i < n - 1 && c != '\\n') { c = getchar(); if (c < 0) break; if (c != '\\r') s[i++] = c; }"
 "  if (!i) return 0; s[i] = 0; return s; }"
 "int scanf(char *f, ...) {"
-"  int *a = (int *)&f + 1; int done = 0, c, width, i, kind; char b[64]; char *s;"
+"  char **a = &f + 1; int done = 0, c, width, i, kind; char b[64]; char *s;"
 "  for (; *f; f++) {"
 "    if (isspace(*f)) { do c = getchar(); while (isspace(c)); __unget(c); continue; }"
 "    if (*f != '%') { do c = getchar(); while (isspace(c)); if (c != *f) { __unget(c); return done; } continue; }"
@@ -122,9 +129,9 @@ const char RUNTIME[] =
 "    kind = *f; c = getchar();"
 "    if (kind != 'c') while (isspace(c)) c = getchar();"
 "    if (c < 0) return done ? done : -1;"
-"    if (kind == 'c') { *(char *)*a++ = c; done++; continue; }"
+"    if (kind == 'c') { s = *a++; *s = c; done++; continue; }"
 "    if (kind == 's') {"
-"      s = (char *)*a++; i = 0;"
+"      s = *a++; i = 0;"
 "      while (c >= 0 && !isspace(c) && (!width || i < width)) { s[i++] = c; c = getchar(); }"
 "      s[i] = 0; __unget(c); done++; continue; }"
 "    i = 0;"

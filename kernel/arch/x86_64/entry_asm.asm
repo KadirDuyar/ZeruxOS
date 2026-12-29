@@ -84,6 +84,13 @@ irq_stub_%[i]:
   %assign i i + 1
 %endrep
 
+; ── Çekirdekler arası kesme (smp.h: VEC_IPI) ───────────────────────────────
+global smp_ipi_stub
+smp_ipi_stub:
+    push 0
+    push 0xF0
+    jmp irq_common
+
 ; ── int 0x80 ───────────────────────────────────────────────────────────────
 global syscall_stub
 syscall_stub:
@@ -119,9 +126,7 @@ enter_usermode_asm:
     mov eax, 0x23
     mov ds, ax
     mov es, ax
-    xor eax, eax
-    mov fs, ax
-    mov gs, ax
+    xor eax, eax                        ; FS'e dokunulmaz: tabanı (TLS) görev geçişinde yazıldı
     xor ebx, ebx
     xor ecx, ecx
     xor edx, edx

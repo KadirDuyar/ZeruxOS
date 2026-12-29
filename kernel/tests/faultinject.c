@@ -98,7 +98,7 @@ static void bad_irq_loop(registers_t *r) { (void)r; for (;;) cpu_relax(); }
 static void rtc_lockup(void) { rtc_irq_on(bad_irq_loop); }
 static void bad_lockup(void) { cpu_cli(); for (;;) cpu_relax(); }
 
-static void bad_env(void) { task_get_current()->env_block = (char *)BAD_ADDR; }
+static void bad_env(void) { task_get_current()->proc->env_block = (char *)BAD_ADDR; }
 
 static vfs_node_ops_t g_bad_ops;
 static void bad_nested(void) {
@@ -106,7 +106,7 @@ static void bad_nested(void) {
     g_bad_ops.close = (void *)BAD_ADDR;
     n->flags = VFS_PIPE;
     n->ops = &g_bad_ops;
-    task_get_current()->fds[0] = vfs_alloc_fd(n, 0);
+    task_get_current()->proc->fds[0] = vfs_alloc_fd(n, 0);
     *(volatile uint32_t *)BAD_ADDR = 1;            /* ilk hata; temizlik sirasinda ikincisi gelir */
 }
 

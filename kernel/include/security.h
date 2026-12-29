@@ -84,8 +84,9 @@ int      sec_data_dir(const char *user, const char *app, char *out, uint32_t max
  * Tablolar bütün sistemde ortaktır. system dışındaki bir kullanıcı en çok kendi payını, hepsi
  * birlikte en çok ALL kadarını alır; kalan yer system'in ve kernel'indir. */
 #define SEC_USER_PROCS    64
-#define SEC_USER_FILES   128
-#define SEC_ALL_FILES    192         /* VFS_MAX_FDS: 256 */
+#define SEC_USER_THREADS 512         /* 32 bitte 4096 kernel yığını vardır */
+#define SEC_USER_FILES  1280
+#define SEC_ALL_FILES   1664         /* VFS_MAX_FDS: 2048 */
 #define SEC_USER_SOCKETS  32
 #define SEC_ALL_SOCKETS   48         /* MAX_BSD_SOCKETS: 64 */
 #define SEC_USER_EVENTS    8

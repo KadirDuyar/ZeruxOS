@@ -22,6 +22,8 @@
 #include "http.h"
 #include <poll.h>
 #include <sys/stat.h>
+#include <pthread.h>
+#include <sys/mman.h>
 
 static int g_pass = 0, g_fail = 0;
 
@@ -189,7 +191,198 @@ static int run_self(const char *mode);
 #define USER_SPAN   0x30000000
 #endif
 
+/* Ondalıklı hesap: aynı girdi, araya başka programlar girse de aynı sonucu vermeli */
+static __attribute__((noinline)) double chaos(double x) {
+    for (int i = 0; i < 2000000; i++) x = 3.9 * x * (1.0 - x);
+    return x;
+}
+
+static int child_float(void) {
+    int pid = getpid();
+#if __SIZEOF_POINTER__ == 8
+    char slot[16] __attribute__((aligned(16)));
+    unsigned csr, back = 0, high = 0;
+    unsigned long long first[2] __attribute__((aligned(16)));
+    __asm__ volatile ("movaps %%xmm15, %0; stmxcsr %1" : "=m"(first), "=m"(csr));
+    if (first[0] || first[1] || csr != 0x1F80) return 2;                       /* önceki programdan iz kaldı */
+    __asm__ volatile ("movaps %%xmm0, %0" : "=m"(slot));                       /* yığın 16 bayt hizalı değilse program ölür */
+    for (int i = 0; i < 20; i++) {
+        int num = SYS_SLEEP;
+        __asm__ volatile ("movd %3, %%xmm15; pshufd $0, %%xmm15, %%xmm15; int $0x80; movd %%xmm15, %1; psrldq $12, %%xmm15; movd %%xmm15, %2"
+                          : "+a"(num), "=r"(back), "=r"(high) : "r"(pid + i), "b"((intptr_t)5) : "memory", "cc", "xmm15");
+        if ((int)back != pid + i || (int)high != pid + i) return 3;
+    }
+#endif
+    double seed = 1.0 / (pid + 2), a = chaos(seed), b = chaos(seed);
+    return a == b && a > 0.0 && a < 1.0 && (int)(seed * (pid + 2) * 1000.0 + 0.5) == 1000 ? 7 : 4;
+}
+
+#define ANON (MAP_PRIVATE | MAP_ANONYMOUS)
+static char *map_new(size_t len, int prot) {
+    char *p = mmap(0, len, prot, ANON, -1, 0);
+    return p == MAP_FAILED ? 0 : p;
+}
+
+static const unsigned char RETURN_42[] = { 0xB8, 42, 0, 0, 0, 0xC3 };      /* mov eax, 42; ret: iki mimaride aynı */
+
+/* Yasak erişimler: her biri yalnızca bu alt işlemi bitirmeli. 0 döner: hata yakalanmadı */
+static int child_map(char what) {
+    volatile char *p = map_new(3 * 4096, PROT_READ | PROT_WRITE);
+    if (!p) return 1;
+    p[4096] = 5;
+    switch (what) {
+        case 'n': return mprotect((char *)p + 4096, 4096, PROT_NONE) ? 2 : p[4096] * 0;       /* kapatılan dolu sayfa */
+        case 'e': p = map_new(4096, PROT_NONE); return p ? p[0] * 0 : 3;                       /* hiç açılmamış sayfa */
+        case 'r': if (mprotect((char *)p, 3 * 4096, PROT_READ)) return 4; p[4096] = 6; return 0;
+        case 'l': if (mprotect((char *)p, 3 * 4096, PROT_READ)) return 4; if (p[0]) return 5; p[0] = 6; return 0;   /* dokunulmamış */
+        case 'u': if (munmap((char *)p + 4096, 4096) || (p[0] = p[8192] = 1) != 1) return 6; return p[4096] * 0;
+        case 'x': memcpy((char *)p, RETURN_42, sizeof(RETURN_42)); ((int (*)(void))(uintptr_t)p)(); return 0;      /* veri çalışmaz (NX) */
+        case 'k': return 7;                                                                    /* bölgesini bırakmadan biter */
+    }
+    return 8;
+}
+
+/* Paylaşılan bellekte sırayla sayar: çift sayıda ana program, tek sayıda çocuk artırır */
+enum { SHM_TURNS = 400 };
+/* Çok açık dosya: tablo büyür, sınırda durur, çocuğa geçer, kapanınca boşalır */
+static void test_many_fds(void) {
+    int fd = open("/wire/null", O_WRONLY), pfd[2], st = -1, d, top = fd, opened = 0;
+    int ok = fd >= 0 && fd < 16 && pipe(pfd) == 0 && dup2(pfd[1], 1000) == 1000 && dup2(fd, 1024) < 0 && errno == EBADF;
+    const char *av[] = { "systest", "child-fds", 0 };
+    char got[4] = "";
+    int pid = spawnvp("systest", av);
+    check(ok && pid > 0 && wait_pid(pid, &st) == pid && st == 0 && read(pfd[0], got, 2) == 2 && !memcmp(got, "ok", 2), "fd: 1000 numarali fd cocuga gecer");
+    struct pollfd pf[40];
+    for (int i = 0; i < 40; i++) pf[i] = (struct pollfd){ i < 39 ? 900 + i : 1000, POLLOUT, 0 };
+    ok = poll(pf, 40, 0) == 40 && pf[0].revents == POLLNVAL && pf[39].revents == POLLOUT;
+    check(ok && close(1000) == 0 && write(1000, "x", 1) < 0 && errno == EBADF, "fd: poll 16'dan cok fd bekler, kapanan fd gecersizdir");
+    for (int i = 0; i < 600; i++) {                        /* her biri ayrı açık dosya */
+        if ((d = open("/wire/zero", O_RDONLY)) < 0) break;
+        top = d;
+        opened++;
+    }
+    while ((d = dup(fd)) >= 0) top = d;
+    ok = opened == 600 && errno == EMFILE && top == 1023 && read(500, got, 1) == 1 && got[0] == 0 && write(1023, "x", 1) == 1;
+    if (!check(ok, "fd: 1024 dosya acilir, fazlasi EMFILE")) printf("       acilan %d, son %d, errno %d\n", opened, top, errno);
+    for (int i = 3; i < 1024; i++) if (i != fd && i != pfd[0] && i != pfd[1] && i > pfd[1]) close(i);
+    d = dup(fd);
+    check(d >= 0 && d < 16 && close(d) == 0, "fd: kapananlar yeniden kullanilir");
+    close(pfd[0]); close(pfd[1]); close(fd);
+}
+
+/* pread, pwrite ve ftruncate: dosyanın bellekteki kopyasıyla karşılaştırılır */
+static int file_model(int fd, int max, int rounds) {
+    static unsigned char want[40000], got[40000], buf[5000];
+    unsigned s = 7;
+    int size = 0, bad = 0;
+    memset(want, 0, sizeof(want));
+    lseek(fd, 3, SEEK_SET);
+    for (int i = 0; i < rounds && !bad; i++) {
+        s = s * 1103515245u + 12345u;
+        int at = (int)((s >> 8) % (unsigned)max), n = (int)((s >> 4) % sizeof(buf)) + 1;
+        if (n > max - at) n = max - at;
+        if (s >> 30 == 0) {
+            if (ftruncate(fd, at) != 0) bad = 1;
+            if (at < size) memset(want + at, 0, (size_t)(size - at));
+            size = at;
+        } else {
+            memset(buf, i + 1, (size_t)n);
+            if (pwrite(fd, buf, n, at) != n) bad = 2;
+            memcpy(want + at, buf, (size_t)n);
+            if (at + n > size) size = at + n;
+        }
+        if (!bad && (pread(fd, got, max, 0) != size || memcmp(got, want, (size_t)size))) bad = 3;
+        if (!bad && at < size && (pread(fd, got, 100, at) != (size - at < 100 ? size - at : 100) || got[0] != want[at])) bad = 4;
+        if (bad) printf("       adim %d: hata %d (yer %d, boy %d, errno %d)\n", i, bad, at, size, errno);
+    }
+    return !bad && lseek(fd, 0, SEEK_CUR) == 3 && lseek(fd, 0, SEEK_END) == size;
+}
+
+static void test_pio(void) {
+    static const char NAME[] = "/disk/fat0/pio.tmp";
+    int fd = open(NAME, O_RDWR | O_CREAT | O_TRUNC), mem = memfd_create("pio", 0), pfd[2];
+    char b[8];
+    check(fd >= 0 && file_model(fd, 40000, 150), "pread/pwrite/ftruncate: diskte 150 rastgele islem");
+    check(mem >= 0 && file_model(mem, 40000, 400), "pread/pwrite/ftruncate: memfd'de 400 rastgele islem");
+    int ok = ftruncate(fd, 12345) == 0 && close(fd) == 0 && (fd = open(NAME, O_RDONLY)) >= 0 && lseek(fd, 0, SEEK_END) == 12345;
+    check(ok && ftruncate(fd, 0) < 0 && errno == EINVAL && pwrite(fd, "x", 1, 0) < 0 && errno == EBADF, "ftruncate: boy diskte kalir, salt okunur dosya degismez");
+    close(fd);
+    fd = open(NAME, O_RDWR);
+    ok = ftruncate(fd, 0x7FFFFFFF) < 0 && errno == ENOSPC && lseek(fd, 0, SEEK_END) == 12345 && ftruncate(fd, -1) < 0 && errno == EINVAL;
+    check(ok && pread(fd, b, 1, -1) < 0 && errno == EINVAL && pread(fd, b, 8, 12345) == 0 && pread(fd, (void *)(uintptr_t)KERNEL_ADDR, 8, 0) < 0 && errno == EFAULT,
+          "ftruncate/pread: sigmayan boy ve bozuk istek reddedilir");
+    ok = pipe(pfd) == 0 && pread(pfd[0], b, 1, 0) < 0 && errno == ESPIPE && pwrite(pfd[1], b, 1, 0) < 0 && errno == ESPIPE && pread(1000, b, 1, 0) < 0 && errno == EBADF;
+    check(ok && ftruncate(pfd[1], 0) < 0 && errno == EINVAL, "pread/pwrite: boruda yer olmaz");
+    close(pfd[0]); close(pfd[1]); close(fd); close(mem);
+    check(unlink(NAME) == 0, "pread/pwrite: deneme dosyasi silindi");
+}
+
+static void test_random(void) {
+    static unsigned char a[1000], b[1000];
+    int same = 0, fd = open("/wire/random", O_RDONLY);
+    int ok = getrandom_all(a, sizeof(a)) == 0 && read(fd, b, sizeof(b)) == (int)sizeof(b);
+    for (int i = 0; i < 1000; i++) same += a[i] == b[i];
+    check(ok && same < 40, "rastgele: cagri ve /wire/random farkli bayt verir");      /* beklenen 4 */
+    close(fd);
+    check(syscall3(ZX_SYS_RANDOM, KERNEL_ADDR, 16, 0) == -EFAULT && syscall3(ZX_SYS_RANDOM, (intptr_t)a, 257, 0) == -EINVAL &&
+          syscall3(ZX_SYS_RANDOM, (intptr_t)a, 16, 2) == -EINVAL && syscall3(ZX_SYS_RANDOM, 0, 0, 0) == 0 && syscall3(ZX_SYS_RANDOM, (intptr_t)a, 256, 1) == 256,
+          "rastgele: gecersiz adres, boy ve bayrak reddedilir");
+}
+
+static void test_clock(void) {
+    enum { N = 5000 };
+    uint64_t last = uptime_ns(), first;
+    int back = 0, steps = 0, off = 0;
+    for (int i = 0; i < N; i++) {
+        int before = uptime_ms();
+        uint64_t now = uptime_ns();
+        int after = uptime_ms();
+        if (now < last) back++;
+        if (now != last) steps++;
+        if (now < before * 1000000ull || now >= (after + 10) * 1000000ull) off++;
+        last = now;
+    }
+    if (!check(!back && !off && steps > N / 2, "saat: ns geri gitmez, ms ile uyumlu, 10 ms'den ince")) printf("       geri %d, uyumsuz %d, adim %d/%d\n", back, off, steps, N);
+    first = uptime_ns();
+    sleep(200);
+    uint32_t d = (uint32_t)(uptime_ns() - first) / 1000u;
+    if (!check(d >= 190000u && d < 1000000u, "saat: 200 ms uyku ns ile de 200 ms")) printf("       %u us\n", d);
+    check(syscall2(ZX_SYS_TIME, ZX_TIME_NS, 8) == -EFAULT, "saat: gecersiz adres EFAULT");
+}
+
+static int shm_count(volatile int *turn, int odd) {
+    for (int now; (now = *turn) < SHM_TURNS; ) {
+        if ((now & 1) != odd) { if (futex_wait(turn, now, 5000) == -ETIMEDOUT) return 0; continue; }
+        *turn = now + 1;
+        futex_wake(turn, 1);
+    }
+    return 1;
+}
+
+static int child_shm(int fd) {
+    char *p = mmap(0, 3 * 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED || strcmp(p + 4096, "ana") || close(fd)) return 1;
+    strcpy(p + 8192, "cocuk");
+    return shm_count((volatile int *)(uintptr_t)p, 1) ? 7 : 2;
+}
+
 static int child_main(const char *mode) {
+    if (!strcmp(mode, "child-float")) return child_float();
+    if (!strcmp(mode, "child-fds")) return write(1000, "ok", 2) != 2 || write(1001, "x", 1) >= 0;
+#if __SIZEOF_POINTER__ == 8
+    if (!strcmp(mode, "child-exec")) {                     /* yazmacı doldurup yerini başka programa bırakır */
+        const char *av[] = { "systest", "child-float", 0 };
+        __asm__ volatile ("pcmpeqd %%xmm15, %%xmm15" : : : "xmm15");
+        execvp("systest", av);
+        return 1;
+    }
+    if (!strcmp(mode, "child-fpe")) {                      /* sıfıra bölme hatasını açar ve böler */
+        unsigned csr = 0x1D80;
+        double one = 1.0, zero = 0.0;
+        __asm__ volatile ("ldmxcsr %1; divsd %2, %0" : "+x"(one) : "m"(csr), "x"(zero));
+        return one > 0.0;
+    }
+#endif
     if (!strcmp(mode, "child-dns")) return fake_dns();
     if (!strcmp(mode, "child-http")) return fake_http();
     if (!strcmp(mode, "child-exit")) return malloc(16) ? 7 : 8;   /* heap ilk andan itibaren hazır olmalı */
@@ -207,6 +400,8 @@ static int child_main(const char *mode) {
         if (mode[6] == 'f' && syscall3(22, a, 1024 * 4096, 0) == 0) *(volatile char *)a = 1;
         return 7;
     }
+    if (!strncmp(mode, "child-map", 9)) return child_map(mode[9]);
+    if (!strncmp(mode, "child-shm", 9)) return child_shm(atoi(mode + 9));
     if (!strcmp(mode, "child-dial")) {                     /* 8099'a bağlanıp kapatır */
         int s = dial(8099);
         if (s < 0) return 1;
@@ -310,7 +505,7 @@ static void test_bad_pointers(void) {
     int fd = open("/wire/zero", O_RDONLY);
     check(fd >= 0 && read(fd, heap, 64) < 0, "syscall: read() kernel heap'ine yazamaz");
     if (fd >= 0) close(fd);
-    check(syscall0(63) < 0 && syscall0(9999) < 0 && syscall0(-1) < 0, "syscall: tanimsiz numaralar reddedilir");
+    check(syscall0(ZX_SYS_MAX - 1) < 0 && syscall0(ZX_SYS_MAX) < 0 && syscall0(9999) < 0 && syscall0(-1) < 0, "syscall: tanimsiz numaralar reddedilir");
 }
 
 /* Syscall sınırları: her satır, kernel'in kendi belleğine yazdırılabildiği ya da
@@ -372,6 +567,304 @@ static void test_lazy_memory(void) {
     char *b = (char *)syscall3(X_VALLOC, 0, big * 4096, 0);
     check((intptr_t)a > 0 && (intptr_t)b < 0, "bellek: dokunulmasa da RAM'den cogu soz verilmez");
     if ((intptr_t)a > 0) syscall3(X_VFREE, (intptr_t)a, big * 4096, 0);
+}
+
+/* ── mmap / munmap / mprotect ── */
+
+static int page_readable(int null, const char *p) { return write(null, p, 1) == 1; }        /* kernel'in gözünden: programı bitirmeden */
+
+static void test_mmap(void) {
+    enum { P = 4096 };
+    int before = meminfo("Free Pages"), owed = meminfo("Reserved Pages"), ok;
+    int null = open("/wire/null", O_WRONLY), zero = open("/wire/zero", O_RDONLY);
+#if __SIZEOF_POINTER__ == 8
+    size_t huge = (size_t)19 << 30;                          /* Firefox'un ilk anda ayırdığı kadar */
+#else
+    size_t huge = (size_t)300 << 20;
+#endif
+    char *big = map_new(huge, PROT_NONE), *mid = big + (huge / 2 & ~(size_t)4095);
+    int used = before - meminfo("Free Pages");
+    if (!check(big && used < 256 && meminfo("Reserved Pages") == owed, "mmap: dev bos alan (PROT_NONE) RAM harcamaz")) {
+        printf("       %d sayfa gitti\n", used);
+        if (!big) return;
+    }
+    check(!page_readable(null, mid) && read(zero, mid, 1) < 0, "mmap: PROT_NONE alana kernel de yazmaz");
+    ok = mprotect(mid, 256 * P, PROT_READ | PROT_WRITE) == 0;
+    for (int i = 0; ok && i < 256; i++) { ok = mid[i * P] == 0; mid[i * P] = (char)i; }
+    check(ok && !page_readable(null, mid - 1) && !page_readable(null, mid + 256 * P), "mmap: dev alanin ortasindan 1 MB acildi");
+    ok = mprotect(mid, 256 * P, PROT_NONE) == 0 && !page_readable(null, mid + P) && mprotect(mid, 256 * P, PROT_READ) == 0;
+    for (int i = 0; ok && i < 256; i++) ok = mid[i * P] == (char)i;
+    check(ok && read(zero, mid, 1) < 0 && errno == EFAULT, "mprotect: kapatip acinca icerik duruyor, salt okunura kernel yazmaz");
+    check(munmap(big, huge) == 0 && !page_readable(null, mid) && mprotect(mid, P, PROT_READ) < 0 && errno == ENOMEM, "munmap: dev alan bir kerede birakildi");
+#if __SIZEOF_POINTER__ == 8
+    check(!map_new((size_t)1 << 44, PROT_READ | PROT_WRITE) && errno == ENOMEM && (big = map_new((size_t)1 << 44, PROT_NONE)) &&
+          munmap(big, (size_t)1 << 44) == 0, "mmap: 16 TB yazilabilir istenemez, bos ayrilir ve hemen birakilir");
+#endif
+
+    /* Yerleşim ve hatalar */
+    char *a = map_new(8 * P, PROT_READ | PROT_WRITE);
+    if (!check(a != 0, "mmap: 8 sayfa")) return;
+    memset(a, 'a', 8 * P);
+    char *f = mmap(a + 2 * P, 2 * P, PROT_READ | PROT_WRITE, ANON | MAP_FIXED, -1, 0);
+    check(f == a + 2 * P && f[0] == 0 && f[2 * P - 1] == 0 && a[2 * P - 1] == 'a' && a[4 * P] == 'a', "mmap: MAP_FIXED yalnizca kendi yerini sifirlar");
+    check(mmap(a + P, P, PROT_READ, ANON | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED && errno == EEXIST && a[P] == 'a', "mmap: MAP_FIXED_NOREPLACE dolu yere yazmaz");
+    ok = munmap(a + 5 * P, P - 7) == 0 && munmap(a + 5 * P, P) == 0;                           /* uzunluk yuvarlanır, boş yer yine 0 */
+    check(ok && a[5 * P - 1] == 'a' && a[6 * P] == 'a' && !page_readable(null, a + 5 * P), "munmap: ortadan bir sayfa");
+    check(mprotect(a, 8 * P, PROT_READ) < 0 && errno == ENOMEM && (a[0] = 'b') == 'b', "mprotect: arasi bos araligi reddeder, bir sey degismez");
+    check(mmap(a + 5 * P, P, PROT_READ | PROT_WRITE, ANON, -1, 0) == a + 5 * P && !a[5 * P] && mprotect(a, 8 * P, PROT_READ | PROT_WRITE) == 0,
+          "mmap: onerilen bos adres kullanilir, bosluk kapaninca bolge birlesir");
+    char *c = mmap(a, P, PROT_READ, ANON, -1, 0);
+    check(c != MAP_FAILED && c != a && a[0] == 'b' && munmap(c, P) == 0, "mmap: dolu yer onerilirse baska yer verilir");
+    ok = mmap(0, 0, PROT_READ, ANON, -1, 0) == MAP_FAILED && mmap(a + 1, P, PROT_READ, ANON | MAP_FIXED, -1, 0) == MAP_FAILED &&
+         mmap(0, P, 8, ANON, -1, 0) == MAP_FAILED && mmap(0, (size_t)-1, PROT_NONE, ANON, -1, 0) == MAP_FAILED &&
+         mmap((void *)KERNEL_ADDR, P, PROT_READ, ANON | MAP_FIXED, -1, 0) == MAP_FAILED && mmap((void *)KERNEL_HEAP, P, PROT_READ, ANON | MAP_FIXED, -1, 0) == MAP_FAILED &&
+         mmap(0, P, PROT_READ, MAP_PRIVATE, null, 0) == MAP_FAILED && errno == ENODEV && mmap(0, P, PROT_READ, MAP_PRIVATE, 15, 0) == MAP_FAILED && errno == EBADF &&
+         mmap(0, P, PROT_READ, MAP_SHARED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0) == MAP_FAILED && errno == EINVAL && syscall1(ZX_SYS_MMAP, KERNEL_ADDR) == -EFAULT;
+    check(ok, "mmap: gecersiz istekler reddedilir");
+    char *code = (char *)((uintptr_t)&test_mmap & ~(uintptr_t)4095);
+    int here = 0;
+    check(munmap(code, P) < 0 && munmap((char *)((uintptr_t)&here & ~(uintptr_t)4095), P) < 0 && mprotect(code, P, PROT_READ | PROT_WRITE) < 0 &&
+          munmap((void *)KERNEL_HEAP, P) < 0 && munmap(a, (size_t)-1) < 0 && munmap(a + 1, P) < 0 && mprotect(a, (size_t)-4096, PROT_READ) < 0,
+          "munmap, mprotect: program kodu, yigin ve kernel disarida");
+    check(munmap(a, 8 * P) == 0, "munmap: parcali bolge tek seferde");
+
+    /* JavaScript derleyicisinin yaptığı: yaz, çalıştırılabilir yap, çalıştır */
+    ok = (a = map_new(P, PROT_READ | PROT_WRITE)) != 0;
+    for (int i = 1; ok && i <= 200; i++) {
+        memcpy(a, RETURN_42, sizeof(RETURN_42));
+        a[1] = (char)(i % 100);
+        ok = mprotect(a, P, PROT_READ | PROT_EXEC) == 0 && ((int (*)(void))(uintptr_t)a)() == i % 100 && mprotect(a, P, PROT_READ | PROT_WRITE) == 0;
+    }
+    check(ok && munmap(a, P) == 0, "mprotect: 200 kez yaz, calistirilabilir yap, calistir");
+
+    /* Heap ile bölgeler birbirine giremez */
+    ok = (a = map_new(4 * P, PROT_READ | PROT_WRITE)) != 0;
+    char *top = sbrk(0);
+    if (ok && a > top && (uintptr_t)(a - top) < 0x7FFFFFFFu) {
+        memset(a, 'k', 4 * P);
+        ok = sbrk((int)(a - top) + 1) == (void *)-1 && syscall3(X_VALLOC, (intptr_t)a + 4 * P, P, 0) < 0 && syscall3(X_VALLOC, (intptr_t)a, P, 0) < 0;
+    }
+    check(ok && sbrk(0) == top && munmap(a, 4 * P) == 0, "mmap: heap buyurken bolgeye girmez");
+
+    static const struct { const char *mode, *what; } BAD[] = {
+        { "child-mapn", "mprotect: kapatilan sayfaya dokunan program biter" }, { "child-mape", "mmap: PROT_NONE alana dokunan program biter" },
+        { "child-mapr", "mprotect: salt okunur sayfaya yazan program biter" }, { "child-mapl", "mprotect: dokunulmamis salt okunur sayfa okunur, yazan biter" },
+        { "child-mapu", "munmap: birakilan sayfaya dokunan program biter" },
+#if __SIZEOF_POINTER__ == 8
+        { "child-mapx", "mmap: veri sayfasindan kod calismaz" },
+#endif
+    };
+    for (unsigned i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) check(run_self(BAD[i].mode) == -1, BAD[i].what);
+    check(run_self("child-mapk") == 7 && meminfo("Reserved Pages") == owed, "mmap: bolgesini birakmadan biten program sozunu geri verdi");
+    close(null);
+    close(zero);
+}
+
+/* Dosyadan özel eşleme */
+static void test_mmap_file(void) {
+    enum { P = 4096, SIZE = 5 * P + 777 };
+    static const char PATH[] = "/disk/fat0/mmap.tst", BIG[] = "/disk/fat0/bin/systest.elf";
+    static char want[SIZE], buf[4096];
+    int fd = open(PATH, O_CREAT | O_RDWR | O_TRUNC), ok;
+    for (int i = 0; i < SIZE; i++) want[i] = (char)(i * 7 + i / P);
+    memcpy(want + 2 * P, RETURN_42, sizeof(RETURN_42));
+    if (!check(fd >= 0 && write(fd, want, SIZE) == SIZE && lseek(fd, 100, SEEK_SET) == 100, "mmap dosya: deneme dosyasi")) return;
+
+    char *a = mmap(0, SIZE, PROT_READ, MAP_PRIVATE, fd, 0), *b = mmap(0, 100 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 3 * P);
+    ok = a != MAP_FAILED && b != MAP_FAILED && !memcmp(a, want, SIZE);
+    for (int i = SIZE; ok && i < 6 * P; i++) ok = a[i] == 0;
+    check(ok && lseek(fd, 0, SEEK_CUR) == 100, "mmap dosya: icerik ayni, sonrasi sifir, dosyanin yeri degismedi");
+    ok = b != MAP_FAILED && !memcmp(b, want + 3 * P, SIZE - 3 * P) && b[3 * P] == 0 && b[100 * P - 1] == 0;
+    if (ok) memset(b, 'x', 4 * P);
+    check(ok && a[3 * P] == want[3 * P] && lseek(fd, 3 * P, SEEK_SET) == 3 * P && read(fd, buf, P) == P && !memcmp(buf, want + 3 * P, P),
+          "mmap dosya: ortasindan esleme; yazilan dosyaya ve oteki eslemeye gecmez");
+
+    char *f = mmap(0, 6 * P, PROT_READ | PROT_WRITE, ANON, -1, 0);
+    ok = f != MAP_FAILED && mmap(f + P, P, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, fd, 2 * P) == f + P;
+    check(ok && ((int (*)(void))(uintptr_t)(f + P))() == 42 && f[0] == 0 && f[2 * P] == 0 && munmap(f, 6 * P) == 0, "mmap dosya: MAP_FIXED ile kod esleyip calistirma");
+
+    int wr = open(PATH, O_WRONLY), dir = open("/disk/fat0", O_RDONLY);
+    ok = mmap(0, P, PROT_READ, MAP_PRIVATE, wr, 0) == MAP_FAILED && errno == EACCES && mmap(0, P, PROT_READ, MAP_PRIVATE, dir, 0) == MAP_FAILED && errno == ENODEV &&
+         mmap(0, P, PROT_READ, MAP_PRIVATE, fd, 5) == MAP_FAILED && errno == EINVAL && mmap(0, P, PROT_READ, MAP_SHARED, fd, 0) == MAP_FAILED && errno == EOPNOTSUPP;
+    close(wr);
+    close(dir);
+    check(ok, "mmap dosya: salt yazilir, dizin, egri yer ve MAP_SHARED reddedilir");
+    close(fd);
+    unlink(PATH);
+    check(a != MAP_FAILED && !memcmp(a, want, SIZE) && munmap(a, SIZE) == 0 && munmap(b, 100 * P) == 0, "mmap dosya: dosya kapanip silinse de esleme durur");
+
+    /* Büyük dosya: 64 KB'lık parçaların birleştiği yerler */
+    fd = open(BIG, O_RDONLY);
+    int size = lseek(fd, 0, SEEK_END), n = 0, r;
+    a = mmap(0, (size_t)size, PROT_READ, MAP_PRIVATE, fd, 0);
+    lseek(fd, 0, SEEK_SET);
+    while (a != MAP_FAILED && (r = read(fd, buf, sizeof(buf))) > 0 && !memcmp(a + n, buf, (size_t)r)) n += r;
+    check(size > 100000 && n == size && munmap(a, (size_t)size) == 0, "mmap dosya: programin kendi dosyasi, bayt bayt ayni");
+    int before = meminfo("Free Pages"), owed = meminfo("Reserved Pages");
+    for (n = 0; n < 50 && (a = mmap(0, 40 * P, PROT_READ, MAP_PRIVATE, fd, 0)) != MAP_FAILED && !munmap(a, 40 * P); n++) { }
+    close(fd);
+    int lost = before - meminfo("Free Pages");
+    if (!check(n == 50 && meminfo("Reserved Pages") == owed && lost <= 2, "mmap dosya: 50 kez esle ve birak, sizinti yok")) printf("       %d sayfa eksik\n", lost);
+}
+
+/* 100.000 rastgele işlem. Her sayfanın durumu ve içeriği ayrıca tutulur, kernel'in gözünden denenir */
+/* Paylaşılan bellek: memfd_create + MAP_SHARED */
+static void test_shm(void) {
+    enum { P = 4096 };
+    static char buf[P];
+    int before = meminfo("Free Pages"), owed = meminfo("Reserved Pages"), st = 0, ok;
+    int fd = memfd_create("deneme", 0);
+    if (!check(fd >= 0 && ftruncate(fd, 2 * P + 100) == 0 && lseek(fd, 0, SEEK_END) == 2 * P + 100, "ortak bellek: dosya")) return;
+    char *a = mmap(0, 3 * P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0), *b = mmap(0, P, PROT_READ, MAP_SHARED, fd, P);
+    if (!check(a != MAP_FAILED && b != MAP_FAILED && !a[0] && !a[3 * P - 1], "ortak bellek: iki esleme, sifirli")) return;
+    strcpy(a + P, "ana");
+    ok = !strcmp(b, "ana") && lseek(fd, P, SEEK_SET) == P && read(fd, buf, 4) == 4 && !strcmp(buf, "ana") && write(fd, "yaz", 3) == 3 && !memcmp(a + P + 4, "yaz", 3);
+    check(ok, "ortak bellek: eslemeler, read ve write ayni sayfayi gorur");
+    char *own = mmap(0, 2 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    ok = own != MAP_FAILED && !strcmp(own + P, "ana");
+    if (ok) own[P] = 'x';
+    check(ok && a[P] == 'a' && munmap(own, 2 * P) == 0, "ortak bellek: MAP_PRIVATE kopyadir");
+
+    char mode[24];
+    snprintf(mode, sizeof(mode), "child-shm%d", fd);
+    const char *av[] = { "systest", mode, 0 };
+    int pid = spawnvp("systest", av);
+    ok = pid > 0 && shm_count((volatile int *)(uintptr_t)a, 0);
+    ok = pid > 0 && wait_pid(pid, &st) == pid && st == 7 && ok;
+    check(ok && !strcmp(a + 2 * P, "cocuk"), "ortak bellek: iki program ayni sayfada, futex ile 400 kez sirayla");
+
+    ok = mprotect(a, P, PROT_READ) == 0 && read(fd, a, 1) == -1 && mprotect(a, P, PROT_NONE) == 0 && mprotect(a, P, PROT_READ | PROT_WRITE) == 0 && *(int *)(uintptr_t)a == SHM_TURNS;
+    check(ok, "ortak bellek: mprotect icerigi korur, salt okunura kernel de yazmaz");
+    ok = ftruncate(fd, 10) == 0 && !strcmp(a + P, "ana") && ftruncate(fd, 3 * P) == 0 && lseek(fd, 0, SEEK_SET) == 0 && read(fd, buf, P) == P && buf[0] == (char)SHM_TURNS;
+    for (int i = 10; ok && i < P; i++) ok = buf[i] == 0;
+    ok = ok && read(fd, buf, P) == P && buf[0] == 0 && !strcmp(b, "ana");
+    check(ok, "ortak bellek: kuculunce eslenmis sayfa yasar, yeniden buyuyen yer sifir");
+
+    int file = open("/disk/fat0/bin/systest.elf", O_RDONLY);
+#define FAILS(call, e) ((call) == MAP_FAILED && errno == (e))
+    ok = FAILS(mmap(0, 4 * P, PROT_READ, MAP_SHARED, fd, 0), EINVAL) && FAILS(mmap(0, P, PROT_READ, MAP_SHARED, fd, 3 * P), EINVAL) && FAILS(mmap(0, P, PROT_READ, MAP_SHARED, fd, 1), EINVAL) &&
+         FAILS(mmap(0, P, 8, MAP_SHARED, fd, 0), EINVAL) && FAILS(mmap(0, 0, PROT_READ, MAP_SHARED, fd, 0), EINVAL) && FAILS(mmap(0, P, PROT_READ, MAP_SHARED, file, 0), EOPNOTSUPP) &&
+         FAILS(mmap(0, P, PROT_READ, MAP_SHARED, 1, 0), EOPNOTSUPP) && FAILS(mmap(0, P, PROT_READ, MAP_SHARED, 15, 0), EBADF) &&
+         ftruncate(fd, -1) < 0 && ftruncate(fd, 0x40000001) < 0 && ftruncate(file, 0) < 0 && errno == EINVAL && ftruncate(15, 0) < 0 && errno == EBADF && syscall1(ZX_SYS_SHM, 9) == -EINVAL;
+#undef FAILS
+    close(file);
+    check(ok, "ortak bellek: dosya disi, egri ve gecersiz istekler reddedilir");
+    ok = close(fd) == 0 && !strcmp(a + P, "ana") && munmap(a, 3 * P) == 0 && !strcmp(b, "ana") && munmap(b, P) == 0;
+    check(ok, "ortak bellek: dosya kapansa da son eslemeye dek yasar");
+
+    /* Bütün RAM'i isteyen: ya hepsi ya hiçbiri, sonra hepsi geri */
+    fd = memfd_create("dev", 0);
+    ok = fd >= 0 && ftruncate(fd, 0x40000000) == 0 && lseek(fd, 0x3FFFFFFE, SEEK_SET) > 0 && write(fd, "son", 3) < 0 && write(fd, "so", 2) == 2 && lseek(fd, 0x20000000, SEEK_SET) > 0 && read(fd, buf, P) == P && !buf[0];
+    int used = before - meminfo("Free Pages");
+    check(ok && used < 16, "ortak bellek: 1 GB'lik bos dosya RAM harcamaz");
+    a = mmap(0, 0x20000000, PROT_READ, MAP_SHARED, fd, 0x20000000);
+    int tables = a == MAP_FAILED ? 0 : 0x20000000 / 0x200000 + 1;       /* sayfa tabloları program bitince döner */
+    ok = a == MAP_FAILED ? errno == ENOMEM : a[0x1FFFFFFE] == 's' && munmap(a, 0x20000000) == 0;
+    check(ok && close(fd) == 0, "ortak bellek: RAM'e sigmayan esleme reddedilir");
+    for (int i = 0; i < 50; i++) {
+        fd = memfd_create("", 0);
+        ftruncate(fd, 20 * P);
+        a = mmap(0, 20 * P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (i & 1) close(fd);
+        if (a == MAP_FAILED || munmap(a, 20 * P)) ok = 0;
+        if (!(i & 1)) close(fd);
+    }
+    /* Söz verilmiş sayfaya ilk dokunuş ikisini birlikte azaltır: sızıntı aradaki farktır */
+    int now = meminfo("Free Pages"), owes = meminfo("Reserved Pages"), lost = (before - owed) - (now - owes);
+    if (!check(ok && lost >= -8 && lost <= 8 + tables, "ortak bellek: sizinti yok")) printf("       ok=%d, bos %d -> %d, soz %d -> %d\n", ok, before, now, owed, owes);
+}
+
+static void test_madvise(void) {
+    enum { P = 4096, N = 200 };
+    int fd = memfd_create("oneri", 0), ok, free0, owed0;
+    char *a = map_new(N * P, PROT_READ | PROT_WRITE);
+    char *m = ftruncate(fd, 2 * P) ? MAP_FAILED : mmap(0, 2 * P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (!check(a && m != MAP_FAILED, "madvise: deneme alani")) return;
+    close(fd);
+    memset(a, 'x', N * P);
+    strcpy(m + P, "kalir");
+    mprotect(a + 10 * P, P, PROT_READ);
+    mprotect(a + 11 * P, P, PROT_NONE);
+    free0 = meminfo("Free Pages");
+    owed0 = meminfo("Reserved Pages");
+    ok = madvise(a, 100 * P, MADV_DONTNEED) == 0;
+    int got = meminfo("Free Pages") - free0, owe = meminfo("Reserved Pages") - owed0;      /* erişimi kapalı sayfa söz de istemez: 99 */
+    if (!check(ok && got >= 97 && got <= 103 && owe >= 96 && owe <= 102, "madvise: DONTNEED RAM'i hemen geri verir")) printf("       bos +%d, soz +%d\n", got, owe);
+    ok = mprotect(a + 11 * P, P, PROT_READ | PROT_WRITE) == 0;
+    for (int i = 0; ok && i < 100 * P; i += 512) ok = a[i] == 0;
+    check(ok && a[100 * P] == 'x', "madvise: atilan yer sifir okunur, komsusu durur");
+    int z = open("/wire/zero", O_RDONLY);
+    check(read(z, a + 9 * P, 1) == 1 && read(z, a + 10 * P, 1) < 0, "madvise: izinler korunur");
+    close(z);
+    ok = madvise(a + 100 * P, 50 * P, MADV_FREE) == 0 && a[149 * P] == 0 && a[150 * P] == 'x' && madvise(a + 150 * P, 50 * P, MADV_WILLNEED) == 0 &&
+         madvise(a + 150 * P, P, MADV_NOHUGEPAGE) == 0 && a[150 * P] == 'x';
+    check(ok, "madvise: FREE atar, ipuclari dokunmaz");
+    check(madvise(m, 2 * P, MADV_DONTNEED) == 0 && !strcmp(m + P, "kalir"), "madvise: paylasilan bellegin icerigi kalir");
+    ok = madvise(a + 1, P, MADV_DONTNEED) < 0 && errno == EINVAL && madvise(a, P, 102) < 0 && errno == EINVAL && madvise(a, 0, MADV_DONTNEED) == 0 &&
+         munmap(a + 160 * P, P) == 0 && madvise(a + 150 * P, 20 * P, MADV_DONTNEED) < 0 && errno == ENOMEM && a[150 * P] == 'x' &&
+         madvise((void *)(uintptr_t)KERNEL_ADDR, P, MADV_DONTNEED) < 0 && errno == ENOMEM && madvise((void *)((uintptr_t)&test_madvise & ~(uintptr_t)(P - 1)), P, MADV_DONTNEED) < 0;
+    check(ok && munmap(a, N * P) == 0 && munmap(m, 2 * P) == 0, "madvise: egri, bilinmeyen, delikli, kernel ve program adresi reddedilir");
+}
+
+static void test_mmap_random(void) {
+    enum { P = 4096, N = 200, OPS = 100000 };
+    static unsigned char prot[N], val[N], keep[N];           /* prot 255: boş; keep: MAP_SHARED, madvise atmaz */
+    int before, owed = meminfo("Reserved Pages"), bad = 0, t0 = uptime_ms();
+    unsigned s = 20261229;
+    int null = open("/wire/null", O_WRONLY), zero = open("/wire/zero", O_RDONLY);
+    char *w = map_new(N * P, PROT_READ | PROT_WRITE);
+    if (!check(w && null >= 0 && zero >= 0, "mmap: rastgele denemenin alani")) return;
+    memset(w, 1, N * P);                                     /* sayfa tabloları gelsin, sonra say */
+    munmap(w, N * P);
+    before = meminfo("Free Pages");
+    memset(prot, 255, sizeof(prot));
+    for (int op = 0; op < OPS && !bad; op++) {
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        int at = (int)(s % N), n = 1 + (int)(s >> 8) % (N - at < 24 ? N - at : 24), pr = (int)(s >> 16) % 4, full = 1;
+        for (int i = at; i < at + n; i++) if (prot[i] == 255) full = 0;
+        switch ((s >> 20) % 5) {
+            case 0: {
+                int shared = (int)(s >> 27) & 1;
+                if (mmap(w + at * P, (size_t)n * P, pr, MAP_ANONYMOUS | (shared ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED, -1, 0) != w + at * P) bad = 1;
+                memset(keep + at, shared, (size_t)n);
+                memset(prot + at, pr, (size_t)n);
+                memset(val + at, 0, (size_t)n);
+                break;
+            }
+            case 2:
+                if ((madvise(w + at * P, (size_t)n * P, MADV_DONTNEED) == 0) != full) bad = 7;
+                for (int i = at; full && i < at + n; i++) if (!keep[i]) val[i] = 0;
+                break;
+            case 1:
+                if (munmap(w + at * P, (size_t)n * P)) bad = 2;
+                memset(prot + at, 255, (size_t)n);
+                break;
+            default:
+                if ((mprotect(w + at * P, (size_t)n * P, pr) == 0) != full) bad = 3;
+                if (full) memset(prot + at, pr, (size_t)n);
+        }
+        int k = (int)((s >> 4) % N);
+        volatile char *q = w + k * P;
+        if (prot[k] != 255 && (prot[k] & PROT_WRITE)) { *q = (char)(val[k] = (unsigned char)(op * 7 + 1)); }
+        if (prot[k] != 255 && prot[k] && (unsigned char)*q != val[k]) bad = 4;
+        if (op % 8 == 0 && page_readable(null, w + k * P) != (prot[k] != 255 && prot[k])) bad = 5;
+        if (op % 8 == 4 && (read(zero, w + k * P + 9, 1) == 1) != (prot[k] != 255 && (prot[k] & PROT_WRITE))) bad = 6;
+        if (bad) printf("       islem %d, hata %d (sayfa %d+%d, izin %d)\n", op, bad, at, n, pr);
+    }
+    printf("  mmap: %d islem, %d ms\n", OPS, uptime_ms() - t0);
+    munmap(w, N * P);
+    int lost = before - meminfo("Free Pages");
+    check(!bad, "mmap: 100000 rastgele mmap/munmap/mprotect/madvise, izinler ve icerik dogru");
+    if (!check(meminfo("Reserved Pages") == owed && lost <= 8, "mmap: rastgele islemlerden sonra sizinti yok")) printf("       %d sayfa eksik\n", lost);
+
+    /* Bölge sınırı: çok parçalanan program hata alır, kernel heap'i dolmaz */
+    int n = 0;
+    char *row = map_new((size_t)20000 * P, PROT_NONE);
+    while (row && n < 10000 && munmap(row + (2 * n + 1) * P, P) == 0) n++;
+    int full = row && n > 4000 && n < 10000 && errno == ENOMEM && mmap(row, P, PROT_READ, ANON | MAP_FIXED, -1, 0) == row && munmap(row, P) == 0;
+    check(full && munmap(row, (size_t)20000 * P) == 0, "mmap: bolge sayisi sinirli, sonra hepsi birakilir");
+    close(null);
+    close(zero);
 }
 
 static void test_syscall_limits(void) {
@@ -588,6 +1081,20 @@ static void test_processes(void) {
         check(run_self("child-deep") == 7, "islem: yigin dokundukca buyur (6 MB), kernel de dokunabilir");
         check(run_self("child-stack") == -1, "islem: yigini tasan alt islem oldu");
     }
+
+    int fp = 0, fst;
+    for (int i = 0; i < 4; i++) {
+        const char *av[] = { "systest", "child-float", 0 };
+        spawnvp("systest", av);
+    }
+    while (wait(&fst) > 0) if (fst == 7) fp++;
+    check(fp == 4, "islem: yan yana dort programin ondalikli hesabi karismiyor");
+#if __SIZEOF_POINTER__ == 8
+    check(run_self("child-exec") == 7, "islem: execve sonrasi SSE yazmaclari temiz");
+    int hit = run_self("child-fpe");
+    if (hit == 1) printf("[SKIP] islem: SSE hatasi denenemedi, islemci uretmedi (QEMU'nun yazilim oykunmesi)\n");
+    else check(hit == -1 && run_self("child-float") == 7, "islem: SSE hatasi yalnizca programi kapatir");
+#endif
 
     /* Isınma: ilk çalıştırmada kalıcı önbellekler (vnode vb.) dolabilir */
     run_self("child-exit");
@@ -1172,6 +1679,15 @@ int main(int argc, char **argv) {
     test_bad_pointers();
     test_syscall_limits();
     test_lazy_memory();
+    test_mmap();
+    test_mmap_file();
+    test_many_fds();
+    test_pio();
+    test_random();
+    test_clock();
+    test_shm();
+    test_madvise();
+    test_mmap_random();
     test_big_memory();
     test_files();
     test_processes();
@@ -1186,11 +1702,7 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service",
-#if __SIZEOF_POINTER__ == 4
-            "cc",                       /* 32 bit makine kodu üretir */
-#endif
-        };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "testall", "cc", "threadtest" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=logo.png><img src=\"LOGO.png\"><img src=yok.png alt=yok>";
         int pfd = creat("/disk/fat0/autest.htm");

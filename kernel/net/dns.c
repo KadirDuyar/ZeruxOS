@@ -8,6 +8,7 @@
 #include "dns.h"
 #include "udp.h"
 #include "net.h"
+#include "random.h"
 #include "serial.h"
 #include "kheap.h"
 #include "task.h"
@@ -33,7 +34,7 @@ static uint8_t g_dns_result_ip[4];
 static uint8_t g_dns_query_ip[4];      /* Sorgunun gönderildiği sunucu */
 static uint16_t g_dns_txid = 0;
 static uint16_t dns_next_txid(void) {
-    uint16_t id = (uint16_t)net_random();
+    uint16_t id = (uint16_t)random_u32();
     return id ? id : 1;
 }
 

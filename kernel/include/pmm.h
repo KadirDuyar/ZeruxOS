@@ -22,10 +22,11 @@
 /* Public API Bildirimleri */
 void     pmm_init(const boot_info_t *boot_info);
 void*    pmm_alloc_block(void);
-void     pmm_free_block(void *phys_addr);
+void     pmm_free_block(void *phys_addr);    /* çerçevenin bir sahibini düşer; sonuncusuysa çerçeve boşalır */
+int      pmm_ref_block(void *phys_addr);     /* bir sahip daha: 0 | -1 (65.535 sahip var ya da ayrılmamış) */
 void*    pmm_alloc_blocks(uint32_t count);
 void*    pmm_alloc_dma(uint32_t count);     /* ardışık ve 4 GB'ın altında: aygıtlar 32 bit adres kullanır */
-void     pmm_enable_high(void);             /* birebir harita hazır: 4 GB'ın üstü de dağıtılabilir */
+void     pmm_enable_high(void);             /* birebir harita hazır: 4 GB'ın üstü dağıtılabilir, sahip sayaçları kurulur */
 void     pmm_free_blocks(void *phys_addr, uint32_t count);
 
 /* Aygıtın kullanacağı 32 bit adres: DMA tamponları pmm_alloc_dma'dan gelir ya da kernel'in kendi verisidir */

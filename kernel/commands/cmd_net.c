@@ -117,9 +117,9 @@ static const task_t *socket_owner(int type, int index) {
     task_t *head = task_get_list_head(), *t = head;
     const task_t *found = NULL;
     if (t) do {
-        for (int i = 0; t->is_user && t->state != TASK_STATE_ZOMBIE && i < TASK_MAX_FDS; i++) {
+        for (uint32_t i = 0; task_is_process(t) && i < t->proc->fd_cap; i++) {
             int kind = 0;
-            if (t->fds[i] < 0 || socket_index(t->fds[i], &kind) != index || kind != type) continue;
+            if (t->proc->fds[i] < 0 || socket_index(t->proc->fds[i], &kind) != index || kind != type) continue;
             if (!found || t->pid < found->pid) found = t;
         }
         t = t->next;
@@ -128,14 +128,14 @@ static const task_t *socket_owner(int type, int index) {
 }
 
 static const char *program_name(const task_t *t) {
-    const char *name = t->app;
-    for (const char *p = t->app; *p; p++) if (*p == '/') name = p + 1;
+    const char *name = t->proc->app;
+    for (const char *p = t->proc->app; *p; p++) if (*p == '/') name = p + 1;
     return *name ? name : t->name;
 }
 
 static void print_owner(char *out, uint32_t max, int type, int index) {
     const task_t *t = socket_owner(type, index);
-    if (t) cmd_printf(out, max, " %s/%u  %s", program_name(t), t->pid, t->client[0] ? t->client : t->user);
+    if (t) cmd_printf(out, max, " %s/%u  %s", program_name(t), t->pid, t->proc->client[0] ? t->proc->client : t->proc->user);
     cmd_printf(out, max, "\n");
 }
 
@@ -175,8 +175,8 @@ int cmd_who(int argc, char **argv, char *out, uint32_t max) {
     cmd_printf(out, max, " User            Service      From\n");
     task_t *head = task_get_list_head(), *t = head;
     if (t) do {
-        if (t->is_user && t->state != TASK_STATE_ZOMBIE && !kstrcmp(program_name(t), "desktop.elf")) {
-            print_col(out, max, t->user, 15);
+        if (task_is_process(t) && !kstrcmp(program_name(t), "desktop.elf")) {
+            print_col(out, max, t->proc->user, 15);
             print_col(out, max, "desktop", 12);
             cmd_printf(out, max, " this computer\n");
         }
@@ -189,7 +189,7 @@ int cmd_who(int argc, char **argv, char *out, uint32_t max) {
         const char *name = program_name(o);
         bool ftp = !kstrcmp(name, "ftpd.elf") && s->local_port == FTP_PORT;
         if (!ftp && kstrcmp(name, "telnetd.elf")) continue;
-        print_col(out, max, o->client[0] ? o->client : "(signing in)", 15);
+        print_col(out, max, o->proc->client[0] ? o->proc->client : "(signing in)", 15);
         print_col(out, max, ftp ? "ftp" : "telnet", 12);
         print_endpoint(out, max, s->remote_ip, s->remote_port);
         cmd_printf(out, max, "\n");

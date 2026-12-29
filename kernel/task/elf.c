@@ -69,7 +69,7 @@ int elf_check_header(const elf_ehdr_t *ehdr) {
 /* Yolu çağıran görevin cwd'sine göre mutlak yola çevirir */
 static int elf_resolve_path(const char *path, char *out, uint32_t out_sz) {
     task_t *cur = task_get_current();
-    const char *cwd = (cur && cur->cwd[0] == '/') ? cur->cwd : "/";
+    const char *cwd = (cur && cur->proc->cwd[0] == '/') ? cur->proc->cwd : "/";
     return vfs_path_normalize(cwd, path, out, out_sz);
 }
 
@@ -280,7 +280,7 @@ int elf_spawn_detached(const char *path, const char *const *argv) {
 int elf_execve(const char *path, const char *const *argv, const char *const *envp, int user_src,
                  uintptr_t *out_entry, uintptr_t *out_esp) {
     task_t *t = task_get_current();
-    if (!t || !t->is_user) return -ZX_EPERM;
+    if (!t || !t->is_user || t != t->proc->leader) return -ZX_EPERM;    /* işlem numarası ilk thread'indir */
 
     char abs[ZX_PATH_MAX];
     int r = elf_resolve_path(path, abs, sizeof(abs));
@@ -303,15 +303,18 @@ int elf_execve(const char *path, const char *const *argv, const char *const *env
 
     /* Point of no return: yeni görüntüye geç. Eski görüntünün pencereleri, eşlemeleri
      * eski sayfa dizininde olduğu için onunla birlikte gider. */
-    wm_release_owner_windows((int32_t)t->pid);
+    wm_release_owner_windows((int32_t)t->proc->pid);
     page_directory_t *old = t->page_directory;
-    t->page_directory = pdir;
+    task_kill_siblings(pdir);
+    t->tls = t->tid_addr = 0;
+    arch_set_tls(0);
     vmm_switch_page_directory(pdir);
     vmm_free_dir(old);
 
     fpu_reset(t);
-    t->heap_start = brk;
-    t->heap_end   = brk;
+    t->proc->heap_start = brk;
+    t->proc->heap_end   = brk;
+    vmm_regions_free(&t->proc->regions);
     const char *bn = elf_basename(abs);
     uint32_t i = 0;
     for (; bn[i] && i < TASK_NAME_MAX_LEN - 1; i++) t->name[i] = bn[i];

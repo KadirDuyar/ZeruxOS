@@ -26,6 +26,7 @@ enter_usermode_asm:
     mov ds, ax
     mov es, ax
     mov fs, ax
+    mov ax, 0x3B                ; GDT_TLS_SEL | 3
     mov gs, ax
 
     ; 2. Donanımsal `iret` Stack Çerçevesi Oluştur

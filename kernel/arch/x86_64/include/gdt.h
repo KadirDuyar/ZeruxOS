@@ -11,7 +11,7 @@
 #define GDT_TSS_FIRST       0x28        /* çekirdek başına 16 bayt */
 
 void gdt_init(void);
-void gdt_load_cpu(void);                /* hazır GDT'yi bu çekirdeğe yükler (TSS'siz) */
+void gdt_load_cpu(int cpu);                /* hazır GDT'yi bu çekirdeğe yükler (TSS'siz) */
 void gdt_set_tss(int cpu, uintptr_t base, uint32_t size);
 
 #endif

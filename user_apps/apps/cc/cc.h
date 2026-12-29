@@ -4,22 +4,26 @@
  * =============================================================================
  * Tek geçişlidir: kaynak okunurken makine kodu üretilir; ayrı bir assembler ya da linker yoktur.
  *   lex.c    kaynak metin → simgeler, #define
- *   gen.c    x86 kodu, tür dönüşümleri, işlemler
+ *   gen.c    x86 ve x86-64 kodu, tür dönüşümleri, işlemler
  *   parse.c  bildirimler, ifadeler, deyimler
  *   rt.c     printf, scanf gibi hazır işlevler (aynı dilde yazılıdır, her programla birlikte derlenir)
  *   main.c   komut satırı ve ELF dosyası
- * İfadenin değeri eax'tedir; float da eax'te bit olarak taşınır, hesap x87'de yapılır.
+ * İfadenin değeri eax'tedir; float da eax'te bit olarak taşınır, hesap x87'de (64 bitte SSE'de) yapılır.
+ * 64 bit üretirken (g_m64) işaretçiler rax'in tamamındadır, int ve float yine 32 bittir: int'in üst yarısı
+ * belirsizdir, işaretçiye katılırken ya da işleve verilirken işaretiyle genişletilir.
  */
 #ifndef _CC_H
 #define _CC_H
 
 #include <stdint.h>
 
-/* Bölümlerin adresleri sabittir: başvurular sonradan düzeltilmek zorunda kalmaz */
-#define CODE_BASE 0x50000000u
-#define RO_BASE   0x50080000u
-#define DATA_BASE 0x50100000u
-#define BSS_BASE  0x50200000u
+/* Bölümlerin adresleri sabittir: başvurular sonradan düzeltilmek zorunda kalmaz. Program tabanına uzaklıkları: */
+#define CODE_AT   0u
+#define RO_AT     0x80000u
+#define DATA_AT   0x100000u
+#define BSS_AT    0x200000u
+#define BASE_32   0x50000000ull         /* kernel/arch/<mimari>/include/arch.h: ARCH_USER_BASE */
+#define BASE_64   0x8000000000ull
 #define CODE_MAX  (256 * 1024)
 #define RO_MAX    (64 * 1024)
 #define DATA_MAX  (64 * 1024)
@@ -60,18 +64,25 @@ int type_make(int kind, int ref, int len);
 typedef struct { int t, lv, zero; } val_t;
 
 /* ── Üretilen program ── */
+extern int     g_m64;                             /* 1: x86-64, 0: x86 */
+#define WORD   (g_m64 ? 8 : 4)                    /* işaretçi ve yığın gözü */
+#define BASE   (g_m64 ? BASE_64 : BASE_32)
 extern uint8_t g_code[], g_ro[], g_data[];
 extern int     g_code_n, g_ro_n, g_data_n, g_bss_n;
 
 void     put(const uint8_t *bytes, int n);
 #define  E(...) do { static const uint8_t b_[] = { __VA_ARGS__ }; put(b_, sizeof(b_)); } while (0)
+#define  W(...) do { if (g_m64) E(0x48); E(__VA_ARGS__); } while (0)      /* 64 bitte REX.W: komutun tamamı 64 bitlik */
 void     put32(uint32_t v);
+void     put_word(uint64_t v);                    /* WORD bayt */
 void     put_raw(uint32_t v);                     /* sıfıra kadar olan baytları */
-uint32_t ro_string(const char *s, int len);       /* sonuna 0 koyar, adresini verir */
+uint32_t ro_string(const char *s, int len);       /* sonuna 0 koyar; program tabanına uzaklığı */
 int      jump(int cc, int chain);                 /* cc: 0 koşulsuz, 0x84 jz, 0x85 jnz. Zincirin yeni başı */
 void     patch(int chain, int target);
 void     load_imm(uint32_t v);
+void     load_address(uint32_t at);               /* program tabanına uzaklıktan */
 void     load_local(int offset);                  /* adresi */
+void     widen(void);                             /* 64 bitte rax = eax, işaretiyle */
 val_t    rvalue(val_t v);
 void     truth(val_t v);                          /* ZF = değer sıfır mı */
 void     convert(val_t v, int to, int explicit_cast);
@@ -79,10 +90,10 @@ void     store(int type);                         /* [ecx] = eax */
 val_t    binop(int op, val_t l, val_t r);         /* yığının tepesi l, eax r */
 
 /* ── Derleme ── */
-extern const char RUNTIME[];
+extern const char RUNTIME_32[], RUNTIME_64[], RUNTIME[];
 void     parse_unit(void);                        /* lex_open ile açılan metnin tamamı */
 void     parse_runtime_done(void);
-uint32_t parse_finish(void);                      /* giriş noktasının adresi */
+uint32_t parse_finish(void);                      /* giriş noktasının program tabanına uzaklığı */
 
 int cc_test(const char *self);
 

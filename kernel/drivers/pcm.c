@@ -71,7 +71,7 @@ int32_t pcm_open(void) {
     int32_t fd = vfs_alloc_fd(&s->node, ZX_O_WRONLY);
     if (fd < 0) { s->open = 0; return -ZX_ENFILE; }
     hda_set_notify(on_space);
-    const char *path = task_get_current()->app, *name = path;
+    const char *path = task_get_current()->proc->app, *name = path;
     while (*path) if (*path++ == '/') name = path;
     uint32_t i = 0;                      /* /live/sound içindeki tırnaklı metni bozmasın */
     for (; name[i] && i < sizeof(s->app) - 1; i++) s->app[i] = name[i] <= ' ' || name[i] == '"' || name[i] == '\\' ? '_' : name[i];

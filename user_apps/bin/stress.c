@@ -65,6 +65,21 @@ int main(int argc, char **argv) {
         if (n == ZX_SYS_WAIT) c |= ZX_WNOHANG;
         if (n == ZX_SYS_WIN_EVENT) c &= 15;
         if (n == ZX_SYS_SBRK) a &= 0xFFFFF;
+        /* Bellek çağrılarının çoğu geçerli olsun: bölgeler bölünüp birleşsin, üst üste binsin */
+        static struct zx_mmap map;
+        static uintptr_t last;
+        if (n >= ZX_SYS_MMAP && n <= ZX_SYS_MPROTECT && rnd() % 4) {
+            uintptr_t at = last + (rnd() % 64) * 4096u, len = (rnd() % 48) * 4096u + rnd() % 3;
+            if (n == ZX_SYS_MMAP) {
+                static const unsigned how[] = { 0, 0, ZX_MAP_FIXED, ZX_MAP_FIXED, ZX_MAP_FIXED_NOREPLACE, ZX_MAP_NORESERVE };
+                map = (struct zx_mmap){ rnd() % 8 ? at : arg(), rnd() % 8 ? len : arg(), rnd() % 8, ZX_MAP_PRIVATE | (rnd() % 4 ? ZX_MAP_ANONYMOUS : 0) | how[rnd() % 6],
+                                        (int)(rnd() % 18) - 1, 0, rnd() % 8 ? (rnd() % 64) * 4096u : arg() };
+                intptr_t r = syscall1(ZX_SYS_MMAP, (intptr_t)&map);
+                if (r > 0 && (r & 0xFFF) == 0) last = (uintptr_t)r;
+                continue;
+            }
+            a = at; b = len; c = rnd() % 8;
+        }
         raw(n, a, b, c);
     }
     return 0;

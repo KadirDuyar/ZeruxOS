@@ -8,6 +8,7 @@
 #include "dhcp.h"
 #include "udp.h"
 #include "net.h"
+#include "random.h"
 #include "serial.h"
 #include "kheap.h"
 #include "timer.h"
@@ -147,7 +148,7 @@ void dhcp_init(void) {
 
 static void dhcp_send_discover(void) {
     static const uint8_t opts[] = { 53, 1, 1, 255 };             /* DHCPDISCOVER */
-    g_dhcp_xid = net_random();
+    g_dhcp_xid = random_u32();
     g_dhcp_state = DHCP_DISCOVERING;
     kdbg("dhcp", "Sending DISCOVER broadcast...");
     dhcp_send(opts, sizeof(opts));

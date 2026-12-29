@@ -50,6 +50,7 @@ syscall_stub:
     mov ax, 0x23
     mov es, ax
     mov fs, ax
+    mov ax, 0x3B                ; GDT_TLS_SEL | 3
     mov gs, ax
     pop eax
 

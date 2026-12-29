@@ -136,9 +136,15 @@ class Telnet:
 
 
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Sistemin giden bağlantılara dağıttığı aralığın (32768+) dışından: QEMU açılana dek başkası almasın"""
+    while True:
+        port = 20000 + secrets.randbelow(12000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
 
 
 def make_image(image, fat_lba, build, services):
@@ -557,7 +563,7 @@ def main():
     serial = os.path.join(build, "test-net-serial.log")
     debug = os.path.join(build, "test-net-debug.log")
     qemu = subprocess.Popen([
-        os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-no-reboot",
+        os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-smp", "2", "-no-reboot",
         "-display", "none", "-monitor", "none", "-device", "VGA,vgamem_mb=16",
         "-serial", f"file:{serial}", "-debugcon", f"file:{debug}", "-netdev", f"user,id=n1{fwd}", "-device", "rtl8139,netdev=n1"],
         stdin=subprocess.DEVNULL)

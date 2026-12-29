@@ -18,7 +18,7 @@
 
 #define VFS_MAX_PATH_LEN  256
 #define VFS_MAX_NAME_LEN  128
-#define VFS_MAX_FDS       256
+#define VFS_MAX_FDS       2048
 
 /* VFS Node Tipleri */
 #define VFS_FILE        0x01
@@ -51,7 +51,7 @@ typedef struct {
     int      (*mkdir)(struct vfs_node *dir, const char *name);
     int      (*unlink)(struct vfs_node *dir, const char *name);
     int      (*rmdir)(struct vfs_node *dir, const char *name);
-    int      (*truncate)(struct vfs_node *node);           /* dosyayı 0 bayta indirir */
+    int      (*truncate)(struct vfs_node *node, uint32_t size);     /* boyu ayarlar; büyüyen yer sıfırdır */
     int              (*sync)(struct vfs_node *node);        /* biriken yazmaları diske indir */
     int      (*rename)(struct vfs_node *odir, const char *oname, struct vfs_node *ndir, const char *nname);
 } vfs_node_ops_t;
@@ -76,7 +76,9 @@ int32_t     vfs_alloc_fd(vfs_node_t *node, uint32_t flags);
 vfs_node_t* vfs_get_node(int32_t fd);
 int32_t     vfs_open(const char *path, uint32_t flags);
 int32_t vfs_read(int32_t fd, void *buffer, uint32_t size);
+int32_t vfs_pread(int32_t fd, void *buffer, uint32_t size, uint32_t offset);     /* fd'nin yerini değiştirmez */
 int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size);
+int32_t vfs_pwrite(int32_t fd, const void *buffer, uint32_t size, uint32_t offset);
 int32_t vfs_close(int32_t fd);
 int     vfs_sync(int32_t fd);              /* son sahibiyse yazılanları diske indirir: 0 | -errno */
 
@@ -90,7 +92,7 @@ struct dirent* vfs_readdir(int32_t fd, uint32_t index);
 int32_t     vfs_fd_ref(int32_t fd);
 uint32_t    vfs_fd_flags(int32_t fd);
 int32_t     vfs_lseek(int32_t fd, int32_t offset, int whence);  /* yeni ofset | -errno */
-int         vfs_truncate(int32_t fd);                           /* 0 bayta indir: 0 | -errno */
+int         vfs_truncate(int32_t fd, uint32_t size);            /* boyunu ayarla: 0 | -errno */
 int32_t     vfs_seek_end(int32_t fd);                           /* O_APPEND için */
 
 /* Node tipi: VFS_FILE, VFS_DIRECTORY, VFS_CHARDEVICE, VFS_BLOCKDEVICE, VFS_PIPE */

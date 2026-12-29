@@ -136,41 +136,41 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - [ ] `arch/x86` ve `arch/x86_64` ayrımı; uzun kip, 4 düzeyli sayfa tablosu, NX, 6 GB RAM
 - [ ] Kernel yüksek adreste; kullanıcıya 47 bitlik alan
 - [ ] `syscall`/`sysret` girişi (`STAR`, `LSTAR`, `SFMASK`), görev başına FS tabanı
-- [ ] SSE açık, görev başına `FXSAVE`/`FXRSTOR`. i3-540'ta AVX yok, `XSAVE` gerekmez
+- [x] SSE açık, görev başına `FXSAVE`/`FXRSTOR`. i3-540'ta AVX yok, `XSAVE` gerekmez _(2026-12-28)_
 - [ ] ZeruX programları da 64 bit derlenir; ikinci bir 32 bit uyum katmanı yazılmaz
 - **Bitti sayılır:** bütün testler 64 bitte geçiyor, 6 GB görünüyor, H55'te masaüstü açılıyor
 
 ### Aşama 2 — Bellek yöneticisi
-- [ ] İşlem başına bölge listesi: aralık, izin, kaynak (boş / dosya / paylaşımlı)
+- [ ] İşlem başına bölge listesi: aralık, izin, kaynak (boş / dosya / paylaşımlı) — _aralık ve izin 2026-12-29'da bitti, dosyadan özel eşleme de (içerik baştan okunarak); paylaşımlı kaynak ve dokundukça okuma kaldı_
 - [ ] Sayfa hatasında ayırma; `MAP_NORESERVE` ile büyük boş alan RAM harcamaz
-- [ ] `mmap` `munmap` `mprotect` `madvise` `brk`; bölge bölme ve birleştirme
+- [ ] `mmap` `munmap` `mprotect` `madvise` `brk`; bölge bölme ve birleştirme — _boş bellek için ilk üçü ve `madvise` 2026-12-29'da bitti; `brk` Aşama 6'da_
 - [ ] Dosya sayfa önbelleği: `libxul.so` bir kez okunur, işlemler paylaşır
 - [ ] Yazınca kopyala; `memfd` ve `MAP_SHARED`
 - [ ] Bellek bitince suçlu programı kapatan kural (kernel ve masaüstü ayakta kalır)
-- **Bitti sayılır:** 19 GB ayıran program 1 MB'tan az RAM kullanıyor; 100.000 rastgele `mmap/munmap/mprotect` sonrası sızıntı 0
+- **Bitti sayılır:** 19 GB ayıran program 1 MB'tan az RAM kullanıyor; 100.000 rastgele `mmap/munmap/mprotect` sonrası sızıntı 0 _(ikisi de 2026-12-29'da sağlandı, `systest`)_
 
 ### Aşama 3 — Thread, futex, sinyal, zaman
-- [ ] Görev ve işlem ayrılır: thread'ler adres alanını, açık dosyaları ve sinyal tablosunu paylaşır
-- [ ] `clone`, `CLONE_SETTLS`, `CLONE_CHILD_CLEARTID`, `set_tid_address`; `fork` ve `vfork`
-- [ ] `futex` bekle/uyandır (bitset, süre sınırı, iki saat türü)
+- [x] Görev ve işlem ayrılır: thread'ler adres alanını, açık dosyaları ve sinyal tablosunu paylaşır _(2026-12-29: `process_t` ve `task_t`; sinyal tablosu sinyallerle gelecek)_
+- [ ] `clone`, `CLONE_SETTLS`, `CLONE_CHILD_CLEARTID`, `set_tid_address`; `fork` ve `vfork` _(2026-12-29: ilk üçünün işi ZeruX çağrısında var, Linux adı Aşama 6'da; `fork` yok)_
+- [ ] `futex` bekle/uyandır (bitset, süre sınırı, iki saat türü) _(2026-12-29: saat türü dışında hazır, süre 10 ms adımlı)_
 - [ ] Sinyaller: işleyici çerçevesi, `sigaltstack`, maske, `SIGSEGV`, `SIGCHLD`, `SIGPIPE`
-- [ ] TSC tabanlı saat (bugün 10 ms); kısa beklemeler için uygun zamanlayıcı
+- [ ] TSC tabanlı saat (bugün 10 ms); kısa beklemeler için uygun zamanlayıcı _(2026-12-29: saat yapıldı, `uptime_ns`; bekleme ve uyku hâlâ 10 ms adımlı)_
 - [ ] VFS kilitleri (YAPILACAKLAR 39): paylaşılan açık dosyada konum ve kapanış
-- **Bitti sayılır:** 200 thread aynı sayacı mutex ile 10 milyon kez doğru artırıyor; 1 saatte kilitlenme yok
+- **Bitti sayılır:** 200 thread aynı sayacı mutex ile 10 milyon kez doğru artırıyor; 1 saatte kilitlenme yok _(ilki 2026-12-29'da sağlandı, `threadtest`; 1 saatlik deneme yapılmadı)_
 
 ### Aşama 4 — Diskte Linux ortamı
 - [ ] **ext2 okuma/yazma** (ayrı bölüm, 2 GB+). FAT32'de bağlantı, izin ve büyük/küçük harf ayrımı yok
 - [ ] Linux programları bu bölümü `/` görür; ZeruX dosyaları görünmez
-- [ ] `rename` üstüne yazma, `ftruncate`, `pread/pwrite`, `fcntl` kilitleri, `fsync`
+- [ ] `rename` üstüne yazma, ~~`ftruncate`, `pread/pwrite`~~ _(2026-12-29)_, `fcntl` kilitleri, `fsync`
 - [ ] İmaj aracı: Kali'de `debootstrap` ile küçük bir kök klasör → `mke2fs -d` ile bölüm
-- [ ] Program başına 1024 açık dosya
+- [x] Program başına 1024 açık dosya _(2026-12-29; sistemde 2048, `system` dışındaki kullanıcı 1280)_
 - **Bitti sayılır:** Kali'deki `e2fsck` hata bulmuyor; SQLite aç/yaz/kapat testi ve ani kapanma testi geçiyor
 
 ### Aşama 5 — Yerel soket ve yardımcı dosyalar
 - [ ] `AF_UNIX`: `STREAM`, `SEQPACKET`, `socketpair`, adlı soket, `SCM_RIGHTS`
 - [ ] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine)
 - [ ] Bölüm 2.4'teki `/proc` ve `/dev` dosyaları
-- [ ] CSPRNG: `getrandom`, `/dev/urandom` (kesme zamanları + TSC; i3-540'ta `RDRAND` yok). **HTTPS bundan önce açılmaz**
+- [x] CSPRNG: `getrandom`, `/dev/urandom` (kesme zamanları + TSC; i3-540'ta `RDRAND` yok). **HTTPS bundan önce açılmaz**
 - [ ] TCP hızı: pencere ölçekleme, hızlı yeniden gönderim, 256+ soket, bağlanırken beklememe
 - **Bitti sayılır:** açık dosya öbür işleme geçiyor, gönderen ölünce sızıntı yok; 100 MB indirme özeti doğru
 
@@ -206,7 +206,7 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - **Bitti sayılır:** görüntü ve ses arasında 10 dakikada fark edilir kayma yok
 
 ### Aşama 10 — Hız ve güvenlik
-- [ ] Çok çekirdekli zamanlayıcı (YAPILACAKLAR 10)
+- [x] Çok çekirdekli zamanlayıcı (YAPILACAKLAR 10.2) _(2026-12-29: programlar bütün çekirdeklerde, kernel ilk çekirdekte)_
 - [ ] 480p ölçümü. i3-540'ta H.264 VP9'dan hafif olabilir; `media.webm.enabled=false` ile denenir
 - [ ] Firefox'un kum havuzu bölüm 6'da kapalıdır. Kapalı kaldıkça tarayıcı ayrı bir kullanıcıyla çalışır, yalnızca kendi
       profilini ve `downloads` klasörünü görür, ZeruX'in hiçbir `ZX_CAP_*` yetkisini almaz
@@ -273,7 +273,7 @@ ZeruX hakkındaki sözler ve eksik kalan işler incelendi. Kod yazılmadı.
 | Planın sözü | Kod |
 |---|---|
 | 32 bit, ilk 1 GB RAM, programa yaklaşık 768 MB | `VMM_RAM_LIMIT` 0x40000000, `VMM_USER_BASE` 0x50000000, `USER_HEAP_LIMIT` |
-| Program başına 16, sistemde 256 açık dosya | `TASK_MAX_FDS`, `VFS_MAX_FDS` |
+| Program başına 1024, sistemde 2048 açık dosya | `TASK_MAX_FDS`, `VFS_MAX_FDS` |
 | Program en çok 4 MB, tamamı belleğe okunur | `ELF_MAX_FILE_SIZE`, `elf_load_image` |
 | SSE yok, x87 durumu `fnsave` ile saklanır | `Makefile`, `fpu.c` |
 | `rename` var olanın üstüne yazmaz | `fat32.c`: `-ZX_EEXIST` |
@@ -303,9 +303,9 @@ Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekt
       _(2026-12-28: bugünkü kural daha sıkı: ayrılan ama dokunulmayan bellek de sayılır, RAM'i aşan istek baştan reddedilir. Yalnızca yığın
       sayılmaz. Firefox'un `PROT_NONE` ayırmaları sayılmamalı; gevşetme gerekip gerekmediği o zaman ölçülür)_
 - [x] ★★★ **Büyüyen kullanıcı yığını.** Bugün 32 KB ve sabit; Linux programları 8 MB bekler _(2026-12-28: 8 MB'a kadar dokundukça gelir, iki mimaride)_
-- [ ] ★★ **Sayfa tablosu değişince öteki çekirdekler.** Bugün görevler yalnızca ilk çekirdekte çalışıyor, sorun yok. Aşama 10'da thread'ler
+- [x] ★★ **Sayfa tablosu değişince öteki çekirdekler.** _(2026-12-29: tablo değişince o belleği kullanan thread'ler geri çağrılır)_ Bugün görevler yalnızca ilk çekirdekte çalışıyor, sorun yok. Aşama 10'da thread'ler
       dağıtılınca `munmap` ve `mprotect` öteki çekirdeklerin TLB'sini de temizlemeli; bellek kodu buna göre tasarlanmalı
-- [ ] ★★ **Program sonlandırma.** Thread'ler gelince bir işlem ölürken 80 thread'in hepsi çekirdekten güvenle çıkmalı
+- [x] ★★ **Program sonlandırma.** Thread'ler gelince bir işlem ölürken 80 thread'in hepsi çekirdekten güvenle çıkmalı _(2026-12-29: tek çekirdekte; çok çekirdekte de)_
 
 **Aşama 4'e eklenecekler**
 
@@ -322,7 +322,7 @@ Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekt
 - [ ] ★★ **Saat çok sık sorulur.** vDSO olmadan her `clock_gettime` bir sistem çağrısıdır; önce böyle, yavaşsa vDSO
 - [ ] ★★★ **Linux programının yetkisi.** ZeruX'ta izin program yoluna bağlı. Linux programları için: hiçbir `ZX_CAP_*` yok, ayrı kullanıcı, yalnızca
       Linux bölümü ve `downloads`, ağ izni ayrı. Bu, bölüm 39 ve 42'deki ağ ve belge izinleriyle aynı iştir; Aşama 8'den önce bitmeli
-- [ ] ★★ Rastgele sayı: `net_random()` ağ numaraları içindir, anahtar üretmeye uygun değildir
+- [x] ★★ _(2026-12-29)_ Rastgele sayı: `net_random()` ağ numaraları içindir, anahtar üretmeye uygun değildir
 
 **Aşama 7'ye eklenecek**
 
@@ -413,10 +413,10 @@ Yalnız `epoll_pwait` kapatıldığında 4 denemenin 3'ünde video testi süresi
 - [ ] ★★★ **futex:** `WAIT`, `WAKE`, `WAIT_BITSET` ve `CLOCK_REALTIME`. 12 çağrı `PRIVATE` değildi: işlemler arası da çalışmalı
 - [ ] ★★★ **Zaman aşımı kesin olmalı:** 27.056 futex beklemesi `ETIMEDOUT` ile bitti
 - [ ] ★★★ **`mmap`:** sabit adrese dosya eşleme, `MAP_SHARED`, 16 GB'lık boş ayırma (`PROT_NONE`). 9 istek hem yazılır hem çalıştırılırdı (`prot=7`)
-- [ ] ★★★ **`mprotect`:** yazılır ↔ çalıştırılır geçişi 2368'er kez
-- [ ] ★★ **`madvise`:** `DONTNEED`, `FREE`, `NOHUGEPAGE`, `DONTDUMP`, `WILLNEED`, `GUARD_INSTALL` (102, yeni glibc'nin thread yığını koruması)
+- [x] ★★★ **`mprotect`:** yazılır ↔ çalıştırılır geçişi 2368'er kez _(2026-12-29)_
+- [x] ★★ **`madvise`:** `DONTNEED`, `FREE`, `NOHUGEPAGE`, `DONTDUMP`, `WILLNEED`, `GUARD_INSTALL` (102, yeni glibc'nin thread yığını koruması) _(2026-12-29; `GUARD_INSTALL` `-EINVAL` döner, glibc o zaman `mprotect` kullanır)_
 - [ ] ★★★ **Yerel soket:** `STREAM` ve `SEQPACKET`; `SCM_RIGHTS` 87 kez. X11 bağlantısı `@/tmp/.X11-unix/X…` soyut adresinden
-- [ ] ★★ **`memfd_create`:** mühür (`F_ADD_SEALS`) isteniyor
+- [ ] ★★ **`memfd_create`:** mühür (`F_ADD_SEALS`) isteniyor _(2026-12-29: `memfd_create` ve `MAP_SHARED` var, mühür yok)_
 - [ ] ★★ **Dosya kilidi:** `F_SETLK` 281 kez (SQLite)
 - [ ] ★★ **epoll:** kenar tetikleme (`EPOLLET`) ve `EPOLLONESHOT`
 - [ ] ★★ **Netlink soketi** 44 kez açıldı (ağ kartı listesi). Kapatılarak denenmedi

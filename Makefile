@@ -73,24 +73,24 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/vbe.o $(BUILD_DIR)/surface.o $(BUILD_DIR)/dirty_rect.o \
 	$(BUILD_DIR)/framebuffer.o $(BUILD_DIR)/gfx2d.o $(BUILD_DIR)/mouse.o $(BUILD_DIR)/elf.o \
 	$(BUILD_DIR)/blk.o $(BUILD_DIR)/disk.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/usb.o $(BUILD_DIR)/usb_hub.o $(BUILD_DIR)/usb_hid.o $(BUILD_DIR)/usb_msc.o \
-	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/hda.o $(BUILD_DIR)/hda_codec.o $(BUILD_DIR)/pcm.o \
+	$(BUILD_DIR)/ehci.o $(BUILD_DIR)/uhci.o $(BUILD_DIR)/hda.o $(BUILD_DIR)/hda_codec.o $(BUILD_DIR)/pcm.o $(BUILD_DIR)/shm.o \
 	$(BUILD_DIR)/rtl8139.o $(BUILD_DIR)/rtl8168.o $(BUILD_DIR)/net.o $(BUILD_DIR)/udp.o $(BUILD_DIR)/dhcp.o \
 	$(BUILD_DIR)/dns.o $(BUILD_DIR)/tcp.o $(BUILD_DIR)/socket.o $(BUILD_DIR)/klog.o \
 	$(BUILD_DIR)/firewall.o $(BUILD_DIR)/firewall_cfg.o $(BUILD_DIR)/irq.o $(BUILD_DIR)/timer.o \
-	$(BUILD_DIR)/keyboard.o $(BUILD_DIR)/boot_info.o $(BUILD_DIR)/pmm.o $(BUILD_DIR)/vmm.o \
+	$(BUILD_DIR)/keyboard.o $(BUILD_DIR)/boot_info.o $(BUILD_DIR)/pmm.o $(BUILD_DIR)/vmm.o $(BUILD_DIR)/region.o \
 	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
-	$(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/thread.o $(BUILD_DIR)/scheduler.o \
 	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/ata.o \
 	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/rootfs.o \
 	$(BUILD_DIR)/userfs.o $(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
 	$(BUILD_DIR)/window.o $(BUILD_DIR)/gui_syscall.o $(BUILD_DIR)/splash.o \
-	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o \
+	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o $(BUILD_DIR)/random.o \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran user_apps_build
+.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-testall user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -313,6 +313,13 @@ test-ahci: $(DISK_IMAGE)
 test-konsol: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-konsol.img
 	python3 tools/test_konsol.py zerux-konsol.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-testall — gerçek makinede kullanılan "testall" komutu, dağıtılan imajla. Çıktı: build/test-testall*.log
+# =============================================================================
+test-testall: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-testall.img
+	python3 tools/test_testall.py zerux-testall.img $(FAT_LBA) $(BUILD_DIR) 128M
 
 # =============================================================================
 # make test-ekran — panik ekranı, klavye ışıkları, fare tekerleği. Çıktı: build/test-ekran-*

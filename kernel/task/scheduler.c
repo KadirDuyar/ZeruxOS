@@ -19,6 +19,7 @@
 #include "serial.h"
 #include "cpu.h"
 #include "usb.h"
+#include "smp.h"
 #include "fpu.h"
 
 static volatile uint32_t g_schedule_count    = 0;
@@ -49,6 +50,8 @@ static void schedule_nl(void) {
     task_t *current = task_get_current();
     if (!current || !current->next) return;
 
+    smp_collect();
+    smp_share();
     g_need_resched = 0;
 
     /* Seçim sırası:
@@ -96,12 +99,13 @@ static void schedule_nl(void) {
     /* Görev Durumlarını Güncelle */
     if (current->state == TASK_STATE_RUNNING) {
         current->state = TASK_STATE_READY;
+        current->ready_tick = now;
     }
     next->state = TASK_STATE_RUNNING;
     next->woken = 0;
 
     /* Ring 3 -> Ring 0 Güvenliği: TSS'teki kernel yığınını yeni görevin stack tepesi ile güncelle! */
-    tss_set_kernel_stack(next->kernel_stack_top);
+    tss_set_kernel_stack(0, next->kernel_stack_top);
 
     g_schedule_count++;
 
@@ -115,6 +119,7 @@ static void schedule_nl(void) {
         vmm_switch_page_directory(next->page_directory);
     }
 
+    if (next->is_user) arch_set_tls(next->tls);
     fpu_on_switch(next);
 
     arch_switch(&old->sp, next->sp);
@@ -174,6 +179,8 @@ static void scheduler_timer_callback(registers_t *regs) {
         }
         curr_task = curr_task->next;
     } while (curr_task != NULL && curr_task != current);
+
+    smp_tick();
 
     /* Time-Slice Takibi (100 Hz = her tick 10ms, 2 tick = 20ms zaman dilimi) */
     if (current->time_slice > 0) {

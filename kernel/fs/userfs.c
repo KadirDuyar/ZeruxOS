@@ -77,7 +77,7 @@ static int32_t ufs_write_op(struct vfs_node *node, uint32_t offset, uint32_t siz
 static struct dirent* ufs_readdir_op(struct vfs_node *node, uint32_t index);
 static struct vfs_node* ufs_finddir_op(struct vfs_node *node, const char *name);
 
-static int ufs_truncate_op(struct vfs_node *node);
+static int ufs_truncate_op(struct vfs_node *node, uint32_t size);
 static void ufs_open_op(struct vfs_node *node);
 static void ufs_close_op(struct vfs_node *node);
 static int ufs_create_op(struct vfs_node *dir, const char *name);
@@ -150,13 +150,20 @@ static int32_t ufs_write_op(struct vfs_node *node, uint32_t offset, uint32_t siz
     return (int32_t)size;
 }
 
-static int ufs_truncate_op(struct vfs_node *node) {
+static int ufs_truncate_op(struct vfs_node *node, uint32_t size) {
     if (node->inode >= g_node_count) return -ZX_EIO;
+    if (size > USERFS_MAX_DATA) return -ZX_ENOSPC;
+    userfs_node_t *n = &g_nodes[node->inode];
     uint32_t fl = irq_save();
-    ufs_drop_data(&g_nodes[node->inode]);
-    node->length = 0;
+    if (!size) ufs_drop_data(n);
+    else if (!n->data) n->data = (uint8_t *)kzalloc(USERFS_MAX_DATA);
+    int ok = !size || n->data;
+    if (ok) {                                       /* data_len'in ötesi hep sıfırdır */
+        for (uint32_t i = size; size && i < n->data_len; i++) n->data[i] = 0;
+        node->length = n->data_len = size;
+    }
     irq_restore(fl);
-    return 0;
+    return ok ? 0 : -ZX_ENOMEM;
 }
 
 static void ufs_open_op(struct vfs_node *node) {

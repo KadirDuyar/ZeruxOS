@@ -172,8 +172,12 @@ void isr_handler(registers_t *regs) {
         reason = exception_names[regs->int_no];
     }
 
-    /* Diğer çekirdekler görev çalıştırmaz: hata ilk çekirdekteki görevin suçu değildir */
+    /* Öteki çekirdekteki programın hatası ilk çekirdekte ele alınır; kernel kodundaki hata çekirdeği durdurur */
     int cpu = smp_cpu_index();
+    if (cpu != 0 && regs_from_user(regs)) {
+        smp_go_home(0);
+        cpu = 0;
+    }
     if (cpu != 0) {
         isr_report("CPU fault", reason, regs, NULL);
         serial_printf("  -> CPU %d halted, the system keeps running.\n\n", cpu);
@@ -188,6 +192,9 @@ void isr_handler(registers_t *regs) {
 
     /* Programa söz verilmiş sayfaya ilk dokunuş; syscall yürüten kernel de dokunabilir */
     if (regs->int_no == 14 && !(regs->err_code & 1) && t && t->is_user && !irq_in_handler()) {
+        uint32_t page;
+        vmm_page(t->page_directory, cpu_read_cr2(), &page);
+        if ((page & (VMM_FLAG_PRESENT | VMM_FLAG_USER | VMM_FLAG_LAZY)) == (VMM_FLAG_PRESENT | VMM_FLAG_USER)) return;   /* bu arada başka bir thread getirdi */
         int r = vmm_fault_in(t->page_directory, cpu_read_cr2());
         if (r > 0) return;
         if (r < 0) reason = "Out of memory";

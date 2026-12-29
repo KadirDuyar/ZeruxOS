@@ -133,10 +133,15 @@ int cmd_loglevel(int argc, char **argv, char *out, uint32_t max) {
 
 int cmd_selftest(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
-    cmd_printf(out, max, "selftest: ayrintilar seri portta (UART)\n");
+    if (task_get_current()->is_user) {                   /* /live/ctl */
+        int r = selftest_start();
+        cmd_printf(out, max, r < 0 ? "selftest: already running\n" : "selftest: started, results go to the kernel log (dmesg)\n");
+        return r;
+    }
+    cmd_printf(out, max, "selftest: details are on the serial port (UART)\n");
     int fails = selftest_run();
-    if (fails < 0) cmd_printf(out, max, "selftest: cannot run (already running, or requested through /live/ctl)\n");
-    else           cmd_printf(out, max, "selftest: %d basarisiz\n", fails);
+    if (fails < 0) cmd_printf(out, max, "selftest: already running\n");
+    else           cmd_printf(out, max, "selftest: %d failed\n", fails);
     return fails ? -1 : 0;
 }
 
@@ -144,6 +149,7 @@ int cmd_reboot(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
     cmd_printf(out, max, "\n[SYSTEM] Rebooting via 8042 Keyboard Controller...\n");
     fw_config_wait();
+    klog_flush_to_disk(1);
     fat32_sync_all();
     outb(0x64, 0xFE);
     task_sleep_ms(200);
@@ -157,7 +163,7 @@ int cmd_reboot(int argc, char **argv, char *out, uint32_t max) {
 
 void system_poweroff(void) {
     fw_config_wait();
-    klog_flush_to_disk();
+    klog_flush_to_disk(1);
     fat32_sync_all();
     acpi_poweroff();
     outw(0x604, 0x2000);  /* ACPI tablosu olmayan QEMU */

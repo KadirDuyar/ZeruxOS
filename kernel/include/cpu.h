@@ -60,6 +60,18 @@ static inline uintptr_t cpu_read_cr2(void) {
     __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
     return cr2;
 }
+static inline uint64_t cpu_rdtsc(void) {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    return (uint64_t)hi << 32 | lo;
+}
+/* 64 bit / 32 bit; sonuç 32 bite sığmalı (a >> 32 < b) */
+static inline uint32_t cpu_div64(uint64_t a, uint32_t b) {
+    uint32_t q, r;
+    __asm__ ("divl %4" : "=a"(q), "=d"(r) : "a"((uint32_t)a), "d"((uint32_t)(a >> 32)), "r"(b) : "cc");
+    return q;
+}
+static inline void cpu_write_cr2(uintptr_t v) { __asm__ volatile ("mov %0, %%cr2" : : "r"(v)); }
 
 /* =============================================================================
  * cpu_halt() — CPU'yu sonsuz döngüde durdur (HLT loop)

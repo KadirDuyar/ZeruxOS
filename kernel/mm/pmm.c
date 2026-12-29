@@ -28,6 +28,7 @@ static uint32_t  g_bitmap_size_words = 0;
 #define LOW_BLOCKS 0x100000u
 static uint32_t  g_hint[2] = { 0, LOW_BLOCKS / 32 };
 static bool      g_high_ready = false;
+static uint16_t *g_extra;                /* çerçevenin birden fazla sahibi varsa fazlası; tek sahiplide 0 */
 
 /* =============================================================================
  * BITMAP DİZİSİ YARDIMCI MAKROLARI
@@ -161,7 +162,21 @@ static void* pmm_alloc_block_nl(void) {
     return p ? p : take_one(0);
 }
 
-void pmm_enable_high(void) { g_high_ready = true; }
+void pmm_enable_high(void) {
+    g_high_ready = true;
+    uint32_t n = (g_total_blocks * (uint32_t)sizeof(*g_extra) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
+    g_extra = pmm_alloc_blocks(n);
+    for (uint32_t i = 0; g_extra && i < g_total_blocks; i++) g_extra[i] = 0;
+    if (!g_extra) kerr("mem", "PMM: no room for the sharing counters, shared memory is off");
+}
+
+int pmm_ref_block(void *phys_addr) {
+    uint32_t block = (uint32_t)((uintptr_t)phys_addr / PMM_PAGE_SIZE), fl = irq_save();
+    int ok = g_extra && block < g_total_blocks && pmm_bit_test(block) && g_extra[block] < 0xFFFFu;
+    if (ok) g_extra[block]++;
+    irq_restore(fl);
+    return ok ? 0 : -1;
+}
 
 void* pmm_alloc_block(void) {
     uint32_t fl = irq_save();
@@ -183,6 +198,7 @@ static void pmm_free_block_nl(void *phys_addr) {
         if (phys_addr) kerr("mem", "pmm_free(%p) ignored: page is not allocated", phys_addr);
         return;
     }
+    if (g_extra && g_extra[block]) { g_extra[block]--; return; }         /* başka sahibi var */
     pmm_bit_unset(block);
     if (g_used_blocks > 0) g_used_blocks--;
     int zone = block >= LOW_BLOCKS;

@@ -99,7 +99,7 @@ intptr_t syscall2(intptr_t num, intptr_t a, intptr_t b);
 intptr_t syscall3(intptr_t num, intptr_t a, intptr_t b, intptr_t c);
 
 /* ── errno (POSIX): hata durumunda sarmalayıcılar -1 döner ve errno'yu ayarlar */
-extern int errno;
+extern __thread int errno;
 
 /* ── Ortam (crt0 tarafından envp ile doldurulur) ───────────────────────── */
 extern char **environ;
@@ -128,6 +128,11 @@ int   getpid(void);
 int   getppid(void);
 void  yield(void);
 void  sleep(int ms);
+int   pread(int fd, void *buf, int count, long offset);         /* fd'nin yeri değişmez */
+int   pwrite(int fd, const void *buf, int count, long offset);
+int   ftruncate(int fd, long length);          /* büyüyen yer sıfırdır */
+int   getrandom_all(void *buf, uint32_t len);   /* anahtar üretmeye uygun rastgele baytlar: 0 | -1 */
+uint64_t uptime_ns(void);                  /* aynı sürenin hassas hâli */
 int   uptime_ms(void);                     /* açılıştan beri geçen süre (10 ms çözünürlük) */
 void  exit(int status) __attribute__((noreturn));
 int   waitpid(int pid);                    /* eski: çocuğun çıkış kodunu döndürür */

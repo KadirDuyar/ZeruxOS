@@ -30,6 +30,7 @@
 #include "pic.h"
 #include "irq.h"
 #include "timer.h"
+#include "random.h"
 #include "keyboard.h"
 #include "gdt.h"
 #include "tss.h"
@@ -189,6 +190,7 @@ void kernel_main(boot_info_t *boot_info) {
     isr_init();
     irq_init();
     timer_init(100);
+    random_init();
     keyboard_init();
     scheduler_init();
     syscall_init();

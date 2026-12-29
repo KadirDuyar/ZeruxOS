@@ -16,6 +16,7 @@
 #include "libc.h"
 #include "task.h"
 #include "fpu.h"
+#include "smp.h"
 #include "scheduler.h"
 #include "wait.h"
 #include "fat32.h"
@@ -47,9 +48,42 @@ static uint32_t g_next_pid      = 0;
 
 /* Ana Çekirdek Görevi (PID 0 - kernel_main) */
 static task_t g_main_task;
+static process_t g_main_proc;
 
 
 static void kernel_init_thread(void);
+
+static void proc_init(process_t *p, task_t *leader) {
+    p->pid = leader->pid;
+    p->leader = leader;
+    p->threads = p->refs = 1;
+    p->cwd[0] = '/';
+    p->fds = p->fds0;
+    p->fd_cap = TASK_FDS_INLINE;
+    for (int i = 0; i < TASK_FDS_INLINE; i++) p->fds[i] = TASK_FD_FREE;  /* 0 geçerli bir kernel fd'sidir */
+    leader->proc = p;
+}
+
+int proc_fd_grow(process_t *p, uint32_t need) {
+    if (need > TASK_MAX_FDS) return -ZX_EMFILE;
+    uint32_t fl = irq_save(), cap = p->fd_cap;
+    while (cap < need) cap *= 2;
+    int32_t *old = p->fds, *fds = cap == p->fd_cap ? old : kmalloc(cap * sizeof(*fds));
+    if (fds && fds != old) {
+        for (uint32_t i = 0; i < cap; i++) fds[i] = i < p->fd_cap ? old[i] : TASK_FD_FREE;
+        p->fds = fds;
+        p->fd_cap = cap;
+        if (old != p->fds0) kfree(old);
+    }
+    irq_restore(fl);
+    return fds ? 0 : -ZX_ENOMEM;
+}
+
+static void proc_free(process_t *p) {
+    if (p->fds != p->fds0) kfree(p->fds);
+    if (p->env_block) kfree(p->env_block);
+    kfree(p);
+}
 
 /* Dairesel listeye ekle. Zamanlayıcı kesmesi listeyi gezdiği için yarım
  * bağlanmış bir düğüm (next == NULL) asla görünür olmamalı. */
@@ -88,9 +122,7 @@ void task_init(void) {
     g_main_task.kernel_stack     = (void*)0x7000;
     g_main_task.kernel_stack_top = 0x7BDC;
 
-    g_main_task.cwd[0] = '/';
-    g_main_task.cwd[1] = '\0';
-    for (int i = 0; i < TASK_MAX_FDS; i++) g_main_task.fds[i] = TASK_FD_FREE;
+    proc_init(&g_main_proc, &g_main_task);
 
     g_main_task.next = &g_main_task;
     g_main_task.prev = &g_main_task;
@@ -131,25 +163,28 @@ task_t* kthread_create_arg(void (*entry_point)(void), const char *name, void *ar
         return NULL;
     }
 
+    process_t *p = kzalloc(sizeof(process_t));
+    if (!p) {
+        kerr("task", "out of memory creating thread '%s'", name ? name : "?");
+        kfree(t);
+        return NULL;
+    }
+
     t->karg             = arg;
     t->pid              = next_pid();
+    proc_init(p, t);
     t->parent_pid       = 1;   /* kernel thread'leri init'e aittir (zombileri o toplar) */
     kstrncpy(t->name, name ? name : "kthread", TASK_NAME_MAX_LEN - 1);
     t->state            = TASK_STATE_READY;
     t->priority         = 1;
     t->time_slice       = 10;
     t->page_directory   = vmm_get_kernel_page_directory();
-    zx_handle_table_init(&t->handle_table);
-    /* kzalloc fds[]'i 0 yapar; 0 geçerli bir global fd olduğundan, thread
-     * temizlenirken yanlışlıkla global fd 0 kapatılırdı. */
-    for (int i = 0; i < TASK_MAX_FDS; i++) t->fds[i] = TASK_FD_FREE;
-    t->cwd[0] = '/';
-    t->cwd[1] = '\0';
 
     /* 2. Koruma sayfalı 16 KB kernel yığını */
     t->kernel_stack     = kstack_alloc();
     if (!t->kernel_stack) {
         kerr("task", "out of memory for stack of '%s'", t->name);
+        kfree(p);
         kfree(t);
         return NULL;
     }
@@ -216,7 +251,7 @@ static int task_vec_measure(page_directory_t *pdir, const char *const *vec, int 
     return 0;
 }
 
-int task_args_pack(task_args_t *out, const char *const *argv, const char *const *envp, int user_src) {
+static int args_pack_nl(task_args_t *out, const char *const *argv, const char *const *envp, int user_src) {
     if (!out) return -ZX_EINVAL;
     out->argc = 0; out->envc = 0; out->argv = NULL; out->envp = NULL; out->buf = NULL;
 
@@ -229,8 +264,8 @@ int task_args_pack(task_args_t *out, const char *const *argv, const char *const 
     int inherit_user = user_src;
     if (!envp) {
         int n = 0;
-        if (cur && cur->is_user && cur->env_block) {
-            const char *p = cur->env_block;
+        if (cur && cur->is_user && cur->proc->env_block) {
+            const char *p = cur->proc->env_block;
             while (*p && n < ZX_ENVP_MAX) {
                 inherit[n++] = p;
                 while (*p) p++;
@@ -278,6 +313,14 @@ int task_args_pack(task_args_t *out, const char *const *argv, const char *const 
     out->argv = av;   out->envp = ev;
     out->buf  = buf;
     return 0;
+}
+
+/* Ölçme ile kopyalama arasında başka bir thread dizeleri uzatırsa kernel tamponu taşardı: kesmeler kapalı */
+int task_args_pack(task_args_t *out, const char *const *argv, const char *const *envp, int user_src) {
+    uint32_t fl = irq_save();
+    int r = args_pack_nl(out, argv, envp, user_src);
+    irq_restore(fl);
+    return r;
 }
 
 void task_args_free(task_args_t *a) {
@@ -382,28 +425,30 @@ int task_set_env(task_t *t, const task_args_t *args) {
         while ((blk[o++] = *s++) != '\0') { }
     }
     blk[o] = '\0';
-    if (t->env_block) kfree(t->env_block);
-    t->env_block = blk;
-    t->env_size  = total;
+    uint32_t fl = irq_save();
+    char *old = t->proc->env_block;
+    t->proc->env_block = blk;
+    t->proc->env_size  = total;
+    irq_restore(fl);
+    if (old) kfree(old);
     return 0;
 }
 
-void task_close_all_fds(task_t *t) {
-    if (!t) return;
-    for (int i = 0; i < TASK_MAX_FDS; i++) {
-        int32_t kfd = t->fds[i];
-        t->fds[i] = TASK_FD_FREE;      /* önce bırak: kapatma hata verirse yeniden denenmesin */
+static void proc_close_fds(process_t *p) {
+    for (uint32_t i = 0; i < p->fd_cap; i++) {
+        int32_t kfd = p->fds[i];
+        p->fds[i] = TASK_FD_FREE;      /* önce bırak: kapatma hata verirse yeniden denenmesin */
         if (kfd >= 0) vfs_close(kfd);
     }
 }
 
 uint32_t g_user_procs_max = SEC_USER_PROCS;
 
-uint32_t task_count_user(const char *user) {
+uint32_t task_count_user(const char *user, int threads) {
     uint32_t n = 0, fl = irq_save();
     task_t *t = g_task_list_head;
     if (t) do {
-        if (t->is_user && !kstrcmp(t->user, user)) n++;
+        if (t->is_user && (threads || t == t->proc->leader) && !kstrcmp(t->proc->user, user)) n++;
         t = t->next;
     } while (t != g_task_list_head);
     irq_restore(fl);
@@ -429,62 +474,68 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
     task_t *t = (task_t*)kzalloc(sizeof(task_t));
     if (!t) return -ZX_ENOMEM;
 
-    t->kernel_stack = kstack_alloc();
-    if (!t->kernel_stack) { kfree(t); return -ZX_ENOMEM; }
+    process_t *p = kzalloc(sizeof(process_t));
+    t->kernel_stack = p ? kstack_alloc() : NULL;
+    if (!t->kernel_stack) { if (p) kfree(p); kfree(t); return -ZX_ENOMEM; }
 
+    t->pid = next_pid();
+    proc_init(p, t);
     if (task_set_env(t, args) < 0) {
-        kstack_free(t->kernel_stack); kfree(t);
+        kstack_free(t->kernel_stack); kfree(p); kfree(t);
         return -ZX_ENOMEM;
     }
 
     task_t *parent = task_get_current();
 
-    t->pid = next_pid();
-    t->heap_start = brk;
-    t->heap_end   = brk;
-    t->parent_pid = parent ? parent->pid : 0;
+    p->heap_start = brk;
+    p->heap_end   = brk;
+    t->parent_pid = parent ? parent->proc->pid : 0;
     const char *name = path;
     for (const char *p = path; *p; p++) if (*p == '/' && p[1]) name = p + 1;
     kstrncpy(t->name, name, TASK_NAME_MAX_LEN);
     t->state = TASK_STATE_READY;
     t->priority = 1;
     t->time_slice = 2;
-    t->wake_tick = 0;
-    t->exit_code = 0;
     t->is_user = 1;
     sec_set_identity(t, path, parent);
-    if (kstrcmp(t->user, KENV_USER) && task_count_user(t->user) >= g_user_procs_max) {
-        kdbg("proc", "'%s': user '%s' already has %u processes", t->name, t->user, g_user_procs_max);
-        if (t->env_block) kfree(t->env_block);
-        kstack_free(t->kernel_stack); kfree(t);
+    if (kstrcmp(p->user, KENV_USER) && task_count_user(p->user, 0) >= g_user_procs_max) {
+        kdbg("proc", "'%s': user '%s' already has %u processes", t->name, p->user, g_user_procs_max);
+        kstack_free(t->kernel_stack); proc_free(p); kfree(t);
         return -ZX_EAGAIN;
     }
-    t->page_directory = pdir;
-    zx_handle_table_init(&t->handle_table);
 
+    uint32_t fl = irq_save();                /* ebeveynin başka bir thread'i arada fd açıp kapatmasın */
+    uint32_t fds = parent && parent->is_user ? parent->proc->fd_cap : 0;
+    while (fds > TASK_FDS_INLINE && parent->proc->fds[fds - 1] == TASK_FD_FREE) fds--;
+    if (proc_fd_grow(p, fds) < 0) {
+        irq_restore(fl);
+        kstack_free(t->kernel_stack); proc_free(p); kfree(t);
+        return -ZX_ENOMEM;
+    }
+    t->page_directory = pdir;
     if (parent && parent->is_user) {
-        for (int i = 0; i < TASK_MAX_FDS; i++) {
-            int32_t kfd = parent->fds[i];
+        for (uint32_t i = 0; i < fds; i++) {
+            int32_t kfd = parent->proc->fds[i];
             if (kfd >= 0) {
-                t->fds[i] = (vfs_fd_ref(kfd) >= 0) ? kfd : TASK_FD_FREE;
+                p->fds[i] = (vfs_fd_ref(kfd) >= 0) ? kfd : TASK_FD_FREE;
             } else {
-                t->fds[i] = kfd;   /* konsol işaretleri veya boş */
+                p->fds[i] = kfd;   /* konsol işaretleri veya boş */
             }
         }
-        kstrncpy(t->cwd, parent->cwd[0] ? parent->cwd : "/", TASK_CWD_MAX);
+        kstrncpy(p->cwd, parent->proc->cwd[0] ? parent->proc->cwd : "/", TASK_CWD_MAX);
     } else {
         /* Kernel ebeveyn: kendi fds[0..2]'si ayarlıysa (ör. GUI terminalinin
          * pipe'ları) onları stdin/stdout/stderr olarak ver, değilse konsol. */
         static const int32_t console_fd[3] = { TASK_FD_CONSOLE_IN, TASK_FD_CONSOLE_OUT, TASK_FD_CONSOLE_ERR };
         for (int i = 0; i < 3; i++) {
-            int32_t kfd = parent ? parent->fds[i] : TASK_FD_FREE;
-            if (kfd >= 0 && vfs_fd_ref(kfd) >= 0) t->fds[i] = kfd;
-            else if (kfd <= TASK_FD_CONSOLE_IN && kfd >= TASK_FD_CONSOLE_ERR) t->fds[i] = kfd;
-            else t->fds[i] = console_fd[i];
+            int32_t kfd = parent ? parent->proc->fds[i] : TASK_FD_FREE;
+            if (kfd >= 0 && vfs_fd_ref(kfd) >= 0) p->fds[i] = kfd;
+            else if (kfd <= TASK_FD_CONSOLE_IN && kfd >= TASK_FD_CONSOLE_ERR) p->fds[i] = kfd;
+            else p->fds[i] = console_fd[i];
         }
-        for (int i = 3; i < TASK_MAX_FDS; i++) t->fds[i] = TASK_FD_FREE;
-        kstrncpy(t->cwd, (parent && parent->cwd[0] == '/') ? parent->cwd : "/", TASK_CWD_MAX);
+        kstrncpy(p->cwd, (parent && parent->proc->cwd[0] == '/') ? parent->proc->cwd : "/", TASK_CWD_MAX);
     }
+    irq_restore(fl);
 
     uintptr_t kstack_top = (uintptr_t)t->kernel_stack + TASK_STACK_SIZE;
     kstack_top &= ~(uintptr_t)7;
@@ -493,9 +544,53 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
     t->sp = arch_user_frame(kstack_top, entry, ustack_top);
 
     int pid = (int)t->pid;
-    kinfo("proc", "start pid=%u '%s' argc=%d cwd=%s", t->pid, t->name, args->argc, t->cwd);
+    kinfo("proc", "start pid=%u '%s' argc=%d cwd=%s", t->pid, t->name, args->argc, p->cwd);
     task_list_append(t);        /* en son: bundan sonra t'ye dokunma */
     return pid;
+}
+
+/* Çağıranın işleminde yeni bir thread. Yığını ve TLS'i program ayırır. Numarası | -errno */
+int user_thread_create(const struct zx_thread *a) {
+    task_t *me = task_get_current();
+    process_t *p = me->proc;
+    page_directory_t *pdir = me->page_directory;
+    /* Bozuk bir taban ya da adres kernel'i ring 3'e inerken düşürürdü: baştan sınanır */
+    uint64_t all = a->entry | a->sp | a->tls | a->tid_addr;
+    if ((uintptr_t)all != all || (a->tid_addr & 3) || a->sp < 16) return -ZX_EINVAL;
+    if (!vmm_user_range_ok(pdir, (uintptr_t)a->entry, 1, 0) || !vmm_user_range_ok(pdir, (uintptr_t)a->sp - 16, 16, 1) ||
+        (a->tls && !vmm_user_range_ok(pdir, (uintptr_t)a->tls, sizeof(uintptr_t), 1)) ||
+        (a->tid_addr && !vmm_user_range_ok(pdir, (uintptr_t)a->tid_addr, 4, 1))) return -ZX_EFAULT;
+    if (p->exiting || p->threads >= ZX_THREADS_MAX) return -ZX_EAGAIN;
+    if (kstrcmp(p->user, KENV_USER) && task_count_user(p->user, 1) >= SEC_USER_THREADS) return -ZX_EAGAIN;
+
+    task_t *t = kzalloc(sizeof(task_t));
+    if (!t) return -ZX_ENOMEM;
+    t->kernel_stack = kstack_alloc();
+    if (!t->kernel_stack) { kfree(t); return -ZX_ENOMEM; }
+
+    t->pid = next_pid();
+    t->parent_pid = 1;                       /* yığınını kendisi bırakamaz: reaper toplar */
+    t->proc = p;
+    kstrncpy(t->name, me->name, TASK_NAME_MAX_LEN);
+    t->state = TASK_STATE_READY;
+    t->priority = 1;
+    t->time_slice = 2;
+    t->is_user = 1;
+    t->page_directory = pdir;
+    t->tls = (uintptr_t)a->tls;
+    t->tid_addr = (uintptr_t)a->tid_addr;
+    t->kernel_stack_top = ((uintptr_t)t->kernel_stack + TASK_STACK_SIZE) & ~(uintptr_t)7;
+    t->sp = arch_user_frame(t->kernel_stack_top, (uintptr_t)a->entry, (uintptr_t)a->sp);
+
+    int tid = (int)t->pid;
+    uint32_t fl = irq_save();
+    p->threads++;
+    p->refs++;
+    /* Thread çalışmadan yazılır: bitip sıfırlaması bundan sonra olsun */
+    if (t->tid_addr) *(volatile uint32_t *)t->tid_addr = (uint32_t)tid;
+    task_list_append(t);
+    irq_restore(fl);
+    return tid;
 }
 
 /* =============================================================================
@@ -539,41 +634,32 @@ static task_t *task_find_nl(uint32_t pid) {
     return NULL;
 }
 
-/* task_wait() içinde uyuyan ebeveyni hemen uyandırır (kesmeler kapalı çağrılır) */
-static void task_wake_parent(const task_t *child) {
-    task_t *p = task_find_nl(child->parent_pid);
-    if (p && p->wait_child && p->state == TASK_STATE_WAITING) task_make_ready(p);
+/* Ebeveyn toplayabilir mi? İlk thread, işlemin son thread'i de bitene dek listede kalır */
+static int task_reapable(const task_t *t) {
+    return t->state == TASK_STATE_ZOMBIE && (t != t->proc->leader || t->proc->threads == 0);
 }
 
-static void task_finish(task_t *curr, int32_t exit_code) __attribute__((noreturn));
+/* task_wait() içinde uyuyan ebeveyni hemen uyandırır (kesmeler kapalı çağrılır) */
+static void task_wake_parent(const task_t *child) {
+    task_t *t = g_task_list_head;
+    do {
+        if (t->proc->pid == child->parent_pid && t->wait_child && t->state == TASK_STATE_WAITING) task_make_ready(t);
+        t = t->next;
+    } while (t != g_task_list_head);
+}
 
-/* =============================================================================
- * task_exit() — Görevi ZOMBIE Seviyesine Alır ve CPU'yu Bırakır (Adım 3.5.1)
- * =============================================================================
- */
-void task_exit(int32_t exit_code) {
-    task_t *curr = task_get_current();
-    if (!curr || curr->pid == 0) return;
-
-    if (curr->is_user) kinfo("proc", "exit  pid=%u '%s' status=%d", curr->pid, curr->name, exit_code);
-    else              kdbg("task", "thread %u '%s' exited (%d)", curr->pid, curr->name, exit_code);
-
-    task_orphan_children(curr->pid);
-    if (curr->is_user) wm_release_owner_windows((int32_t)curr->pid);
-
-    /* POSIX: fd'ler çıkışta kapanır (reap'i beklemeden). Böylece bir pipe'ın
-     * yazar ucu, yazan işlem bitince hemen EOF üretir. */
-    task_close_all_fds(curr);
-
-    task_finish(curr, exit_code);
+/* Kesmeler kapalı çağrılır. Bundan sonra t'yi ebeveyni serbest bırakabilir. */
+static void task_zombie(task_t *t) {
+    process_t *p = t->proc;
+    t->state = TASK_STATE_ZOMBIE;
+    if (--p->threads == 0) task_wake_parent(p->leader);
+    if (t != p->leader)    task_wake_parent(t);
 }
 
 /* Görev kaydını ZOMBIE yapar ve bir daha dönmez */
-static void __attribute__((noreturn)) task_finish(task_t *curr, int32_t exit_code) {
+static void __attribute__((noreturn)) task_finish(task_t *curr) {
     cpu_cli();
-    curr->exit_code = exit_code;         /* ZOMBIE olduğu an ebeveyn okuyabilir */
-    curr->state = TASK_STATE_ZOMBIE;
-    task_wake_parent(curr);
+    task_zombie(curr);
 
     /* ZOMBIE görev ASLA kendi kod akışına geri dönmemeli. schedule() başka
      * çalıştırılabilir görev bulamazsa geri döner; bu durumda kesmeleri açıp
@@ -584,46 +670,149 @@ static void __attribute__((noreturn)) task_finish(task_t *curr, int32_t exit_cod
     }
 }
 
-void task_exit_raw(void) {
-    task_t *t = task_get_current();
-    if (!t || t->pid == 0) return;
-    /* Hangi kaynağın bozuk olduğu bilinmiyor: hepsi sızdırılır, ebeveyn de dokunmaz */
-    for (int i = 0; i < TASK_MAX_FDS; i++) t->fds[i] = TASK_FD_FREE;
-    zx_handle_table_init(&t->handle_table);
-    t->env_block = NULL;
-    task_orphan_children(t->pid);
-    task_finish(t, -1);
+/* Başka bir thread'i olduğu yerde durdurur; bir kernel fonksiyonunun ortasında uyuyor olabilir (kesmeler kapalı) */
+static void task_stop(task_t *t) {
+    smp_recall(t);
+    wait_cancel(t);
+    t->state = TASK_STATE_BLOCKED;           /* tuttukları bırakılırken artık çalışmasın */
+    fat32_release_locks_of(t);
+    task_drop_held(t);
+}
+
+/* p'nin except dışındaki yaşayan ilk thread'i; disk: yalnızca disk kilidini tutan */
+static task_t *proc_thread(const process_t *p, const task_t *except, int disk) {
+    task_t *t = g_task_list_head;
+    do {
+        if (t->proc == p && t != except && t->state != TASK_STATE_ZOMBIE && (!disk || fat32_lock_held_by(t))) return t;
+        t = t->next;
+    } while (t != g_task_list_head);
+    return NULL;
+}
+
+/* Disk yazmasının ortasında öldürmek FAT tablosunu yarım bırakırdı: en çok 2 sn bitmesini bekler.
+ * Biten çağrı p->exiting yüzünden programa dönmez, yani yenisi başlamaz. (kesmeler kapalı) */
+static void proc_wait_disk(uint32_t pid, const task_t *except) {
+    for (int tries = 0; tries < 200; tries++) {
+        const task_t *t = task_find_nl(pid);        /* uyurken işlem bitip serbest kalmış olabilir */
+        if (!t || !proc_thread(t->proc, except, 1)) return;
+        task_sleep_ms(10);
+    }
+}
+
+/* Çağıran dışındaki thread'leri bitirir (kesmeler kapalı) */
+static void proc_stop_others(task_t *me) {
+    task_t *t;
+    proc_wait_disk(me->proc->pid, me);
+    while ((t = proc_thread(me->proc, me, 0)) != NULL) {
+        task_stop(t);
+        task_zombie(t);
+    }
+}
+
+void task_kill_siblings(page_directory_t *pdir) {
+    task_t *me = task_get_current();
+    uint32_t fl = irq_save();
+    proc_stop_others(me);
+    task_t *t = me;                          /* toplanmayı bekleyenler eski dizini göstermesin */
+    do {
+        if (t->proc == me->proc) t->page_directory = pdir;
+        t = t->next;
+    } while (t != me);
+    irq_restore(fl);
+}
+
+static void proc_set_exit(process_t *p, int32_t code) {
+    if (p->exiting) return;                  /* ilk söylenen kod geçerlidir */
+    p->exiting = 1;
+    p->exit_code = code;
 }
 
 /* =============================================================================
- * task_kill() — Başka bir görevi sonlandırır (Ctrl+C, Görev Yöneticisi)
+ * task_exit() — Çağıranın işlemini bitirir (kernel thread'inde: kendisini)
  * =============================================================================
- * Hedef bir kernel fonksiyonunun ortasında uyuyor olabilir; tuttuğu ortak
- * kaynaklar burada bırakılır: FAT32 kilidi, bekleme kuyruğu kaydı, fd'ler, çocuklar.
+ */
+void task_exit(int32_t exit_code) {
+    task_t *curr = task_get_current();
+    if (!curr || curr->pid == 0) return;
+    process_t *p = curr->proc;
+
+    uint32_t fl = irq_save();
+    proc_set_exit(p, exit_code);
+    task_drop_held(curr);
+    proc_stop_others(curr);
+    irq_restore(fl);
+
+    if (curr->is_user) kinfo("proc", "exit  pid=%u '%s' status=%d", p->pid, curr->name, p->exit_code);
+    else              kdbg("task", "thread %u '%s' exited (%d)", curr->pid, curr->name, p->exit_code);
+
+    task_orphan_children(p->pid);
+    if (curr->is_user) wm_release_owner_windows((int32_t)p->pid);
+
+    /* POSIX: fd'ler çıkışta kapanır (reap'i beklemeden). Böylece bir pipe'ın
+     * yazar ucu, yazan işlem bitince hemen EOF üretir. */
+    proc_close_fds(p);
+
+    task_finish(curr);
+}
+
+void task_exit_thread(void) {
+    task_t *t = task_get_current();
+    cpu_cli();
+    task_drop_held(t);
+    if (t->proc->threads == 1 || t->proc->exiting) task_exit(0);
+    if (t->tid_addr && vmm_user_range_ok(t->page_directory, t->tid_addr, 4, 1)) {
+        *(volatile uint32_t *)t->tid_addr = 0;
+        futex_wake(t->tid_addr, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    }
+    task_finish(t);
+}
+
+void task_exit_raw(void) {
+    task_t *t = task_get_current();
+    if (!t || t->pid == 0) return;
+    process_t *p = t->proc;
+    cpu_cli();
+    proc_set_exit(p, -1);
+    /* Hangi kaynağın bozuk olduğu bilinmiyor: hepsi sızdırılır, ebeveyn de dokunmaz */
+    p->fds = p->fds0;
+    p->fd_cap = TASK_FDS_INLINE;
+    for (int i = 0; i < TASK_FDS_INLINE; i++) p->fds[i] = TASK_FD_FREE;
+    zx_handle_table_init(&p->handle_table);
+    p->env_block = NULL;
+    t->held_fd = 0;
+    t->held_obj = NULL;
+    proc_stop_others(t);
+    task_orphan_children(p->pid);
+    task_finish(t);
+}
+
+/* =============================================================================
+ * task_kill() — Bir işlemi bütün thread'leriyle sonlandırır (Ctrl+C, Görev Yöneticisi)
+ * =============================================================================
  */
 void task_kill(int32_t pid) {
     if (pid <= 2) return; /* Do not kill kernel/init tasks */
 
     uint32_t fl = irq_save();
-    task_t *t;
-    for (int tries = 0; ; tries++) {
-        t = task_find_nl((uint32_t)pid);
-        if (!t || t->state == TASK_STATE_ZOMBIE || t->critical) { irq_restore(fl); return; }
-        if (t == g_current_task) { irq_restore(fl); task_exit(-1); }
-        /* Disk yazmasının ortasında öldürmek FAT tablosunu yarım bırakırdı: bitmesini bekle */
-        if (!fat32_lock_held_by(t) || tries >= 200) break;
-        task_sleep_ms(10);
-    }
+    task_t *t = task_find_nl((uint32_t)pid);
+    if (!t || t != t->proc->leader || t->proc->threads == 0 || t->critical) { irq_restore(fl); return; }
+    if (t->proc == g_current_task->proc) { irq_restore(fl); task_exit(-1); }
 
-    wait_cancel(t);
-    t->state = TASK_STATE_BLOCKED;       /* fd'ler kapanırken artık çalışmasın */
-    fat32_release_locks_of(t);
-    task_orphan_children(t->pid);
-    if (t->is_user) wm_release_owner_windows((int32_t)t->pid);
-    task_close_all_fds(t);
-    t->exit_code = -1;
-    t->state = TASK_STATE_ZOMBIE;        /* bundan sonra ebeveyni t'yi serbest bırakabilir */
-    task_wake_parent(t);
+    proc_set_exit(t->proc, -1);
+    proc_wait_disk((uint32_t)pid, NULL);
+    t = task_find_nl((uint32_t)pid);
+    if (!t || t->proc->threads == 0) { irq_restore(fl); return; }    /* beklerken kendisi bitti */
+
+    process_t *p = t->proc;
+    task_t *e = g_task_list_head;
+    do {                                     /* önce hepsi durur, sonra ortak mal bırakılır */
+        if (e->proc == p && e->state != TASK_STATE_ZOMBIE) task_stop(e);
+        e = e->next;
+    } while (e != g_task_list_head);
+    task_orphan_children(p->pid);
+    if (t->is_user) wm_release_owner_windows((int32_t)p->pid);
+    proc_close_fds(p);
+    while ((e = proc_thread(p, NULL, 0)) != NULL) task_zombie(e);
     irq_restore(fl);
     kinfo("proc", "pid=%d killed", pid);
 }
@@ -632,9 +821,9 @@ int task_kill_user(uint32_t pid, const task_t *by) {
     uint32_t fl = irq_save();
     task_t *t = task_find_nl(pid);
     /* Kernel thread'i öldürmek ortak bir kilidi açık bırakabilir */
-    int alive = t && t->is_user && t->state != TASK_STATE_ZOMBIE;
-    int own = alive && by && (t == by || t->parent_pid == by->pid);
-    int foreign = alive && by && kstrcmp(t->user, by->user) != 0;
+    int alive = t && task_is_process(t);
+    int own = alive && by && (t->proc == by->proc || t->parent_pid == by->proc->pid);
+    int foreign = alive && by && kstrcmp(t->proc->user, by->proc->user) != 0;
     irq_restore(fl);
     if (!alive) return -ZX_ESRCH;
     if (by && !own) {
@@ -694,23 +883,16 @@ void task_destroy(task_t *task) {
     wait_cancel(task);
     fpu_release(task);
 
-    /* 1. Kapatılmamış Bütün Dosyalar (ve Soketleri) Kapat */
-    for (int i = 0; i < TASK_MAX_FDS; i++) {
-        if (task->fds[i] >= 0) {
-            vfs_close(task->fds[i]);
-            task->fds[i] = TASK_FD_FREE;
-        }
-    }
-
-    /* 2. User Page Directory (ve mapped user memory) Temizliği */
-    if (task->page_directory) {
-        zx_handle_table_destroy(&task->handle_table);
+    process_t *p = task->proc;
+    uint32_t fl = irq_save();
+    int last = --p->refs == 0;
+    irq_restore(fl);
+    if (last) {
+        proc_close_fds(p);
+        zx_handle_table_destroy(&p->handle_table);
         vmm_free_dir(task->page_directory);
-    }
-
-    if (task->env_block) {
-        kfree(task->env_block);
-        task->env_block = NULL;
+        vmm_regions_free(&p->regions);
+        proc_free(p);
     }
 
     /* 3. Kernel Stack ve Task Struct (Heap) Temizliği */
@@ -740,10 +922,10 @@ int32_t task_wait(int32_t pid, int32_t *status, int nohang) {
         uint32_t fl = irq_save();
         task_t *curr = g_task_list_head->next;
         while (curr != g_task_list_head) {
-            if (curr->parent_pid == current->pid &&
+            if (curr->parent_pid == current->proc->pid &&
                 (pid == -1 || curr->pid == (uint32_t)pid)) {
                 has_children = true;
-                if (curr->state == TASK_STATE_ZOMBIE) {
+                if (task_reapable(curr)) {
                     zombie_to_reap = curr;
                     break;
                 }
@@ -769,7 +951,7 @@ int32_t task_wait(int32_t pid, int32_t *status, int nohang) {
 
         if (zombie_to_reap) {
             int32_t reaped = (int32_t)zombie_to_reap->pid;
-            if (status) *status = zombie_to_reap->exit_code;
+            if (status) *status = zombie_to_reap->proc->exit_code;
             kdbg("task", "pid %u reaped by %u", zombie_to_reap->pid, current->pid);
             task_destroy(zombie_to_reap);
             return reaped;

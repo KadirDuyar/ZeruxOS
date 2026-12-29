@@ -8,6 +8,7 @@
 #include "vmm.h"
 #include "klog.h"
 #include "pmm.h"
+#include "smp.h"
 #include <stddef.h>
 
 typedef struct { uint64_t e[512]; } table_t;
@@ -21,7 +22,7 @@ _Static_assert(sizeof(page_directory_t) == sizeof(table_t), "dizin de bir tablod
 #define BIG_BIT    0x80ull                                                   /* dizin girdisi 2 MB'lık sayfadır */
 #define BIG_SIZE   0x200000ull
 #define SLOT(v)    ((v) >> 39)
-_Static_assert(SLOT(VMM_RAM_LIMIT - 1) < SLOT(VMM_USER_BASE) && SLOT(VMM_USER_END - 1) < SLOT(1ull << 47), "adres duzeni");
+_Static_assert(SLOT(VMM_RAM_LIMIT - 1) < SLOT(VMM_USER_BASE) && SLOT(VMM_USER_END - 1) < SLOT(VMM_MMAP_BASE) && SLOT(VMM_MMAP_END - 1) < SLOT(1ull << 47), "adres duzeni");
 
 static int has_nx(void) {
     static int s_has = -1;
@@ -87,24 +88,26 @@ void vmm_enable_paging(void) {
 static int is_lazy(uint64_t e) { return (e & (VMM_FLAG_LAZY | VMM_FLAG_PRESENT)) == VMM_FLAG_LAZY; }
 
 /* Sayfa girdisini yazar; eski girdi bir sözse sayıdan düşer */
-static void set_leaf(uint64_t *e, uintptr_t virt, uint64_t value) {
+static void set_leaf(const page_directory_t *pdir, uint64_t *e, uintptr_t virt, uint64_t value) {
+    uint64_t old = *e;
     if (is_lazy(*e)) vmm_lazy_count(-1);
     if (is_lazy(value)) vmm_lazy_count(1);
     *e = value;
     vmm_flush_tlb_entry(virt);
+    if (old & VMM_FLAG_PRESENT) smp_recall_space(pdir);      /* öteki çekirdeklerin TLB'si */
 }
 
 int vmm_reserve_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t flags) {
     uint64_t *e = pdir ? walk(pdir, virt_addr, 0, 1, (flags & VMM_FLAG_USER) != 0) : NULL;
     if (!e) return -1;
-    set_leaf(e, virt_addr, (flags & 0xFFFu & ~(uint32_t)VMM_FLAG_PRESENT) | VMM_FLAG_LAZY);
+    set_leaf(pdir, e, virt_addr, (flags & 0xFFFu & ~(uint32_t)VMM_FLAG_PRESENT) | VMM_FLAG_LAZY);
     return 0;
 }
 
 int vmm_map_page(page_directory_t *pdir, uintptr_t virt_addr, uintptr_t phys_addr, uint32_t flags) {
     uint64_t *e = pdir ? walk(pdir, virt_addr, 0, 1, (flags & VMM_FLAG_USER) != 0) : NULL;
     if (!e) return -1;
-    set_leaf(e, virt_addr, ADDR(phys_addr) | (flags & 0xFFFu) | VMM_FLAG_PRESENT | ((flags & VMM_FLAG_NOEXEC) && has_nx() ? NX_BIT : 0));
+    set_leaf(pdir, e, virt_addr, ADDR(phys_addr) | (flags & 0xFFFu) | VMM_FLAG_PRESENT | ((flags & VMM_FLAG_NOEXEC) && has_nx() ? NX_BIT : 0));
     return 0;
 }
 
@@ -131,7 +134,7 @@ int vmm_map_ram(page_directory_t *pdir, uintptr_t start, uintptr_t end) {
 int vmm_unmap_page(page_directory_t *pdir, uintptr_t virt_addr) {
     uint64_t *e = pdir ? walk(pdir, virt_addr, 0, 0, 0) : NULL;
     if (!e) return -1;
-    set_leaf(e, virt_addr, 0);
+    set_leaf(pdir, e, virt_addr, 0);
     return 0;
 }
 
@@ -170,7 +173,7 @@ static void free_table(table_t *t, const table_t *k, int level) {
         if (level == 0 && is_lazy(e)) vmm_lazy_count(-1);
         if (!(e & VMM_FLAG_PRESENT)) continue;
         if (level == 0) {
-            if ((e & VMM_FLAG_USER) && !(e & VMM_FLAG_SHARED)) pmm_free_block(TABLE(e));
+            if ((e & (VMM_FLAG_USER | VMM_FLAG_LAZY)) && !(e & VMM_FLAG_SHARED)) pmm_free_block(TABLE(e));
             continue;
         }
         if ((ke & VMM_FLAG_PRESENT) && ADDR(ke) == ADDR(e)) continue;        /* kernel'in: dokunma */

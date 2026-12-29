@@ -13,10 +13,7 @@
 
 /* Görevler task_t.wait_next ile bağlanır: beklemek ve uyandırmak bellek ayırmaz,
  * heap doluyken de çalışır. Bir görev aynı anda tek kuyrukta bekler. */
-typedef struct {
-    task_t *head;
-    task_t *tail;
-} wait_queue_head_t;
+/* wait_queue_head_t: task.h */
 
 #define INIT_WAIT_QUEUE_HEAD(name) { NULL, NULL }
 

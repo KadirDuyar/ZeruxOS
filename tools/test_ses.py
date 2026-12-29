@@ -57,6 +57,20 @@ def difference(part, ref):
     return min(max((abs(a - b) for a, b in zip(part, ref[max(first + k, 0):])), default=99999) for k in range(-8, 9))
 
 
+QEMU_DROP = 2048        # bilgisayar yetişemeyince QEMU'nun sanal kartı tamponunu (8192 bayt) atar
+
+
+def dropped(part, ref, trace):
+    """QEMU'nun attığını kendi izinde söylediği tek tampon dışında ses aynı mı"""
+    with open(trace, errors="replace") as f:
+        if "hda_audio_overrun" not in f.read():
+            return False
+    ref = ref[next(i for i, v in enumerate(ref) if abs(v) > 12):]
+    at = next((i for i, (a, b) in enumerate(zip(part, ref)) if abs(a - b) > 8), len(part))
+    rest = ref[at + QEMU_DROP:]
+    return len(rest) > RATE // 10 and all(abs(a - b) <= 8 for a, b in zip(part[at:], rest)) and abs(len(part) - at - len(rest)) < 1000
+
+
 def tone(x):
     """(frekans, genlik, gürültü dB)"""
     ups = [i + x[i] / (x[i] - x[i + 1]) for i in range(len(x) - 1) if x[i] < 0 <= x[i + 1]]
@@ -152,6 +166,12 @@ def test_commands(rep, m, out, work):
     text = t.command("cat /disk/fat0/cfg/sound.cfg")
     rep.check("volume 50" in text and "mute 1" in text, "komut: ses duzeyi sonraki acilis icin saklandi", repr(text))
     rep.check(" 0 late writes" in t.command("sound"), "komut: hicbir ses kesilmedi")
+    for _ in range(25):                                                  # açılıştan 20 sn sonra yazılır
+        log = t.command("cat /disk/fat0/var/log/hardware.log")
+        if "--- ifconfig" in log:
+            break
+        time.sleep(1)
+    rep.check(all(x in log for x in ("--- version", "--- lspci", "8086:", "--- lsusb", "--- lsblk", "--- ifconfig")), "log: donanim listesi hardware.log'a yazildi", log[-300:])
     t.close()
     time.sleep(1)
     m.stop()
@@ -162,8 +182,10 @@ def test_commands(rep, m, out, work):
         return
     for k, name, gain, what in ((0, "startup", 32768, "ornek ornek ayni"), (4, "notify", 32768, "ornek ornek ayni"),
                                 (5, "notify", 8192, "ses 50 iken dortte bir genlikte")):
-        d = difference(s[seg[k][0]:seg[k][1]], [v * gain >> 15 for v in wav(os.path.join(work, name + ".wav"))])
-        rep.check(d <= 8, f"komut: '{name}' {what} (en buyuk fark {d})")
+        part, ref = s[seg[k][0]:seg[k][1]], [v * gain >> 15 for v in wav(os.path.join(work, name + ".wav"))]
+        d = difference(part, ref)
+        drop = d > 8 and dropped(part, ref, out + ".iz")
+        rep.check(d <= 8 or drop, f"komut: '{name}' {what} " + ("(QEMU bir tampon atti, gerisi ayni)" if drop else f"(en buyuk fark {d})"))
     check_tone(rep, s, seg[1], "komut: MP3")
     # Aynı MP3, üstünde sistem sesi: fark, tek başına çalınan sistem sesinin aynısı olmalı
     alone, both = (s[seg[k][0]:seg[k][1]] for k in (1, 2))
@@ -242,7 +264,8 @@ def main():
     host = threading.Thread(target=host_tests, args=(rep, work, ready))
     host.start()
     outs = [os.path.join(work, f"cikis_{n}.wav") for n in ("komut", "muzik")]
-    sound = [["-audiodev", f"wav,id=ses,path={o},out.frequency={RATE}", "-device", d, "-device", "hda-output,audiodev=ses"]
+    sound = [["-audiodev", f"wav,id=ses,path={o},out.frequency={RATE}", "-device", d, "-device", "hda-output,audiodev=ses",
+              "-trace", "enable=hda_audio_overrun", "-D", o + ".iz"]
              for o, d in zip(outs, ("intel-hda", "ich9-intel-hda"))]
     host.join()                                         # ses gerçek zamanlıdır: işlemci QEMU'lara kalsın
     machines = [Machine("komut", image, build, mem, sound[0], None, "ses"),
