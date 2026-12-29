@@ -822,7 +822,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                     child->remote_ip = src_ip;
                     child->parent_socket = (int)(sock - g_tcp_sockets);
                     child->owned = false;          /* accept() edilene kadar sahipsiz */
-                    child->last_activity_tick = timer_get_uptime_ms();
+                    child->last_activity_tick = child->last_send_tick = timer_get_uptime_ms();
                     
                     child->rcv_nxt = seq + 1;
                     child->snd_nxt = random_u32();

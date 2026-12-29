@@ -380,6 +380,9 @@ struct zx_pollfd {
 #define ZX_WIN_FLAG_NO_RESIZE  0x02  /* boyutlandırma kapalı */
 #define ZX_WIN_FLAG_HIDDEN     0x04  /* gizli oluştur */
 #define ZX_WIN_FLAG_NO_FOCUS   0x08  /* odak almaz (ör. masaüstü / çubuk) */
+#define ZX_WIN_FLAG_FULLSCREEN 0x10  /* bütün ekran, çerçevesiz (yer ve boyut yok sayılır). Odaktayken görev çubuğunun da
+                                      * önündedir, odak gidince normal katmana iner; yetki istemez. Program Esc'i okumuyorsa
+                                      * ikinci Esc'te kernel arkaya alır */
 
 /* Pencere durumları */
 #define ZX_WIN_STATE_NORMAL    0
@@ -397,6 +400,7 @@ struct zx_pollfd {
 #define ZX_WIN_SET_LAYER       8   /* arg = ZX_WIN_LAYER_* */
 #define ZX_WIN_SET_RAISE       9   /* arg = 0 (öne getir) */
 #define ZX_WIN_SET_MINIMIZE   10   /* arg = 0 (küçült) / 1 (geri getir) */
+#define ZX_WIN_SET_CLOSE      11   /* arg = 0: programa ZX_EV_CLOSE gönderir (X düğmesi gibi) */
 
 /* ZX_SYS_WIN_GET komutları */
 #define ZX_WIN_GET_INFO        1   /* arg = struct zx_win_info * */

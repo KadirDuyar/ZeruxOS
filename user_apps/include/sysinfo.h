@@ -56,6 +56,15 @@ int         sound_mute(int on);
 int         sound_save(const sound_info_t *v);
 int         sound_load(void);
 
+/* ── Aygıtlar ───────────────────────────────────────────────────────────── */
+int         sys_read_text(const char *path, char *text, int cap);    /* uzunluk | -1; sonuna '\0' konur */
+char       *sys_field(char **p);                             /* satırın sekmeyle ayrılmış sıradaki alanı; bitince "" */
+const char *usb_kind_text(const char *kind);                 /* /live/usb'deki tür -> ekranda görünen ad */
+#define USB_DRIVES 4
+int         usb_drives(int out[USB_DRIVES]);                 /* takılı ve açılmış USB belleklerin numaraları: /disk/usbN. Sayı */
+
+#define EJECT_BUSY 2                                         /* eject.elf'in çıkış kodu: açık dosya var */
+
 /* ── Makinenin adı (cfg/hostname.cfg) ve kabuk istemi ───────────────────── */
 #define HOST_MAX 32
 void        host_name(char out[HOST_MAX]);                   /* dosya yoksa ya da bozuksa "zerux" */

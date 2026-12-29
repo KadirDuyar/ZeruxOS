@@ -214,13 +214,23 @@ void vmm_guard_null(void) {
     vmm_unmap_page(g_kernel_pdir, 0);
 }
 
-/* Bir kez haritalanan yığın haritadan çıkarılmaz, sıradaki göreve verilir: hem
- * hızlıdır hem de öteki çekirdeklerin TLB'sinde eski adres kalması sorunu doğmaz. */
+/* Boşalan yığın haritada kalır ve sıradaki göreve verilir; KSTACK_KEEP'ten fazlası geri verilir, yoksa bir kez
+ * 256 thread açan program RAM'i kalıcı olarak azaltırdı. Öteki çekirdek her görevi yeni CR3 ile başlatır
+ * (run_user), genel (PGE) sayfa kullanılmaz: TLB'sinde eski adres kalmaz. */
 _Static_assert(TASK_STACK_SIZE < KSTACK_SLOT, "yigin yuvaya sigmali");
 #define KSTACK_GUARD (KSTACK_SLOT - TASK_STACK_SIZE)
 
 static uint8_t  g_kstack_used[KSTACK_MAX], g_kstack_mapped[KSTACK_MAX];
 static uint32_t g_kstack_cached = 0;
+
+static void kstack_drop(uintptr_t base, uint32_t len) {
+    while (len) {
+        len -= VMM_PAGE_SIZE;
+        uintptr_t phys = vmm_get_physical_address(g_kernel_pdir, base + len);
+        vmm_unmap_page(g_kernel_pdir, base + len);
+        pmm_free_block((void *)phys);
+    }
+}
 
 void *kstack_alloc(void) {
     uint32_t fl = irq_save();
@@ -240,12 +250,7 @@ void *kstack_alloc(void) {
             void *f = pmm_alloc_block();
             if (!f || vmm_map_page(g_kernel_pdir, base + off, (uintptr_t)f, VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC) < 0) {
                 if (f) pmm_free_block(f);
-                while (off) {                      /* yarım kalanı geri ver */
-                    off -= VMM_PAGE_SIZE;
-                    uintptr_t phys = vmm_get_physical_address(g_kernel_pdir, base + off);
-                    vmm_unmap_page(g_kernel_pdir, base + off);
-                    pmm_free_block((void *)phys);
-                }
+                kstack_drop(base, off);            /* yarım kalanı geri ver */
                 irq_restore(fl);
                 return NULL;
             }
@@ -262,7 +267,14 @@ void kstack_free(void *base) {
     if (a < KSTACK_BASE || a >= KSTACK_END) return;
     uint32_t fl = irq_save();
     uint32_t slot = (uint32_t)(a - KSTACK_BASE) / KSTACK_SLOT;
-    if (g_kstack_used[slot]) { g_kstack_used[slot] = 0; g_kstack_cached++; }
+    if (g_kstack_used[slot]) {
+        g_kstack_used[slot] = 0;
+        if (g_kstack_cached < KSTACK_KEEP) g_kstack_cached++;
+        else {
+            g_kstack_mapped[slot] = 0;
+            kstack_drop(KSTACK_BASE + (uintptr_t)slot * KSTACK_SLOT + KSTACK_GUARD, TASK_STACK_SIZE);
+        }
+    }
     irq_restore(fl);
 }
 

@@ -27,6 +27,7 @@ int zwin_set_state(int win_id, uint32_t state);
 int zwin_focus(int win_id);
 int zwin_raise(int win_id);
 int zwin_minimize(int win_id, int minimized);
+int zwin_ask_close(int win_id);                      /* programa ZX_EV_CLOSE gönderir */
 int zwin_set_visible(int win_id, int visible);
 int zwin_set_layer(int win_id, uint32_t layer);
 

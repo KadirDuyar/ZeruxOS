@@ -48,6 +48,9 @@ static const note_t g_error[]  = {
     { 0, 200, 3111, 0, SOFT, 31, 0 }, { 0, 200, 2200, 0, SOFT, 24, 0 },
     { 170, 330, 2333, 0, SOFT, 33, 0 }, { 170, 330, 1650, 0, SOFT, 25, 0 },
 };
+/* Takılınca iki nota yükselir, çıkarılınca aynı ikisi iner */
+static const note_t g_attach[] = { { 0, 300, 5233, 0, BELL, 26, -20 }, { 110, 480, 7840, 0, BELL, 28, 20 } };
+static const note_t g_detach[] = { { 0, 300, 7840, 0, BELL, 26, 20 }, { 110, 480, 5233, 0, BELL, 28, -20 } };
 static const note_t g_click[]  = { { 0, 24, 21000, 14000, SOFT, 30, 0 } };
 static const note_t g_open[]   = { { 0, 150, 5000, 9000, SOFT, 30, 0 }, { 40, 150, 10000, 13500, SOFT, 12, 0 } };
 static const note_t g_close[]  = { { 0, 150, 9000, 4500, SOFT, 30, 0 }, { 0, 110, 13500, 8000, SOFT, 10, 0 } };
@@ -62,6 +65,8 @@ static const struct { const char *name; const note_t *notes; uint16_t count, ms,
     [ZS_SFX_CLICK]    = { "click",     NOTES(g_click),      30, 0 },
     [ZS_SFX_OPEN]     = { "open",      NOTES(g_open),      200, 0 },
     [ZS_SFX_CLOSE]    = { "close",   NOTES(g_close),     160, 0 },
+    [ZS_SFX_ATTACH]   = { "attach",   NOTES(g_attach),    650, 12 },
+    [ZS_SFX_DETACH]   = { "detach",   NOTES(g_detach),    650, 12 },
 };
 
 #define MS (ZS_RATE / 1000)

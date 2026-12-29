@@ -2,7 +2,7 @@
  * play — ses dosyası ya da sistem sesi çalar
  * =============================================================================
  *   play DOSYA [ses düzeyi 0-100]     WAV ya da MP3
- *   play startup | login | shutdown | notify | error | click | open | close
+ *   play startup | login | shutdown | notify | error | click | open | close | attach | detach
  *   play test                         denetim (systest çağırır)
  *
  * Aygıtı paylaşır: başka program çalarken ikisi birlikte duyulur. Sistem seslerinde aygıt yoksa sessizce çıkar.
@@ -105,14 +105,14 @@ static int self_test(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        printf(tr("Usage: play FILE [0-100]\n       play startup|login|shutdown|notify|error|click|open|close\n"));
+        printf(tr("Usage: play FILE [0-100]\n       play startup|login|shutdown|notify|error|click|open|close|attach|detach\n"));
         return 1;
     }
     if (!strcmp(argv[1], "test")) return self_test();
 
     int r = zs_player_init(&g_p);
     if (argc > 2) zs_player_volume(&g_p, (uint32_t)atoi(argv[2]));
-    static const char *const OLD[ZS_SFX_COUNT] = { "acilis", "oturum", "kapanis", "bildirim", "hata", "tik", "ac", "kapat" };      /* 0.2'deki adlar */
+    static const char *const OLD[ZS_SFX_COUNT] = { "acilis", "oturum", "kapanis", "bildirim", "hata", "tik", "ac", "kapat", "tak", "cikar" };      /* 0.2'deki adlar */
     for (int i = 0; r == 0 && i < ZS_SFX_COUNT; i++)
         if (!strcmp(argv[1], zs_sfx_name(i)) || !strcmp(argv[1], OLD[i])) {
             r = zs_sfx_play(g_p.mix, i, g_p.volume);

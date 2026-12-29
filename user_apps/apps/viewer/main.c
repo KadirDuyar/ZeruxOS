@@ -250,7 +250,29 @@ static int on_event(const struct zx_event *ev) {
 
 /* ── Test ───────────────────────────────────────────────────────────────── */
 
+/* Büyütürken yinelenen satırlar kopyalanır: her piksel yine kaynaktaki yerinden gelmeli, saydam olan zemini göstermeli */
+static int stretch_ok(void) {
+    static uint32_t src[5 * 4], dst[40 * 30];
+    zui_surface_t a, b;
+    zui_surface_wrap(&a, src, 5, 4, 5);
+    zui_surface_wrap(&b, dst, 40, 30, 40);
+    for (int i = 0; i < 20; i++) src[i] = (i == 7 ? 0 : 0xFF000000u) | (uint32_t)(i * 1000 + 1);
+    for (int i = 0; i < 40 * 30; i++) dst[i] = (uint32_t)i;
+    zui_stretch_blit(&b, 3, -2, 36, 30, &a, 0, 0, 5, 4);
+    for (int y = 0; y < 30; y++)
+        for (int x = 0; x < 40; x++) {
+            uint32_t want = (uint32_t)(y * 40 + x);
+            if (x >= 3 && x < 39 && y < 28) {
+                uint32_t p = src[((y + 2) * ((4 << 16) / 30) >> 16) * 5 + ((x - 3) * ((5 << 16) / 36) >> 16)];
+                if (p >> 24) want = p & 0xFFFFFFu;
+            }
+            if (dst[y * 40 + x] != want) return 0;
+        }
+    return 1;
+}
+
 static int self_test(void) {
+    app_check(stretch_ok(), "viewer: buyutulen resim piksel piksel dogru");
     app_check(open_file(HOME_DIR "/logo.png") == 0 && g_img && g_img->w == 28 && g_img->h == 28 && g_alpha,
               "viewer: logo.png acildi, boyutu ve saydamligi dogru");
     int sorted = g_pics > 1;

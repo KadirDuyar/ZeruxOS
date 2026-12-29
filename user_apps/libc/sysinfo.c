@@ -10,6 +10,7 @@
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
+#include "sys/stat.h"
 #include "lang.h"
 
 #define SOUND_FILE "/live/sound"
@@ -18,7 +19,7 @@
 #define REMOTE_CFG "/disk/fat0/cfg/uzak.cfg"
 #define NET_CFG    "/disk/fat0/cfg/net.cfg"
 
-static int read_text(const char *path, char *text, int cap) {
+int sys_read_text(const char *path, char *text, int cap) {
     int fd = open(path, O_RDONLY), n = 0, r;
     if (fd < 0) return -1;
     while (n < cap - 1 && (r = read(fd, text + n, cap - 1 - n)) > 0) n += r;
@@ -28,6 +29,32 @@ static int read_text(const char *path, char *text, int cap) {
 }
 
 /* "ad":değer çiftinin değerini (tırnaksız) kopyalar. 1 = bulundu, boş da olabilir */
+char *sys_field(char **p) {
+    char *f = *p, *end = strchr(f, '\t');
+    if (end) { *end = '\0'; *p = end + 1; } else *p = f + strlen(f);
+    return f;
+}
+
+const char *usb_kind_text(const char *kind) {
+    static const struct { const char *kind, *text; } K[] = {
+        { "storage", TR_N("USB drive") }, { "keyboard", TR_N("Keyboard") }, { "mouse", TR_N("Mouse") }, { "input", TR_N("Input device") }, { "hub", TR_N("USB hub") },
+        { "sound", TR_N("USB sound device") }, { "camera", TR_N("Camera") }, { "printer", TR_N("Printer") }, { "modem", TR_N("Modem or phone") }, { "wireless", TR_N("Wireless adapter") },
+    };
+    for (unsigned i = 0; i < sizeof(K) / sizeof(K[0]); i++) if (!strcmp(kind, K[i].kind)) return tr(K[i].text);
+    return tr("USB device");
+}
+
+int usb_drives(int out[USB_DRIVES]) {
+    char path[] = "/disk/usb0";
+    struct stat st;
+    int n = 0;
+    for (int i = 0; i < USB_DRIVES; i++) {
+        path[9] = (char)('0' + i);
+        if (stat(path, &st) == 0) out[n++] = i;
+    }
+    return n;
+}
+
 static int field(const char *json, const char *key, char *out, int cap) {
     char want[24];
     int n = 0;
@@ -66,7 +93,7 @@ int net_info_parse(const char *json, net_info_t *v) {
 
 int net_info(net_info_t *v) {
     char text[512];
-    if (read_text("/live/netstats", text, sizeof(text)) < 0) text[0] = '\0';
+    if (sys_read_text("/live/netstats", text, sizeof(text)) < 0) text[0] = '\0';
     return net_info_parse(text, v);
 }
 
@@ -87,7 +114,7 @@ static void cfg_value(const char *text, const char *key, char out[NET_IP_TEXT]) 
 
 int net_cfg_load(net_cfg_t *c) {
     char text[256], dhcp[NET_IP_TEXT];
-    if (read_text(NET_CFG, text, sizeof(text)) < 0) text[0] = '\0';
+    if (sys_read_text(NET_CFG, text, sizeof(text)) < 0) text[0] = '\0';
     cfg_value(text, "DHCP=", dhcp);
     cfg_value(text, "IP=", c->ip);
     cfg_value(text, "MASK=", c->mask);
@@ -128,14 +155,14 @@ static const struct { const char *key, *task; } REMOTE[REMOTE_COUNT] = { { "TELN
 
 int remote_cfg(int which) {
     char text[128], v[NET_IP_TEXT];
-    if (read_text(REMOTE_CFG, text, sizeof(text)) < 0) return -1;
+    if (sys_read_text(REMOTE_CFG, text, sizeof(text)) < 0) return -1;
     cfg_value(text, REMOTE[which].key, v);
     return v[0] ? v[0] == '1' : -1;
 }
 
 int remote_running(int which) {
     static char tasks[ZX_TASKS_TEXT];
-    return read_text("/live/tasks", tasks, sizeof(tasks)) > 0 && strstr(tasks, REMOTE[which].task) != 0;
+    return sys_read_text("/live/tasks", tasks, sizeof(tasks)) > 0 && strstr(tasks, REMOTE[which].task) != 0;
 }
 
 int remote_on(int which) {
@@ -180,7 +207,7 @@ int sound_info_parse(const char *json, sound_info_t *v) {
 
 int sound_info(sound_info_t *v) {
     char text[768];
-    if (read_text(SOUND_FILE, text, sizeof(text)) < 0) text[0] = '\0';
+    if (sys_read_text(SOUND_FILE, text, sizeof(text)) < 0) text[0] = '\0';
     return sound_info_parse(text, v);
 }
 
@@ -222,7 +249,7 @@ int sound_save(const sound_info_t *v) {
 
 int sound_load(void) {
     char text[64], *p;
-    if (read_text(SOUND_CFG, text, sizeof(text)) < 0) return -1;
+    if (sys_read_text(SOUND_CFG, text, sizeof(text)) < 0) return -1;
     if ((p = strstr(text, "volume "))) sound_volume(atoi(p + 7));
     if ((p = strstr(text, "mute ")))   sound_mute(atoi(p + 5));
     return 0;
@@ -239,7 +266,7 @@ static int host_ok(const char *s, int n) {
 void host_name(char out[HOST_MAX]) {
     char text[64];
     int n = 0;
-    if (read_text(HOST_CFG, text, sizeof(text)) < 0) text[0] = '\0';
+    if (sys_read_text(HOST_CFG, text, sizeof(text)) < 0) text[0] = '\0';
     while (text[n] > ' ') n++;
     if (!host_ok(text, n)) { strcpy(out, "zerux"); return; }
     memcpy(out, text, n);

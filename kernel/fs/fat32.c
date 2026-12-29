@@ -28,6 +28,7 @@
 #include "task.h"
 #include "scheduler.h"
 #include "klog.h"
+#include "events.h"
 #include "cpu.h"
 #include "wait.h"
 #include "rtc.h"
@@ -185,6 +186,7 @@ void fat32_release_locks_of(task_t *t) {
         v->depth = 0;
         wake_up_all(&v->waiters);
     }
+    blk_release_locks_of(t);
     usb_release_locks_of(t);                             /* aynı görev altta USB aktarımında olabilir */
     irq_restore(fl);
 }
@@ -1212,6 +1214,7 @@ static int unmount(vol_t *v, int force) {
     for (uint32_t i = 0; i < v->node_count; i++) busy |= v->files[i].open_count != 0;
     if (!v->mounted || (busy && !force)) { fat_unlock(v); return v->mounted ? -ZX_EBUSY : -ZX_EINVAL; }
     int r = force ? 0 : vol_sync(v);
+    if (force) kevent("disk", "lost", v->path);          /* ardından "umount" gelir */
     vfs_unregister_mount(&v->root);
     v->mounted = 0;
     v->dev = NULL;

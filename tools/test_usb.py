@@ -177,6 +177,13 @@ def screen(m):
     return w, h, d[-w * h * 3:]
 
 
+def lost_screen(m):
+    """Siyah zemin, üstte iki kat büyük başlık, altta günlük satırları"""
+    w, h, px = screen(m)
+    lit = lambda top, bottom: sum(1 for i in range(top * w * 3, bottom * w * 3, 3) if px[i] > 150)
+    return px.count(0) > len(px) * 0.8 and lit(24, 56) > 500 and lit(150, h) > 3000
+
+
 def near(a, b, x, y, size=24):
     """İki ekran görüntüsü (x, y) çevresinde farklı mı?"""
     w, _, p = a
@@ -227,7 +234,22 @@ def test_ehci(rep, m, stick, url):
     rep.check("notes.txt" in t.command("ls /disk/usb0/klasor"), "ehci: klasor ve icine kopyalama")
     t.command("rm /disk/fat0/veri.bin", 30)
 
-    rep.check("can be removed" in t.command("umount /disk/usb0") and "usb0" not in t.command("mount"), "ehci: guvenle cikarildi")
+    text = t.command("cat /live/usb")
+    rep.check(re.search(r"^storage\tusb-storage\t.*\tQEMU USB", text.replace("\r", ""), re.M) or "QEMU USB" in text, "ehci: aygit listesinde bellegin adi", repr(text))
+    before = screen(m)
+    other = Telnet(m.port)
+    other.login(PASSWORD)
+    other.send("events > /disk/usb0/acik.txt\r\n")                     # olay bekler: dosya açık kalır
+    time.sleep(1)
+    rep.check("in use" in t.command("eject"), "ehci: dosyasi acik bellek cikarilmaz")
+    other.send("\x03")
+    other.expect(other.prompt, 5)
+    other.close()
+    t.command("rm /disk/usb0/acik.txt")
+    rep.check("can be removed" in t.command("eject") and "usb0" not in t.command("mount"), "ehci: guvenle cikarildi (eject)")
+    rep.check("No USB drive" in t.command("eject") and "no such" in t.command("eject usb0"), "ehci: cikarilmis bellek bir daha cikarilmaz")
+    time.sleep(0.5)
+    rep.check(near(before, screen(m), 20, 50), "ehci: 'cikarilabilir' bildirimi sol ustte")
     text = t.command("cat /live/events")
     rep.check(0 < text.find(" disk mount /disk/usb0") < text.find(" disk umount /disk/usb0"), "ehci: takma ve cikarma olay kanalinda", repr(text))
     for name in ("veri.bin", "geri.bin"):
@@ -237,11 +259,17 @@ def test_ehci(rep, m, stick, url):
 
     m.monitor("device_del bellek")
     rep.check(m.wait_log("removed"), "ehci: cikarilma fark edildi")
+    time.sleep(6)
+    quiet = screen(m)
+    rep.check(not near(before, quiet, 20, 50), "ehci: bildirim kendiliginden kapanir")
     for i in range(3):                                  # üç kez tak çıkar
         m.monitor("drive_add 0 if=none,id=y%d,format=raw,file.locking=off,file=%s" % (i, stick[0]))
         m.monitor("device_add usb-storage,bus=ehci.0,drive=y%d,id=bellek%d" % (i, i))
         ok = m.wait_log("/disk/usb0 mounted", 2 + i)
         seen = "veri.bin" in t.command("ls /disk/usb0")
+        if i == 0:
+            time.sleep(0.5)
+            rep.check(near(quiet, screen(m), 20, 50), "ehci: takilan bellek bildirildi")
         if i < 2:
             m.monitor(f"device_del bellek{i}")
             ok = ok and m.wait_log("/disk/usb0 unmounted (device removed)", 1 + i)
@@ -317,11 +345,24 @@ def test_boot(rep, m, image, foreign):
     rep.check(m.wait_log("/disk/usb", 1) and m.wait_log("MB, ", 1), "acilis: baska bellek takilabiliyor")
     t.command("cp /disk/fat0/notes.txt /disk/fat0/a.txt", 30)
     rep.check(m.qemu.poll() is None, "acilis: bellek cekilince kernel ayakta")
+    time.sleep(2.5)                                     # uyarı 2 saniye bekler
+    rep.check(lost_screen(m), "acilis: ekranda uyari ve son gunluk satirlari")
+    m.monitor("sendkey esc")
+    time.sleep(1)
+    rep.check(not lost_screen(m), "acilis: Esc masaustune doner")
     m.monitor(f"drive_add 0 if=none,id=geri,format=raw,file.locking=off,file={image}")
-    m.monitor("device_add usb-storage,bus=ehci.0,port=1,drive=geri")
+    m.monitor("device_add usb-storage,bus=ehci.0,port=1,drive=geri,id=geri")
     rep.check(m.wait_log("the system disk is back") and m.wait_log("/disk/fat0 mounted again"), "acilis: geri takilan sistem bellegi yeniden baglandi")
     out = t.command("cp /disk/fat0/notes.txt /disk/fat0/donus.txt", 30) + t.command("ls /disk/fat0")
     rep.check("donus.txt" in out, "acilis: geri takilinca okuma ve yazma surer", repr(out[-300:]))
+    m.monitor("device_del geri")
+    time.sleep(5)
+    rep.check(lost_screen(m), "acilis: ikinci kopmada uyari yine cikar")
+    m.monitor(f"drive_add 0 if=none,id=geri2,format=raw,file.locking=off,file={image}")
+    m.monitor("device_add usb-storage,bus=ehci.0,port=1,drive=geri2")
+    rep.check(m.wait_log("the system disk is back", 2), "acilis: ikinci kez geri baglandi")
+    time.sleep(1.5)
+    rep.check(not lost_screen(m), "acilis: bellek donunce uyari kendiliginden kalkar")
     m.stop()
     rep.check(all(digest(p) == h for p, h in foreign[1].items()), "acilis: oteki disklere tek bayt yazilmadi")
 

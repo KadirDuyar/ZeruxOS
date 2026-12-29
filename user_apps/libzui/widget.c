@@ -154,6 +154,11 @@ uint32_t zui_slider_at(int32_t mx, int32_t x, int32_t w, uint32_t max) {
     return mx <= x ? 0 : mx >= x + w ? max : (uint32_t)(mx - x) * max / (uint32_t)w;
 }
 
+void zui_draw_eject(zui_surface_t *s, int32_t x, int32_t y, uint32_t color) {
+    for (int32_t i = 0; i < 7; i++) zui_fill_rect(s, x + 6 - i, y + i, 2 + 2 * i, 1, color);
+    zui_fill_rect(s, x, y + 9, 14, 2, color);
+}
+
 void zui_draw_speaker(zui_surface_t *s, int32_t x, int32_t y, int waves, uint32_t color) {
     zui_fill_rect(s, x + 1, y + 7, 4, 7, color);
     for (int32_t i = 0; i < 6; i++) zui_fill_rect(s, x + 5 + i, y + 7 - i, 1, 7 + 2 * i, color);

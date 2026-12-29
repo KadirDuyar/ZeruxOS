@@ -83,6 +83,7 @@ arch_dir_entry_t *vmm_dir_entry(page_directory_t *pdir, uintptr_t virt_addr);
 #define KSTACK_BASE       ARCH_KSTACK_BASE
 #define KSTACK_SLOT       ARCH_STACK_SLOT
 #define KSTACK_MAX        1024u         /* aynı anda en çok görev */
+#define KSTACK_KEEP       32u           /* boşta tutulan en çok yığın */
 #define KSTACK_END        (KSTACK_BASE + KSTACK_MAX * KSTACK_SLOT)
 
 /* Söz verilen sayfalar (VMM_FLAG_LAZY). Toplamları boş RAM'i aşamaz: bellek yetmezliği

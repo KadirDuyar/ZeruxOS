@@ -134,6 +134,8 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | PNG / JPEG / BMP | ✅ | Sıfırdan DEFLATE + PNG; baseline ve progressive JPEG, EXIF yönü. Program tarafında çözülür |
 | USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma, USB bellekten açılış. Gerçek kartta henüz denenmedi |
 | Ses | ✅ | Intel HD Audio (H55 + ALC662, QEMU); WAV ve MP3, Müzik uygulaması, sistem sesleri |
+| Video | ✅ | AVI içinde MJPEG + PCM/MP3; sese eşitlenir. MP4 (H.264), YouTube yok |
+| Bildirimler | ✅ | USB takma/çıkarma, çöken program, ağ kablosu, bellek, sıcaklık: kısa yazı, ses, geçmiş |
 | Depolama | ✅ | SATA (AHCI, DMA) ve ATA/IDE (PIO); açılış diskini kendisi bulur, öteki disklere dokunmaz |
 | Tarayıcı | ✅ | DOM, HTML parser, layout motoru, HTTP istemci |
 | FTP | ✅ | Ring 3 istemci + sunucu |
@@ -975,10 +977,10 @@ Açılışta kernel eksik olan şu klasörleri oluşturur:
 |---|---|
 | `/disk/fat0/users/system/` | oturumdaki kullanıcının klasörü (`$HOME`; kullanıcı adı `$USER` = `system`) |
 | `/disk/fat0/users/system/desktop/` | masaüstünde görünen dosyalar |
-| `/disk/fat0/users/<ad>/` | `desktop` `documents` `downloads` `music` `pictures` `data`: hesap açılınca oluşur; Müzik uygulaması `music` klasörünü açar |
+| `/disk/fat0/users/<ad>/` | `desktop` `documents` `downloads` `music` `pictures` `videos` `data`: hesap açılınca oluşur; Müzik uygulaması `music` klasörünü açar |
 | `/disk/fat0/data/<program>/` | programın yalnızca kendisine açık verisi |
 
-Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html`. Sistemin resimleri `/images` klasöründedir: `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `viewer.png`, `music.png`, `settings.png`, `network.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
+Kök dizine eklenenler: `welcome.txt`, `notes.txt`, `index.html`. Sistemin resimleri `/images` klasöründedir: `wallpaper.png`, `aurora.png`, `explorer.png`, `firewall.png`, `terminal.png`, `logo.png`, `taskmgr.png`, `viewer.png`, `music.png`, `video.png`, `settings.png`, `network.png`, `editor.png`, `boot.png`, `shutdown.png`, `restart.png`.
 
 `/BIN` dizinine tüm kullanıcı ELF'leri otomatik eklenir. Disk dolarsa açıklayıcı `RuntimeError` fırlatılır.
 
@@ -1285,10 +1287,10 @@ Görseller: `assets/zerux_duvar_kagidi.png`, `zerux_acilis.png` (1024×768), `ze
 **Masaüstü** ayrı bir programdır: `user_apps/apps/desktop/` → `/bin/desktop.elf`. Giriş ekranı (`login.elf`) oturum açılınca başlatır; çökerse
 yeniden açılır, açık pencereler etkilenmez.
 
-- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Güvenlik duvarı · Görev Yöneticisi · Ayarlar. Tık açar, öne getirir ya da
+- **Dock** (altta): Dosyalar · Aurora · Metin Düzenleyici · Terminal · Resimler · Müzik · Video · Güvenlik duvarı · Görev Yöneticisi · Ayarlar. Tık açar, öne getirir ya da
   küçültür; açık programın altında nokta vardır. Sağ tık: yeni pencere. Üstüne bırakılan dosya o programla açılır
-  (Dosyalar, Aurora, Metin Düzenleyici, Resimler, Müzik).
-- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), açık pencereler, kullanıcı, ağ ve ses simgeleri, saat, yeniden başlat, kapat.
+  (Dosyalar, Aurora, Metin Düzenleyici, Resimler, Müzik, Video).
+- **Üst çubuk:** logo (bütün pencereleri küçült / geri getir), bildirim çanı, açık pencereler, kullanıcı, ağ ve ses simgeleri, saat, yeniden başlat, kapat.
   Ağ ve ses simgesine sol tık paneli, sağ tık Ayarlar'ı açar; ses simgesinin üstünde tekerlek düzeyi değiştirir.
   Kullanıcı simgesi: hesap ayarları ve *Oturumu kapat*. Son ikisi 3 sn içinde ikinci bir tık ister.
 - **Simgeler:** kullanıcının `desktop` klasörünün (`/disk/fat0/users/system/desktop`) içeriği ve "Disk". Tek tık seçer, Ctrl+tık ekler, boş alanda sürüklemek alan
@@ -1296,6 +1298,8 @@ yeniden açılır, açık pencereler etkilenmez.
   Yerler `/disk/fat0/data/desktop/icons.cfg` dosyasındadır.
 - **Sağ tık:** yeni klasör, yeni metin dosyası, yapıştır, sırala; simgede aç, düzenle, kopyala, kes, yeniden adlandır, sil, özellikler.
 - **Tuşlar:** oklar, Enter, F2, Delete, F5, Ctrl+A/C/X/V, Esc. Pano Dosya Gezgini ile ortaktır.
+- **Bildirimler:** USB aygıtı takılıp çıkınca, bir program çökünce, ağ kablosu çıkınca, bellek azalınca ya da işlemci çok ısınınca sol üstte 5 saniye
+  görünür ve sesi çalar. Çana tıklayınca son 32 bildirim ve takılı USB bellekler listelenir; bellekler oradan **Çıkar** ile ayrılır.
 - **Ekran görüntüsü:** PrtSc bütün ekranı, Alt+PrtSc öndeki pencereyi kullanıcının `pictures` klasörüne PNG olarak kaydeder
   (`screenshot-yıl-ay-gün-saat.png`). Giriş ekranında çalışmaz; başka programlar ekranı okuyamaz (`ZX_CAP_UI_SYSTEM`).
 
@@ -1318,15 +1322,22 @@ Kernel'de uygulama yoktur. Hepsi ayrı programdır (`user_apps/apps/`, arayüz k
 | Resim Görüntüleyici | `/bin/viewer.elf` | `viewer test` |
 | Ses paneli | `/bin/soundpanel.elf` | `soundpanel test` |
 | Terminal | `/bin/terminal.elf` | `terminal test` |
+| Video | `/bin/video.elf` | `video test` |
 
-Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.MP3` ve `.WAV` dosyalarını Müzik ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
+Gezgin `.PNG` ve `.BMP` dosyalarını Resim Görüntüleyici ile, `.MP3` ve `.WAV` dosyalarını Müzik ile, `.AVI` dosyalarını Video ile, `.HTM` dosyalarını Aurora ile, metin dosyalarını (`txt md log cfg ini csv json css js c h asm s py rs sh`) Metin Düzenleyici ile açar. Aynı kural masaüstünde de geçerlidir (`user_apps/libc/files.c`). Başka uzantılar sağ tık → **Düzenle** ile düzenleyicide açılır.
 
-**Ayarlar** (`settings [network|sound|users|remote|security|language]`): *Ağ* bağlantı bilgilerini gösterir, otomatik ya da sabit adres ayarlar, bağlantıyı sınar. *Ses* genel düzeyi
+**Ayarlar** (`settings [network|sound|users|remote|devices|security|language]`): *Ağ* bağlantı bilgilerini gösterir, otomatik ya da sabit adres ayarlar, bağlantıyı sınar. *Ses* genel düzeyi
 ve sessizi değiştirir; kartın bulunup bulunmadığını, jakların takılı olup olmadığını ve ses çalan programları gösterir. *Kullanıcılar*
-hesapları yönetir (9.11). Yeni bölüm eklemek için `user_apps/apps/settings/settings.h` yeterlidir.
+hesapları yönetir (9.11). *Aygıtlar* diskleri, USB aygıtlarını, ses ve ağ kartını listeler; USB belleği güvenle çıkarır. Yeni bölüm eklemek için `user_apps/apps/settings/settings.h` yeterlidir.
 
 **Müzik** (`music [dosya]`): klasördeki parçaları listeler, bitince sıradakine geçer. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı
 ses düzeyi, PgUp/PgDn önceki/sonraki. MP3 süresi tahminidir (`~`). Konsoldan: `play dosya.mp3 [0-100]`.
+
+**Video** (`video [dosya.avi]`): AVI içinde MJPEG görüntü, PCM ya da MP3 ses. Boşluk duraklatır, sol/sağ 5 sn sarar, yukarı/aşağı ses, F ya da çift
+tık tam ekran, Esc geri. Görüntü sese göre ilerler; bilgisayar yetişemezse kare atlanır, ses kesilmez. `video speed dosya.avi` saniyede kaç kare
+açılabildiğini ölçer. Başka biçimler (MP4, MKV, WebM) önce bir bilgisayarda çevrilir:
+`ffmpeg -i film.mp4 -vf scale=640:-2 -c:v mjpeg -q:v 4 -c:a libmp3lame film.avi`. Büyük videolar USB bellekten oynatılır (en çok 2 GB);
+küçükleri imaja koymak için: `make run VIDEO="film.avi"`.
 
 **Terminal**: Tab komut, program ve dosya adını tamamlar; birden çok aday varsa listeler (`cd` için yalnızca klasörler). Son 1000 satır saklanır:
 tekerlek, PgUp/PgDn ya da sağdaki çubuk kaydırır, yeni çıktı gelse de okunan yer kaymaz. ↑/↓ son 64 komut, Ctrl+C durdurur, Ctrl+D girdiyi bitirir.
@@ -1465,7 +1476,7 @@ usb_hub.c   usb_msc.c → blk.c → fat32.c   usb_hid.c → keyboard / mouse    
   (H55'te klavye ve fare) split aktarımla ulaşılır
 - **UHCI (USB 1.1):** 12 ve 1,5 Mb/s
 - **Hub:** iç içe en çok 5; takma ve çıkarma çalışırken algılanır
-- **Bellek:** ilk FAT32 bölümü `/disk/usb0`, `usb1`... olarak bağlanır. Çıkarmadan önce `umount /disk/usb0` ya da gezginde
+- **Bellek:** ilk FAT32 bölümü `/disk/usb0`, `usb1`... olarak bağlanır. Çıkarmadan önce `eject`, bildirim listesinde ya da Ayarlar > Aygıtlar'da **Çıkar**, gezginde
   sağ tık → *Güvenle çıkar*. Ayırmadan çekilirse açık dosyalar `EIO` alır, sistem çalışmayı sürdürür; son yazılanlar kaybolabilir
 - **Fare:** rapor tanımı okunur, tekerlek ve 12/16 bit hareket buradan bulunur; tanım anlaşılmazsa tekerleksiz boot protokolü
 - **Klavye:** boot protokolü. Tuşlar PS/2 klavyeyle aynı yoldan geçer: Türkçe Q, kısayollar ve ışıklar aynıdır
@@ -1571,6 +1582,7 @@ Limitler: `SHELL_MAX_ARGS 32` · `SHELL_MAX_LINE 256`
 | `cp` | `cp <kaynak> <hedef>` | Dosya kopyalar (program: `cp.elf`) |
 | `mount` | `mount` | Bağlı diskler |
 | `umount` | `umount /disk/usb0` | USB belleği güvenle ayırır; açık dosya varsa reddeder |
+| `eject` | `eject`, `eject usb0` | Tek takılı belleği ya da adı verileni güvenle çıkarır |
 | `lsusb` | `lsusb` | USB aygıtları: denetleyici, port, hız, sürücü |
 | `sound` | `sound [all\|0-100\|mute\|unmute]` | Ses düzeyi ve aygıtı: çıkışlar, çalınan süre, gecikmeler |
 | `lspci` | `lspci` | PCI cihaz dökümü (`ls-pci` de aynı) |
@@ -1827,6 +1839,7 @@ make test-ekran  # panik ekranı (iki dilde), klavye ışıkları, PS/2 ve USB f
 make test-ahci   # SATA diskler: sistem diskini seçme, veri doğruluğu, bozuk sektör
 make test DISK=ahci   # bütün iç testler SATA diskle (make run DISK=ahci de olur)
 make test-ses    # ses: kütüphane, bozuk dosyalar, QEMU'dan çıkan sesin ölçümü (hoparlörden ses çıkmaz); başka testlerle aynı anda çalıştırmayın, işlemci yetmezse ses kesilir
+make test-video  # Video: kare sırası ve hızı, ses, sarma, tam ekran
 make test-usb    # QEMU'da USB 2.0 ve 1.1: bellek, hub, klavye, fare, takma/çıkarma; USB=ehci ya da USB=uhci tek yarısı
 python3 tools/test_uzak.py ADRES  # gerçek makinede çalışan ZeruX'u ağdan dener; hesap ve parolayı sorar
 make test-net    # bu bilgisayardan ZeruX'a telnet ve FTP ile bağlanır (çıktı: build/test-net.log)
@@ -1908,7 +1921,6 @@ make run-tap
 ```
 -drive format=raw,file=zerux.img
 -m 64M
--no-reboot -no-shutdown
 -device VGA,vgamem_mb=16
 -serial stdio              ← konsol ve kernel logları burada
 -debugcon file:logs/…      ← aynı çıktı + debug satırları, dosyaya

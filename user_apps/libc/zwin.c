@@ -91,6 +91,8 @@ int zwin_minimize(int win_id, int minimized) {
     return zw_ret(syscall3(ZX_SYS_WIN_SET, win_id, ZX_WIN_SET_MINIMIZE, minimized ? 0 : 1));
 }
 
+int zwin_ask_close(int win_id) { return zw_ret(syscall3(ZX_SYS_WIN_SET, win_id, ZX_WIN_SET_CLOSE, 0)); }
+
 int zwin_set_visible(int win_id, int visible) {
     return zw_ret(syscall3(ZX_SYS_WIN_SET, win_id, ZX_WIN_SET_VISIBLE, visible ? 1 : 0));
 }

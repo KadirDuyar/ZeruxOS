@@ -383,8 +383,16 @@ starting...	başlıyor...
 STATE	DURUM
 Static	Sabit
 Status	Durum
+User	Kullanıcı
+kernel	kernel
+Processor: %d °C	İşlemci: %d °C
 Stop	Durdur
 Stopped.	Durduruldu.
+Another file is still being downloaded.	Başka bir dosya hâlâ iniyor.
+Downloading: %s	İndiriliyor: %s
+Cannot download: %s	İndirilemiyor: %s
+Saved to the downloads folder: %s	İndirilenler klasörüne kaydedildi: %s
+Could not download: %s	İndirilemedi: %s
 stopping...	kapanıyor...
 Subnet mask	Alt ağ maskesi
 Success	Başarılı
@@ -488,7 +496,7 @@ Usage: events [history | test]\n	Kullanım: events [history | test]\n
 usage: host <name> [server[:port]]\n	kullanım: host <ad> [sunucu[:port]]\n
 usage: hostname [NAME]	kullanım: hostname [AD]
 Usage: ls [-la] [FOLDER]\n	Kullanım: ls [-la] [KLASÖR]\n
-Usage: play FILE [0-100]\n       play startup|login|shutdown|notify|error|click|open|close\n	Kullanım: play DOSYA [0-100]\n          play startup|login|shutdown|notify|error|click|open|close\n
+Usage: play FILE [0-100]\n       play startup|login|shutdown|notify|error|click|open|close|attach|detach\n	Kullanım: play DOSYA [0-100]\n          play startup|login|shutdown|notify|error|click|open|close|attach|detach\n
 Usage: service [list | start NAME | stop NAME | restart NAME | reload]\n	Kullanım: service [list | start AD | stop AD | restart AD | reload]\n
 Usage: su [system]. To switch to another account, sign out.\n	Kullanım: su [system]. Başka hesaba geçmek için oturumu kapatın.\n
 Usage: sudo COMMAND [...]  |  sudo -s (system terminal)\n	Kullanım: sudo KOMUT [...]  |  sudo -s (system terminali)\n
@@ -531,3 +539,68 @@ Programs and network	Programlar ve ağ
 Random system calls	Rastgele sistem çağrıları
 testall: only system can run this (sudo testall)\n	testall: bunu yalnızca system çalıştırabilir (sudo testall)\n
 Running every test; this takes a few minutes. Do not use the computer meanwhile, windows will open and close.\n	Bütün testler koşuyor, birkaç dakika sürer. Bu sırada bilgisayarı kullanmayın; pencereler açılıp kapanacak.\n
+Disk %s	Disk %s
+ZeruX does not open or write to this disk yet.	ZeruX bu diski henüz açmaz, üzerine de yazmaz.
+No partitions found.	Bölüm bulunamadı.
+Partition %d	Bölüm %d
+Linux swap	Linux takas alanı
+Unknown	Bilinmiyor
+Partitions: %d	Bölüm: %d
+Waiting for open programs. Click again to close anyway	Açık programlar bekleniyor. Yine de kapatmak için bir daha tıklayın
+Screenshot saved to the pictures folder	Ekran görüntüsü pictures klasörüne kaydedildi
+This USB drive cannot be opened: it is not FAT32.	Bu USB bellek açılamıyor: FAT32 değil.
+USB drive %d was pulled out without ejecting. Files being written may be damaged.	USB bellek %d çıkarılmadan çekildi. Yazılmakta olan dosyalar bozulmuş olabilir.
+USB drive %d can be removed now.	USB bellek %d artık çekilebilir.
+USB drive %d is ready. Click to open.	USB bellek %d hazır. Açmak için tıklayın.
+A USB device does not respond. Unplug it and try another port.	Bir USB aygıtı yanıt vermiyor. Çıkarıp başka yuvaya takın.
+ZeruX has no driver for this device	ZeruX'ta bu aygıtın sürücüsü yok
+removed	çıkarıldı
+Network cable connected	Ağ kablosu takıldı
+Network cable disconnected	Ağ kablosu çıkarıldı
+%s stopped working and was closed.	%s çalışmayı durdurdu ve kapatıldı.
+Memory is running low: %s MB left. Close some programs.	Bellek azalıyor: %s MB kaldı. Bazı programları kapatın.
+The processor is very hot: %s °C. Check the fan.	İşlemci çok sıcak: %s °C. Fanı denetleyin.
+A part of the system does not respond: %s	Sistemin bir parçası yanıt vermiyor: %s
+The %s service could not be started. Details: service list	%s servisi başlatılamadı. Ayrıntı: service list
+Notifications	Bildirimler
+Clear	Temizle
+Wait...	Bekleyin
+Eject	Çıkar
+No notifications	Bildirim yok
+The USB drive could not be ejected.	USB bellek çıkarılamadı.
+Disk	Disk
+system disk	sistem diski
+no driver	sürücüsü yok
+ready	hazır
+not working	çalışmıyor
+Devices	Aygıtlar
+Several USB drives are connected. Choose one:	Birden çok USB bellek takılı. Birini seçin:
+No USB drive is connected.	Takılı USB bellek yok.
+eject: %s is not a USB drive\n	eject: %s bir USB bellek değil\n
+%s can be removed.\n	%s çekilebilir.\n
+eject: %s is in use: close its open files\n	eject: %s kullanımda: açık dosyalarını kapatın\n
+no such USB drive	böyle bir USB bellek yok
+usage: eject [usb0]\n	kullanım: eject [usb0]\n
+USB drive	USB bellek
+Keyboard	Klavye
+Mouse	Fare
+Input device	Giriş aygıtı
+USB hub	USB çoklayıcı
+USB sound device	USB ses aygıtı
+Camera	Kamera
+Printer	Yazıcı
+Modem or phone	Modem ya da telefon
+Wireless adapter	Kablosuz adaptör
+USB device	USB aygıtı
+Video	Video
+Videos	Videolar
+Window	Pencere
+Full screen	Tam ekran
+Video format %s is not supported yet.	%s video biçimi henüz desteklenmiyor.
+Files larger than 2 GB cannot be played.	2 GB'tan büyük dosyalar oynatılamaz.
+Not an AVI file, or it is damaged.	AVI dosyası değil ya da bozuk.
+No videos in your videos, downloads or desktop folder.	videos, downloads ve desktop klasörlerinizde video yok.
+ZeruX plays AVI files with MJPEG video. To convert others on a computer:	ZeruX, MJPEG görüntülü AVI oynatır. Ötekileri bilgisayarda çevirmek için:
+%s: %ux%u, %u frames read in %d ms, %u damaged; needs %u, can do %u frames per second\n	%s: %ux%u, %u kare %d ms'de okundu, %u bozuk; saniyede %u kare gerekli, %u kare yapılabiliyor\n
+The sound format of this video is not supported.	Bu videonun ses biçimi desteklenmiyor.
+The sound of this video cannot be played.	Bu videonun sesi çalınamıyor.

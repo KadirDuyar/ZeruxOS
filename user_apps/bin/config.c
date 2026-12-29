@@ -330,10 +330,10 @@ static int child_checks(const char *ad) {
 
 /* Yeni hesabın bütün klasörleri açılmış olmalı; siler */
 static int home_gone(const char *ad) {
-    static const char *const DIRS[] = { "/desktop", "/documents", "/downloads", "/music", "/pictures", "/data", "" };
+    static const char *const DIRS[] = { "/desktop", "/documents", "/downloads", "/music", "/pictures", "/videos", "/data", "" };
     char p[64];
     int ok = 1;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         snprintf(p, sizeof(p), "/disk/fat0/users/%s%s", ad, DIRS[i]);
         ok = rmdir(p) == 0 && ok;
     }

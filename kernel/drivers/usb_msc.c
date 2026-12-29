@@ -3,7 +3,7 @@
  * File: kernel/drivers/usb_msc.c
  * =============================================================================
  * Her komut üç adımdır: CBW (komut) -> veri -> CSW (sonuç). Bellek takılınca ilk FAT32
- * bölümü /disk/usbN olarak bağlanır. Komutları birimin kilidi (fat32.c) sıraya sokar.
+ * bölümü /disk/usbN olarak bağlanır. Komutları aygıtın kilidi (blk.c) sıraya sokar.
  * Yanıt vermeyen bellek önce sınıf komutuyla, olmazsa portu sıfırlanarak geri getirilir.
  * Kapsam dışı: LUN 0 dışındaki yuvalar, 512 bayt olmayan sektörler, exFAT ve NTFS.
  */
@@ -12,6 +12,7 @@
 #include "disk.h"
 #include "fat32.h"
 #include "klog.h"
+#include "events.h"
 #include "task.h"
 #include "timer.h"
 #include <zerux/abi.h>
@@ -167,6 +168,7 @@ static int bring_up(msc_t *m) {
     kinfo("usb", "%s: %s, %u MB", m->name, model, m->blk.sectors / 2048);
     if (disk_mount_usb(&m->blk)) return 0;
     int r = fat32_mount(m->path, &m->blk);
+    if (r < 0) kevent("disk", "unreadable", m->name);
     if (r == -ZX_EINVAL) kwarn("usb", "%s: no FAT32 volume (exFAT and NTFS are not supported)", m->name);
     else if (r < 0)      kwarn("usb", "%s: cannot mount (errno %d)", m->name, -r);
     return 0;
@@ -208,10 +210,19 @@ static void msc_detach(void *state) {
         kerr("usb", "the system disk was removed: plug it back in");
         return;
     }
+    blk_lock(&m->blk);                             /* diski doğrudan okuyan görev çıksın */
     m->dev = NULL;
+    blk_unlock(&m->blk);
 }
 
-int usb_msc_test_reset(const blk_dev_t *b) { return usb_msc_device(b) ? reset((msc_t *)b->priv) : -1; }
+int usb_msc_test_reset(const blk_dev_t *b) {
+    if (!usb_msc_device(b)) return -1;
+    msc_t *m = (msc_t *)b->priv;
+    blk_lock(&m->blk);
+    int r = b->gone ? -1 : reset(m);
+    blk_unlock(&m->blk);
+    return r;
+}
 
 usb_device_t *usb_msc_device(const blk_dev_t *b) {
     for (int i = 0; i < MAX_STICKS; i++) if (&g_msc[i].blk == b && !b->gone) return g_msc[i].dev;

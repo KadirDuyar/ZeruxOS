@@ -19,6 +19,7 @@ import struct
 import sys
 
 import check_lang
+import mkvideo
 
 SECTORS   = 65536                 # 32 MB
 RESERVED  = 32
@@ -194,6 +195,7 @@ PICTURES = [                                         # görev çubuğu 20x20, ma
     ("viewer.png",    "ResimGörüntüleyici.png", 64, 64),
     ("settings.png",  "zerux_ayarlar.png",      64, 64),
     ("music.png",     "zerux_muzik.png",        64, 64),
+    ("video.png",     "zerux_video.png",        64, 64),
     ("editor.png",    "zerux_duzenleyici.png",  64, 64),
     ("network.png",   "zerux_ag.png",           64, 64),
     ("shutdown.png",  "Kapat.png",              20, 20),
@@ -210,6 +212,16 @@ def samples():
         name = os.path.basename(p).lower().translate(str.maketrans("çğıöşü ", "cgiosu-"))
         out[name] = picture(p, 1024, 768)
     return out
+
+
+def given(name):
+    """make MUSIC="a.mp3;b.wav", VIDEO="film.avi": bu bilgisayardaki dosyalar, küçük harfli adlarıyla"""
+    files = {}
+    for p in filter(None, os.environ.get("ZERUX_" + name, "").split(";")):
+        if not os.path.isfile(p):
+            sys.exit(f"HATA: {name} dosyasi yok: {p}\n      Dosyayi {os.getcwd()} klasorune koyun ya da tam yolunu yazin")
+        files[os.path.basename(p).lower()] = open(p, "rb").read()
+    return files
 
 
 def build():
@@ -229,12 +241,13 @@ def build():
         "notes.txt": b"This disk is FAT32; Windows and Linux can open it too.\n",
         "index.html": open("web/index.html", "rb").read(),
     }
-    music = os.environ.get("ZERUX_MUSIC", "").split(";")          # make MUSIC="a.mp3;b.wav"
-    for p in filter(None, music):
-        if not os.path.isfile(p):
-            sys.exit(f"HATA: MUSIC dosyasi yok: {p}\n      Dosyayi {os.getcwd()} klasorune koyun ya da tam yolunu yazin; muziksiz: make run")
-    music = {os.path.basename(p).lower(): open(p, "rb").read() for p in music if p}
-    home = {"music": music, "pictures": samples() if os.environ.get("ZERUX_SAMPLES") else {}}
+    demo = os.environ.get("ZERUX_SAMPLES")
+    home = {"music": given("MUSIC"), "videos": given("VIDEO"), "pictures": samples() if demo else {}}
+    if demo:
+        try:
+            home["videos"].setdefault("zerux.avi", mkvideo.demo())
+        except ImportError:
+            print("  (Pillow yok: tanitim videosu konmadi)")
     home["documents"] = {os.path.basename(p): open(p, "rb").read() for p in sorted(glob.glob("user_apps/apps/cc/examples/*.c"))}
     home = {name: files for name, files in home.items() if files}
     if home:

@@ -126,26 +126,26 @@ eklenmeli (profil veritabanı bozulmasın).
 Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez.
 
 ### Aşama 0 — Zemin
-- [ ] `boot2.asm` kernel sınırını yükselt (bugün 409.600 bayt); kernel'i LBA ile oku
-- [ ] Kaynak sınırları (YAPILACAKLAR 42): kullanıcı başına program, açık dosya, bellek
-- [ ] Çalışan sürümü etiketle, 64 bit işini ayrı dalda yap
+- [ ] `boot2.asm` kernel sınırını yükselt (bugün 409.600 bayt); kernel'i LBA ile oku _(2026-12-28: sınır 1021 KB oldu; LBA ile okuma kaldı)_
+- [ ] Kaynak sınırları (YAPILACAKLAR 42): kullanıcı başına program, açık dosya, bellek _(2026-12-28: program, açık dosya, soket sınırı var; bellek sınırı kaldı)_
+- [x] Çalışan sürümü etiketle, 64 bit işini ayrı dalda yap _(`v0.2.0` etiketi var, 64 bit işi `surum-0.2` dalında)_
 - **Bitti sayılır:** bugünkü bütün testler geçiyor, sınırı aşan program yalnızca kendisi hata alıyor
 
 ### Aşama 1 — 64 bit (YAPILACAKLAR 34)
-- [ ] Adres tutan `uint32_t` → `uintptr_t` (önce 32 bitte, davranış değişmeden)
-- [ ] `arch/x86` ve `arch/x86_64` ayrımı; uzun kip, 4 düzeyli sayfa tablosu, NX, 6 GB RAM
-- [ ] Kernel yüksek adreste; kullanıcıya 47 bitlik alan
-- [ ] `syscall`/`sysret` girişi (`STAR`, `LSTAR`, `SFMASK`), görev başına FS tabanı
+- [x] Adres tutan `uint32_t` → `uintptr_t` (önce 32 bitte, davranış değişmeden) _(2026-12-28)_
+- [x] `arch/x86` ve `arch/x86_64` ayrımı; uzun kip, 4 düzeyli sayfa tablosu, NX, 6 GB RAM _(2026-12-28; H55'te 2026-12-29 açıldı, 5879 MB)_
+- [ ] Kernel yüksek adreste; kullanıcıya 47 bitlik alan _(2026-12-28: heap ve yığınlar üst yarıda, programlar 512 GB'ın üstünde; kernel kodu hâlâ altta)_
+- [ ] `syscall`/`sysret` girişi (`STAR`, `LSTAR`, `SFMASK`), görev başına FS tabanı _(FS tabanı 2026-12-29; `syscall` girişi kaldı, bugün `int 0x80`)_
 - [x] SSE açık, görev başına `FXSAVE`/`FXRSTOR`. i3-540'ta AVX yok, `XSAVE` gerekmez _(2026-12-28)_
-- [ ] ZeruX programları da 64 bit derlenir; ikinci bir 32 bit uyum katmanı yazılmaz
+- [x] ZeruX programları da 64 bit derlenir; ikinci bir 32 bit uyum katmanı yazılmaz _(2026-12-28)_
 - **Bitti sayılır:** bütün testler 64 bitte geçiyor, 6 GB görünüyor, H55'te masaüstü açılıyor
 
 ### Aşama 2 — Bellek yöneticisi
 - [ ] İşlem başına bölge listesi: aralık, izin, kaynak (boş / dosya / paylaşımlı) — _aralık ve izin 2026-12-29'da bitti, dosyadan özel eşleme de (içerik baştan okunarak); paylaşımlı kaynak ve dokundukça okuma kaldı_
-- [ ] Sayfa hatasında ayırma; `MAP_NORESERVE` ile büyük boş alan RAM harcamaz
+- [x] Sayfa hatasında ayırma; `MAP_NORESERVE` ile büyük boş alan RAM harcamaz _(2026-12-29: 19 GB ayırmak 1 MB'tan az RAM harcıyor)_
 - [ ] `mmap` `munmap` `mprotect` `madvise` `brk`; bölge bölme ve birleştirme — _boş bellek için ilk üçü ve `madvise` 2026-12-29'da bitti; `brk` Aşama 6'da_
 - [ ] Dosya sayfa önbelleği: `libxul.so` bir kez okunur, işlemler paylaşır
-- [ ] Yazınca kopyala; `memfd` ve `MAP_SHARED`
+- [ ] Yazınca kopyala; `memfd` ve `MAP_SHARED` _(2026-12-29: RAM dosyasında `memfd` ve `MAP_SHARED` var; yazınca kopyala ve disk dosyası kaldı)_
 - [ ] Bellek bitince suçlu programı kapatan kural (kernel ve masaüstü ayakta kalır)
 - **Bitti sayılır:** 19 GB ayıran program 1 MB'tan az RAM kullanıyor; 100.000 rastgele `mmap/munmap/mprotect` sonrası sızıntı 0 _(ikisi de 2026-12-29'da sağlandı, `systest`)_
 
@@ -202,7 +202,7 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - **Bitti sayılır:** 30 dakika YouTube; çökme yok, bellek sürekli büyümüyor
 
 ### Aşama 9 — Ses
-- [ ] **Önce ALC662'den ses gelmeli** (YAPILACAKLAR 45)
+- [x] **Önce ALC662'den ses gelmeli** (YAPILACAKLAR 45) _(H55'te 2026-12-29 ses duyuldu)_
 - [ ] PulseAudio + `module-pipe-sink` → ZeruX PCM aygıtı; ek sürücü yazılmaz (ölçülmedi)
 - **Bitti sayılır:** görüntü ve ses arasında 10 dakikada fark edilir kayma yok
 
@@ -286,14 +286,14 @@ Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekt
 
 **Aşama 1'e eklenecekler**
 
-- [ ] ★★★ **Kernel yükleyicisi.** Kernel önce 0x10000 adresine okunuyor ve 0x90000'daki yığının altında bitmek zorunda; yani sınır sayıyı
-      büyüterek ancak 512 KB'ye çıkar. 64 bit kod daha büyüktür. Parça parça okuyup her parçayı 1 MB'ın üstüne taşımak gerekir
-- [ ] ★★★ **Sürücüler için alt bellek.** Bugün fiziksel ve sanal adres aynı ve sayfaların hepsi 1 GB'ın altında. 6 GB açılınca EHCI, UHCI, HDA
-      gibi sürücülerin DMA tamponu 4 GB'ın üstüne düşebilir ve disk ya da USB sessizce bozulur. `pmm`'e "4 GB altından ver" seçeneği ve testi
-- [ ] ★★★ **ZeruX ABI'si 64 bitte aynı kalamaz** (karar 2'nin düzeltmesi). `struct zx_msg` (`buf`, `addr`), `zx_win_surface.pixels` ve
+- [x] ★★★ **Kernel yükleyicisi.** Kernel önce 0x10000 adresine okunuyor ve 0x90000'daki yığının altında bitmek zorunda; yani sınır sayıyı
+      büyüterek ancak 512 KB'ye çıkar. 64 bit kod daha büyüktür. Parça parça okuyup her parçayı 1 MB'ın üstüne taşımak gerekir _(2026-12-28: sınır 1021 KB; H55'te 2026-12-29 açıldı)_
+- [x] ★★★ **Sürücüler için alt bellek.** Bugün fiziksel ve sanal adres aynı ve sayfaların hepsi 1 GB'ın altında. 6 GB açılınca EHCI, UHCI, HDA
+      gibi sürücülerin DMA tamponu 4 GB'ın üstüne düşebilir ve disk ya da USB sessizce bozulur. `pmm`'e "4 GB altından ver" seçeneği ve testi _(2026-12-28: `pmm_alloc_dma`)_
+- [x] ★★★ **ZeruX ABI'si 64 bitte aynı kalamaz** (karar 2'nin düzeltmesi). `struct zx_msg` (`buf`, `addr`), `zx_win_surface.pixels` ve
       `zx_grab.pixels` adresi `uint32_t` tutar; argv dizisi de 4 baytlık adreslerdir. Ya bu alanlar 64 bite büyür ya da ZeruX programları ilk 4 GB'ta kalır.
-      Öneri: alanlar şimdiden adres türüyle yazılsın; 32 bitte boyu değişmez, 64 bitte kendiliğinden büyür
-- [ ] ★★ **`cc` derleyicisi** 32 bit makine kodu üretir. 32 bit programlar kalkarsa `gen.c` 64 bite çevrilir, kullanıcının eski `.elf` dosyaları açılmaz
+      Öneri: alanlar şimdiden adres türüyle yazılsın; 32 bitte boyu değişmez, 64 bitte kendiliğinden büyür _(2026-12-28: alanlar `uintptr_t`)_
+- [x] ★★ **`cc` derleyicisi** 32 bit makine kodu üretir. 32 bit programlar kalkarsa `gen.c` 64 bite çevrilir, kullanıcının eski `.elf` dosyaları açılmaz _(2026-12-29: `-m32` ve `-m64`)_
 - [ ] ★★ **İki mimari mi, tek mimari mi?** YAPILACAKLAR 34 "ikisi birden" diyor, bu plan "yalnızca 64 bit". Öneri: 64 bit bütün testlerden
       geçene kadar ikisi, sonra 32 bit kernel bırakılsın
 

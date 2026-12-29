@@ -49,6 +49,7 @@
 #include "events.h"
 #include "kenv.h"
 #include "net.h"
+#include "rtl8139.h"
 #include "tcp.h"
 #include "dns.h"
 #include "dhcp.h"
@@ -644,17 +645,28 @@ static void test_disk(void) {
     blk_dev_t *disk = disk_system();
     if (!check(disk && disk->sectors > 4096, "disk var")) return;
     uint32_t total = disk->sectors;
-    uint8_t *one = kmalloc(512), *many = kmalloc(BLK_MAX * 512 + 1);
-    if (check(one && many, "tampon")) {
+    uint8_t *one = kmalloc(512), *many = kmalloc(BLK_MAX * 512 + 1), *after = kmalloc(BLK_MAX * 512);
+    if (check(one && many && after, "tampon")) {
         uint32_t fl = irq_save();
         while (disk_in_use()) task_sleep_ms(10);
         uint8_t *at = many + 1;                          /* tek adres: sürücü hizaya güvenmemeli */
-        bool ok = blk_read(disk, 2048, BLK_MAX, at) == 0;
-        for (uint32_t s = 0; s < BLK_MAX && ok; s++) {
-            ok = blk_read(disk, 2048 + s, 1, one) == 0;
-            for (uint32_t i = 0; i < 512 && ok; i++) ok = one[i] == at[s * 512 + i];
+        bool ok = false, quiet = false;
+        uint32_t bad = 0;
+        /* USB okuması uyur, arada başka program bu sektörlere yazabilir: sonda yinelenen toplu okuma da
+         * aynıysa yazan olmamıştır ve sonuç geçerlidir */
+        for (int turn = 0; turn < 20 && !quiet; turn++) {
+            ok = blk_read(disk, 2048, BLK_MAX, at) == 0;
+            for (uint32_t s = 0; s < BLK_MAX && ok; s++) {
+                bad = s;
+                ok = blk_read(disk, 2048 + s, 1, one) == 0;
+                for (uint32_t i = 0; i < 512 && ok; i++) ok = one[i] == at[s * 512 + i];
+            }
+            quiet = blk_read(disk, 2048, BLK_MAX, after) == 0;
+            for (uint32_t i = 0; i < BLK_MAX * 512 && quiet; i++) quiet = after[i] == at[i];
         }
         irq_restore(fl);
+        if (!ok || !quiet) serial_printf("       sektor %d farkli, %s\n", (int)(2048 + bad), quiet ? "yazan yok" : "icerik surekli degisiyor");
+        ok = ok && quiet;
         check(ok, "256 sektor tek komutla, tek tek okunanla ayni");
         check(blk_read(disk, total - 1, 1, one) == 0, "diskin son sektoru okunur");
         check(blk_read(disk, total, 1, one) < 0 && blk_read(disk, total - 4, 8, many) < 0 && blk_write(disk, 0xFFFFFFFFu, 1, one) < 0,
@@ -662,6 +674,7 @@ static void test_disk(void) {
     }
     if (one) kfree(one);
     if (many) kfree(many);
+    if (after) kfree(after);
 }
 
 /* ── Bellekteki disk: bölüm tablosu, bağlama, çıkarma ───────────────────── */
@@ -820,6 +833,11 @@ static void thread_disk_hog(void) {
     }
 }
 
+static int broken_read(blk_dev_t *d, uint32_t lba, uint32_t n, uint8_t *buf) {
+    (void)d; (void)lba; (void)n; (void)buf;
+    return -1;
+}
+
 static void test_blk(void) {
     test_ata_native();
     test_fat_stamp();
@@ -834,6 +852,11 @@ static void test_blk(void) {
     put_part(ram.d, 2, 0x83, 0xFFFFFFF0u, 0x20);         /* toplama taşması */
     put_part(ram.d, 3, 0x07, 100, 0);
     check(blk_partitions(&dev, p, BLK_MAX_PART) == 1 && p[0].start == 8 && p[0].sectors == 512, "MBR: gecerli bolum bulundu, taranlar atlandi");
+    dev.read = broken_read;
+    for (int i = 0; i < 3; i++) blk_read(&dev, 0, 1, back);
+    uint8_t failed = dev.fails;
+    dev.read = ram_read;
+    check(failed == 3 && blk_read(&dev, 0, 1, back) == 0 && dev.fails == 0, "blk: art arda hatalar sayilir, basarili istek sifirlar");
     check(blk_read(&dev, RAM_SECTORS - 1, 2, back) < 0 && blk_read(&dev, 0xFFFFFFFFu, 2, back) < 0 && blk_read(&dev, 0, 0, back) < 0 &&
           blk_write(&dev, RAM_SECTORS, 1, back) < 0 && !ram.writes, "disk disina istek aygita ulasmaz");
 
@@ -1054,6 +1077,41 @@ static void test_usb(void) {
         if (usb_mouse_parse(junk, sizeof(junk), &m) == 0) ok = m.x.size && m.x.size <= 16 && m.y.size <= 16;
     }
     check(ok, "fare raporu: tablet, kesik ve 2000 bozuk tanim");
+}
+
+/* Dosya yazılırken diski doğrudan okur: iki görevin komutları birbirine karışmamalı */
+static struct { volatile int run; volatile uint32_t reads, bad; uint8_t want[512], got[512]; } g_raw;
+static void thread_raw_read(void) {
+    while (g_raw.run) {
+        g_raw.bad += blk_read(disk_system(), 2048, 1, g_raw.got) != 0 || !bytes_eq(g_raw.want, g_raw.got, 512);
+        g_raw.reads++;
+    }
+}
+
+static void test_disk_shared(void) {
+    static const char PATH[] = "/disk/fat0/ortak.tmp";
+    uint8_t *data = kmalloc(8192), *back = kmalloc(8192);
+    if (check(data && back && blk_read(disk_system(), 2048, 1, g_raw.want) == 0, "tampon")) {
+        g_raw.run = 1;
+        g_raw.reads = g_raw.bad = 0;
+        int32_t st;
+        int pid = spawn_thread(thread_raw_read, "t-raw", NULL);
+        uint32_t rounds = 0, wrong = 0, t0 = timer_get_uptime_ms();
+        for (; timer_get_uptime_ms() - t0 < 3000 && !wrong; rounds++) {
+            for (uint32_t i = 0; i < 8192; i++) data[i] = (uint8_t)(pattern(i) + rounds);
+            wrong += write_file(PATH, data, 8192) != 0;
+            int fd = vfs_open(PATH, 0);
+            wrong += fd < 0 || vfs_read(fd, back, 8192) != 8192 || !bytes_eq(data, back, 8192);
+            if (fd >= 0) vfs_close(fd);
+        }
+        g_raw.run = 0;
+        bool ended = pid > 0 && wait_child(pid, &st, 60000);
+        if (!check(ended && !wrong && !g_raw.bad && rounds && g_raw.reads > rounds, "iki gorev ayni anda: dosya ve dogrudan okuma karismaz"))
+            serial_printf("       %u tur, %u yanlis; %u okuma, %u yanlis\n", rounds, wrong, g_raw.reads, g_raw.bad);
+        vfs_unlink(PATH);
+    }
+    if (data) kfree(data);
+    if (back) kfree(back);
 }
 
 /* Bilerek bozar: denetleyicinin onayı kaybolur, sonra belleğin portu sıfırlanır. Sistem diski USB değilse atlanır */
@@ -1522,6 +1580,23 @@ static void test_firewall_cfg(void) {
 }
 
 /* Tablodan çok aygıt: eskiden 16'dan sonrası hiç öğrenilmiyordu */
+static void thread_sender(void) {
+    static uint8_t data[1400];
+    for (int i = 0; i < 5000; i++) eth_send((const uint8_t *)"\xFF\xFF\xFF\xFF\xFF\xFF", 0x88B5, data, sizeof(data));       /* deneme türü: kimse yanıtlamaz */
+    task_exit(0);
+}
+
+/* Birlikte gönderen görevler kartın yuva sırasını kaydırmamalı: kayarsa son paketler kartta kalır */
+static void test_nic(void) {
+    if (!rtl8139_link_up()) { note("RTL8139 yok, atlandi"); return; }
+    int pid[4], done = 0;
+    int32_t st;
+    for (int i = 0; i < 4; i++) pid[i] = spawn_thread(thread_sender, "t-send", NULL);
+    for (int i = 0; i < 4; i++) done += pid[i] > 0 && wait_child(pid[i], &st, 30000);
+    task_sleep_ms(100);
+    check(done == 4 && rtl8139_tx_idle(), "4 gorev birlikte 20000 paket yolladi, kartta bekleyen kalmadi");
+}
+
 static void test_arp(void) {
     arp_hdr_t a;
     kmemset(&a, 0, sizeof(a));
@@ -1837,9 +1912,9 @@ static void test_gfx(void) {
             uint32_t y = i / g_vbe_width;
             if (y > g_vbe_height / 3u && y < g_vbe_height * 2u / 3u) text++; else stray++;
         }
-        int held = splash_goodbye_frame();
+        int held = splash_frame();
         splash_goodbye_end();
-        check(held && text > 500 && !stray && !splash_goodbye_frame(), "kapanis ekrani: yazi ortada, bitince masaustu geri gelir");
+        check(held && text > 500 && !stray && !splash_frame(), "kapanis ekrani: yazi ortada, bitince masaustu geri gelir");
     }
 
     /* 2x1, 24 bit BMP: mavi, kırmızı (satır 8 bayta tamamlanır) */
@@ -2081,6 +2156,9 @@ static void test_security(void) {
     char dir[40];
     check(sec_path_need("/disk/fat0/data", 0) == ZX_CAP_FILES && sec_path_need("/disk/fat0/DATA/aurora/x", 0) == ZX_CAP_FILES,
           "veri klasorleri okumaya da kapali");
+    check(sec_owns_path("ali", au, "/disk/fat0/users/ali/downloads/a.zip") && !sec_owns_path("ali", au, "/disk/fat0/users/ali/documents/a") &&
+          !sec_owns_path("ali", au, "/disk/fat0/users/veli/downloads/a") && !sec_owns_path("ali", au, "/disk/fat0/users/ali/downloads2/a") &&
+          !sec_owns_path("ali", SBIN "wget.elf", "/disk/fat0/users/ali/downloads/a"), "tarayici yalnizca kullanicisinin indirilenler klasorune yazar");
     check(sec_owns_path(KENV_USER, au, "/disk/fat0/data/aurora") && sec_owns_path(KENV_USER, SBIN "Aurora.ELF", "/disk/fat0/Data/AURORA/a/b") &&
           !sec_owns_path(KENV_USER, au, "/disk/fat0/data") && !sec_owns_path(KENV_USER, au, "/disk/fat0/data/aurora2/x") &&
           !sec_owns_path(KENV_USER, au, "/disk/fat0/data/auror") && !sec_owns_path(KENV_USER, au, "/disk/fat0/data/resim/x") &&
@@ -2253,6 +2331,7 @@ static const test_group_t g_groups[] = {
     { "gorevler", test_tasks_text },
     { "ag-ayari", test_net_config },
     { "tcp",      test_tcp      },
+    { "nic", test_nic },
     { "arp", test_arp },
     { "firewall", test_firewall },
     { "firewall-cfg", test_firewall_cfg },
@@ -2263,24 +2342,38 @@ static const test_group_t g_groups[] = {
     { "gui",      test_gui      },
     { "png",      test_png      },
     { "grafik",   test_gfx      },
+    { "disk-ortak", test_disk_shared },
     { "usb-hata", test_usb_recovery },   /* sonda: basarisiz olursa otekileri etkilemesin */
 };
 
 /* Grup bittiğinde bellek başlangıçtaki düzeye inmeli. Arka plan thread'leri
- * (ağ, log) kısa süreli bellek kullanabildiğinden birkaç saniye tanınır. */
+ * (ağ, log) kısa süreli bellek kullanabildiğinden birkaç saniye tanınır. Bilerek çökertilen program için
+ * masaüstü 5 saniyelik bir bildirim penceresi açar: süre ondan uzun olmalı. */
 /* Yeniden kullanım için elde tutulan kernel yığınları sızıntı değildir */
 static uint32_t avail_pages(void) { return pmm_get_free_blocks() + kstack_cached_pages(); }
 
-static void check_leak(uint32_t free_pages, uint32_t heap_used) {
-    for (int i = 0; i < 100; i++) {
-        if (avail_pages() >= free_pages && kheap_get_used_size() <= heap_used) break;
+static bool leaked(uint32_t free_pages, uint32_t heap_used) {
+    for (int i = 0; i < 160; i++) {
+        if (avail_pages() >= free_pages && kheap_get_used_size() <= heap_used) return false;
         task_sleep_ms(50);
     }
-    uint32_t pages = avail_pages(), used = kheap_get_used_size();
-    if (!check(pages >= free_pages && used <= heap_used, "bellek sizintisi yok")) {
-        serial_printf("       sayfa: %d, heap: %d bayt eksik\n",
-                      (int)(free_pages - pages), (int)(used - heap_used));
+    return true;
+}
+
+/* Masaüstü bir sayfaya ilk kez dokunduysa (ilk çökme bildirimi) o sayfa geri gelmez ama ikinci turda yenisi de gitmez;
+ * gerçek sızıntı her turda yinelenir. Bu yüzden eksik çıkan grup bir kez daha çalıştırılır. */
+static void check_leak(void (*fn)(void), uint32_t free_pages, uint32_t heap_used) {
+    bool bad = leaked(free_pages, heap_used);
+    for (int turn = 0; turn < 2 && bad; turn++) {
+        uint32_t pages = avail_pages(), used = kheap_get_used_size();
+        serial_printf("       sayfa: %d, heap: %d bayt eksik%s\n", (int)(free_pages - pages), (int)(used - heap_used), turn ? "" : ", grup yineleniyor");
+        if (turn) break;
+        free_pages = pages;
+        heap_used = used;
+        fn();
+        bad = leaked(free_pages, heap_used);
     }
+    check(!bad, "bellek sizintisi yok");
 }
 
 int selftest_run(void) {
@@ -2297,7 +2390,7 @@ int selftest_run(void) {
         g_group = g_groups[i].name;
         uint32_t pages = avail_pages(), used = kheap_get_used_size();
         g_groups[i].fn();
-        check_leak(pages, used);
+        check_leak(g_groups[i].fn, pages, used);
     }
     serial_printf("=== SONUC: %d/%d kernel testi basarili ===\n\n", g_pass, g_pass + g_fail);
 
@@ -2334,7 +2427,7 @@ static int run_program(const char *path, const char *name) {
     g_group = "program";
     int pid = elf_spawn(path, argv, NULL, 0);
     int32_t st = -1;
-    uint32_t limit = usb_msc_device(disk_system()) ? 600000 : 120000;            /* USB bellekte yüzlerce küçük dosya yavaş */
+    uint32_t limit = usb_msc_device(disk_system()) ? 600000 : 240000;            /* USB bellekte yüzlerce küçük dosya yavaş */
     bool done = pid > 0 && wait_child(pid, &st, limit);
     if (done && st == 0) { check(true, name); return 0; }
 

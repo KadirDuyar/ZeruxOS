@@ -10,15 +10,18 @@
  */
 #include "files.h"
 #include "lang.h"
+#include "disks.h"
 #include "view.h"
 #include "apptest.h"
 #include "errno.h"
 #include "string.h"
+#include "sysinfo.h"
 #include "sys/stat.h"
 #include "zui.h"
 
 #define BAR_H    40
-#define SIDE_W   148
+#define SIDE_W   164
+#define EJECT_X  (SIDE_W - 26)                   /* bellek satırındaki "güvenle çıkar" düğmesi */
 #define HEAD_H   24
 #define ROW_H    22
 #define STATUS_H 26
@@ -33,7 +36,7 @@ enum { B_BACK, B_FWD, B_UP, B_REFRESH, B_COUNT };
 enum { M_OPEN = 1, M_EDIT, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_PROPS, M_NEWDIR, M_NEWFILE, M_REFRESH, M_EJECT };
 enum { DLG_NONE, DLG_NEWDIR, DLG_RENAME, DLG_DELETE, DLG_PROPS, DLG_NEWFILE };
 
-static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX], g_sub[4][ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
+static char g_home[ZX_PATH_MAX], g_desk[ZX_PATH_MAX], g_sub[5][ZX_PATH_MAX];       /* oturumdaki kullanıcının klasörleri */
 /* Sol menü: path'i olmayan satır başlıktır. Takılı USB bellekler Diskler grubunun sonunda listelenir */
 enum { P_HEAD, P_FOLDER, P_DRIVE };
 static const struct { const char *label, *path; int kind; } PLACE[] = {
@@ -44,9 +47,10 @@ static const struct { const char *label, *path; int kind; } PLACE[] = {
     { TR_N("Downloads"),     g_sub[1],             P_FOLDER },
     { TR_N("Pictures"),      g_sub[3],             P_FOLDER },
     { TR_N("Music"),         g_sub[2],             P_FOLDER },
+    { TR_N("Videos"),        g_sub[4],             P_FOLDER },
     { TR_N("Drives"),        0,                    P_HEAD },
     { TR_N("System disk"),   "/disk/fat0",         P_DRIVE },
-#define USB_ROW 9                                /* USB bellekler buraya girer */
+#define USB_ROW 10                               /* USB bellekler buraya girer */
     { TR_N("System"),        0,                    P_HEAD },
     { TR_N("Programs"),      "/disk/fat0/bin",     P_FOLDER },
     { TR_N("Settings"),      "/disk/fat0/cfg",     P_FOLDER },
@@ -55,8 +59,9 @@ static const struct { const char *label, *path; int kind; } PLACE[] = {
 };
 #define PLACES ((int)(sizeof(PLACE) / sizeof(PLACE[0])))
 #define PLACE_H 22
-#define USB_MAX 4
-static int  g_usb[USB_MAX], g_usbs;              /* takılı USB belleklerin numaraları */
+#define SIDE_DISK 100                            /* sol menüde bundan büyük numara: disks_at(n - SIDE_DISK) */
+static int  g_usb[USB_DRIVES], g_usbs;              /* takılı USB belleklerin numaraları */
+static int  g_disks, g_disk = -1;                /* SATA diskler; g_disk: gösterilen diskin sırası */
 static char g_eject[ZX_PATH_MAX];                /* sağ tıklanan bellek */
 
 static zui_window_t  g_win;
@@ -101,6 +106,7 @@ static int enter_dir(const char *path) {
     if (stat(target, &st) < 0) { set_error(target); return -1; }
     if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; set_error(target); return -1; }
     strcpy(g_dir, target);
+    g_disk = -1;
     zui_textbox_set(&g_addr, g_dir);
     g_scroll = 0;
     g_status[0] = '\0';
@@ -123,12 +129,14 @@ static void go(const char *path) {
 
 static void go_history(int step) {
     int p = g_hist_pos + step;
+    if (g_disk >= 0) { g_disk = -1; return; }
     if (view_active()) { view_close(); return; }
     if (p >= 0 && p < g_hist_n && enter_dir(g_hist[p]) == 0) g_hist_pos = p;
 }
 
 static void go_up(void) {
     char up[ZX_PATH_MAX], from[EX_NAME_MAX];
+    if (g_disk >= 0) { g_disk = -1; return; }
     if (view_active()) { view_close(); return; }
     strncpy(from, path_name(g_dir), sizeof(from));
     path_parent(g_dir, up);
@@ -157,23 +165,23 @@ static void open_selected(void) {
 
 static void usb_path(int n, char *out) { snprintf(out, ZX_PATH_MAX, "/disk/usb%d", n); }
 
-/* Sol menünün i. satırı: usb >= 0 ise o bellek, değilse PLACE sırası; satır yoksa -1 */
+/* Sol menünün i. satırı: usb >= 0 ise o bellek (SIDE_DISK ve üstü: SATA disk), değilse PLACE sırası; satır yoksa -1 */
 static int side_row(int i, int *usb) {
+    int extra = g_usbs + g_disks;
     *usb = -1;
-    if (i < 0 || i >= PLACES + g_usbs) return -1;
-    if (i >= USB_ROW && i < USB_ROW + g_usbs) { *usb = g_usb[i - USB_ROW]; return 0; }
-    return i < USB_ROW ? i : i - g_usbs;
+    if (i < 0 || i >= PLACES + extra) return -1;
+    if (i >= USB_ROW && i < USB_ROW + extra) {
+        i -= USB_ROW;
+        *usb = i < g_disks ? SIDE_DISK + i : g_usb[i - g_disks];
+        return 0;
+    }
+    return i < USB_ROW ? i : i - extra;
 }
 
 /* Takılıp çıkarılanları listeye yansıtır; değişiklik varsa 1 */
 static int usb_sync(void) {
-    int now[USB_MAX], n = 0;
-    char path[ZX_PATH_MAX];
+    int now[USB_DRIVES], n = usb_drives(now);
     struct stat st;
-    for (int i = 0; i < USB_MAX; i++) {
-        usb_path(i, path);
-        if (stat(path, &st) == 0) now[n++] = i;
-    }
     if (n == g_usbs && !memcmp(now, g_usb, n * sizeof(now[0]))) return 0;
     memcpy(g_usb, now, sizeof(now));
     g_usbs = n;
@@ -429,29 +437,34 @@ static void draw(void) {
             zui_draw_text_over(s, 10, y + 3, tr(PLACE[k].label), t->text_dim);
             continue;
         }
-        if (usb >= 0) { usb_path(usb, path); snprintf(label, sizeof(label), tr("USB drive %d"), usb + 1); }
+        if (usb >= SIDE_DISK) { path[0] = '\0'; disks_label(usb - SIDE_DISK, label, sizeof(label)); }
+        else if (usb >= 0) { usb_path(usb, path); snprintf(label, sizeof(label), tr("USB drive %d"), usb + 1); }
         else          { strcpy(path, PLACE[k].path); strncpy(label, tr(PLACE[k].label), sizeof(label)); }
-        int here = !strcmp(path, g_dir);
+        int here = usb >= SIDE_DISK ? g_disk == usb - SIDE_DISK : g_disk < 0 && !strcmp(path, g_dir);
         if (here) zui_fill_round_rect(s, 6, y, SIDE_W - 12, PLACE_H - 2, 4, t->raised);
         uint32_t c = here ? t->accent_hi : t->accent;
         if (usb >= 0 || PLACE[k].kind == P_DRIVE) {
-            zui_fill_round_rect(s, 18, y + 5, 14, 10, 2, usb >= 0 ? t->ok : c);
+            zui_fill_round_rect(s, 18, y + 5, 14, 10, 2, usb >= SIDE_DISK ? t->text_dim : usb >= 0 ? t->ok : c);
             zui_fill_rect(s, 27, y + 11, 3, 2, t->panel);
         } else {
             zui_fill_rect(s, 18, y + 4, 6, 3, c);
             zui_fill_round_rect(s, 18, y + 6, 14, 9, 2, c);
         }
-        zui_draw_text_clipped(s, 38, y + 2, SIDE_W - 46, label, here ? t->white : t->text, 0, t->panel);
+        int drive = usb >= 0 && usb < SIDE_DISK;
+        if (drive) zui_draw_eject(s, EJECT_X, y + 4, t->text_dim);
+        zui_draw_text_clipped(s, 38, y + 2, (drive ? EJECT_X - 4 : SIDE_W - 8) - 38, label, here ? t->white : t->text, 0, t->panel);
     }
     zui_fill_rect(s, SIDE_W - 1, BAR_H, 1, s->h - BAR_H - STATUS_H, t->border);
 
-    if (view_active()) view_draw(s, LIST_X, BAR_H, s->w - LIST_X, s->h - BAR_H - STATUS_H);
+    if (g_disk >= 0)        disks_draw(s, g_disk, LIST_X, BAR_H, s->w - LIST_X, s->h - BAR_H - STATUS_H);
+    else if (view_active()) view_draw(s, LIST_X, BAR_H, s->w - LIST_X, s->h - BAR_H - STATUS_H);
     else               draw_list(s, t);
 
     int32_t fy = s->h - STATUS_H;
     zui_fill_rect(s, 0, fy, s->w, STATUS_H, t->panel);
     zui_fill_rect(s, 0, fy, s->w, 1, t->border);
-    if (g_status[0]) strncpy(line, g_status, sizeof(line));
+    if (g_disk >= 0) snprintf(line, sizeof(line), tr("Partitions: %d"), disks_at(g_disk)->parts);
+    else if (g_status[0]) strncpy(line, g_status, sizeof(line));
     else snprintf(line, sizeof(line), tr("Items: %d%s"), files_count(), files_count() == EX_MAX_FILES ? tr(" (first 512 shown)") : "");
     zui_draw_text_clipped(s, 10, fy + 5, s->w - 20, line, t->text_dim, 0, t->panel);
 
@@ -464,6 +477,11 @@ static void draw(void) {
 
 static int on_key(const struct zx_event *ev) {
     int vis = rows_visible(), n = files_count(), to = g_sel;
+    if (g_disk >= 0) {
+        if (ev->a != ZX_KEY_ESC && ev->a != ZX_KEY_BACKSPACE) return 0;
+        g_disk = -1;
+        return 1;
+    }
     if (view_active()) {
         if (ev->a == ZX_KEY_ESC || ev->a == ZX_KEY_BACKSPACE) { view_close(); g_status[0] = '\0'; return 1; }
         if (ev->a == ZX_KEY_UP)   { view_scroll(-1); return 1; }
@@ -523,8 +541,9 @@ static int on_mouse_down(const struct zx_event *ev) {
             if (ev->a == ZX_BTN_LEFT) go(PLACE[k].path);
             return 1;
         }
+        if (usb >= SIDE_DISK) { view_close(); g_disk = usb - SIDE_DISK; return 1; }
         usb_path(usb, g_eject);
-        if (ev->a == ZX_BTN_LEFT) go(g_eject);
+        if (ev->a == ZX_BTN_LEFT) { if (ev->x >= EJECT_X - 4) usb_eject(); else go(g_eject); }
         if (ev->a == ZX_BTN_RIGHT) {
             zui_menu_init(&g_menu);
             zui_menu_add(&g_menu, M_EJECT, tr("Eject safely"), 0);
@@ -532,7 +551,7 @@ static int on_mouse_down(const struct zx_event *ev) {
         }
         return 1;
     }
-    if (view_active()) return 0;
+    if (g_disk >= 0 || view_active()) return 0;
     if (ev->y < LIST_Y) {
         if (ev->a == ZX_BTN_LEFT) sort_click(ev->x);
         return 1;
@@ -624,12 +643,25 @@ static int self_test(void) {
               "explorer: ada, ture ve boyuta gore siralama; klasorler hep onde");
     files_remove(T "/b.md");
     files_remove(T "/c.txt");
-    int usb, rows = 0, ok = 1, had = g_usbs, first = g_usb[0];
+    static char list[] = "disk\tata0\t476940\tSSD 500\t\npart\t50\tNTFS\npart\t124928\text2/3/4\npart\t9\t-\n"
+                         "disk\tata1\t33\tQEMU\tsystem\npart\t32\tFAT32\ndisk\tsata2\t8\t\t\ndisk\tyarim";
+    char name[32];
+    int parsed = disks_parse(list) == 2 && disks_at(0)->parts == 3 && !strcmp(disks_at(0)->model, "SSD 500") && disks_at(0)->part[1].mb == 124928 &&
+              !strcmp(disks_at(0)->part[1].fs, "ext2/3/4") && !strcmp(disks_at(1)->name, "sata2") && !disks_at(1)->parts && !disks_at(2);
+    if (parsed) disks_label(0, name, sizeof(name));
+    app_check(parsed && strstr(name, "466 GB"), "explorer: SATA diskler ve bolumleri, sistem diski ayrica listelenmez");
+    app_check(!missing("/live/disks") && disks_load() >= 0, "explorer: disk listesi okunuyor");
+    int usb, rows = 0, ok = 1, had = g_usbs, first = g_usb[0], disks = g_disks;
+    g_disks = 0;
     g_usbs = 1;
     g_usb[0] = 2;
     for (int k; (k = side_row(rows, &usb)) >= 0; rows++) ok &= (usb == 2) == (rows == USB_ROW) && (usb >= 0 || !PLACE[k].path == (PLACE[k].kind == P_HEAD));
     app_check(ok && rows == PLACES + 1 && side_row(-1, &usb) < 0 && PLACE[side_row(USB_ROW + 1, &usb)].kind == P_HEAD,
               "explorer: sol menude USB bellek Diskler grubunda");
+    g_disks = 2;
+    app_check(side_row(USB_ROW, &usb) == 0 && usb == SIDE_DISK && side_row(USB_ROW + 2, &usb) == 0 && usb == 2 && side_row(USB_ROW + 3, &usb) == USB_ROW,
+              "explorer: SATA diskler USB belleklerin ustunde");
+    g_disks = disks;
     g_usbs = had;
     g_usb[0] = first;
     app_check(files_copy(T "/ZKLASOR", T "/KOPYA") == 0 && has(T "/KOPYA/b.txt", "iki") && has(T "/ZKLASOR/b.txt", "iki"),
@@ -647,7 +679,7 @@ static int self_test(void) {
     view_close();
     app_check(files_app("logo.png") && files_app("a.bmp") && !files_app("a.bin") && !missing(files_app("logo.png")) &&
               !strcmp(files_app("index.html"), files_app("A.HTM")) && !missing(files_app("index.html")) &&
-              !missing(files_app("a.MP3")) && !strcmp(files_app("a.MP3"), files_app("b.wav")),
+              !missing(files_app("a.MP3")) && !missing(files_app("a.avi")) && strcmp(files_app("a.avi"), files_app("a.MP3")) && !strcmp(files_app("a.MP3"), files_app("b.wav")),
               "explorer: resimler Resim Goruntuleyici'ye, sesler Muzik'e, sayfalar Aurora'ya yonleniyor");
     app_check(files_create(T "/bos.txt") == 0 && has(T "/bos.txt", "") && files_create(T "/bos.txt") < 0 && errno == EEXIST,
               "explorer: yeni dosya olusur, var olan silinmez");
@@ -687,8 +719,8 @@ int main(int argc, char **argv) {
 
     path_home("", g_home);
     path_home("desktop", g_desk);
-    static const char *const SUB[] = { "documents", "downloads", "music", "pictures" };
-    for (int i = 0; i < 4; i++) path_home(SUB[i], g_sub[i]);
+    static const char *const SUB[] = { "documents", "downloads", "music", "pictures", "videos" };
+    for (int i = 0; i < 5; i++) path_home(SUB[i], g_sub[i]);
     if (argc > 1 && !strcmp(argv[1], "test")) return self_test();
 
     zui_theme_load_cfg(ZUI_THEME_PATH);
@@ -711,6 +743,7 @@ int main(int argc, char **argv) {
     }
     if (!g_hist_n) go("/");
     usb_sync();
+    g_disks = disks_load();
     draw();
 
     for (;;) {

@@ -2,7 +2,7 @@
  * ZeruX OS — Ayarlar
  * File: user_apps/apps/settings/main.c
  * =============================================================================
- * settings [network|sound|users|remote|security|language]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
+ * settings [network|sound|users|remote|devices|security|language]   pencereyi o bölümde açar; zaten açıksa öne getirip bölümü değiştirir
  * settings --yonetici BOLUM   sudo eliyle, system olarak: soldaki "Yönetici olarak" düğmesi başlatır
  * settings test       penceresiz denetim (systest çağırır)
  * settings dns        bağlantı sınaması: çıkış kodu 0 = ad çözüldü (Ağ bölümü başlatır, pencere donmasın diye)
@@ -23,9 +23,9 @@
 #define BIN_DIR "/disk/fat0/bin/"
 #define NAV_W   150
 #define NAV_H   36
-#define PAGES_N 6
+#define PAGES_N 7
 
-static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS, &PAGE_REMOTE, &PAGE_SECURITY, &PAGE_LANG };
+static const page_t *const PAGES[PAGES_N] = { &PAGE_NET, &PAGE_SOUND, &PAGE_USERS, &PAGE_REMOTE, &PAGE_DEVICES, &PAGE_SECURITY, &PAGE_LANG };
 
 static zui_window_t g_win;
 static int          g_page, g_child, g_reopen;
@@ -233,6 +233,7 @@ static int self_test(void) {
     app_check(plain && up_event(&up) == 2 && g_asking && up_event(&ch) == 2 && g_pass.len == 1 && up_event(&esc) == 2 && !g_asking && !g_pass.len,
               "settings: yonetici olarak acma yalnizca yoneticide, parola kutusu");
     app_check(ok, "settings: butun bolumler ciziliyor");
+    app_check(page_of("devices") == 4 && devices_test(), "settings: aygit listesi okunuyor");
     app_check(net_note_test(), "settings: kablo degisince eski baglanti sonucu silinir");
 
     static form_t f;

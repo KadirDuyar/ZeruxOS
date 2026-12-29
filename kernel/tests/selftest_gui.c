@@ -115,7 +115,41 @@ void selftest_gui_api(bool (*chk)(bool cond, const char *what)) {
     chk(pos_desk >= 0 && pos_norm > pos_desk && pos_task > pos_norm,
         "katman sirasi: DESKTOP < NORMAL < TASKBAR");
 
+    /* Tam ekran: odaktayken çubuğun önünde, odak gidince odağı alanın altında */
+    int32_t id_full = wm_create_window_ex("full", 5, 5, 50, 50, ZX_WIN_FLAG_FULLSCREEN, ZX_WIN_LAYER_NORMAL, true, 9998, NULL);
+    window_t *fs = wm_get_window(id_full);
+    gfx_surface_t *scr = fb_get_screen_surface();
+    bool full_ok = fs && scr && fs->x == 0 && fs->y == 0 && fs->w == (int32_t)scr->width && fs->h == (int32_t)scr->height &&
+                   wm_get_window_by_zorder(wm_get_zorder_count() - 1) == fs;
+    if (fs) {
+        struct zx_event esc = { 0 };
+        esc.type = ZX_EV_KEY_DOWN;
+        esc.a = ZX_KEY_ESC;
+        bool read_ok = !wm_escape_fullscreen(id_full);           /* kuyrukta Esc yok: tuş programa gider */
+        wm_push_event(id_full, &esc);
+        bool stuck_ok = wm_escape_fullscreen(id_full) && !fs->focused && fs->layer == ZX_WIN_LAYER_NORMAL;
+        wm_focus_window(id_full);
+        full_ok = full_ok && read_ok && stuck_ok && fs->focused && fs->layer == ZX_WIN_LAYER_TASKBAR;
+        wm_show_window(id_norm, true);
+        wm_focus_window(id_norm);
+        uint32_t at_full = 0, at_norm = 0, at_task = 0;
+        for (uint32_t i = 0; i < wm_get_zorder_count(); i++) {
+            window_t *w = wm_get_window_by_zorder(i);
+            if (w == fs) at_full = i;
+            if (w && w->id == id_norm) at_norm = i;
+            if (w && w->id == id_task) at_task = i;
+        }
+        full_ok = full_ok && at_full < at_norm && at_norm < at_task;
+        wm_destroy_window(id_full);
+    }
+    chk(full_ok, "tam ekran pencere: odaktayken en ustte, odak gidince iner; Esc okumayan program ekrani kilitlemez");
+
     /* 4. Küçültme ve geri yükleme */
+    struct zx_event cev;
+    while (wm_pop_event(id_norm, &cev) == 1) { }
+    wm_ask_close(id_norm);
+    wm_ask_close(id_norm);
+    chk(wm_pop_event(id_norm, &cev) == 1 && cev.type == ZX_EV_CLOSE && wm_pop_event(id_norm, &cev) == 0, "kapatma istegi programa bir kez gider");
     wm_minimize_window(id_norm, true);
     window_t *wn = wm_get_window(id_norm);
     bool min_ok = wn && wn->state == ZX_WIN_STATE_MINIMIZED && !wn->visible;

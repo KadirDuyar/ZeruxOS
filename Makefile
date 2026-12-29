@@ -55,6 +55,9 @@ TELNET_LOGIN ?=
 
 # İmaja konacak müzik (Müzik uygulamasının klasörüne): make run MUSIC="a.mp3;b.wav"
 MUSIC ?=
+# İmaja konacak video (32 MB'lık diske sığmalı; büyüğünü USB belleğe koyun): make run VIDEO="film.avi"
+# AVI'ye çevirmek için: ffmpeg -i film.mp4 -vf scale=640:-2 -c:v mjpeg -q:v 4 -c:a libmp3lame film.avi
+VIDEO ?=
 
 # Disk düzeni (sektör): 0 boot, 1-4 boot2, 5.. kernel, FAT_LBA.. FAT32 bölümü.
 # FAT_LBA: fat32.c + boot.asm ile aynı olmalı. Kernel, FAT bölümüne kadar büyüyebilir (2043 sektör).
@@ -90,7 +93,7 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-testall user_apps_build
+.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-video test-testall user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -144,8 +147,8 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BOOT2_BIN)   of=$(DISK_IMAGE) bs=512 seek=1   conv=notrunc status=none
 	dd if=$(BUILD_DIR)/kernel.bin  of=$(DISK_IMAGE) bs=512 seek=5   conv=notrunc status=none
 	dd if=/dev/urandom   of=$(DISK_IMAGE) bs=1 seek=440 count=4 conv=notrunc status=none   # disk imzasi (disk.c)
-	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_SAMPLES=1 python3 tools/mkfat32.py; \
-	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_SAMPLES=1 python tools/mkfat32.py; fi
+	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python3 tools/mkfat32.py; \
+	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python tools/mkfat32.py; fi
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 
 user_apps_build:
@@ -187,7 +190,7 @@ endif
 SOUND ?= $(shell [ -S "$${XDG_RUNTIME_DIR:-/run/user/$$(id -u)}/pulse/native" ] && echo pa || echo none)
 QEMU_SOUND = -audiodev $(1),id=ses -device intel-hda -device hda-output,audiodev=ses
 
-QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) $(QEMU) $(QEMU_$(DISK)) -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) -no-reboot -no-shutdown \
+QEMU_RUN = python3 tools/run_logged.py $(LOG_DIR) $(QEMU) $(QEMU_$(DISK)) -drive format=raw,file=$(RUN_IMAGE) -m $(MEM) -smp $(SMP) \
 	-device VGA,vgamem_mb=16 -serial stdio -device rtl8139,netdev=n1 $(call QEMU_SOUND,$(SOUND))
 
 # QEMU'nun kendi NAT ağı: ek kurulum ve root yetkisi gerekmez
@@ -235,7 +238,8 @@ clean:
 # Tam çıktı: build/test.log
 comma        := ,
 TEST_IMAGE   := zerux-test.img
-TEST_TIMEOUT ?= 300
+# USB bellekte yüzlerce küçük dosya yavaştır; kernel de o zaman programlara 600 sn tanır (selftest.c)
+TEST_TIMEOUT ?= $(if $(filter usb,$(DISK)),900,300)
 # make test DISK=usb: hedef makinedeki gibi USB bellekten açılır; "usb-hata" testleri yalnızca burada çalışır
 TEST_DRIVE   := $(if $(filter usb,$(DISK)),if=none$(comma)id=sistem$(comma))
 
@@ -331,6 +335,13 @@ test-testall: $(DISK_IMAGE)
 test-ekran: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-ekran.img
 	python3 tools/test_ekran.py zerux-ekran.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-video — video: karelerin sırası ve hızı, ses, sarma, tam ekran. Çıktı: build/test-video*
+# =============================================================================
+test-video: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-video.img
+	python3 tools/test_video.py zerux-video.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
 
 # =============================================================================
 # make test-ses — ses: kütüphane (bozuk dosyalar dahil), ALC662 modeli, QEMU'dan çıkan ses

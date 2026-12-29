@@ -102,6 +102,8 @@ enum {
     ZS_SFX_CLICK,         /* tık */
     ZS_SFX_OPEN,          /* pencere açıldı */
     ZS_SFX_CLOSE,         /* pencere kapandı */
+    ZS_SFX_ATTACH,        /* aygıt takıldı */
+    ZS_SFX_DETACH,        /* aygıt çıkarıldı */
     ZS_SFX_COUNT
 };
 const char *zs_sfx_name(int id);

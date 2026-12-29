@@ -268,8 +268,8 @@ int cmd_lsusb(int argc, char **argv, char *out, uint32_t max) {
         if (!r) continue;
         const char *drv = "no driver";
         for (int k = 0; k < USB_MAX_IFACES; k++) if (d.bind[k].drv) { drv = d.bind[k].drv->name; break; }
-        cmd_printf(out, max, "  %s device %u  %s %u  %x:%x  %s  %s\n", d.hc->name, d.address, d.parent ? "hub port" : "port", d.port,
-                   d.vendor, d.product, usb_speed_name(d.speed), drv);
+        cmd_printf(out, max, "  %s device %u  %s %u  %x:%x  %s  %s%s%s\n", d.hc->name, d.address, d.parent ? "hub port" : "port", d.port,
+                   d.vendor, d.product, usb_speed_name(d.speed), drv, d.name[0] ? "  " : "", d.name);
         n++;
     }
     if (!n) cmd_printf(out, max, "  no USB devices\n");

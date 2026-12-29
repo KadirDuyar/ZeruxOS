@@ -85,6 +85,10 @@ int disk_mount_usb(blk_dev_t *d) {
     return 1;
 }
 
+int disk_system_lost(void) {
+    return g_system && (g_system->gone || g_system->fails >= 3);
+}
+
 int disk_wait_usb(uint32_t ms) {
     uint32_t start = timer_get_uptime_ms();
     while (!g_system && timer_get_uptime_ms() - start < ms) timer_sleep_ms(50);

@@ -5,6 +5,7 @@
  *   main.c    masaüstü penceresi: simgeler, seçim, sürükleme, menü, iletişim kutusu
  *   icons.c   simgelerin yeri ve seçimi (çizimsiz)
  *   bar.c     üst çubuk: açık pencereler, kullanıcı, ağ, ses, saat, kapat
+ *   notify.c  bildirimler: sol üstteki kısa yazı, çan ve listesi
  *   dock.c    alttaki uygulama çekmecesi
  *   shot.c    ekran görüntüsü (PrtSc)
  *   wins.c    açık pencereler ve hangi programa ait oldukları
@@ -43,7 +44,7 @@ int          wins_covering(int32_t x, int32_t y);               /* noktayı ört
 
 /* ── bar.c ──────────────────────────────────────────────────────────────── */
 #define BAR_H 36
-enum { HIT_NONE = -1, HIT_LOGO = 100, HIT_USER, HIT_NET, HIT_SOUND, HIT_RESTART, HIT_SHUTDOWN };         /* 0..: pencere düğmesi */
+enum { HIT_NONE = -1, HIT_LOGO = 100, HIT_BELL, HIT_USER, HIT_NET, HIT_SOUND, HIT_RESTART, HIT_SHUTDOWN };         /* 0..: pencere düğmesi */
 int32_t bar_button(int32_t sw, int i, int n, int32_t *w);        /* i. düğmenin x'i */
 int     bar_hit(int32_t sw, int n, int32_t x, int32_t y);
 int     bar_open(int32_t sw);
@@ -52,12 +53,31 @@ void    bar_settings(const char *page);  /* Ayarlar'ı o bölümde açar */
 void    bar_save_sound(void);            /* düzey değiştiyse sonraki açılış için saklar */
 void    bar_reaped(int pid, int status); /* çocuk bitti: ağ ya da ses paneli kapanmış, Ayarlar'ı istemiş olabilir */
 
+/* ── notify.c ───────────────────────────────────────────────────────────── */
+#define BELL_W 32
+enum { NOTE_INFO = 1, NOTE_WARN };
+typedef struct {
+    int         level;
+    const char *sound;                   /* play.elf'in ses adı ya da NULL */
+    unsigned    hour, min;
+    char        text[128], open[32];     /* open: tıklanınca açılacak klasör */
+} note_t;
+void notify_open(void);
+int  notify_tick(void);                  /* 1 = çan değişti */
+void notify_add(const note_t *n);
+void notify_text(int level, const char *sound, const char *text);
+void notify_toggle(void);                /* listeyi açar ya da kapatır */
+void notify_reaped(int pid, int status);
+void notify_bell(zui_surface_t *s, int32_t x, int32_t y, int hover);
+int  notify_parse(char *line, note_t *n);                    /* olay satırı -> 1; bildirilmeyecekse 0. line değişir */
+int  notify_test(void);
+
 /* ── shot.c ─────────────────────────────────────────────────────────────── */
 int shot_take(int window);               /* window: yalnızca öndeki pencere. 0 | -1 */
 int shot_clip(struct zx_rect *r, int32_t sw, int32_t sh);
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
-#define DOCK_APPS 9
+#define DOCK_APPS 10
 #define DOCK_H    84                     /* pencere yüksekliği; altta 8 piksel boşluk */
 #define DOCK_CELL 64
 #define DOCK_PAD  12

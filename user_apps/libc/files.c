@@ -234,10 +234,17 @@ int files_is_image(const char *name) {
 
 int files_is_audio(const char *name) { return path_has_ext(name, "mp3") || path_has_ext(name, "wav"); }
 
+int files_is_video(const char *name) {
+    static const char *const EXT[] = { "avi", "mp4", "mkv", "webm", "mov" };
+    for (unsigned i = 0; i < sizeof(EXT) / sizeof(EXT[0]); i++) if (path_has_ext(name, EXT[i])) return 1;
+    return 0;
+}
+
 const char *files_app(const char *name) {
     if (path_has_ext(name, "html") || path_has_ext(name, "htm")) return FILES_APP_DIR "aurora.elf";
     if (files_is_image(name)) return FILES_APP_DIR "viewer.elf";
     if (files_is_audio(name)) return FILES_APP_DIR "music.elf";
+    if (files_is_video(name)) return FILES_APP_DIR "video.elf";
     static const char *const TEXT[] = { "txt", "md", "log", "cfg", "ini", "csv", "json", "css", "js", "c", "h", "asm", "s", "py", "rs", "sh" };
     for (unsigned i = 0; i < sizeof(TEXT) / sizeof(TEXT[0]); i++) if (path_has_ext(name, TEXT[i])) return EDITOR;
     return 0;

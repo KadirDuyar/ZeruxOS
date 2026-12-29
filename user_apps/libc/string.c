@@ -71,23 +71,27 @@ char *strstr(const char *h, const char *n) {
 }
 
 void *memcpy(void *dest, const void *src, size_t n) {
-    char *d = dest;
-    const char *s = src;
-    while (n--) *d++ = *s++;
+    void *d = dest;
+    size_t words = n / 4, rest = n & 3;
+    __asm__ volatile ("rep movsl" : "+D"(d), "+S"(src), "+c"(words) : : "memory");
+    __asm__ volatile ("rep movsb" : "+D"(d), "+S"(src), "+c"(rest) : : "memory");
     return dest;
 }
 
 void *memmove(void *dest, const void *src, size_t n) {
     char *d = dest;
     const char *s = src;
+    if (d + n <= s || s + n <= d) return memcpy(dest, src, n);       /* örtüşmüyor */
     if (d < s) { while (n--) *d++ = *s++; }
     else { d += n; s += n; while (n--) *--d = *--s; }
     return dest;
 }
 
 void *memset(void *s, int c, size_t n) {
-    char *p = s;
-    while (n--) *p++ = (char)c;
+    void *p = s;
+    size_t words = n / 4, rest = n & 3;
+    __asm__ volatile ("rep stosl" : "+D"(p), "+c"(words) : "a"((unsigned char)c * 0x01010101u) : "memory");
+    __asm__ volatile ("rep stosb" : "+D"(p), "+c"(rest) : "a"(c) : "memory");
     return s;
 }
 

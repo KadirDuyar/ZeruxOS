@@ -113,6 +113,7 @@ void wm_mark_content_damage(int32_t id, int32_t x, int32_t y, int32_t w, int32_t
 
 void wm_toggle_maximize(int32_t id);
 void wm_minimize_window(int32_t id, bool minimized);
+void wm_ask_close(int32_t id);           /* ZX_EV_CLOSE; önceki istek okunmadıysa yenisi eklenmez */
 void wm_set_state(int32_t id, uint32_t state);
 void wm_set_title(int32_t id, const char *title);
 void wm_set_min_size(int32_t id, int32_t min_w, int32_t min_h);
@@ -121,6 +122,7 @@ void wm_resize_content(int32_t id, int32_t cw, int32_t ch);
 
 void wm_move_window(int32_t id, int32_t new_x, int32_t new_y);
 void wm_focus_window(int32_t id);           /* raises to front of z-order        */
+bool     wm_escape_fullscreen(int32_t id);      /* Esc basılmadan önce: true ise tam ekran pencere arkaya alındı, tuş verilmez */
 void wm_raise_window(int32_t id);
 void wm_show_window(int32_t id, bool visible);
 

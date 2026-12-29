@@ -147,6 +147,9 @@ uint32_t zui_slider_at(int32_t mx, int32_t x, int32_t w, uint32_t max);
 /* 20x20 hoparlör; waves 0-2, -1: üstü çizili */
 void     zui_draw_speaker(zui_surface_t *s, int32_t x, int32_t y, int waves, uint32_t color);
 
+/* 14x12 "güvenle çıkar" simgesi: üçgen ve altında çizgi */
+void     zui_draw_eject(zui_surface_t *s, int32_t x, int32_t y, uint32_t color);
+
 /* Tek satırlık UTF-8 metni düzenler: harf ekleme, sol/sağ/Home/End, Backspace/Delete.
  * cap, sondaki '\0' dahil tampon boyu. Dönüş: 1 = değişti, 0 = tuş ilgisiz */
 int zui_line_edit(char *text, int32_t cap, int32_t *len, int32_t *cur, const struct zx_event *ev);

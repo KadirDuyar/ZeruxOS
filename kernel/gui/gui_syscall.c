@@ -353,6 +353,11 @@ intptr_t sys_win_set_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3) {
         wm_minimize_window(win_id, arg3 == 0);
         return 0;
     }
+    if (cmd == ZX_WIN_SET_CLOSE) {
+        if (!w->is_user) return -ZX_EPERM;
+        wm_ask_close(win_id);
+        return 0;
+    }
     if (cmd == ZX_WIN_SET_STATE) {
         if (arg3 > ZX_WIN_STATE_MAXIMIZED) return -ZX_EINVAL;
         wm_set_state(win_id, (uint32_t)arg3);

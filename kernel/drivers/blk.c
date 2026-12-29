@@ -5,28 +5,86 @@
  * Bölüm tablosu dışarıdan gelen veridir: takılan her bellek bozuk ya da kötü niyetli olabilir.
  */
 #include "blk.h"
+#include "cpu.h"
 #include "klog.h"
+#include "task.h"
 
 static int range_ok(const blk_dev_t *d, uint32_t lba, uint32_t n) {
     return d && !d->gone && n && n <= BLK_MAX && lba < d->sectors && n <= d->sectors - lba;
 }
 
+static int count(blk_dev_t *d, int r) {
+    if (r == 0) d->fails = 0;
+    else if (d->fails < 255) d->fails++;
+    return r;
+}
+
+/* ── Kilit ──────────────────────────────────────────────────────────────────
+ * Dosya sisteminin kendi kilidi yetmez: bölüm tablosu ve testler diski doğrudan okur. Araya giren
+ * komutu USB bellek, süren yazmanın verisi sanıp diske indirebilir. */
+static blk_dev_t *g_held;
+
+static void hold(blk_dev_t *d, task_t *t) {
+    d->owner = t;
+    d->held_next = g_held;
+    g_held = d;
+}
+
+void blk_lock(blk_dev_t *d) {
+    uint32_t fl = irq_save();
+    task_t *me = task_get_current();
+    for (int waited = 0; d->owner && !(waited && d->owner == me); waited = 1) wait_event_timeout(&d->waiters, 1000);     /* süre yalnızca güvencedir */
+    if (d->owner != me || !me) hold(d, me);
+    irq_restore(fl);
+}
+
+/* Kilit boşa bırakılmaz, sıradakine devredilir: durmadan okuyan görev onu hemen geri alıp bekleyeni aç bırakırdı */
+static void drop(blk_dev_t **at) {
+    blk_dev_t *d = *at;
+    *at = d->held_next;
+    d->owner = NULL;
+    if (!d->waiters.head) return;
+    hold(d, d->waiters.head);
+    wake_up(&d->waiters);
+}
+
+void blk_unlock(blk_dev_t *d) {
+    uint32_t fl = irq_save();
+    for (blk_dev_t **p = &g_held; *p; p = &(*p)->held_next) if (*p == d) { drop(p); break; }
+    irq_restore(fl);
+}
+
+void blk_release_locks_of(task_t *t) {
+    uint32_t fl = irq_save();
+    for (blk_dev_t **p = &g_held; t && *p; ) if ((*p)->owner == t) drop(p); else p = &(*p)->held_next;
+    irq_restore(fl);
+}
+
 int blk_read(blk_dev_t *d, uint32_t lba, uint32_t n, uint8_t *buf) {
-    return range_ok(d, lba, n) ? d->read(d, lba, n, buf) : -1;
+    if (!range_ok(d, lba, n)) return -1;
+    blk_lock(d);
+    int r = range_ok(d, lba, n) ? count(d, d->read(d, lba, n, buf)) : -1;       /* beklerken çıkarılmış olabilir */
+    blk_unlock(d);
+    return r;
 }
 
 int blk_write(blk_dev_t *d, uint32_t lba, uint32_t n, const uint8_t *buf) {
     if (!range_ok(d, lba, n)) return -1;
+    blk_lock(d);
     d->dirty = 1;
-    return d->write(d, lba, n, buf);
+    int r = range_ok(d, lba, n) ? count(d, d->write(d, lba, n, buf)) : -1;
+    blk_unlock(d);
+    return r;
 }
 
 int blk_flush(blk_dev_t *d) {
     if (!d || d->gone) return -1;
     if (!d->dirty) return 0;
-    if (d->flush && d->flush(d) != 0) return -1;
-    d->dirty = 0;
-    return 0;
+    blk_lock(d);
+    int r = d->gone || (d->flush && d->flush(d) != 0) ? -1 : 0;
+    if (r == 0) d->dirty = 0;
+    blk_unlock(d);
+    return r;
 }
 
 static uint32_t le32(const uint8_t *p) {

@@ -2,7 +2,7 @@
  * ZeruX OS — Masaüstü: üst çubuk
  * File: user_apps/apps/desktop/bar.c
  * =============================================================================
- * [logo ZeruX OS] | [açık pencereler ...]     kullanıcı, ağ, ses | saat/tarih | yeniden başlat | kapat
+ * [logo ZeruX OS] [çan] | [açık pencereler ...]     kullanıcı, ağ, ses | saat/tarih | yeniden başlat | kapat
  * Çizim ve tıklama aynı yerleşim hesabını kullanır.
  */
 #include "shell.h"
@@ -15,17 +15,20 @@
 
 #define BTN_Y    4
 #define BTN_H    28
-#define WIN_X0   128
+#define BELL_X   120
+#define WIN_X0   164
 #define WIN_MAX  168                     /* bir pencere düğmesinin en büyük genişliği */
 #define CLOCK_W  96
 #define NET_W    40
 #define USR_W    34
 #define SND_W    36
 #define ARM_MS   3000                    /* kapatma ikinci tıkı bu süre içinde bekler */
+#define LEAVE_MS 30000                   /* açık programlar bu sürede kapanmazsa kapatmadan vazgeçilir */
 
 static zui_window_t   g_bar;
 static zui_surface_t *g_logo, *g_net, *g_rst, *g_off;
 static int            g_hover = HIT_NONE, g_armed = HIT_NONE, g_armed_ms, g_up;
+static int            g_leave = HIT_NONE, g_leave_ms;      /* kapatılıyor: açık programların kapanması bekleniyor */
 static sound_info_t   g_snd, g_saved;    /* g_saved: cfg/sound.cfg'deki düzey */
 static uint16_t       g_time[7];         /* yıl, ay, gün, saat, dakika, saniye, ms */
 
@@ -51,7 +54,8 @@ int bar_hit(int32_t sw, int n, int32_t x, int32_t y) {
     if (x >= snd_x(sw) && x < clock_x(sw)) return HIT_SOUND;
     if (x >= net_x(sw) && x < snd_x(sw)) return HIT_NET;
     if (x >= usr_x(sw) && x < net_x(sw)) return HIT_USER;
-    if (x < WIN_X0 - 8) return HIT_LOGO;
+    if (x < BELL_X) return HIT_LOGO;
+    if (x < BELL_X + BELL_W) return HIT_BELL;
     for (int i = 0; i < n; i++) {
         int32_t w, bx = bar_button(sw, i, n, &w);
         if (x >= bx && x < bx + w) return i;
@@ -85,7 +89,7 @@ static void draw_window(zui_surface_t *s, const win_t *win, int32_t x, int32_t w
 
 static void draw_power(zui_surface_t *s, int32_t x, zui_surface_t *icon, const char *letter, int code) {
     const zui_theme_t *t = zui_theme_get();
-    if (g_armed == code)      zui_fill_round_rect(s, x, BTN_Y, 30, BTN_H, 4, t->close);
+    if (g_armed == code || g_leave == code) zui_fill_round_rect(s, x, BTN_Y, 30, BTN_H, 4, t->close);
     else if (g_hover == code) zui_fill_round_rect(s, x, BTN_Y, 30, BTN_H, 4, t->raised);
     if (icon) zui_image_draw(s, x + 5, BTN_Y + 4, icon);
     else      zui_draw_text_over(s, x + 11, BTN_Y + 6, letter, t->error);
@@ -100,9 +104,10 @@ static void draw(void) {
     zui_clear(s, t->bg_deep);
     zui_fill_rect(s, 0, BAR_H - 1, sw, 1, t->border);
 
-    if (g_hover == HIT_LOGO) zui_fill_round_rect(s, 4, 3, WIN_X0 - 14, 30, 4, t->panel);
+    if (g_hover == HIT_LOGO) zui_fill_round_rect(s, 4, 3, BELL_X - 8, 30, 4, t->panel);
     if (g_logo) zui_image_draw(s, 8, 4, g_logo);
     zui_draw_text_over(s, 44, 10, "ZeruX OS", t->accent_hi);
+    notify_bell(s, BELL_X, BTN_Y, g_hover == HIT_BELL);
     zui_fill_rect(s, WIN_X0 - 7, 8, 1, 20, t->border);
     for (int i = 0; i < n; i++) {
         int32_t w, x = bar_button(sw, i, n, &w);
@@ -126,8 +131,8 @@ static void draw(void) {
     int32_t vx = snd_x(sw);
     if (g_hover == HIT_SOUND) zui_fill_round_rect(s, vx, BTN_Y, SND_W - 4, BTN_H, 4, t->raised);
     zui_draw_speaker(s, vx + 6, 8, sound_waves(&g_snd), sound_waves(&g_snd) < 0 ? t->text_dim : t->accent_hi);
-    if (g_armed != HIT_NONE) {
-        const char *ask = g_armed == HIT_SHUTDOWN ? tr("Shut down: click again") : tr("Restart: click again");
+    if (g_armed != HIT_NONE || g_leave != HIT_NONE) {
+        const char *ask = g_leave != HIT_NONE ? tr("Waiting for open programs. Click again to close anyway") : g_armed == HIT_SHUTDOWN ? tr("Shut down: click again") : tr("Restart: click again");
         int32_t w = zui_text_width(ask) + 12;
         zui_fill_rect(s, ux - w, 2, w, 32, t->bg_deep);
         zui_draw_text_over(s, ux - w + 6, 10, ask, t->warn);
@@ -207,20 +212,48 @@ static void goodbye(void) {
     for (int t = 0; pid > 0 && t < GOODBYE_MS && wait_nohang(pid, &st) == 0; t += 50) sleep(50);
 }
 
+static void finish(int hit) {
+    g_leave = HIT_NONE;
+    kctl(hit == HIT_SHUTDOWN ? "shutdown screen" : "reboot screen", 0, 0);         /* yazı hemen, ses onun ardından */
+    goodbye();
+    if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error(tr("Cannot shut down"));
+}
+
+/* Programlara kapanma isteği gider: kaydedilmemiş belgesi olan sorar, ötekiler hemen kapanır */
+static void leave(int hit) {
+    wins_refresh();
+    if (!wins_count()) { finish(hit); return; }
+    for (int i = 0; i < wins_count(); i++) zwin_ask_close(wins_at(i)->id);
+    g_leave = hit;
+    g_leave_ms = uptime_ms();
+}
+
+static int leave_tick(int now) {
+    static int asked;
+    if (g_leave == HIT_NONE) { asked = 0; return 0; }
+    if (!wins_count()) { finish(g_leave); return 1; }
+    if (now - g_leave_ms > LEAVE_MS) { g_leave = HIT_NONE; return 1; }
+    if (asked || now - g_leave_ms < 500) return 0;
+    asked = 1;                                               /* soruyu öne getir */
+    zwin_minimize(wins_at(0)->id, 0);
+    zwin_focus(wins_at(0)->id);
+    return 1;
+}
+
 static void click(int32_t x, int32_t y) {
     int hit = bar_hit(g_bar.surf.w, wins_count(), x, y);
     if (hit == HIT_SHUTDOWN || hit == HIT_RESTART) {
+        if (g_leave == hit) { finish(hit); return; }
         /* Yanlışlıkla kapanmasın: ilk tık onay ister, ikincisi yapar */
         if (g_armed != hit) { g_armed = hit; g_armed_ms = uptime_ms(); return; }
         g_armed = HIT_NONE;
-        kctl(hit == HIT_SHUTDOWN ? "shutdown screen" : "reboot screen", 0, 0);     /* yazı hemen, ses onun ardından */
-        goodbye();
-        if (kctl(hit == HIT_SHUTDOWN ? "shutdown" : "reboot", 0, 0) < 0) shell_error(tr("Cannot shut down"));
+        leave(hit);
         return;
     }
-    g_armed = HIT_NONE;
+    g_armed = g_leave = HIT_NONE;                            /* çubukta başka yere tık: vazgeçildi */
     if (hit == HIT_NET || hit == HIT_SOUND) tray_click(hit, 0);
     if (hit == HIT_USER) shell_user_menu(usr_x(g_bar.surf.w), BAR_H);
+    if (hit == HIT_BELL) notify_toggle();
     if (hit == HIT_LOGO) toggle_show_desktop();
     if (hit >= 0 && hit < wins_count()) wins_click(hit);
 }
@@ -236,6 +269,7 @@ int bar_open(int32_t sw) {
     g_off = zui_png_load("/disk/fat0/images/shutdown.png");
     sound_info(&g_snd);
     g_saved = g_snd;
+    notify_open();
     bar_tick(1);
     return zwin_set_visible(g_bar.id, 1);
 }
@@ -259,6 +293,7 @@ void bar_tick(int dirty) {
     int hover = zwin_get_mouse(&m) == 0 ? bar_hit(g_bar.surf.w, wins_count(), m.x, m.y) : HIT_NONE;
     if (hover != g_hover) { g_hover = hover; dirty = 1; }
     if (g_armed != HIT_NONE && now - g_armed_ms > ARM_MS) { g_armed = HIT_NONE; dirty = 1; }
+    dirty |= leave_tick(now) | notify_tick();
     if (now - net_ms >= 1000) {
         net_info_t net;
         sound_info_t was = g_snd;

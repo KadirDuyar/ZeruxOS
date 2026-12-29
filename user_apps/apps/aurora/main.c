@@ -7,11 +7,13 @@
  *
  * F5 yenile, Ctrl+L adres, Alt+Sol/Sağ geçmiş, ok/PgUp/PgDn/Home/End/boşluk kaydırma.
  * HTTPS, CSS ve JavaScript yoktur. Resim: 8 bit PNG, 24/32 bit BMP.
+ * Sayfa olmayan dosyaya (zip, mp3, resim...) giden bağlantı, kullanıcının downloads klasörüne iner.
  */
 #include "apptest.h"
 #include "dom.h"
 #include "errno.h"
 #include "fetch.h"
+#include "files.h"
 #include "lang.h"
 #include "layout.h"
 #include "net.h"
@@ -51,6 +53,9 @@ static int g_hist_n, g_hist_i = -1;
 static int         g_job, g_how, g_target;     /* süren indirme; GO_* ve geçmişteki hedef */
 static dom_node_t *g_img_node;
 static int         g_imgs;
+
+static int  g_save_pid = -1;                   /* dosyayı indiren wget */
+static char g_save_path[ZX_PATH_MAX];
 
 /* ── Görünüm ────────────────────────────────────────────────────────────── */
 
@@ -211,9 +216,54 @@ static void stop(void) {
     snprintf(g_msg, sizeof(g_msg), tr("Stopped."));
 }
 
+/* ── Dosya indirme ──────────────────────────────────────────────────────── */
+
+static int is_download(const char *url) {
+    static const char *const EXT[] = { "ZIP", "GZ", "TAR", "XZ", "7Z", "ISO", "IMG", "BIN", "ELF", "EXE", "PDF",
+                                       "MP3", "WAV", "MP4", "PNG", "JPG", "JPEG", "BMP", "GIF" };
+    for (unsigned i = 0; i < sizeof(EXT) / sizeof(EXT[0]); i++) if (has_ext(url, EXT[i])) return 1;
+    return 0;
+}
+
+static void save_start(const char *url) {
+    char dir[ZX_PATH_MAX], name[ZX_NAME_MAX];
+    if (g_save_pid > 0) { snprintf(g_msg, sizeof(g_msg), tr("Another file is still being downloaded.")); return; }
+    const char *end = strchr(url, '?'), *s = end ? end : url + strlen(url);
+    end = s;
+    while (s > url && s[-1] != '/') s--;
+    int n = 0;
+    for (; s < end && n < 100; s++) name[n++] = (unsigned char)*s <= ' ' || strchr("\"*:<>|\\", *s) ? '_' : *s;
+    name[n] = '\0';
+    path_home("downloads", dir);
+    mkdir(dir);
+    /* Dosyayı Aurora açar: başlattığı wget'in diske yazma yetkisi yoktur, açık dosyaya yazar */
+    int fd = files_free_name(dir, name, g_save_path) == 0 ? creat(g_save_path) : -1, out = fd >= 0 ? dup(STDOUT) : -1;
+    if (out >= 0) {
+        const char *av[] = { "wget", url, "-", 0 };
+        if (dup2(fd, STDOUT) >= 0) g_save_pid = spawnvp("wget", av);
+        dup2(out, STDOUT);
+        close(out);
+    }
+    if (fd >= 0) close(fd);
+    if (fd >= 0 && g_save_pid <= 0) unlink(g_save_path);
+    if (g_save_pid > 0) snprintf(g_msg, sizeof(g_msg), tr("Downloading: %s"), path_name(g_save_path));
+    else snprintf(g_msg, sizeof(g_msg), tr("Cannot download: %s"), strerror(errno));
+}
+
+/* 1 = indirme bitti, durum satırı değişti */
+static int save_poll(void) {
+    int st = -1;
+    if (g_save_pid <= 0 || wait_nohang(g_save_pid, &st) == 0) return 0;
+    g_save_pid = -1;
+    if (st) unlink(g_save_path);
+    snprintf(g_msg, sizeof(g_msg), st == 0 ? tr("Saved to the downloads folder: %s") : tr("Could not download: %s"), path_name(g_save_path));
+    return 1;
+}
+
 static void go(const char *url, int how) {
     char to[URL_MAX];                              /* url, g_url ya da geçmiş kaydının kendisi olabilir */
     strncpy(to, url, URL_MAX);
+    if (how == GO_NEW && !strncmp(to, "http://", 7) && is_download(to)) { save_start(to); return; }
     stop();
     g_msg[0] = '\0';
     g_how = how;
@@ -567,6 +617,38 @@ static int wait_job(void) {
     return -1;
 }
 
+static int wait_save(void) {
+    for (int i = 0; i < 1500; i++) {
+        if (save_poll()) return 0;
+        sleep(10);
+    }
+    return -1;
+}
+
+static void test_download(void) {
+    char here[URL_MAX];
+    struct stat st = { 0 }, want = { 0 };
+    int code = -1, up = 0;
+    const char *av[] = { "httpd", "8086", "--max", "3", 0 };
+    int pid = spawnvp("httpd", av);
+    for (int i = 0; i < 100 && !up; i++) {
+        int s = net_dial(htonl(0x7F000001), 8086);
+        if (s >= 0) { close(s); up = 1; } else sleep(50);
+    }
+    strcpy(here, g_url);
+    go("http://127.0.0.1:8086/autest.png?x=1", GO_NEW);
+    int started = g_save_pid > 0 && g_job == JOB_NONE && !strcmp(g_url, here);
+    int done = started && wait_save() == 0;
+    stat(DISK "/autest.png", &want);
+    app_check(up && done && stat(g_save_path, &st) == 0 && st.st_size > 0 && st.st_size == want.st_size && strstr(g_save_path, "/downloads/autest"),
+              "aurora: dosya baglantisi downloads klasorune iner, sayfa degismez");
+    if (done) unlink(g_save_path);
+    go("http://127.0.0.1:8086/yok.zip", GO_NEW);
+    app_check(wait_save() == 0 && stat(g_save_path, &st) < 0, "aurora: inmeyen dosya bildirilir, yarim dosya kalmaz");
+    if (pid > 0) wait_pid(pid, &code);
+    app_check(code == 0 && is_download("http://a/b.PDF?q") && !is_download("http://a/b.html") && !is_download("http://a.zip/"), "aurora: indirilecek adresler secilir");
+}
+
 static void test_pages(void) {
     lay(0, 0);
     g_win.surf.w = 640;                            /* pencere yok; yerleşim bu boya göre */
@@ -605,6 +687,8 @@ static void test_pages(void) {
     app_check(got == 2 && g_imgs == 3, "aurora: agdaki sayfanin resimleri indirildi");
     if (pid > 0) wait_pid(pid, &st);
     app_check(st == 0, "aurora: sunucu 5 baglantida kapandi");
+
+    test_download();
 
     go("http://127.0.0.1:8084/", GO_NEW);
     app_check(wait_job() == 0 && fetch_error() == ECONNREFUSED && !strcmp(g_doc->title, tr("Cannot open page")), "aurora: kapali sunucu hata sayfasi gosterir");
@@ -654,7 +738,7 @@ int main(int argc, char **argv) {
 
     for (int quit = 0; !quit; ) {
         struct zx_event ev;
-        int r = zui_win_poll(&g_win, &ev, g_job == JOB_NONE ? -1 : 20), dirty = 0;
+        int r = zui_win_poll(&g_win, &ev, g_job != JOB_NONE ? 20 : g_save_pid > 0 ? 250 : -1), dirty = 0;
         if (r < 0) break;
         for (; r == 1 && !quit; r = zui_win_poll(&g_win, &ev, 0)) {      /* biriken olaylar tek çizimde */
             if (ev.type == ZX_EV_CLOSE) quit = 1;
@@ -662,6 +746,7 @@ int main(int argc, char **argv) {
         }
         if (quit) break;
         dirty |= work();
+        dirty |= save_poll();
         if (dirty) draw();
     }
     stop();

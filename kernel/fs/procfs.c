@@ -22,7 +22,7 @@
 #include "serial.h"
 #include "cpu.h"
 
-#define PROCFS_MAX_ENTRIES 11
+#define PROCFS_MAX_ENTRIES 13
 
 static vfs_node_t g_proc_nodes[PROCFS_MAX_ENTRIES];
 static struct dirent g_proc_dirents[PROCFS_MAX_ENTRIES];
@@ -246,6 +246,7 @@ static void pb_u32(pbuf_t *b, uint32_t v) {
  * =============================================================================
  */
 #include "smp.h"
+#include "watchdog.h"
 static int32_t proc_cpus_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
     (void)node;
     char text[1024];
@@ -260,6 +261,55 @@ static int32_t proc_cpus_read(vfs_node_t *node, uint32_t offset, uint32_t size, 
         if (i) { pb_str(&b, ", given "); pb_u32(&b, given); }
         pb_str(&b, "\n");
         irq_restore(fl);
+    }
+    int limit, c = cpu_temperature(&limit);
+    if (c >= 0) { pb_str(&b, "temperature "); pb_u32(&b, (uint32_t)c); pb_str(&b, " C, limit "); pb_u32(&b, (uint32_t)limit); pb_str(&b, " C\n"); }
+    return proc_slice(text, b.len, offset, size, buffer);
+}
+
+/* /live/disks — SATA diskleri, alanlar sekmeyle ayrılır:
+ *   disk  ad  MB  model  system (yalnızca sistem diskinde)
+ *   part  MB  dosya sistemi ("-": tanınmadı) */
+#include "disk.h"
+static int32_t proc_disks_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    char text[2048];
+    pbuf_t b = { text, 0, sizeof(text) };
+    const blk_dev_t *d;
+    const char *fs;
+    uint32_t mb;
+    for (uint32_t i = 0; (d = disk_get(i)); i++) {
+        pb_str(&b, "disk\t"); pb_str(&b, d->name); pb_str(&b, "\t"); pb_u32(&b, (uint32_t)(d->sectors / 2048));
+        pb_str(&b, "\t");     pb_str(&b, d->model ? d->model : "");
+        pb_str(&b, d == disk_system() ? "\tsystem\n" : "\t\n");
+        for (uint32_t k = 0; (fs = disk_part(i, k, &mb)); k++) {
+            pb_str(&b, "part\t"); pb_u32(&b, mb); pb_str(&b, "\t"); pb_str(&b, fs); pb_str(&b, "\n");
+        }
+    }
+    return proc_slice(text, b.len, offset, size, buffer);
+}
+
+/* /live/usb: takılı aygıtlar. Alanlar sekmeyle ayrılır:
+ *   tür  sürücü ("-": yok)  hız  satıcı:ürün  denetleyici port  ad */
+#include "usb.h"
+static int32_t proc_usb_read(vfs_node_t *node, uint32_t offset, uint32_t size, uint8_t *buffer) {
+    (void)node;
+    char text[2048];
+    pbuf_t b = { text, 0, sizeof(text) };
+    usb_device_t d;
+    int r;
+    for (uint32_t i = 0; (r = usb_device_info(i, &d)) >= 0; i++) {
+        const char *drv = "-";
+        if (!r) continue;
+        for (int k = 0; k < USB_MAX_IFACES; k++) if (d.bind[k].drv) { drv = d.bind[k].drv->name; break; }
+        pb_str(&b, usb_kind(&d));  pb_str(&b, "\t"); pb_str(&b, drv); pb_str(&b, "\t"); pb_str(&b, usb_speed_name(d.speed)); pb_str(&b, "\t");
+        for (int k = 28; k >= 0; k -= 4) {
+            char h[2] = { "0123456789abcdef"[((uint32_t)d.vendor << 16 | d.product) >> k & 15], 0 };
+            pb_str(&b, h);
+            if (k == 16) pb_str(&b, ":");
+        }
+        pb_str(&b, "\t"); pb_str(&b, d.hc->name); pb_str(&b, d.parent ? " hub " : " port "); pb_u32(&b, d.port);
+        pb_str(&b, "\t"); pb_str(&b, d.name); pb_str(&b, "\n");
     }
     return proc_slice(text, b.len, offset, size, buffer);
 }
@@ -513,6 +563,8 @@ static int32_t proc_ctl_read(vfs_node_t *node, uint32_t offset, uint32_t size, u
 static vfs_node_ops_t g_proc_tasks_ops    = { .read = proc_tasks_read };
 static vfs_node_ops_t g_proc_meminfo_ops  = { .read = proc_meminfo_read };
 static vfs_node_ops_t g_proc_cpus_ops     = { .read = proc_cpus_read };
+static vfs_node_ops_t g_proc_disks_ops    = { .read = proc_disks_read };
+static vfs_node_ops_t g_proc_usb_ops      = { .read = proc_usb_read };
 static vfs_node_ops_t g_proc_version_ops  = { .read = proc_version_read };
 static vfs_node_ops_t g_proc_dmesg_ops    = { .read = proc_dmesg_read };
 static vfs_node_ops_t g_proc_klog_ops     = { .read = proc_klog_read };
@@ -527,6 +579,8 @@ static const struct { const char *name; vfs_node_ops_t *ops; } g_proc_table[PROC
     { "meminfo",  &g_proc_meminfo_ops },
     { "version",  &g_proc_version_ops },
     { "cpus",     &g_proc_cpus_ops },
+    { "disks",    &g_proc_disks_ops },
+    { "usb",      &g_proc_usb_ops },
     { "dmesg",    &g_proc_dmesg_ops },
     { "klog",     &g_proc_klog_ops },
     { "events",   &g_proc_events_ops },

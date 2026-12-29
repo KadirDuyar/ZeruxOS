@@ -12,6 +12,7 @@
 #include "serial.h"
 #include "pmm.h"
 #include "irq.h"
+#include "net.h"
 #include <stddef.h>
 
 /* RTL8139 Registers */
@@ -42,6 +43,8 @@
 #define CR_RE       0x08
 #define CR_TE       0x04
 #define CR_BUFE     0x01
+
+#define TSD_OWN     0x2000               /* gönderim durumu: yuva yine bizim */
 
 /* ISR/IMR bits */
 #define ROK         0x01
@@ -199,49 +202,28 @@ bool rtl8139_send_packet(const void *data, uint32_t len) {
     if (rtl_io_base == 0) return false;
     if (len > 1792) return false;
 
-    /* Claim a TX slot safely (atomic) */
-    uint32_t cpu_flags = irq_save();
-    uint8_t slot = tx_cur_buf;
-    tx_cur_buf = (tx_cur_buf + 1) % 4;
-    irq_restore(cpu_flags);
-
-    /* Wait for the claimed slot to complete previous transmission (TOK or OWN bit) */
-    uint32_t status_reg = rtl_io_base + RTL8139_TX_STATUS0 + (slot * 4);
+    /* Kart yuvaları sırayla yollar: yeri almak, kopyalamak ve yazmak bölünmez. Araya başka gönderen girip
+     * sıra bir kez kayarsa kart sonraki her paketi, ardından üç paket daha gelene kadar bekletir. */
+    uint32_t fl = irq_save(), slot = tx_cur_buf, at = rtl_io_base + RTL8139_TX_STATUS0 + slot * 4;
     int timeout = 500000;
-    
-    /* We wait with interrupts ENABLED (unless called with IF=0), preventing full system freeze */
-    while ((inl(status_reg) & 0x2000) == 0 && timeout-- > 0) {
-        /* Wait */
-    }
-    
-    if (timeout <= 0) {
+    while (!(inl(at) & TSD_OWN) && timeout > 0) timeout--;
+    if (!timeout) {                                      /* yuva kartta kaldı: sıra ilerletilmez */
+        irq_restore(fl);
         kwarn("nic", "TX slot %u timeout, dropping packet!", slot);
-        /* We do not revert tx_cur_buf. The stuck slot is abandoned, next send uses next slot. */
         return false;
     }
-
-    /* Copy data to current TX buffer */
     uint8_t *dst = tx_buffers[slot];
-    const uint8_t *src = (const uint8_t*)data;
-    uint32_t copy_len = len;
-    
-    for (uint32_t i = 0; i < copy_len; i++) {
-        dst[i] = src[i];
-    }
-    
-    /* Pad to minimum Ethernet frame size (60 bytes) */
-    if (len < 60) {
-        for (uint32_t i = len; i < 60; i++) {
-            dst[i] = 0;
-        }
-        len = 60;
-    }
+    kmemcpy(dst, data, len);
+    while (len < 60) dst[len++] = 0;                     /* en kısa Ethernet çerçevesi */
+    outl(rtl_io_base + RTL8139_TX_ADDR0 + slot * 4, dma_addr(dst));
+    outl(at, len);                                       /* uzunluk yazılınca gönderim başlar */
+    tx_cur_buf = (slot + 1) % 4;
+    irq_restore(fl);
+    return true;
+}
 
-    /* Write TX physical address */
-    outl(rtl_io_base + RTL8139_TX_ADDR0 + (slot * 4), dma_addr(dst));
-
-    /* Write length to trigger transmission */
-    outl(rtl_io_base + RTL8139_TX_STATUS0 + (slot * 4), len);
-
+bool rtl8139_tx_idle(void) {
+    for (uint32_t i = 0; rtl_io_base && i < 4; i++)
+        if (!(inl(rtl_io_base + RTL8139_TX_STATUS0 + i * 4) & TSD_OWN)) return false;
     return true;
 }

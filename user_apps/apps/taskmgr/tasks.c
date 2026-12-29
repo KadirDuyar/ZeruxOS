@@ -48,6 +48,7 @@ int tasks_refresh(void) {
         if (field(p, "PID: ", pid, sizeof(pid)) && field(p, "Name: ", t.name, sizeof(t.name)) &&
             field(p, "State: ", t.state, sizeof(t.state))) {
             t.pid = atoi(pid);
+            if (!field(p, "User: ", t.user, sizeof(t.user))) t.user[0] = '\0';
             int i = g_count++;                       /* PID'ye göre yerine yerleştir */
             for (; i > 0 && g_task[i - 1].pid > t.pid; i--) g_task[i] = g_task[i - 1];
             g_task[i] = t;
@@ -85,6 +86,16 @@ int tasks_kill(int pid, char *err, int cap) {
     if (kill_pid(pid) == 0) { err[0] = '\0'; return 0; }
     snprintf(err, cap, "%s", errno == ESRCH ? tr("a kernel task or already finished; it cannot be ended.") : tr("no permission to end it."));
     return -1;
+}
+
+int tasks_parse_temperature(const char *cpus) {
+    const char *s = strstr(cpus, "temperature ");
+    return s ? atoi(s + 12) : -1;
+}
+
+int tasks_temperature(void) {
+    char buf[1024];
+    return read_text("/live/cpus", buf, sizeof(buf)) < 0 ? -1 : tasks_parse_temperature(buf);
 }
 
 void tasks_memory(char *out, int cap) {

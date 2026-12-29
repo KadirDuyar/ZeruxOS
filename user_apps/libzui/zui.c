@@ -229,11 +229,17 @@ void zui_stretch_blit(zui_surface_t *dst, int32_t dx, int32_t dy, int32_t dw, in
     int32_t yr = (sh << 16) / dh;
     int32_t c0 = dst->clip_x > dx ? dst->clip_x - dx : 0;             /* yalnızca görünen sütunlar */
     int32_t c1 = dst->clip_x + dst->clip_w - dx < dw ? dst->clip_x + dst->clip_w - dx : dw;
+    int32_t last = -1;                                                /* az önce çizilen kaynak satırı; saydam pikseli yoksa kopyalanabilir */
     for (int32_t row = 0; row < dh; row++) {
-        int32_t py = dy + row;
+        int32_t py = dy + row, solid = 1;
         if (py < dst->clip_y || py >= dst->clip_y + dst->clip_h) continue;
         int32_t srcy = sy + ((row * yr) >> 16);
         if (srcy < 0 || srcy >= src->h) continue;
+        if (srcy == last && c1 > c0) {
+            uint32_t *to = dst->pixels + py * dst->pitch + dx + c0;
+            memcpy(to, to - dst->pitch, (c1 - c0) * 4);
+            continue;
+        }
         const uint32_t *sr = src->pixels + srcy * src->pitch;
         uint32_t *dr = dst->pixels + py * dst->pitch;
         for (int32_t col = c0; col < c1; col++) {
@@ -242,6 +248,7 @@ void zui_stretch_blit(zui_surface_t *dst, int32_t dx, int32_t dy, int32_t dw, in
             if (srcx < 0 || srcx >= src->w) continue;
             uint32_t sc = sr[srcx];
             uint32_t a = sc >> 24;
+            if (a != 255) solid = 0;
             if (a == 0) continue;
             if (a == 255) {
                 dr[px] = sc & 0x00FFFFFFu;
@@ -254,6 +261,7 @@ void zui_stretch_blit(zui_surface_t *dst, int32_t dx, int32_t dy, int32_t dw, in
                 dr[px] = (rr << 16) | (rg << 8) | rb;
             }
         }
+        last = solid ? srcy : -1;
     }
 }
 

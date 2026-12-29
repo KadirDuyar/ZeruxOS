@@ -215,6 +215,7 @@ def test_shot(rep, m):
         else:
             row = pixels[:pw * 3]
             rep.check(pw < w and ph < h and screen.find(row[30:-30]) >= 0, f"{n}: Alt+PrtSc yalnizca ondeki pencere", f"{pw}x{ph}")
+    time.sleep(6)                                                        # "kaydedildi" bildirimi kapansın
     t.close()
 
 
@@ -242,12 +243,30 @@ def test_goodbye(rep, m):
     rep.check(black_screen(m.screen()[2]), f"{n}: kapaniyor yazisi hemen cikar")
     time.sleep(17)
     rep.check(m.settled() == before, f"{n}: kapatma gelmezse masaustu geri gelir")
-    t.send("shutdown\r\n")
+    t.send("editor\r\n")                                                  # kaydedilmemiş belge kapanmayı durdurmalı
+    rep.check(m.settled(before, 10), f"{n}: duzenleyici acildi")
+    for key in "abc":
+        m.ask(f"sendkey {key}")
+        time.sleep(0.15)
+    for _ in range(4):
+        m.ask("mouse_move 500 -500")                                     # sağ üst köşe: kapatma düğmesi
+        time.sleep(0.06)
+
+    def click():
+        for down in (1, 0):
+            m.ask(f"mouse_button {down}")
+            time.sleep(0.2)
+
+    click()
+    click()
+    time.sleep(3)
+    rep.check(m.qemu.poll() is None and not black_screen(m.screen()[2]), f"{n}: kaydedilmemis belge varken kapanmaz")
+    click()
     try:
         m.qemu.wait(20)
     except subprocess.TimeoutExpired:
         pass
-    rep.check(m.qemu.poll() is not None, f"{n}: bilgisayar kapandi")
+    rep.check(m.qemu.poll() is not None, f"{n}: ucuncu tik yine de kapatir")
 
 
 def test_wheel(rep, m):

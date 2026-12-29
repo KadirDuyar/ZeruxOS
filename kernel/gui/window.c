@@ -202,6 +202,14 @@ static void push_focus_event_nl(window_t *w, bool gained) {
 }
 
 /* Odağı değiştir. Başlık rengi değişen iki pencere de yeniden çizilir. */
+/* Tam ekran pencere yalnızca odaktayken görev çubuğunun önündedir */
+static void fullscreen_layer_nl(window_t *w, int32_t front) {
+    if (!(w->flags & ZX_WIN_FLAG_FULLSCREEN)) return;
+    w->layer = w->focused ? ZX_WIN_LAYER_TASKBAR : ZX_WIN_LAYER_NORMAL;
+    zorder_raise_nl(w->id);
+    if (!w->focused) zorder_raise_nl(front);         /* odağı alan, inenin üstünde kalsın */
+}
+
 static void set_focus_nl(int32_t id) {
     if (id >= 0 && (id >= WM_MAX_WINDOWS || g_windows[id].id == -1 ||
                     (g_windows[id].flags & ZX_WIN_FLAG_NO_FOCUS) ||
@@ -214,6 +222,7 @@ static void set_focus_nl(int32_t id) {
         w->focused = (i == id);
         w->dirty   = true;
         push_focus_event_nl(w, w->focused);
+        fullscreen_layer_nl(w, id);
     }
 }
 
@@ -247,6 +256,14 @@ static int32_t wm_create_common_nl(const char *title, int32_t x, int32_t y,
                                    int32_t cw, int32_t ch,
                                    uint32_t flags, uint32_t layer,
                                    bool is_user, int32_t owner_pid, void *owner_pdir) {
+    if (flags & ZX_WIN_FLAG_FULLSCREEN) {
+        gfx_surface_t *screen = fb_get_screen_surface();
+        if (!screen) return -1;
+        flags |= ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_RESIZE;
+        x = y = 0;
+        cw = (int32_t)screen->width;
+        ch = (int32_t)screen->height;
+    }
     if (cw <= 0 || ch <= 0 || cw > ZX_WIN_MAX_DIM || ch > ZX_WIN_MAX_DIM) return -1;
 
     int32_t chrome_h = (flags & ZX_WIN_FLAG_NO_CHROME) ? 0 : WM_TITLEBAR_H;
@@ -535,6 +552,15 @@ void wm_toggle_maximize(int32_t id) {
     win->dirty = true;
 }
 
+void wm_ask_close(int32_t id) {
+    window_t *win = wm_get_window(id);
+    if (!win || win->close_asked_ms) return;
+    struct zx_event ev = { 0 };
+    ev.type = ZX_EV_CLOSE;
+    wm_push_event(id, &ev);
+    win->close_asked_ms = timer_get_uptime_ms() | 1u;
+}
+
 void wm_minimize_window(int32_t id, bool minimized) {
     if (id < 0 || id >= WM_MAX_WINDOWS) return;
     uint32_t fl = irq_save();
@@ -676,6 +702,19 @@ void wm_focus_window(int32_t id) {
         g_windows[id].dirty = true;
     }
     irq_restore(fl);
+}
+
+/* Esc'i okumayan tam ekran program ekranı kilitlemesin: önceki Esc hâlâ kuyruktaysa pencere arkaya alınır */
+bool wm_escape_fullscreen(int32_t id) {
+    bool stuck = false;
+    uint32_t fl = irq_save();
+    window_t *w = wm_get_window(id);
+    if (w && w->focused && (w->flags & ZX_WIN_FLAG_FULLSCREEN))
+        for (uint16_t p = w->ev_tail; p != w->ev_head; p = (uint16_t)((p + 1) % WM_EVENT_QUEUE_SIZE))
+            stuck |= w->ev_q[p].type == ZX_EV_KEY_DOWN && w->ev_q[p].a == ZX_KEY_ESC;
+    if (stuck) set_focus_nl(-1);
+    irq_restore(fl);
+    return stuck;
 }
 
 void wm_show_window(int32_t id, bool visible) {
@@ -839,12 +878,7 @@ void wm_update(void) {
                     kwarn("wm", "'%s' (pid %d) not responding, killed", win->title, win->owner_pid);
                     task_kill(win->owner_pid);
                 } else if (win->is_user) {
-                    struct zx_event ev = { 0 };
-                    ev.type = ZX_EV_CLOSE;
-                    if (!win->close_asked_ms) {
-                        wm_push_event(hit, &ev);
-                        win->close_asked_ms = now ? now : 1u;
-                    }
+                    wm_ask_close(hit);
                 } else {
                     wm_destroy_window(hit);
                 }
@@ -964,7 +998,7 @@ void wm_update(void) {
     kbd_event_t kev;
     while (keyboard_get_event(&kev)) {
         int32_t to = kev.code == ZX_KEY_PRTSC ? desktop_window() : focused;
-        if (to < 0) continue;
+        if (to < 0 || (kev.pressed && kev.code == ZX_KEY_ESC && wm_escape_fullscreen(to))) continue;
         struct zx_event ev = { 0 };
         ev.type = kev.pressed ? ZX_EV_KEY_DOWN : ZX_EV_KEY_UP;
         ev.a    = (int32_t)kev.code;

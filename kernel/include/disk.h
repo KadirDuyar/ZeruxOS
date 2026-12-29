@@ -14,6 +14,7 @@ int        disk_mount_system(void);      /* SATA/IDE'deki açılış diskini /di
 int        disk_mount_usb(blk_dev_t *d); /* d açılış diski ise /disk/fat0 yapar: 1; değilse 0 */
 int        disk_wait_usb(uint32_t ms);   /* usbd açılış belleğini bulana kadar bekler: 0 | -errno */
 blk_dev_t *disk_system(void);            /* yoksa NULL */
+int        disk_system_lost(void);       /* sistem diski çekildi ya da art arda hata veriyor */
 
 /* SATA/IDE diskleri, sırayla; bitince NULL. Bölümler: dosya sisteminin adı (tanınmazsa "-") ve boyu */
 const blk_dev_t *disk_get(uint32_t i);

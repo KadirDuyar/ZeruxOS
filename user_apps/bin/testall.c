@@ -17,6 +17,7 @@
 #include "syscall.h"
 #include "sysinfo.h"
 #include <poll.h>
+#include <sys/stat.h>
 
 #define LOG     "/disk/fat0/var/log/test.log"
 #define LOG_OLD "/disk/fat0/var/log/test-old.log"
@@ -212,12 +213,23 @@ static void stage_sound(void) {
     result(pid > 0 && wait_pid(pid, &st) == pid && st == 0, "donanim: acilis sesi calindi (duyuldu mu, kullanici bilir)");
 }
 
+/* Hız satırı günlüğe düşer: "needs 20, can do N frames per second" */
+static void stage_video(void) {
+    static const char FILM[] = "/disk/fat0/users/system/videos/zerux.avi";
+    const char *av[] = { "video", "speed", FILM, 0 };
+    struct stat st;
+    if (stat(FILM, &st) < 0) { skip("donanim: tanitim videosu yok"); return; }
+    result(run(av, 60000) == 0, "donanim: tanitim videosunun butun kareleri acildi");
+}
+
 static void stage_hardware(void) {
     stage_disk();
     kernel_lines();
     stage_net();
     kernel_lines();
     stage_sound();
+    kernel_lines();
+    stage_video();
 }
 
 static void stage_kernel(void) {

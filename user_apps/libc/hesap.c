@@ -116,13 +116,13 @@ int hesap_find(const char *ad, hesap_t *out) {
 static void home_path(const char *ad, const char *sub, char *out, int cap) { snprintf(out, cap, HOME_DIR "%s%s", ad, sub); }
 
 static int home_make(const char *ad) {
-    static const char *const SUB[] = { "", "/desktop", "/documents", "/downloads", "/music", "/pictures", "/data" };
+    static const char *const SUB[] = { "", "/desktop", "/documents", "/downloads", "/music", "/pictures", "/videos", "/data" };
     char path[64], old[64];
     struct stat st;
     home_path(ad, "/muzik", old, sizeof(old));               /* eski sürümün klasörü: adı değişir, içi kalır */
     home_path(ad, "/music", path, sizeof(path));
     if (stat(old, &st) == 0 && stat(path, &st) < 0) rename(old, path);
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         home_path(ad, SUB[i], path, sizeof(path));
         if (stat(path, &st) < 0 && mkdir(path) < 0) return -1;
     }

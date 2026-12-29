@@ -175,7 +175,8 @@ typedef struct usb_device {
     uint16_t           mps0;
     uint8_t            tt_hub, tt_port;  /* yavaş cihaz hızlı hub'ın arkasındaysa çeviriyi yapan hub */
     uint16_t           vendor, product;
-    uint8_t            cls, config;      /* config: seçilen yapılandırma */
+    uint8_t            cls, proto, config;       /* ilk arayüzün türü; config: seçilen yapılandırma */
+    char               name[32];         /* aygıtın kendi bildirdiği ad (yazdırılabilir ASCII) ya da "" */
     struct usb_hc     *hc;
     struct usb_device *parent;           /* NULL: denetleyicinin kendi portu */
     struct { const usb_driver_t *drv; void *state; } bind[USB_MAX_IFACES];
@@ -222,6 +223,7 @@ void      uhci_probe(const pci_device_t *pci);
 void usb_init(void);                     /* denetleyicileri bul, usbd'yi başlat */
 void usb_poll(void);                     /* zamanlayıcı kesmesi */
 void usb_release_locks_of(struct task *t);
+const char *usb_kind(const usb_device_t *dev);      /* "storage", "keyboard", "mouse", "hub"...; bilinmiyorsa "device" */
 int  usb_device_info(uint32_t index, usb_device_t *out);     /* lsusb: 1 | 0 (boş yuva) | -1 (bitti) */
 const char *usb_speed_name(usb_speed_t s);
 

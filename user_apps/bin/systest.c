@@ -81,6 +81,24 @@ static int meminfo(const char *key) {
     return atoi(p);
 }
 
+/* Çökertilen programın bildirim sesi (play.elf) ölçüm sürerken bellek sözü alıp verebilir: bitmesi beklenir */
+static int owed_back(int owed) {
+    for (int i = 0; i < 50 && meminfo("Reserved Pages") != owed; i++) sleep(100);
+    return meminfo("Reserved Pages") == owed;
+}
+
+/* Bir saniye boyunca değişmeyen söz: başka programın geçici sözü başlangıç değeri sayılmasın */
+static int owed_quiet(void) {
+    int owed = meminfo("Reserved Pages");
+    for (int same = 0, i = 0; same < 10 && i < 100; i++) {
+        sleep(100);
+        int now = meminfo("Reserved Pages");
+        same = now == owed ? same + 1 : 0;
+        owed = now;
+    }
+    return owed;
+}
+
 /* ── Alt işlem kipleri ──────────────────────────────────────────────────── */
 
 /* Her katı 16 KB. 8 MB'lık yığının 6 MB'ı kullanılabilmeli, sınırsız özyineleme ise bitirilmeli */
@@ -462,6 +480,24 @@ static int run_self(const char *mode) {
 
 /* ── Testler ────────────────────────────────────────────────────────────── */
 
+/* Her boy ve hizada: komşu baytlar değişmez, örtüşen taşıma iki yönde de doğrudur */
+static void test_copy(void) {
+    static unsigned char a[96], b[96];
+    int copy = 1, move = 1, fill = 1;
+    for (int n = 0; n <= 40; n++)
+        for (int from = 0; from < 5; from++)
+            for (int to = 0; to < 5; to++) {
+                for (int i = 0; i < 96; i++) { a[i] = (unsigned char)(i * 7 + 1); b[i] = 0xEE; }
+                copy &= memcpy(b + to, a + from, n) == b + to;
+                for (int i = 0; i < 96; i++) copy &= b[i] == (i >= to && i < to + n ? a[i - to + from] : 0xEE);
+                memmove(a + 20 + to, a + 20 + from, n);
+                for (int i = 0; i < 96; i++) move &= a[i] == (unsigned char)((i >= 20 + to && i < 20 + to + n ? i - to + from : i) * 7 + 1);
+                fill &= memset(b + to, -3, n) == b + to;
+                for (int i = 0; i < 96; i++) fill &= b[i] == (i >= to && i < to + n ? 0xFD : 0xEE);
+            }
+    check(copy && move && fill, "bellek: memcpy, memmove, memset her boy ve hizada dogru");
+}
+
 static void test_malloc(void) {
     static unsigned char *p[64];
     static int len[64];
@@ -494,13 +530,17 @@ static void test_malloc(void) {
     check(ok, "malloc: calloc sifirlar");
 
     /* Üst üste üç büyük blok: hangi sırayla bırakılırsa bırakılsın bellek sisteme döner */
-    char *keep = malloc(100), *top0 = sbrk(0);
-    char *b1 = malloc(1 << 20), *b2 = malloc(1 << 20), *b3 = malloc(1 << 20), *top1 = sbrk(0);
+    char *keep = malloc(100);
+    int free0 = meminfo("Free Pages");
+    char *b1 = malloc(1 << 20), *b2 = malloc(1 << 20), *b3 = malloc(1 << 20);
+    if (b1 && b2 && b3) { memset(b1, 1, 1 << 20); memset(b2, 2, 1 << 20); memset(b3, 3, 1 << 20); }
+    int used = free0 - meminfo("Free Pages");
     if (keep) strcpy(keep, "kalan");
     free(b1); free(b2); free(b3);
-    char *top2 = sbrk(0), *again = malloc(1 << 20);
+    int lost = free0 - meminfo("Free Pages");
+    char *again = malloc(1 << 20);
     if (again) memset(again, 5, 1 << 20);
-    check(keep && b1 && b2 && b3 && top1 - top0 >= 3 << 20 && top2 - top0 <= 128 * 1024 && again && !strcmp(keep, "kalan"),
+    check(keep && b1 && b2 && b3 && used >= 3 * 256 && lost <= 32 && again && !strcmp(keep, "kalan"),
           "malloc: birakilan buyuk alan sisteme geri veriliyor");
     free(again);
     free(keep);
@@ -567,7 +607,7 @@ static void test_lazy_memory(void) {
     used = before - meminfo("Free Pages");
     check(used <= 5 + 16 && syscall3(X_VFREE, (intptr_t)a, MB4 * 4096, 0) == 0 && meminfo("Reserved Pages") == owed &&
           syscall3(X_VFREE, (intptr_t)a, 4096, 0) < 0, "bellek: yalniz dokunulan sayfalar geldi, birakinca soz de bitti");
-    check(run_self("child-lazy") == 7 && meminfo("Reserved Pages") == owed, "bellek: dokunmadan biten program sozunu geri verdi");
+    check(run_self("child-lazy") == 7 && owed_back(owed), "bellek: dokunmadan biten program sozunu geri verdi");
     check(run_self("child-freed") == -1, "bellek: birakilan sayfaya dokunan program biter");
 
     /* Daha çok boş yer varsa iki istek (32 bitte) program alanına sığmaz, sınanan RAM olmazdı.
@@ -666,7 +706,8 @@ static void test_mmap(void) {
 #endif
     };
     for (unsigned i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) check(run_self(BAD[i].mode) == -1, BAD[i].what);
-    check(run_self("child-mapk") == 7 && meminfo("Reserved Pages") == owed, "mmap: bolgesini birakmadan biten program sozunu geri verdi");
+    owed = owed_quiet();
+    check(run_self("child-mapk") == 7 && owed_back(owed), "mmap: bolgesini birakmadan biten program sozunu geri verdi");
     close(null);
     close(zero);
 }
@@ -820,7 +861,7 @@ static void test_madvise(void) {
 static void test_mmap_random(void) {
     enum { P = 4096, N = 200, OPS = 100000 };
     static unsigned char prot[N], val[N], keep[N];           /* prot 255: boş; keep: MAP_SHARED, madvise atmaz */
-    int before, owed = meminfo("Reserved Pages"), bad = 0, t0 = uptime_ms();
+    int before, owed = owed_quiet(), bad = 0, t0 = uptime_ms();
     unsigned s = 20261229;
     int null = open("/wire/null", O_WRONLY), zero = open("/wire/zero", O_RDONLY);
     char *w = map_new(N * P, PROT_READ | PROT_WRITE);
@@ -864,9 +905,9 @@ static void test_mmap_random(void) {
     }
     printf("  mmap: %d islem, %d ms\n", OPS, uptime_ms() - t0);
     munmap(w, N * P);
-    int lost = before - meminfo("Free Pages");
+    int back = owed_back(owed), lost = before - meminfo("Free Pages");
     check(!bad, "mmap: 100000 rastgele mmap/munmap/mprotect/madvise, izinler ve icerik dogru");
-    if (!check(meminfo("Reserved Pages") == owed && lost <= 8, "mmap: rastgele islemlerden sonra sizinti yok")) printf("       %d sayfa eksik\n", lost);
+    if (!check(back && lost <= 8, "mmap: rastgele islemlerden sonra sizinti yok")) printf("       %d sayfa eksik\n", lost);
 
     /* Bölge sınırı: çok parçalanan program hata alır, kernel heap'i dolmaz */
     int n = 0;
@@ -1874,6 +1915,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strncmp(argv[1], "child-", 6)) return child_main(argv[1]);
 
     printf("\n=== ZeruX sistem testi ===\n");
+    test_copy();
     test_malloc();
     test_bad_pointers();
     test_syscall_limits();
@@ -1904,9 +1946,10 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "testall", "cc", "threadtest" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "video", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "testall", "cc", "threadtest", "eject", "malloctest" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
-        static const char PAGE[] = "<img src=images/logo.png><img src=\"images/LOGO.png\"><img src=yok.png alt=yok>";
+        static const char PAGE[] = "<img src=autest.png><img src=\"AUTEST.png\"><img src=yok.png alt=yok>";
+        copy_file("/disk/fat0/images/logo.png", "/disk/fat0/autest.png");       /* httpd yalnızca kökteki dosyaları sunar */
         int pfd = creat("/disk/fat0/autest.htm");
         if (pfd >= 0) { write(pfd, PAGE, sizeof(PAGE) - 1); close(pfd); }
         for (int i = 0; i < (int)(sizeof(apps) / sizeof(apps[0])); i++) {
@@ -1917,6 +1960,7 @@ int main(int argc, char **argv) {
             check(pid > 0 && wait_pid(pid, &st) == pid && st == 0, what);
         }
         unlink("/disk/fat0/autest.htm");
+        unlink("/disk/fat0/autest.png");
     }
 
     /* Uzak bağlantı kapalı gelir; hesaba parola koyup açınca init servisi başlatır */

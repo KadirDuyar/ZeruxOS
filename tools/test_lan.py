@@ -74,7 +74,7 @@ def test_http(rep, ip):
     page = open("web/index.html", "rb").read()
     code, body = curl(base + "/")
     rep.check(code == 200 and body == page, "http: ana sayfa birebir geldi", f"durum {code}, {len(body)} bayt")
-    for path, want in (("/yok.html", 404), ("/cfg/login.cfg", 403), ("/../cfg/login.cfg", 403), ("/bin/init.elf", 403),
+    for path, want in (("/yok.html", 404), ("/cfg/login.cfg", 403), ("/../cfg/login.cfg", 403), ("/bin/init.elf", 403), ("/images/logo.png", 403),
                        ("/api/shell", 403)):
         code, body = curl(base + path)
         rep.check(code == want and PASSWORD.encode() not in body, f"http: {path} -> {want}", f"durum {code}")

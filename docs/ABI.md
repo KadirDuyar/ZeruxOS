@@ -78,7 +78,8 @@ Servisler (telnetd gibi) kernel iç yapısına bağlanmaz; her şey dosya üzeri
 
 | Yol | Erişim | İçerik |
 |---|---|---|
-| `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus` | oku | görevler, bellek, sürüm, işlemciler (üzerindeki program ve bugüne dek verilen program sayısı) |
+| `/live/tasks`, `/live/meminfo`, `/live/version`, `/live/cpus`, `/live/disks` | oku | görevler, bellek, sürüm, işlemciler (üzerindeki program ve bugüne dek verilen program sayısı; algılayıcı varsa sıcaklık), SATA diskler ve bölümleri |
+| `/live/usb` | oku | takılı USB aygıtları, satır başına sekmeyle ayrılmış: tür (`storage` `keyboard` `mouse` `hub` `sound` `camera` `printer` `modem` `wireless` `input` `device`), sürücü (yoksa `-`), hız, üretici:ürün, takılı olduğu yer, adı (aygıt bildirmiyorsa boş) |
 | `/live/dmesg` | oku | kernel log halkası (DEBUG dahil) |
 | `/live/klog` | oku | aynı log, izlemek için: konum açılıştan beri yazılan bayttır, sona gelince 0 döner ve yeni satırlarla sürer; halkadan silinmiş baytlar `\0` okunur |
 | `/live/netstats` | oku | IP, maske, ağ geçidi, DNS, MAC, kablo/adres durumu, sayaçlar (JSON) |
@@ -94,6 +95,8 @@ Her olay bir satırdır: `<sıra> <ms> <konu> <olay> [ayrıntı]`. Örnek: `17 5
 | Konu | Olaylar | Ne zaman |
 |---|---|---|
 | `disk` | `mount`, `umount` + yol | anında; yalnızca `/disk` altı |
+| `disk` | `lost` + yol; `unreadable` + disk | çıkarılmadan çekildi (ardından `umount` gelir); takılan belleğin dosya sistemi tanınmadı |
+| `usb` | `attach`, `detach`, `no-driver` + tür ve ad; `failed` | aygıt takıldı / çıktı / sürücüsü yok; aygıt yanıt vermedi |
 | `proc` | `crash` + ad ve pid | anında |
 | `net` | `link-up`, `link-down` + kart; `address` + IP | en geç 1 sn sonra |
 | `mem` | `low`, `ok` + `free-mb N` | en geç 1 sn sonra; boş bellek %5'in altına inince, %10'u geçince |
@@ -124,7 +127,7 @@ olabilir. Yöneticinin parolasını kendisi sorar, ortamı sıfırlar, fazla fd'
 | `ZX_CAP_SECRETS` | `cfg/login.cfg` (eski sürümün düz parolası; artık kullanılmaz) | + cat (yalnızca terminal ya da telnetten) |
 | `ZX_CAP_SYSFILES` | `/disk/fat0/bin` ve `cfg` içine yazma | hepsi |
 | `ZX_CAP_MONITOR` | `/wire/kbd`, `/live/pcap` | hepsi |
-| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı; başkasının penceresini öne getirme, küçültme, büyütme; `/live/ctl`: `reboot`, `shutdown` | hepsi |
+| `ZX_CAP_UI_SYSTEM` | görev çubuğu ve masaüstü katmanı; başkasının penceresini öne getirme, küçültme, büyütme, kapanmasını isteme; `/live/ctl`: `reboot`, `shutdown` | hepsi |
 | `ZX_CAP_FILES` | dosyalara yazma, başka programların veri klasörü (kullanıcının girebildiği yerlerde) | + ftpd, explorer, editor, settings, config, abitest, cat, ls, cp, wget, ftp |
 | `ZX_CAP_SOUND` | `/live/sound` içine yazma: genel ses düzeyi; `cfg/sound.cfg` yazma | + soundpanel, settings, config |
 | `ZX_CAP_ACCOUNT` | parola dosyaları (`ZX_CAP_USERS` ile birlikte); `/live/ctl`: yalnızca bilgi veren komutlar (`meminfo`, `ifconfig`, `ping`…) | + settings, config, ftpd, cat |
@@ -344,7 +347,7 @@ ile haritalar. Süreç ölürse veya çökerse `vmm_free_dir()` paylaşılan çe
 | 52 | `ZX_SYS_WIN_MAP` | `win_id`, `struct zx_win_surface *out` | 0 / `-errno` |
 | 53 | `ZX_SYS_WIN_DAMAGE` | `win_id`, `const struct zx_rect *rect` (`NULL` = tüm yüzey) | 0 / `-errno` |
 | 54 | `ZX_SYS_WIN_EVENT` | `win_id`, `struct zx_event *ev`, `timeout_ms` (0=bekleme, <0=süresiz) | 1 (olay) / 0 (zaman aşımı) / `-errno` |
-| 55 | `ZX_SYS_WIN_SET` | `win_id`, `cmd` (`TITLE`/`POS`/`SIZE`/`MIN_SIZE`/`STATE`/`FOCUS`/`VISIBLE`/`LAYER`/`RAISE`/`MINIMIZE`), `arg` | 0 / `-errno` |
+| 55 | `ZX_SYS_WIN_SET` | `win_id`, `cmd` (`TITLE`/`POS`/`SIZE`/`MIN_SIZE`/`STATE`/`FOCUS`/`VISIBLE`/`LAYER`/`RAISE`/`MINIMIZE`/`CLOSE`), `arg` | 0 / `-errno` |
 | 56 | `ZX_SYS_WIN_GET` | `win_id`, `cmd` (`INFO`/`SCREEN`/`LIST`/`MOUSE`/`FOCUSED`), `arg` | değer / `-errno` |
 | 57 | `ZX_SYS_RENAME` | `oldpath`, `newpath`; hedef varsa `-EEXIST`, başka disk `-EXDEV` | 0 / `-errno` |
 | 58 | `ZX_SYS_KILL` | `pid`; kendi çocuğu değilse `ZX_CAP_PROCESS` ister | 0 / `-ESRCH` / `-EPERM` |

@@ -569,7 +569,7 @@ static void on_event(const struct zx_event *ev) {
         case ZX_EV_KEY_DOWN:
             if (ev->a != ZX_KEY_PRTSC) key(ev);
             else if (shot_take((ev->mods & ZX_MOD_ALT) != 0) < 0) shell_error(tr("Screenshot"));
-            else shell_sound("notify");
+            else notify_text(NOTE_INFO, "notify", tr("Screenshot saved to the pictures folder"));
             break;
         case ZX_EV_MOUSE_DOWN:
             if (g_drag != DRAG_NONE) break;
@@ -694,6 +694,7 @@ static int self_test(void) {
     app_check(hit && bar_hit(1024, 0, 1010, 10) == HIT_SHUTDOWN && bar_hit(1024, 0, 970, 10) == HIT_RESTART &&
               bar_hit(1024, 0, 830, 10) == HIT_SOUND && bar_hit(1024, 0, 800, 10) == HIT_NET && bar_hit(1024, 0, 755, 10) == HIT_USER &&
               bar_hit(1024, 0, 20, 10) == HIT_LOGO && bar_hit(1024, 0, 20, BAR_H) == HIT_NONE, "desktop: ust cubuk dugmeleri");
+    app_check(notify_test() && bar_hit(1024, 0, 130, 10) == HIT_BELL, "desktop: olaylar bildirime cevrilir, liste sinirli, art arda gelende tek ses");
     int apps = 1;
     for (int i = 0; i < DOCK_APPS; i++) {
         snprintf(p, sizeof(p), BIN_DIR "%s", DOCK_APP[i].program);
@@ -768,7 +769,7 @@ int main(int argc, char **argv) {
             if (!(r == 1 && ev.type == ZX_EV_MOUSE_MOVE && next.type == ZX_EV_MOUSE_MOVE)) on_event(&ev);
             ev = next;
         }
-        while ((pid = wait_nohang(-1, &st)) > 0) bar_reaped(pid, st);
+        while ((pid = wait_nohang(-1, &st)) > 0) { bar_reaped(pid, st); notify_reaped(pid, st); }
         menu_tick();
         dialog_tick();
         int now = uptime_ms(), changed = 0;

@@ -15,12 +15,14 @@
 #define ROW_H   20
 #define LIST_Y  88
 #define FOOT_H  44
+#define HOT     85
 
 enum { B_REFRESH, B_KILL, B_COUNT };
 
 static zui_button_t g_btn[B_COUNT];
 static int  g_sel = -1;                 /* seçili PID (satır değil: liste yenilenince kaymasın) */
 static int  g_scroll;
+static int  g_temp = -1;                /* °C; -1: algılayıcı yok */
 static char g_status[96];
 
 static int rows_visible(const zui_surface_t *s) {
@@ -48,6 +50,10 @@ static void draw(zui_window_t *w) {
     zui_fill_rect(s, 0, 34, s->w, 1, t->border);
     snprintf(line, sizeof(line), tr("%d tasks"), count);
     zui_draw_text_over(s, 12, 9, line, t->accent_hi);
+    if (g_temp >= 0) {
+        snprintf(line, sizeof(line), tr("Processor: %d °C"), g_temp);
+        zui_draw_text_over(s, s->w - 16 - zui_text_width(line), 9, line, g_temp >= HOT ? t->error : t->text);
+    }
     int ask = tasks_confirm_pending(g_sel, uptime_ms());
     if (ask) strcpy(line, tr("If init ends, services will not start again."));
     else tasks_memory(line, sizeof(line));
@@ -56,6 +62,7 @@ static void draw(zui_window_t *w) {
     zui_fill_rect(s, 8, LIST_Y - 24, s->w - 24, 22, t->raised);
     zui_draw_text_over(s, 16, LIST_Y - 21, "PID", t->text);
     zui_draw_text_over(s, 72, LIST_Y - 21, "Program", t->text);
+    zui_draw_text_over(s, s->w - 240, LIST_Y - 21, tr("User"), t->text);
     zui_draw_text_over(s, s->w - 130, LIST_Y - 21, tr("Status"), t->text);
     for (int i = 0; i < vis && g_scroll + i < count; i++) {
         const tm_task_t *k = tasks_at(g_scroll + i);
@@ -65,7 +72,8 @@ static void draw(zui_window_t *w) {
         else if (i & 1) zui_fill_rect(s, 8, y, s->w - 24, ROW_H, t->bg_deep);
         snprintf(line, sizeof(line), "%d", k->pid);
         zui_draw_text_over(s, 16, y + 2, line, sel ? t->white : t->text);
-        zui_draw_text_clipped(s, 72, y + 2, s->w - 210, k->name, sel ? t->white : t->text, 0, t->bg);
+        zui_draw_text_clipped(s, 72, y + 2, s->w - 320, k->name, sel ? t->white : t->text, 0, t->bg);
+        zui_draw_text_clipped(s, s->w - 240, y + 2, 104, k->user[0] ? k->user : tr("kernel"), k->user[0] ? (sel ? t->white : t->text) : t->text_dim, 0, t->bg);
         zui_draw_text_over(s, s->w - 130, y + 2, k->state, state_color(k->state, t));
     }
     zui_draw_scrollbar(s, s->w - 14, LIST_Y, vis * ROW_H, count, vis, g_scroll);
@@ -86,6 +94,7 @@ static void draw(zui_window_t *w) {
 
 static void refresh(void) {
     if (tasks_refresh() < 0) strcpy(g_status, "cannot read /live/tasks");
+    g_temp = tasks_temperature();
     if (tasks_index(g_sel) < 0) g_sel = -1;         /* seçili görev bitti */
 }
 
@@ -140,6 +149,10 @@ static int self_test(void) {
     app_check(tasks_refresh() > 0, "taskmgr: gorev listesi okunuyor");
     int i = tasks_index(getpid()), sorted = 1;
     app_check(i >= 0 && !strcmp(tasks_at(i)->state, "RUNNING"), "taskmgr: kendi gorevi RUNNING gorunuyor");
+    int k1 = tasks_index(1);
+    app_check(i >= 0 && tasks_at(i)->user[0] && k1 >= 0 && !tasks_at(k1)->user[0], "taskmgr: programin kullanicisi var, kernel gorevinin yok");
+    app_check(tasks_parse_temperature("cpu 0: kernel\ntemperature 47 C, limit 105 C\n") == 47 && tasks_parse_temperature("cpu 0: kernel\n") == -1,
+              "taskmgr: islemci sicakligi okunuyor");
     for (int k = 1; k < tasks_count(); k++) sorted &= tasks_at(k - 1)->pid < tasks_at(k)->pid;
     app_check(sorted, "taskmgr: liste PID sirali");
 

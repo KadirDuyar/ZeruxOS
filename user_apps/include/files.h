@@ -47,6 +47,7 @@ int files_free_name(const char *dir, const char *name, char *out);
 #define FILES_APP_DIR "/disk/fat0/bin/"
 int  files_is_image(const char *name);                          /* png, jpg, jpeg, bmp */
 int  files_is_audio(const char *name);                          /* mp3, wav */
+int  files_is_video(const char *name);                          /* avi; açılamayan mp4, mkv, webm, mov da: Video nedenini söyler */
 const char *files_app(const char *name);                 /* gezginden başka program açıyorsa yolu, yoksa NULL */
 int         files_open(const char *path);                /* pid | -1 */
 int         files_edit(const char *path);                /* türü ne olursa olsun düzenleyicide */

@@ -7,6 +7,7 @@
  *   ses.c    Ses bölümü
  *   kullanici.c  Kullanıcılar bölümü
  *   uzak.c   Uzak bağlantı bölümü
+ *   aygit.c  Aygıtlar bölümü
  *   guvenlik.c   Güvenlik bölümü
  *   dil.c    Dil bölümü
  *   form.c   alt alta metin kutuları
@@ -32,7 +33,8 @@ typedef struct {
     int  (*event)(const struct zx_event *ev);                /* 1 = yeniden çiz */
 } page_t;
 
-extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE, PAGE_SECURITY, PAGE_LANG;
+extern const page_t PAGE_NET, PAGE_SOUND, PAGE_USERS, PAGE_REMOTE, PAGE_DEVICES, PAGE_SECURITY, PAGE_LANG;
+int devices_test(void);                   /* aygit.c */
 int net_note_test(void);                  /* ag.c: açık sayfa sınaması */
 
 /* Ad solda, değer sağda bir satır; sonraki satırın y'si */

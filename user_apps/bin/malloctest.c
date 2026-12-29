@@ -13,15 +13,16 @@
 
 #define ALIGNED(p) (((uintptr_t)(p) & 15) == 0)
 
-static int free_pages(void) {
+static int meminfo(const char *key) {
     static char buf[1024];
     int fd = open("/live/meminfo", O_RDONLY), n = read(fd, buf, sizeof(buf) - 1);
     close(fd);
     buf[n > 0 ? n : 0] = '\0';
-    char *p = strstr(buf, "Free Pages");
+    char *p = strstr(buf, key);
     while (p && *p && (*p < '0' || *p > '9')) p++;
     return p ? atoi(p) : -1;
 }
+static int free_pages(void) { return meminfo("Free Pages"); }
 
 /* Biten thread'in yığını biraz sonra döner: sayı oturana dek bekle. 'want'a göre eksik kalan sayfa */
 static int missing(int want) {
@@ -40,6 +41,12 @@ static uint32_t rnd(uint32_t *s) { *s = *s * 1664525u + 1013904223u; return *s >
 static uint32_t any_size(uint32_t *s) {
     uint32_t k = rnd(s) % 100;
     return 1 + rnd(s) % (k < 70 ? 200 : k < 90 ? 3000 : k < 98 ? 40000 : 300000);
+}
+
+/* FAIL'in sebebi: yer verilmedi mi, içerik mi yanlış? */
+static int wrong(const char *what, uint32_t n) {
+    printf("       %s, boy %u; bos %d sayfa, soz %d\n", what, n, meminfo("Free Pages"), meminfo("Reserved Pages"));
+    return 0;
 }
 
 /* ── Sınırlar ───────────────────────────────────────────────────────────── */
@@ -69,9 +76,10 @@ static void test_edges(void) {
     for (uint32_t n = 1; ok && n < 400000; n += 1 + n / 40) {
         unsigned char *a = malloc(n), *b = malloc(n), *c = malloc(n);
         ok = a && b && c && ALIGNED(a) && ALIGNED(b) && ALIGNED(c);
-        if (!ok) break;
+        if (!ok) { wrong(a && b && c ? "hizasiz" : "yer verilmedi", n); break; }
         memset(a, 1, n); memset(c, 3, n); memset(b, 2, n);
         ok = a[0] == 1 && a[n - 1] == 1 && c[0] == 3 && c[n - 1] == 3 && b[0] == 2 && b[n - 1] == 2;
+        if (!ok) wrong("icerik yanlis", n);
         free(b); free(a); free(c);
     }
     app_check(ok, "malloc: 1 bayttan 400 KB'a her boy 16'ya hizali, komsular karismaz");
@@ -80,6 +88,7 @@ static void test_edges(void) {
         for (int round = 0; ok && round < 3; round++) {
             unsigned char *a = calloc(n, 1);
             for (uint32_t i = 0; a && ok && i < n; i++) ok = a[i] == 0;
+            if (!a || !ok) wrong(a ? "sifir degil" : "yer verilmedi", n);
             if ((ok = ok && a)) memset(a, 0xAA, n);
             free(a);
         }
@@ -109,15 +118,15 @@ static int model(struct slot *s, int slots, int ops, uint32_t seed) {
         uint32_t n = any_size(&seed);
         if (k->p && rnd(&seed) % 3 == 0) {
             unsigned char *q = realloc(k->p, n);
-            if (!q) { bad++; continue; }
+            if (!q) { if (!bad++) wrong("realloc yer vermedi", n); continue; }
             k->p = q;
-            bad += !ALIGNED(q) || !intact(k, n < k->n ? n : k->n);
+            if (!ALIGNED(q) || !intact(k, n < k->n ? n : k->n)) { if (!bad++) wrong("realloc icerigi yanlis", n); }
         } else if (k->p) {
-            bad += !intact(k, k->n);
+            if (!intact(k, k->n) && !bad++) wrong("icerik yanlis", k->n);
             free(k->p);
             k->p = 0;
             continue;
-        } else if (!(k->p = malloc(n))) { bad++; continue; }
+        } else if (!(k->p = malloc(n))) { if (!bad++) wrong("yer verilmedi", n); continue; }
         k->n = n;
         k->seed = rnd(&seed);
         fill(k);

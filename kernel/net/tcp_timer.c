@@ -96,7 +96,12 @@ static void tcp_timer_closing(tcp_socket_t *sock, uint32_t current_ms) {
             }
             break;
         case TCP_STATE_SYN_RECEIVED:
-            if (idle >= 10000) tcp_destroy_socket(sock);
+            if (idle >= 10000) {
+                tcp_destroy_socket(sock);
+            } else if (current_ms - sock->last_send_tick >= 2000) {       /* SYN|ACK kaybolmuş olabilir */
+                sock->last_send_tick = current_ms;
+                tcp_send_segment(sock, sock->snd_nxt - 1, TCP_SYN | TCP_ACK, NULL, 0);
+            }
             break;
         case TCP_STATE_FIN_WAIT_2:
             if (idle >= 15000) tcp_destroy_socket(sock);

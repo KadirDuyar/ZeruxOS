@@ -401,10 +401,10 @@ hub (2) sonra. xHCI en büyük iş (tek başına 1–5 toplamı kadar sürebilir
 Rust, **dışarıdan gelen veriyi ayrıştıran** kodda kullanılacak (bellek güvenliği hatalarının
 çoğu buradan çıktı). Çalışan C kodu sırf Rust olsun diye yeniden yazılmaz.
 
-- [ ] **Ön koşul — FPU/SSE durumu kaydı (Rust olsun olmasın gerekli):** görev değişiminde
+- [x] **Ön koşul — FPU/SSE durumu kaydı (Rust olsun olmasın gerekli):** görev değişiminde
       yalnızca genel yazmaçlar kaydediliyor. Görev başına `FXSAVE`/`FXRSTOR`
       (tercihen CR0.TS ile tembel kayıt). Aksi halde kayan nokta kullanan iki program
-      birbirinin değerlerini bozar; Rust'ın i686 hedefi SSE2 kullanır.
+      birbirinin değerlerini bozar; Rust'ın i686 hedefi SSE2 kullanır. _(2026-12-28: görev başına `fxsave`/`fxrstor`)_
 - [x] **Ön koşul — test altyapısı** (bölüm 2): Rust parçasının C sürümüyle aynı davrandığını doğrulamak için.
 - [ ] **Derleme:** `make` tek giriş noktası kalır. `rust/` altında Cargo workspace;
       Makefile `cargo build --release` çağırır, çıkan `.a` linklemeye eklenir
@@ -436,11 +436,11 @@ Organlar kernel'den çıktıkça kilitlenecek kod azalır.
 - [ ] **2. Diğer çekirdekleri uyandır:** ACPI MADT ayrıştırma, LAPIC + IOAPIC (8259 PIC yerine),
       INIT-SIPI-SIPI + düşük bellekte gerçek mod başlatma kodu, CPU başına TSS/GDT girdisi,
       CPU başına LAPIC timer.
-- [ ] **3. Büyük kernel kilidi:** syscall/kesme girişinde tek global kilit; kullanıcı
-      programları paralel, kernel kodu tek çekirdekte.
-- [ ] **4. Zamanlayıcı:** CPU başına çalışan görev; CPU başına kuyruk veya kilitli ortak kuyruk;
-      yük dengeleme.
-- [ ] **5. TLB shootdown:** sayfa tablosu değişince diğer çekirdeklere IPI.
+- [x] **3. Büyük kernel kilidi:** syscall/kesme girişinde tek global kilit; kullanıcı
+      programları paralel, kernel kodu tek çekirdekte. _(2026-12-29: kilit yerine kernel ilk çekirdekte, programlar bütün çekirdeklerde)_
+- [x] **4. Zamanlayıcı:** CPU başına çalışan görev; CPU başına kuyruk veya kilitli ortak kuyruk;
+      yük dengeleme. _(2026-12-29: ortak kuyruk, programlar bütün çekirdeklerde)_
+- [x] **5. TLB shootdown:** sayfa tablosu değişince diğer çekirdeklere IPI. _(2026-12-29)_
 - [ ] **6. İnceltme:** zamanlayıcı, ağ, VFS/FAT32, pipe kendi kilitlerine; büyük kilit küçülür.
 
 ### 10.1 Temel (2026-12-27, öne alındı)
@@ -497,10 +497,10 @@ Bunun dışında kalanlar: `read`, `write`, `futex`, thread, saat ve uyku çağr
 SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★★ orta, ★ uzun vade.
 
 ### Bellek
-- [ ] ★★★ **Sayfa koruma bayrakları:** ELF segmentlerinin hepsi yazılabilir map'leniyor;
-      kod salt okunur + NX (PAE gerekir) olmalı. Kernel `-fno-stack-protector` ile derleniyor.
-- [ ] ★★★ **Talep üzerine sayfalama (demand paging):** page fault şu an işlemi öldürüyor;
-      sayfalar erişildikçe ayrılmalı (heap/stack büyümesi, büyük ELF'ler).
+- [x] ★★★ **Sayfa koruma bayrakları:** ELF segmentlerinin hepsi yazılabilir map'leniyor;
+      kod salt okunur + NX (PAE gerekir) olmalı. Kernel `-fno-stack-protector` ile derleniyor. _(2026-12-28: kod salt okunur; NX 64 bitte. Yığın koruması aşağıda ayrı madde)_
+- [x] ★★★ **Talep üzerine sayfalama (demand paging):** page fault şu an işlemi öldürüyor;
+      sayfalar erişildikçe ayrılmalı (heap/stack büyümesi, büyük ELF'ler). _(2026-12-28)_
 - [ ] ★★ **Copy-on-write + `fork`**, **`mmap`** (dosya eşleme), **paylaşımlı bellek**.
 - [ ] ★★ **Sayfa/blok önbelleği:** disk her seferinde yeniden okunuyor.
 - [ ] ★ Swap, ASLR, işlem başına bellek sınırları.
@@ -550,8 +550,8 @@ SMP gibi "temel işlev" düzeyindeki eksikler. Öncelik: ★★★ yüksek, ★�
 - [ ] ★★ **Standart açılış:** Multiboot (GRUB) ve/veya UEFI; kendi bootloader'ı yalnızca
       eski BIOS'ta çalışıyor.
 - [ ] ★★ **Dinamik linkleme / paylaşılan kütüphaneler.**
-- [ ] ★ **64-bit (x86_64):** 32-bit mimari 4 GB adres alanı ile sınırlı; modern sistemlerin
-      hepsi 64-bit. Büyük iş — önce temel eksikler kapanmalı.
+- [x] ★ **64-bit (x86_64):** 32-bit mimari 4 GB adres alanı ile sınırlı; modern sistemlerin
+      hepsi 64-bit. Büyük iş — önce temel eksikler kapanmalı. _(2026-12-28)_
 - [ ] ★ Çökme dökümü (crash dump) diske, güncelleme mekanizması.
 
 ### Kullanıcı alanı
@@ -624,13 +624,13 @@ Bugünkü kernel ile açılabilmesi için beklenen koşullar; hiçbiri donanımd
       yazmacı, MADT (SMP için). Tablolar RAM'in sonundadır; önce higher-half/kmap gerekir.
 - [x] ★★ **EHCI + hub:** H55'te portlar dahili "rate matching hub" arkasındadır; HID klavye/fare için
       EHCI split transaction ve hub sınıfı şart. Ardından Mass Storage.
-- [ ] ★★ **Görev başına FXSAVE/FXRSTOR** (bölüm 9'daki ön koşul).
-- [ ] ★★ **PAE + NX**, sonra **x86-64**: 6 GB'ın tamamı için asıl çözüm 64 bittir. PAE'yi atlayıp
-      doğrudan 64 bite geçmek daha az toplam iş olabilir; karar higher-half bittikten sonra.
+- [x] ★★ **Görev başına FXSAVE/FXRSTOR** (bölüm 9'daki ön koşul). _(2026-12-28)_
+- [x] ★★ **PAE + NX**, sonra **x86-64**: 6 GB'ın tamamı için asıl çözüm 64 bittir. PAE'yi atlayıp
+      doğrudan 64 bite geçmek daha az toplam iş olabilir; karar higher-half bittikten sonra. _(2026-12-28: PAE atlandı, 64 bit yapıldı; H55'te 2026-12-29 5879 MB göründü)_
 - [ ] ★★ **SMP:** bölüm 10; ACPI MADT ve LAPIC/IOAPIC'e bağlı.
 - [ ] ★ PAT/MTRR ile write-combining framebuffer, 1024x768 üstü çözünürlükler.
 - [ ] ★ DHCP kira yenileme (T1/T2): süre dolunca adres geçersiz kalabilir.
-- [ ] ★ HDA ses (ALC662), TSC/HPET yüksek çözünürlüklü zaman.
+- [x] ★ HDA ses (ALC662), TSC/HPET yüksek çözünürlüklü zaman. _(ses H55'te 2026-12-29 duyuldu; TSC saati `uptime_ns`)_
 - [ ] ★ boot2: kernel'i INT 13h AH=42h (LBA) ile okuma, CHS yedek. Kernel ilk silindirde olduğundan
       bugün zorunlu değil; kernel 400 KB'ı aşınca birlikte ele alınmalı.
 
@@ -718,7 +718,7 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
 
 ### 17.1 Altyapı (sırayla)
 
-- [ ] ★★★ **Zaman kaynağı:** TSC (PIT ile kalibre) veya HPET. Bugün tick 10 ms, üst sınır ~50 kare/sn.
+- [x] ★★★ **Zaman kaynağı:** TSC (PIT ile kalibre) veya HPET. Bugün tick 10 ms, üst sınır ~50 kare/sn. _(2026-12-29: TSC saati `uptime_ns`; bekleme ve uyku hâlâ 10 ms adımlı)_
 - [ ] ★★★ **Animasyon yardımcısı:** geçen süreye göre ilerleyen değer (başlangıç, bitiş, süre, yumuşatma);
       kare atlansa da animasyon aynı sürede biter. İlk kullanım: pencere açılış/kapanış geçişi, bekleme simgesi.
 - [ ] ★★ **Kare ölçümü:** çizim süresi, geciken kare sayısı, saniyedeki kare; Görev Yöneticisi'nde ve
@@ -728,7 +728,7 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
       ardından AHCI + DMA (13.2). Bugünkü PIO okuma videoyu besleyemez.
 - [ ] ★★ **Bellek:** tam ekran bir kare 3 MB, kernel heap'i 32 MB. Animasyon kareleri baştan toplu
       yüklenmez; 2-3 karelik halka tampon kullanılır.
-- [ ] ★★ Görev başına FXSAVE/FXRSTOR (13.2): SSE kullanan çözücüler için şart.
+- [x] ★★ Görev başına FXSAVE/FXRSTOR (13.2): SSE kullanan çözücüler için şart. _(2026-12-28)_
 - [ ] ★ Compositor'da pencere gölgesi ve yarı saydam pencere (alfa kanallı pencere yüzeyi).
 
 ### 17.2 Görüntüler
@@ -748,9 +748,9 @@ yalnızca taşıma olsun (davranış değişmesin) ve ardından `make test` geç
 ### 17.4 Animasyon ve video aşamaları
 
 1. [ ] Sprite animasyonu: PNG/BMP kareleri belirli aralıkla
-2. [ ] Sessiz MJPEG (AVI kapsayıcı), küçük çözünürlük; kare süresi ölçülerek
+2. [x] Sessiz MJPEG (AVI kapsayıcı), küçük çözünürlük; kare süresi ölçülerek _(2026-12-29: Video programı, `video speed`)_
 3. [x] HDA ses sürücüsü (ALC662): PCM çıkış, DMA halka tamponu; ardından WAV çalar
-4. [ ] Ses/görüntü eşitleme: ses saati esas, görüntü kare atlar ya da bekler
+4. [x] Ses/görüntü eşitleme: ses saati esas, görüntü kare atlar ya da bekler _(2026-12-29: sesi ayrı thread besler; yetişemezse yarı boyda açar)_
 5. [ ] MPEG-1/MPEG-4 veya VP8. i3-540'ta hız ancak ölçülerek söylenebilir.
 6. [ ] Intel HD (Ironlake) sürücüsü: mod ayarı, VSync, donanımsal kopyalama (uzun vade)
 
@@ -960,7 +960,7 @@ Dışarıda hazırlanan yama eski bir sürüme göreydi; bugünkü kodla üç y�
 
 - [x] **Doğrulanmadı:** `make test`, `make test-net`, `make test-fault`, `make run` Kali'de çalıştırılmalı
 - [ ] ★★ `connect` ve `poll` hâlâ belirli aralıklarla bakıyor; bekleme kuyruğuna geçmeli
-- [ ] ★★ SSE kapalı (derleme `-mno-sse`): SSE açılırsa kayıt FXSAVE'e geçmeli, görevler diğer çekirdeklere dağılırsa sahiplik çekirdek başına olmalı
+- [x] ★★ SSE kapalı (derleme `-mno-sse`): SSE açılırsa kayıt FXSAVE'e geçmeli, görevler diğer çekirdeklere dağılırsa sahiplik çekirdek başına olmalı _(2026-12-28: `fxsave` kullanılıyor, 64 bit programlar SSE2 ile derlenir)_
 - [x] ★★ Yazma hâlâ sektör sektör ve her sektörden sonra önbellek boşaltıyor
 - [ ] ★ Çöken görevin yarım bıraktığı veri yapıları onarılmaz; bazı durumlarda belleği de geri alınmaz
 
@@ -1237,8 +1237,8 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 **Kalanlar**
 
-- [ ] ★★★ **Gerçek H55 kartta dene:** açılış günlüğünde `hda Realtek ALC662` satırı görünmeli. Ses yoksa `sound all` çıktısı gerekir.
-      ALC662 şimdiye kadar yalnızca veri sayfasına göre yazılmış bir modelle denendi
+- [x] ★★★ **Gerçek H55 kartta dene:** açılış günlüğünde `hda Realtek ALC662` satırı görünmeli. Ses yoksa `sound all` çıktısı gerekir.
+      ALC662 şimdiye kadar yalnızca veri sayfasına göre yazılmış bir modelle denendi _(H55'te 2026-12-29: `Realtek ALC662` satırı var, ses duyuldu)_
 - [x] ★★ Ses servisi: müzik çalarken sistem sesleri şimdilik susar, aygıt tek programındır. Bütün programların sesini tek süreç
       karıştırmalı; genel ses düzeyi ve üst çubuktaki ses simgesi de orada olur
 - [ ] ★ Mikrofon / hat girişi, HDMI sesi, 5.1 çıkış, kulaklık takılınca hoparlörü kapatma
@@ -1286,7 +1286,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 - [ ] ★★ Seri konsol parola sormaz; disk şifreli değildir
 - [ ] ★★ Ekran kilidi; aynı anda iki oturum (kullanıcı değiştirme)
 - [x] ★ Parola tuzu CSPRNG'den değil zamanlayıcı oynamasından gelir (tuz için yeterli, anahtar üretmek için değil) _(2026-12-29: artık CSPRNG'den)_
-- [ ] ★ Görev Yöneticisi'nde kullanıcı sütunu; hesap başına FTP kök klasörü; hesap resmi
+- [ ] ★ Görev Yöneticisi'nde kullanıcı sütunu; hesap başına FTP kök klasörü; hesap resmi _(2026-12-29: kullanıcı sütunu var; FTP kök klasörü ve hesap resmi kaldı)_
 - [ ] ★ Ayarlar'a yeni bölümler geldikçe `ayar` tablosuna da eklenmeli (görünüm, klavye, saat, servisler)
 
 ---
@@ -1303,7 +1303,7 @@ hedefi, yönetici hesabı ve giriş ekranı gelene kadar bekler.
 
 - [ ] ★★★ `init`: servisi çalışırken başlatma / durdurma, "önce ağ gelsin" bağımlılığı, servis başına kullanıcı ve bellek sınırı.
       Saniyede bir bakmak yerine olay kanalını dinler
-- [ ] ★★ Masaüstü 25 ms'de bir kendiliğinden uyanıyor; olayla uyanmalı. USB bellek takılınca bildirim ve "güvenle çıkar"
+- [ ] ★★ Masaüstü 25 ms'de bir kendiliğinden uyanıyor; olayla uyanmalı. USB bellek takılınca bildirim ve "güvenle çıkar" _(2026-12-29: bildirim ve çıkarma bitti; olayla uyanma kaldı)_
 - [x] ★★ `flushd`: disk eşitleme `klogd`'den ayrılsın; yavaş disk logu ve güvenlik duvarı kaydını bekletmesin
 - [ ] ★★ Ağ yöneticisi: DHCP kira yenileme, kablo takılınca adresi yeniden isteme
 - [x] ★★ Bekçi (`watchdogd`): takılan görev, azalan bellek, işlemci sıcaklığı
@@ -1331,18 +1331,18 @@ Yapılabilir: `make` 32 bit, `make ARCH=x86_64` 64 bit üretir. Ortak kod aynı 
 clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağında yaklaşık 330 yer adresi 32 bit sayı sayıyor.
 Üçte ikisi 10 dosyada (`syscall.c`, `gui_syscall.c`, `task.c`, `vmm.c`, libc `syscalls.c`...). Ağ, dosya sistemi, ses ve pencere kodunun çoğu olduğu gibi derleniyor.
 
-- [ ] ★★★ **1. Hazırlık (32 bitte, davranış değişmeden):** _(yazıldı 2026-12-28, 343 yer sıfıra indi, `make check64` eklendi; QEMU testleri geçti, H55'te denenmedi)_ adres tutan `uint32_t`'ler `uintptr_t` olsun, 330 yer sıfıra insin.
-      Bundan sonra yazılan kod da bu kurala uysun; `-m64` ile denetim testlere girsin
-- [ ] ★★★ **2. Ayırma:** _(x86 tarafı yazıldı 2026-12-28: tablolar, sayfa tabloları, görev geçişi ve çekirdek açılışı `kernel/arch/x86/`'da,
+- [x] ★★★ **1. Hazırlık (32 bitte, davranış değişmeden):** _(yazıldı 2026-12-28, 343 yer sıfıra indi, `make check64` eklendi; QEMU testleri geçti, H55'te denenmedi)_ adres tutan `uint32_t`'ler `uintptr_t` olsun, 330 yer sıfıra insin.
+      Bundan sonra yazılan kod da bu kurala uysun; `-m64` ile denetim testlere girsin _(H55'te 2026-12-29 çalıştı)_
+- [x] ★★★ **2. Ayırma:** _(x86 tarafı yazıldı 2026-12-28: tablolar, sayfa tabloları, görev geçişi ve çekirdek açılışı `kernel/arch/x86/`'da,
       arayüz `include/arch.h`; `x86_64/` 3. adımla açılır)_ `kernel/arch/x86/` ve `kernel/arch/x86_64/`; ortak kod yalnızca `arch.h` üzerinden konuşsun
-      (GDT, IDT, TSS, sayfa tablosu, görev değiştirme, sistem çağrısı girişi, diğer çekirdeklerin açılışı). Assembly yaklaşık 500 satır
-- [ ] ★★★ **3. 64 bit kernel:** uzun kipe geçiş, 4 düzeyli sayfa tablosu (NX dahil), ELF64, yeni görev değiştirme; sonra kullanıcı programları
-      _(2026-12-28 yazıldı: `kernel/arch/x86_64/`, `make ARCH=x86_64`. QEMU'da masaüstüne kadar açılıyor, 43 kullanıcı programı 64 bit; H55'te denenmedi)_
+      (GDT, IDT, TSS, sayfa tablosu, görev değiştirme, sistem çağrısı girişi, diğer çekirdeklerin açılışı). Assembly yaklaşık 500 satır _(H55'te 2026-12-29 çalıştı)_
+- [x] ★★★ **3. 64 bit kernel:** uzun kipe geçiş, 4 düzeyli sayfa tablosu (NX dahil), ELF64, yeni görev değiştirme; sonra kullanıcı programları
+      _(2026-12-28 yazıldı: `kernel/arch/x86_64/`, `make ARCH=x86_64`. QEMU'da masaüstüne kadar açılıyor, 43 kullanıcı programı 64 bit; H55'te denenmedi)_ _(H55'te 2026-12-29 çalıştı)_
 - [x] ★★ **4.** Bütün testler iki mimaride de koşsun _(2026-12-28: `make ARCH=x86_64 test`, `test-net`, `test-usb`... aynı hedefler)_
 
 **3. adımdan kalanlar** (2026-12-28)
 
-- [ ] ★★★ H55'te 64 bit imajla açılış
+- [x] ★★★ H55'te 64 bit imajla açılış _(2026-12-29)_
 - [x] ★★★ 1 GB'ın üstündeki RAM (64 bitte 64 GB'a kadar; 32 bit yine ilk 1 GB'ı kullanır): RAM birebir haritada kaldı (2 MB'lık sayfalarla),
       programlar 512 GB'ın üstüne, kernel heap'i ve yığınları üst yarıya taşındı. 32 bit adres kullanan aygıtlar (USB, SATA, ağ, ses)
       belleği `pmm_alloc_dma` ile 4 GB'ın altından alır; programlara önce 4 GB'ın üstü verilir _(2026-12-28: 6 GB'lık QEMU'da kernel 881/881, aygıt testlerinin hepsi geçti; H55'te denenmedi)_
@@ -1384,11 +1384,11 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
       NMI gönderir; yalnızca suçlu görev ya da kesme işleyicisi biter. `make test-fault FAULT="11 12"`
 - [x] ★★★ Arka plan işleri ayrıldı (`kernel/services.c`): `klogd` log, `flushd` disk eşitleme ve güvenlik duvarı kuralları, `watchdogd` izleme (diske dokunmaz)
 - [x] ★★ Takılan kernel servisi (`watchdog stuck AD`) ve işlemci sıcaklığı (`cpu hot N`) olay kanalında duyurulur
-- [ ] ★★★ Gerçek kartta doğrula: logda `CPU 1 is watching` ve `cpu ... C, limit ... C` satırları (QEMU'da sıcaklık algılayıcısı yok)
+- [x] ★★★ Gerçek kartta doğrula: logda `CPU 1 is watching` ve `cpu ... C, limit ... C` satırları (QEMU'da sıcaklık algılayıcısı yok) _(2026-12-29: `CPU 1 is watching, limit 10 s` ve `30 C, limit 105 C`)_
 - [ ] ★★ Tek çekirdekte ya da `smp=0` ile kilitlenme yakalanamıyor; PMU sayacıyla NMI üretilebilir
 - [ ] ★★ Görevler çekirdeklere dağıtılınca bekçi her çekirdeği izlemeli (bugün yalnızca ilk çekirdek görev çalıştırıyor)
 - [ ] ★★ Takılan `netd` ya da `desktop` yalnızca bildiriliyor; elindeki kilitler bilinince güvenle yeniden başlatılabilir
-- [ ] ★ Sıcaklık Görev Yöneticisi'nde ve üst çubukta gösterilsin
+- [ ] ★ Sıcaklık Görev Yöneticisi'nde ve üst çubukta gösterilsin _(2026-12-29: Görev Yöneticisi'nde var, kartta bakılacak; üst çubuk kaldı)_
 - [ ] ★ `panic_reboot` açıkken üç NMI'nin sonuçsuz kaldığı son çare (yeniden başlatma) denenmedi
 
 ## 37. Hesap güvenliği: sudo, izinler, istem (2026-12-27)
@@ -1428,14 +1428,14 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [ ] ★★ DHCP kirası: süreyi (seçenek 51) oku, yarısında yenile, bitince adresi bırak
 - [x] ★★ _(2026-12-28: sınır 1046016 bayt, QEMU'da denendi; H55'te denenmedi)_ Kernel boyutu sınırı: 409600 baytın 359040'ı dolu; `boot2.asm` sınırı büyük bir özellikten önce yükseltilmeli
 - [x] ★★ _(2026-12-28, bölüm 34 adım 1)_ 64 bit hazırlığı: adres taşıyan `uint32_t` alanlar `uintptr_t` olsun (çok çekirdekli zamanlamadan önce)
-- [ ] ★ Aurora ve `wget` dosyayı kullanıcının `downloads` klasörüne indirsin
+- [ ] ★ Aurora ve `wget` dosyayı kullanıcının `downloads` klasörüne indirsin _(2026-12-29: Aurora indiriyor; `wget` bulunulan klasöre yazmayı sürdürüyor)_
 
 ## 39. Güvenlik incelemesi: bellek ve açık dosyalar (2026-12-27)
 
 - [x] ★★★ Programın kodu ve sabitleri salt okunur (ELF bölüm izinleri); eskiden bütün sayfalar yazılabilirdi
 - [x] ★ `security=log` ile açılışta uyarı: izinler uygulanmıyor
-- [ ] ★★★ Veri, yığın ve heap'ten kod çalıştırılamasın (NX). 32 bit sayfalamada yok: PAE ya da 64 bit geçişiyle birlikte
-      _(2026-12-28: 64 bitte var; kernel heap'i, yığınları ve verisi de çalıştırılamaz, testi "NX". 32 bitte yok, olmayacak)_
+- [x] ★★★ Veri, yığın ve heap'ten kod çalıştırılamasın (NX). 32 bit sayfalamada yok: PAE ya da 64 bit geçişiyle birlikte
+      _(2026-12-28: 64 bitte var; kernel heap'i, yığınları ve verisi de çalıştırılamaz, testi "NX". 32 bitte yok, olmayacak)_ _(64 bit için bitti; 32 bitte olmayacağı kararlaştırıldı)_
 - [ ] ★★★ VFS kilitleri: açık dosyanın konumu (`offset`) ve kapanış. Görevler bugün tek çekirdekte çalıştığından çekirdekler arası yarış yok, ama
   aynı açık dosyayı paylaşan iki işlem sırayı bozabilir; çok çekirdekli zamanlamadan önce bitmeli. Test: iki işlem aynı fd'ye yazar, hiçbir satır kaybolmaz
 - [ ] ★★ Oturum değişince (`sec_login`) açık kalan fd'ler: bugün `sudo` kendisi kapatıyor. Genel kural `O_CLOEXEC`; giriş ekranı ve telnet için test _(2026-12-29: `O_CLOEXEC` hazır, bu programlar henüz kullanmıyor)_
@@ -1463,7 +1463,7 @@ imaj denetimi. Çeviriler `cfg/lang/tr.txt` içinde (kaynağı `user_apps/lang/t
 Yapılan: siyah panik ekranı `:(` (seçili dilde), PS/2 ve USB klavyede üç ışığın yanıp sönmesi, fare tekerleği (PS/2 ve USB), terminalde Tab / 1000 satır geçmiş /
 kaydırma çubuğu, telnette Tab, İngilizce program adları (eskileri açılıyor), pencere başlıklarında Türkçe harf, `make test-ekran`.
 
-- [ ] ★★ Gerçek H55 kartında denenecek: USB klavyede ışıkların yanıp sönmesi (`boot.cfg`: `inject=13`) ve USB farenin tekerleği (`dmesg` içinde "mouse ready (wheel)")
+- [ ] ★★ Gerçek H55 kartında denenecek: USB klavyede ışıkların yanıp sönmesi (`boot.cfg`: `inject=13`) ve USB farenin tekerleği (`dmesg` içinde "mouse ready (wheel)") _(2026-12-29: tekerlek H55'te tanındı, `mouse ready (wheel)`; klavye ışıkları kaldı)_
 - [ ] ★ Ayar dosyalarının adları hâlâ Türkçe: `cfg/uzak.cfg`, `cfg/giris.cfg`, `cfg/parola/`, `users.cfg` içindeki rol sözcükleri. Yetki kuralları bu adlara bağlı;
   değişirken eski dosya okunup yenisine taşınmalı
 - [ ] ★ Eski Türkçe komut adları (`ayar`, `servis`...) 0.3'ten sonra kaldırılacak: `user_apps/libc/syscalls.c` içindeki `OLD` tablosu
@@ -1494,9 +1494,9 @@ BIOS'lara göre düzeltildi (etkin bölüm, CHS, BPB boşluğu), örnek resimler
 - [x] ★★★ 2. **Gerçek Foxconn H55'te deneme**: imaj USB belleğe yazılıp açılır. Bakılacaklar: açılış, USB klavye ve fare, SATA disklerin görünmesi (`dmesg`),
   ses, RTL8111 ağ, üç ışık (bölüm 13.1, 41). Çıkan hatalar bu sırayı değiştirebilir
 - [ ] ★★★ 3. **Ağ ve belge izinleri** (bölüm 39, 42): Android'deki gibi ilk kullanımda sorulan izin
-- [ ] ★★★ 4. **64 bit** (bölüm 34): 6 GB belleğin tamamı ve NX
+- [x] ★★★ 4. **64 bit** (bölüm 34): 6 GB belleğin tamamı ve NX _(2026-12-29)_
 - Daha sonra: SSH, disk şifreleme, ekran çözünürlüğü
-- [ ] ★ USB'den açıkken bellek çekilirse sistem yeniden başlatılmalı; bugün yalnızca loga yazılıyor, ekranda uyarı yok
+- [x] ★ USB'den açıkken bellek çekilirse sistem yeniden başlatılmalı; bugün yalnızca loga yazılıyor, ekranda uyarı yok _(2026-12-29: 2 saniye içinde dönmezse ekranda uyarı; geri takılınca sistem yeniden başlatmadan sürer)_
 
 ## 44. Gerçek H55'te ilk açılış (2026-12-27)
 
@@ -1507,7 +1507,7 @@ ve hoparlör takılı göründü, dil değişimi, uzaktan telnet ve FTP karşıl
 - [x] ★ FTP, parolası doğru ama yönetici olmayan hesaba yalnızca "Login failed" diyordu; artık nedenini söyler
 - [x] ★★ `tools/test_uzak.py`: gerçek makineyi ağdan dener, donanım çıktılarını `logs/` altına toplar
 - [ ] ★★ `test_uzak.py` gerçek H55'te bir yönetici hesabıyla çalıştırılacak (FTP dosya aktarımı ve hızı, donanım çıktıları)
-- [ ] ★★ Elle bakılacak: hoparlörden ses gelmesi, SATA disklerin görünmesi, klavye ışıkları, fare tekerleği, uzun süre açık kalma
+- [ ] ★★ Elle bakılacak: hoparlörden ses gelmesi, SATA disklerin görünmesi, klavye ışıkları, fare tekerleği, uzun süre açık kalma _(2026-12-29: ses, SATA ve tekerlek tamam; klavye ışıkları ve uzun süre açık kalma kaldı)_
 
 ## 45. H55'ten ikinci tur: SATA, kapatma, ses ve yeni istekler (2026-12-27)
 
@@ -1517,14 +1517,14 @@ ve hoparlör takılı göründü, dil değişimi, uzaktan telnet ve FTP karşıl
 - [x] ★★ Genişletilmiş (mantıksal) bölümler; `lsblk`: diskler, bölümler ve dosya sistemlerinin adı
 - [x] ★★★ Kapatma: ACPI (FADT + DSDT `_S5_`); önceden yalnızca sanal makinede kapanıyordu. Yeniden başlatmaya iki yedek yol
 - [x] ★★ `dmesg` yalnızca 1 KB gösteriyordu; ayrıca `dmesg boot` açılış satırlarını saklar, `boot.log` da onlarla başlar
-- [ ] ★★★ **ALC662'den ses gelmiyor.** Kart tanınıyor, jak takılı görünüyor, çalma gerçek süresinde bitiyor. `sound all` artık yükselteç, güç, akış, GPIO ve
-  DMA durumunu da döküyor; H55'ten gelecek çıktıya göre düzeltilecek
-- [ ] ★★★ SATA ve kapatma gerçek H55'te denenecek
+- [x] ★★★ **ALC662'den ses gelmiyor.** Kart tanınıyor, jak takılı görünüyor, çalma gerçek süresinde bitiyor. `sound all` artık yükselteç, güç, akış, GPIO ve
+  DMA durumunu da döküyor; H55'ten gelecek çıktıya göre düzeltilecek _(H55'te 2026-12-29 ses duyuldu, arka çıkış)_
+- [x] ★★★ SATA ve kapatma gerçek H55'te denenecek _(2026-12-29: `CT500BX500SSD1, 476940 MB` tanındı, güç tuşu gücü kesiyor)_
 - [x] ★★ **Dosya gezgini sol menüsü**: standart sıra: Kullanıcı klasörleri (Masaüstü, Belgeler, Resimler, Müzik), Diskler (sistem, USB, öteki diskler), Ağ, Çöp
 - [x] ★★ **Canlı bağlantılar** (`ss -tulnp` gibi): dinleyen portlar, hangi program ve pid, bağlı adresler; telnet/FTP (ileride SSH) ile kimin hangi hesapla bağlı
   olduğu (`who`). Bugün `netstat` var ama program ve hesap göstermiyor
-- [ ] ★★ **Bildirimler**: ekranın köşesinde kısa bildirim ve geçmişi; olay kanalından beslenir. İlk olaylar: USB takıldı/çıktı, sürücüsü yok ("tanınmadı"), kablo, disk doldu
-- [ ] ★★ **Ayarlar > Aygıtlar**: USB aygıtları (ad, tür, hız, sürücü var/yok), diskler (`lsblk`), ses ve ağ kartı
+- [x] ★★ **Bildirimler** _(2026-12-29: sol üstte, sesli, çanda son 32 bildirim; "disk doldu" olayı 50. bölümde)_: ekranın köşesinde kısa bildirim ve geçmişi; olay kanalından beslenir. İlk olaylar: USB takıldı/çıktı, sürücüsü yok ("tanınmadı"), kablo, disk doldu
+- [x] ★★ **Ayarlar > Aygıtlar** _(2026-12-29)_: USB aygıtları (ad, tür, hız, sürücü var/yok), diskler (`lsblk`), ses ve ağ kartı
 - [ ] ★ NTFS okuma, ext4 okuma (yalnızca okuma): Windows ve Linux bölümlerindeki dosyalar; bugün yalnızca adları görünür
 - [ ] ★ IDE için DMA (bugün PIO: doğru ama yavaş)
 
@@ -1561,10 +1561,10 @@ Bu turda yapılanlar:
 - [x] Resim Görüntüleyici küçültülerek açılan fotoğrafın gerçek boyunu da gösterir
 - [x] `kernel/implementation_plan.md` (6 bayt, bozuk) silindi
 - [ ] ★ Gezgin'de değiştirme tarihi sütunu: `stat` bugün tarih vermiyor, ABI'ye sona ek alan gerekir
-- [ ] ★ Ekran görüntüsü alınınca ekranda bildirim (bugün yalnızca ses); bildirimler gelince (bölüm 45)
+- [x] ★ Ekran görüntüsü alınınca ekranda bildirim _(2026-12-29)_
 - [x] PNG açıcı (kernel ve libzui): sabit Huffman tablosu 288 simge, dizi 286 yerdi; bazı piksel değerleri bozuk okunuyor, dizinin dışına
       yazılıyordu. Ekran görüntüsünün "yaz, geri aç, karşılaştır" testi yakaladı
-- [ ] ★★★ Kernel sınırına yaklaşık 30 KB kaldı (379 / 409 KB): sıradaki büyük özellikten önce `boot2.asm` sınırı yükseltilmeli
+- [x] ★★★ Kernel sınırına yaklaşık 30 KB kaldı (379 / 409 KB): sıradaki büyük özellikten önce `boot2.asm` sınırı yükseltilmeli _(2026-12-28: sınır 1021 KB oldu)_
 - [ ] ★★ H55: BIOS'ta SATA kipi AHCI yapılabiliyorsa o kip de denenmeli (önce bugünkü IDE kipi)
 
 ## 48. C derleyicisi (2026-12-27)
@@ -1583,11 +1583,11 @@ Bu turda yapılanlar:
 Hazır Linux x86_64 Firefox paketi ZeruX'ta çalışsın. Ayrıntılı plan, ölçümler ve kodla karşılaştırma: `docs/FIREFOX_PLANI.md`.
 Aşağıdakiler duraklardır; maddelerin kendisi o dosyadadır (bölüm 8.4). Her durak testiyle biter.
 
-- [ ] ★★★ **A.** H55 denemesi, kernel yükleyicisi (512 KB duvarı), kaynak sınırları (bölüm 42)
-- [ ] ★★★ **B.** 32 bitte adres türlerinin temizliği ve ABI'deki adres alanları (bölüm 34, 1. adım)
-- [ ] ★★★ **C.** 64 bit, 6 GB RAM, 4 GB altı DMA belleği, NX, SSE (bölüm 34)
-- [ ] ★★★ **D.** Bellek yöneticisi, thread, futex, sinyal, TSC saati
-- [ ] ★★★ **E.** ext2, yerel soket, CSPRNG, ağ ve belge izinleri (bölüm 39, 42)
+- [ ] ★★★ **A.** H55 denemesi, kernel yükleyicisi (512 KB duvarı), kaynak sınırları (bölüm 42) _(2026-12-29: kart denemesi ve yükleyici bitti; pencere ve bellek sınırları kaldı)_
+- [x] ★★★ **B.** 32 bitte adres türlerinin temizliği ve ABI'deki adres alanları (bölüm 34, 1. adım) _(2026-12-28)_
+- [x] ★★★ **C.** 64 bit, 6 GB RAM, 4 GB altı DMA belleği, NX, SSE (bölüm 34) _(H55'te 2026-12-29 açıldı)_
+- [ ] ★★★ **D.** Bellek yöneticisi, thread, futex, sinyal, TSC saati _(2026-12-29: mmap, thread, futex ve saat bitti; sinyal, `fork` ve sayfa önbelleği kaldı)_
+- [ ] ★★★ **E.** ext2, yerel soket, CSPRNG, ağ ve belge izinleri (bölüm 39, 42) _(2026-12-29: CSPRNG, `epoll`, `eventfd` ve beklemeyen soketler bitti; yerel soket, ext2 ve izinler kaldı)_
 - [ ] ★★ **F.** Linux kapısı (`kernel/linux/`, kapatılabilir): busybox → glibc → bash → Python → curl
 - [ ] ★★ **G.** Xvfb penceresi, xterm, Pale Moon, `firefox --headless`
 - [ ] ★★ **H.** Firefox penceresi, HTTPS, YouTube, ses, çok çekirdek (bölüm 10)
@@ -1611,9 +1611,9 @@ Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapı
 
 ### 49.1 Yazıldı, denenmesi kaldı (2026-12-28)
 
-- [ ] ★★★ Kernel yükleyicisi parça parça okuyup her parçayı 1 MB'ın üstüne taşıyor; sınır 400 KB yerine 1021 KB (`boot2.asm`). QEMU'da ve H55'te açılış denemesi gerekir _(QEMU'da geçti; H55 kaldı)_
-- [ ] ★★★ Ses kartının dökümü kendiliğinden `var/log/sound.log` dosyasına yazılıyor. H55'te bir şarkı çalınıp USB bellekten bu dosya alınacak
-- [ ] ★★★ Adres türleri 64 bite hazır; yalnızca 32 bit donanım dosyaları kaldı (`gdt`, `idt`, `tss`, `isr`, `smp`, `usermode`, `vmm`): 2. adımda ayrılacak _(2026-12-28: ayrıldı, `kernel/arch/x86/`; QEMU'da bütün testler geçti: 895 çekirdek testi, ağ, USB, disk, ekran, ses. H55'te denenmedi)_
+- [x] ★★★ Kernel yükleyicisi parça parça okuyup her parçayı 1 MB'ın üstüne taşıyor; sınır 400 KB yerine 1021 KB (`boot2.asm`). QEMU'da ve H55'te açılış denemesi gerekir _(QEMU'da geçti; H55 kaldı)_ _(H55'te 2026-12-29 açıldı)_
+- [x] ★★★ Ses kartının dökümü kendiliğinden `var/log/sound.log` dosyasına yazılıyor. H55'te bir şarkı çalınıp USB bellekten bu dosya alınacak _(2026-12-29: dosya H55'ten alındı)_
+- [x] ★★★ Adres türleri 64 bite hazır; yalnızca 32 bit donanım dosyaları kaldı (`gdt`, `idt`, `tss`, `isr`, `smp`, `usermode`, `vmm`): 2. adımda ayrılacak _(2026-12-28: ayrıldı, `kernel/arch/x86/`; QEMU'da bütün testler geçti: 895 çekirdek testi, ağ, USB, disk, ekran, ses. H55'te denenmedi)_ _(H55'te 2026-12-29 çalıştı)_
 - [ ] ★★★ **`testall`** (2026-12-28): bütün testleri çalışan makinede koşar, çıktıyı `var/log/test.log` dosyasına yazar; disk hızı, ağ geçidi ve ses
       ayrıca denenir. QEMU'da `make test-testall` ile sınanır. H55'te yeni yazılmış imajla çalıştırılıp dosya alınacak. Dışarıdan bağlanan testler
       (`test-net`, `test-lan`, `test-usb`, `test-fault`) kapsamında değildir: ikinci bir bilgisayar ya da sanal aygıt isterler
@@ -1625,8 +1625,8 @@ Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapı
 - [x] ★★★ `mmap` devamı: dosyadan özel eşleme (`MAP_PRIVATE` + fd) _(2026-12-29: içerik çağrı sırasında okunur)_
 - [ ] ★★★ Sayfa önbelleği: dosya dokundukça okunsun, aynı dosyayı açan programlar RAM'i paylaşsın; `MAP_SHARED` ve adla açılan paylaşımlı bellek bunun üstüne
       _(2026-12-29: RAM'deki dosya için `MAP_SHARED` ve `memfd_create` yapıldı, programlar arası `futex` ile; kalan: diskteki dosya ve adla açma)_
-- [ ] ★★★ Thread'ler: aynı bellekte ikinci görev, `futex`, thread'e özel veri (TLS). Sonra görevlerin çekirdeklere dağıtılması (bölüm 10): programlar bugün tek çekirdekte
-      _(2026-12-29: thread, futex ve TLS yapıldı, `threadtest`; kalan: çekirdeklere dağıtmak)_
+- [x] ★★★ Thread'ler: aynı bellekte ikinci görev, `futex`, thread'e özel veri (TLS). Sonra görevlerin çekirdeklere dağıtılması (bölüm 10): programlar bugün tek çekirdekte
+      _(2026-12-29: thread, futex ve TLS yapıldı, `threadtest`; kalan: çekirdeklere dağıtmak)_ _(2026-12-29: çekirdeklere dağıtma da bitti)_
 - [ ] ★★ Thread'lerin devamı: `pthread_rwlock`, semafor, mutlak saatli `pthread_cond_timedwait`; ZXAPI `CreateThread`; çok thread'li bir programın işlemciden daha çok pay alması
       _(2026-12-29: `pthread_rwlock` ve semafor yapıldı: `semaphore.h`)_
       (sıra thread başına dönüyor)
@@ -1635,18 +1635,18 @@ Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapı
 - [x] ★★★ Kartta bütün loglar diske (2026-12-29): `boot.log` kesintisiz, önceki 9 açılış durur, `hardware.log` eklendi. Panik, donma ya da reset'ten
       sonra son satırlar RAM'den kurtarılır (`make test-konsol` QEMU'da sıfırlayarak sınar; H55'in BIOS'u belleği siliyor mu, denenmedi)
 - [ ] ★ `munmap` boşalan sayfa tablolarını hemen vermez, program bitince döner (2 MB adres başına 4 KB)
-- [ ] ★ `malloc` büyük istekleri `mmap` ile alsın: bugün heap'in ortasında kalan boşluk sisteme dönmüyor
+- [x] ★ `malloc` büyük istekleri `mmap` ile alsın: bugün heap'in ortasında kalan boşluk sisteme dönmüyor _(2026-12-29: 128 KB üstü ayrı bölge, küçükler boy sınıflarında, thread başına önbellek; `malloctest`)_
 
 ### 49.2 Kartta toplu deneme
 
 Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonra `var/log` klasörünün tamamı alınır.
 
-- [ ] 64 bit imaj H55'te açılıyor mu, masaüstü, klavye ve fare çalışıyor mu
+- [x] 64 bit imaj H55'te açılıyor mu, masaüstü, klavye ve fare çalışıyor mu _(2026-12-29)_
 - [ ] `sudo testall` sonuna kadar (yeni yazılmış imajda; diski USB bellek olduğu için uzun sürebilir)
-- [ ] Bir MP3 ya da sistem sesi çalmak: ses duyulmasa da `sound.log` için gerekli
+- [x] Bir MP3 ya da sistem sesi çalmak: ses duyulmasa da `sound.log` için gerekli _(2026-12-29)_
 - [ ] Denemenin sonunda sistem çalışırken **reset düğmesine** basıp yeniden açmak (fişi çekmeden): `boot-1.log` içinde "kept in RAM" satırı varsa H55 belleği silmiyor demektir.
       Donma ya da panik olursa da fiş çekilmez, reset'e basılır
-- [ ] Kapatırken menüden kapatmak: güç gerçekten kesiliyor mu
+- [x] Kapatırken menüden kapatmak: güç gerçekten kesiliyor mu _(2026-12-29)_
 
 **İlk 64 bit deneme (2026-12-29):**
 
@@ -1671,7 +1671,7 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
 - [x] Okunamayan disk "dosya yok" yerine "Input/output error" gösterir
 - [x] `make test DISK=usb`: bütün kernel testleri USB bellekten açılan sistemde
 - [ ] Bunları H55'te denemek (`testall` içindeki "usb-hata" grubu)
-- [ ] Disk tamamen koptuğunda son günlük satırlarını ekranda gösterecek bir yol (reset çalışmadığı için)
+- [x] Disk tamamen koptuğunda son günlük satırlarını ekranda gösterecek bir yol (reset çalışmadığı için) _(2026-12-29: uyarı ekranının altında son günlük satırları; Esc masaüstüne döner)_
 - [x] Kökteki 15 PNG tek klasöre alındı: `/disk/fat0/images` (kendi duvar kağıdın için artık `images/wallpaper.jpg`)
 
 ### 49.4 Açılış ve kapanış ekranı, diskler (2026-12-29)
@@ -1679,5 +1679,30 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
 - [x] Fare imleci açılış resminden önce görünmez; masaüstü ya da giriş ekranı çizilince çıkar
 - [x] Kapatma ve yeniden başlatma: "Kapatılıyor..." yazısı hemen çıkar (sistemin dilinde), ses ondan sonra çalar
 - [x] Kapanırken programlar durdurulur, sonra günlük ve bekleyen yazmalar diske iner. Kapatılamazsa masaüstü geri gelir
-- [ ] ★ Kapanmadan önce programlara haber vermek: kaydedilmemiş belge varsa Metin Düzenleyici sorsun
-- [ ] ★ Gezginin "Sürücüler" bölümünde SATA diskleri ve bölümlerini (ad, boyut, tür) göstermek; açılamayanlara "desteklenmiyor" yazmak
+- [x] ★ Kapanmadan önce programlara haber verilir: kaydedilmemiş belge varsa Metin Düzenleyici sorar, kapanma bekler
+- [x] ★ Gezginin "Sürücüler" bölümünde SATA diskleri ve bölümleri (ad, boyut, tür). İçleri henüz açılmaz
+
+## 50. Bildirimler, aygıtlar ve video (2026-12-29)
+
+- [x] ★★★ Disk kilidi: aynı belleğe iki program birden erişince komutlar birbirine karışabiliyordu. Artık her diskin kilidi var ve sıra bekleyene
+      devredilir (sürekli okuyan program ötekileri aç bırakamaz). H55'teki bozuk belleğin olası nedeni; kartta doğrulanacak ("disk-ortak" testi)
+- [x] ★★ Güvenli çıkarma her yerde: `eject` komutu, gezginde satırın sağındaki düğme, bildirim listesi, Ayarlar > Aygıtlar
+- [x] ★★ Bildirimler: USB takıldı / çıktı / tanınmadı, habersiz çekilen bellek, çöken program, başlatılamayan servis, takılan kernel servisi, ağ kablosu,
+      azalan bellek, sıcak işlemci, ekran görüntüsü. Takma ve çıkarma için iki yeni ses
+- [x] ★★ Video programı: AVI içinde MJPEG + PCM/MP3; sarma, ses, tam ekran, liste. Bozuk dosyalarla sınanır; `make test-video`
+- [x] ★★ Kernel'de tam ekran pencere (`ZX_WIN_FLAG_FULLSCREEN`): yalnızca odaktayken en önde; Esc'i okumayan program ekranı kilitleyemez
+- [x] ★ Programların `memcpy`, `memset` işlevleri dörder bayt çalışıyor (bayt bayttı)
+- [ ] ★★ H55'te bakılacak: `testall` günlüğündeki "can do N frames per second" satırı, bildirim sesi, USB takma/çıkarma bildirimi
+- [ ] ★★ MP4 (H.264 + AAC): kendi çözücüsünü ya da hazır, lisansı uygun bir kitaplığı ister. Hesabın çoğu SSE ile yapılmalı; i3-540'ta 480p gerçekçi hedef
+- [ ] ★ Boş dosyaya küme ayrılıyor: Windows ve Linux açar, `fsck.fat` uyarır. Kayıtta küme 0 olmalı (`kernel/fs/fat32.c`)
+- [ ] ★ Disk dolunca bildirim (olay kanalına `disk full`)
+- [ ] ★ Tam ekran resim görüntüleyicide de olsun
+- [x] ★★★ RTL8139 sürücüsü: iki görev birlikte paket yollarken gönderme sırası kayabiliyordu; sonraki paketler kartta bekliyor, telnet saniyelerce
+      yanıt vermiyordu (QEMU'da yük altında). Artık yer alma ve yazma bölünmez; "nic" testi eski sürücüde tıkanıyor. H55'teki RTL8168 etkilenmiyordu
+- [x] ★★ Kaybolan SYN|ACK 2 saniyede bir yeniden gönderiliyor (eskiden karşı tarafın yinelemesi bekleniyordu)
+- [x] ★ Testler: `DISK=usb` süresi 900 sn; ölçüm sırasında bildirim sesi ya da masaüstünün ilk sayfası sızıntı sanılmıyor
+- [ ] ★ `mremap` yok: büyük bloğu büyüten `realloc` her seferinde kopyalıyor
+- [ ] ★ `user_apps/linker.ld`: ilk değerli `__thread` değişkeni olmayan programda TLS bölümü eksik kalıyor; bugün `malloc.c` içinden gideriliyor
+- [x] ★★★ Thread'li program bitince belleği, thread kayıtları toplanana dek (0,1 saniyeye kadar) askıda kalabiliyordu; hemen ardından açılan program
+      64 MB'lık makinede yer bulamıyordu. Artık program toplanınca hemen döner ("threadtest": islem)
+- [x] ★★ Kernel biten thread'lerin yığınlarını hiç geri vermiyordu (256 thread'den sonra 6 MB); artık en çok 32 boş yığın tutar

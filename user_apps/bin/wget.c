@@ -42,7 +42,6 @@ static int flush(out_t *o) {
 static int save(void *arg, const char *data, int len) {
     out_t *o = (out_t *)arg;
     if (open_out(o) < 0) return -1;
-    if (o->fd == STDOUT) return net_write_all(o->fd, data, len);
     while (len > 0) {
         int n = (int)sizeof(o->buf) - o->used;
         if (n > len) n = len;
@@ -92,6 +91,7 @@ int main(int argc, char **argv) {
     int r = http_get(argv[1], save, &out, &info);
     int e = errno, good = r == 0 && info.status >= 200 && info.status < 300;
     if (good && open_out(&out) < 0) { good = 0; r = -1; e = errno; }      /* boş gövde: boş dosya */
+    if (to_screen && flush(&out) < 0 && good) { good = 0; r = -1; e = errno; }
     if (!to_screen && out.fd >= 0) {
         int bad = good && flush(&out) < 0;
         if (bad) e = errno;

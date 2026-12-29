@@ -25,7 +25,9 @@ void splash_draw_bar(gfx_surface_t *s, int32_t x, int32_t y, uint32_t filled);
 void splash_goodbye(int restart, uint32_t ms);
 void splash_goodbye_end(void);
 
-/* Masaüstü thread'i her karede çağırır. 1: kapanış ekranı var, masaüstünü çizme */
-int  splash_goodbye_frame(void);
+/* Masaüstü thread'i her karede çağırır. 1: kapanış ya da "sistem diski yok" ekranı var, masaüstünü çizme.
+ * Disk 2 saniye içinde dönmezse uyarı ve son günlük satırları çıkar: artık diske yazılamayan günlük
+ * yalnızca buradan okunabilir. Disk dönünce ya da Esc ile masaüstü geri gelir */
+int  splash_frame(void);
 
 #endif /* SPLASH_H */

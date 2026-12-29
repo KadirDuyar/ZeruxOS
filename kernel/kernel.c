@@ -93,7 +93,7 @@ static void desktop_thread(void) {
     uint32_t next = timer_get_uptime_ms();
     for (;;) {
         watchdog_beat("desktop");
-        if (!splash_goodbye_frame()) {
+        if (!splash_frame()) {
             wm_update();
             compositor_compose();
             vbe_refresh_screen();

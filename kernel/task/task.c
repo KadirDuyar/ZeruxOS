@@ -899,17 +899,27 @@ void task_destroy(task_t *task) {
     wait_cancel(task);
     fpu_release(task);
 
+    /* İlk thread en son toplanabilir hale gelir (task_reapable): programın belleği onunla birlikte, hemen geri verilir.
+     * Öteki thread'lerin kaydını PID 1 biraz sonra toplar; onların beklediği yalnızca process_t'dir. */
     process_t *p = task->proc;
+    if (task == p->leader) {
+        page_directory_t *pdir = task->page_directory;
+        uint32_t fl = irq_save();
+        task_t *t = g_task_list_head;
+        do {
+            if (t->proc == p) t->page_directory = vmm_get_kernel_page_directory();
+            t = t->next;
+        } while (t != g_task_list_head);
+        irq_restore(fl);
+        proc_close_fds(p);
+        zx_handle_table_destroy(&p->handle_table);
+        vmm_free_dir(pdir);
+        vmm_regions_free(&p->regions);
+    }
     uint32_t fl = irq_save();
     int last = --p->refs == 0;
     irq_restore(fl);
-    if (last) {
-        proc_close_fds(p);
-        zx_handle_table_destroy(&p->handle_table);
-        vmm_free_dir(task->page_directory);
-        vmm_regions_free(&p->regions);
-        proc_free(p);
-    }
+    if (last) proc_free(p);
 
     /* 3. Kernel Stack ve Task Struct (Heap) Temizliği */
     if (task->kernel_stack) {

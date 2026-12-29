@@ -31,6 +31,7 @@ const struct dock_app DOCK_APP[DOCK_APPS] = {
     { "Terminal",         "terminal.elf", "/disk/fat0/images/terminal.png", 0 },
     { TR_N("Pictures"),         "viewer.elf",    "/disk/fat0/images/viewer.png", 1 },
     { TR_N("Music"),            "music.elf",    "/disk/fat0/images/music.png", 1 },
+    { TR_N("Video"),            "video.elf",    "/disk/fat0/images/video.png", 1 },
     { TR_N("Firewall"),  "firewall.elf", "/disk/fat0/images/firewall.png", 0 },
     { TR_N("Task Manager"), "taskmgr.elf",  "/disk/fat0/images/taskmgr.png", 0 },
     { TR_N("Settings"),          "settings.elf", "/disk/fat0/images/settings.png", 0 },

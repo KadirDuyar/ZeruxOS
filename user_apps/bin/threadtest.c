@@ -593,6 +593,14 @@ static void *pong(void *arg) {
     return 0;
 }
 
+/* 64 MB'lık makinede başka program çalışırken yer kalmayabilir: 5 saniye yinelenir. 0 | hata */
+static int open_thread(pthread_t *t, void *(*fn)(void *), void *arg) {
+    int r = 0;
+    for (int i = 0; i < 50 && (r = pthread_create(t, 0, fn, arg)) != 0; i++) sleep(100);
+    if (r) printf("       thread acilamadi: %s, bos %d sayfa, soz %d\n", strerror(r), meminfo("Free Pages"), meminfo("Reserved Pages"));
+    return r;
+}
+
 static void *toucher(void *arg) {
     for (int i = 0; i < TOUCH; i++) __sync_fetch_and_add((int *)((char *)arg + (size_t)i * PG), 1);
     return 0;
@@ -621,9 +629,9 @@ static void *work(void *arg) {
 
 static int timed(int threads, uint32_t loops) {
     pthread_t t[16];
-    int t0 = uptime_ms();
-    for (int i = 0; i < threads; i++) pthread_create(&t[i], 0, work, &loops);
-    for (int i = 0; i < threads; i++) pthread_join(t[i], 0);
+    int t0 = uptime_ms(), n = 0;
+    while (n < threads && pthread_create(&t[n], 0, work, &loops) == 0) n++;       /* bellek azsa daha az thread */
+    for (int i = 0; i < n; i++) pthread_join(t[i], 0);
     return uptime_ms() - t0;
 }
 
@@ -637,6 +645,30 @@ static void speed(int n) {
     printf("       hesap: 1 thread %d ms, ayni isten %d tane birlikte %d ms: %d.%d kat hiz\n", one, n, all, x10 / 10, x10 % 10);
 }
 
+/* 8 MB'a dokunan üç thread'i biten program: çıkar ya da çöker */
+static int child_big(int crash) {
+    pthread_t t[3];
+    int n = 0;
+    char *a = mmap(0, TOUCH * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    while (a != MAP_FAILED && n < 3 && open_thread(&t[n], toucher, a) == 0) n++;
+    for (int i = 0; i < n; i++) pthread_join(t[i], 0);
+    if (crash) *(volatile char *)0 = 1;
+    return n == 3 ? 0 : 1;
+}
+
+/* Bellek, biten thread'lerin kaydı toplanana dek askıda kalmamalı: sonraki program yer bulamazdı */
+static void test_freed(void) {
+    int worst = 0, ok = 1;
+    for (int i = 0; i < 20; i++) {
+        int free0 = meminfo("Free Pages");
+        ok = ok && status(i & 1 ? "child-big-crash" : "child-big") == (i & 1 ? -1 : 0);
+        int lost = free0 - meminfo("Free Pages");
+        if (lost > worst) worst = lost;
+    }
+    if (worst >= 400) printf("       %d sayfa askida\n", worst);
+    app_check(ok && worst < 400, "islem: thread'li programin bellegi, program toplaninca hemen doner");
+}
+
 static void test_cores(void) {
     int n = cpus(), ok = 1;
     app_check(status("child-unmap") == -1, "cekirdek: munmap, sayfayi okuyan thread'i hemen durdurur");
@@ -644,8 +676,11 @@ static void test_cores(void) {
     for (int round = 0; round < 5 && ok; round++) {
         pthread_t t[4];
         char *a = mmap(0, TOUCH * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        for (int i = 0; i < 4; i++) pthread_create(&t[i], 0, toucher, a);
-        for (int i = 0; i < 4; i++) pthread_join(t[i], 0);
+        int up = 0;
+        if (a == MAP_FAILED) { printf("       yer yok: bos %d sayfa, soz %d\n", meminfo("Free Pages"), meminfo("Reserved Pages")); ok = 0; break; }
+        while (up < 4 && open_thread(&t[up], toucher, a) == 0) up++;
+        for (int i = 0; i < up; i++) pthread_join(t[i], 0);
+        ok = up == 4;
         for (int i = 0; i < TOUCH; i++) ok = ok && *(int *)(a + (size_t)i * PG) == 4;
         munmap(a, TOUCH * PG);
     }
@@ -654,7 +689,7 @@ static void test_cores(void) {
     pthread_t t;
     int t0 = uptime_ms();
     g_ball = 0;
-    pthread_create(&t, 0, pong, 0);
+    if (open_thread(&t, pong, 0)) { app_check(0, "cekirdek: thread acilamadi"); return; }
     for (int i = 0; i < TURNS; i++) { g_ball = 2 * i + 1; while (g_ball != 2 * i + 2) __asm__ volatile ("pause"); }
     pthread_join(t, 0);
     int ms = uptime_ms() - t0;
@@ -664,8 +699,10 @@ static void test_cores(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strncmp(argv[1], "child-big", 9)) return child_big(argv[1][9] != 0);
     if (argc > 1 && !strncmp(argv[1], "child-", 6)) return child(argv[1]);
     if (argc < 2 || strcmp(argv[1], "test")) { printf("usage: threadtest test\n"); return 2; }
+    int free0 = meminfo("Free Pages");
     test_basic();
     test_futex();
     test_cond();
@@ -680,6 +717,8 @@ int main(int argc, char **argv) {
     test_leak();
     test_rw_sem();
     test_process();
+    test_freed();
     test_cores();
+    app_check(settled("Free Pages", free0, 400), "kernel: yuzlerce thread sonra kernel yiginlari da geri verildi");
     return g_apptest_fail;
 }

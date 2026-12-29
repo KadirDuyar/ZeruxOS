@@ -87,6 +87,11 @@ void art_draw(zui_surface_t *s, int32_t x, int32_t y, const icon_t *k) {
         zui_fill_rect(s, x + 20, y + 13, 3, 18, t->accent);
         zui_fill_rect(s, x + 32, y + 10, 3, 18, t->accent);
         for (int32_t i = 0; i < 15; i++) zui_fill_rect(s, x + 20 + i, y + 13 - i / 5, 1, 4, t->accent);
+    } else if (files_is_video(k->name)) {
+        zui_fill_round_rect(s, x + 3, y + 8, 42, 32, 3, t->text);
+        zui_fill_rect(s, x + 10, y + 11, 28, 26, t->bg_deep);     /* film şeridi */
+        for (int32_t i = 0; i < 4; i++) { zui_fill_rect(s, x + 5, y + 12 + 7 * i, 3, 3, t->bg_deep); zui_fill_rect(s, x + 40, y + 12 + 7 * i, 3, 3, t->bg_deep); }
+        for (int32_t i = 0; i < 8; i++) zui_fill_rect(s, x + 20 + i, y + 16 + i, 1, 16 - 2 * i, t->accent_hi);
     } else if (files_is_image(k->name)) {
         zui_fill_round_rect(s, x + 3, y + 7, 42, 34, 3, t->text);
         zui_fill_rect(s, x + 6, y + 10, 36, 28, mix(t->accent, t->bg_deep, 120));

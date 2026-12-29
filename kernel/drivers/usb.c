@@ -8,6 +8,7 @@
 #include "boot_cfg.h"
 #include "cpu.h"
 #include "klog.h"
+#include "events.h"
 #include "ports.h"
 #include "scheduler.h"
 #include "task.h"
@@ -189,6 +190,42 @@ static void mark_gone(usb_device_t *dev) {
     for (int i = 0; i < USB_MAX_DEVICES; i++) if (g_dev[i].used && g_dev[i].parent == dev) mark_gone(&g_dev[i]);
 }
 
+const char *usb_kind(const usb_device_t *dev) {
+    static const struct { uint8_t cls; const char *name; } KIND[] = {
+        { USB_CLASS_STORAGE, "storage" }, { USB_CLASS_HUB, "hub" }, { 0x01, "sound" }, { 0x02, "modem" }, { 0x06, "camera" },
+        { 0x07, "printer" }, { 0x0E, "camera" }, { 0xE0, "wireless" },
+    };
+    if (dev->cls == USB_CLASS_HID) return dev->proto == 1 ? "keyboard" : dev->proto == 2 ? "mouse" : "input";
+    for (uint32_t i = 0; i < sizeof(KIND) / sizeof(KIND[0]); i++) if (KIND[i].cls == dev->cls) return KIND[i].name;
+    return "device";
+}
+
+/* "tür ad" */
+static void announce(const usb_device_t *dev, const char *what) {
+    char text[48];
+    uint32_t n = 0;
+    for (const char *p = usb_kind(dev); *p; p++) text[n++] = *p;
+    if (dev->name[0]) text[n++] = ' ';
+    for (const char *p = dev->name; *p; p++) text[n++] = *p;
+    text[n] = '\0';
+    kevent("usb", what, text);
+}
+
+/* Aygıtın adı isteğe bağlıdır: vermeyen ya da bozuk veren aygıt adsız çalışır */
+static void read_name(usb_device_t *dev, uint8_t index) {
+    static uint8_t s[255];                               /* yalnızca usbd kullanır */
+    uint32_t n = 0;
+    int got = index ? usb_control(dev, USB_RT_DIR_IN, USB_REQ_GET_DESCRIPTOR, (uint16_t)(USB_DESC_STRING << 8 | index), 0x0409, s, sizeof(s)) : 0;
+    if (got < 4 || s[1] != USB_DESC_STRING) return;
+    if (got > s[0]) got = s[0];
+    for (int i = 2; i + 1 < got && n < sizeof(dev->name) - 1; i += 2) {
+        char c = s[i + 1] || s[i] <= ' ' || s[i] > '~' ? ' ' : (char)s[i];
+        if (c != ' ' || (n && dev->name[n - 1] != ' ')) dev->name[n++] = c;
+    }
+    while (n && dev->name[n - 1] == ' ') n--;
+    dev->name[n] = '\0';
+}
+
 /* Derinlik en çok USB_MAX_DEPTH */
 static void remove_device(usb_device_t *dev) {
     for (int i = 0; i < USB_MAX_DEVICES; i++) if (g_dev[i].used && g_dev[i].parent == dev) remove_device(&g_dev[i]);
@@ -197,6 +234,7 @@ static void remove_device(usb_device_t *dev) {
     if (dev->address) {
         dev->hc->addr_used[dev->address / 32] &= ~(1u << (dev->address % 32));
         kinfo("usb", "%s: device %u removed", dev->hc->name, dev->address);
+        if (dev->config) announce(dev, "detach");
     }
     dev->used = 0;
 }
@@ -259,7 +297,8 @@ static int identify(usb_device_t *dev) {
     int n = usb_parse_config(cfg, (uint32_t)got, iface, USB_MAX_IFACES);
     if (usb_control(dev, USB_RT_DIR_OUT, USB_REQ_SET_CONFIGURATION, head->bConfigurationValue, 0, NULL, 0) < 0) return -1;
     dev->config = head->bConfigurationValue;
-    if (n && !dev->cls) dev->cls = iface[0].cls;
+    if (n && !dev->cls) { dev->cls = iface[0].cls; dev->proto = iface[0].proto; }
+    read_name(dev, dd.iProduct);
 
     char where[8] = "port";
     if (dev->parent) { where[0] = 'h'; where[1] = 'u'; where[2] = 'b'; where[3] = '\0'; }
@@ -274,6 +313,7 @@ static int identify(usb_device_t *dev) {
         }
     }
     if (!bound) kdbg("usb", "%s: no driver for device %u", dev->hc->name, dev->address);
+    if (!dev->gone) announce(dev, bound ? "attach" : "no-driver");
     return 0;
 }
 
@@ -324,6 +364,7 @@ void usb_port_update(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int conne
     if (port_connected(hc, parent, port, &changed) != 1) return;         /* başka denetleyiciye devredildi ya da çekildi */
     *failed |= 1u << port;                               /* takılıp çıkarılana kadar yeniden deneme */
     kwarn("usb", "%s: device on %s %u does not respond", hc->name, parent ? "hub port" : "port", port);
+    kevent("usb", "failed", NULL);
 }
 
 int usb_device_info(uint32_t index, usb_device_t *out) {

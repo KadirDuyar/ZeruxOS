@@ -56,6 +56,7 @@ static const struct { const char *name; uint32_t caps, flags; } g_programs[] = {
     { "cat.elf",      ZX_CAP_SECRETS | ZX_CAP_ACCOUNT | FILE_ALL, 0 },
     { "ls.elf",       FILE_ALL, 0 },
     { "cp.elf",       FILE_ALL, 0 },
+    { "eject.elf",    FILE_ALL, 0 },                /* masaüstündeki bildirim menüsü de çağırır */
     { "wget.elf",     FILE_ALL, 0 },
     { "ftp.elf",      FILE_ALL, 0 },
     { "cc.elf",       FILE_ALL, 0 },                /* derlediği program bu listede yoktur: yetkisiz çalışır */
@@ -182,6 +183,11 @@ static uint32_t data_root(const char *user, char *out) {
 
 int sec_owns_path(const char *user, const char *app, const char *path) {
     char root[48];
+    const char *home = inside(path, KENV_USERS_DIR);
+    if (home && same(app, BIN_DIR "/aurora.elf") && first_is(home, user)) {            /* tarayıcı: yalnızca indirilenler klasörü */
+        while (*home && *home != '/') home++;
+        if (*home && first_is(home + 1, "downloads")) return 1;
+    }
     data_root(user, root);
     const char *name, *rest = inside(path, root);
     uint32_t n = data_name(app, &name);

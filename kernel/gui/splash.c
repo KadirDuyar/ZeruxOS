@@ -8,9 +8,12 @@
 
 #include "splash.h"
 #include "compositor.h"
+#include "disk.h"
 #include "framebuffer.h"
 #include "dirty_rect.h"
 #include "gfx2d.h"
+#include "keyboard.h"
+#include "klog.h"
 #include "panic.h"
 #include "png.h"
 #include "theme.h"
@@ -87,8 +90,74 @@ static void goodbye_draw(void) {
     g_bye_drawn = 1;
 }
 
-int splash_goodbye_frame(void) {
-    if (!g_bye) return 0;
+/* ── Sistem diski yok ekranı ────────────────────────────────────────────── */
+
+#define LOST_WAIT_MS 2000                /* port sıfırlaması gibi kısa kopmalar ekrana çıkmaz */
+#define LOST_TOP     150
+#define LOST_LOG     8192
+
+static enum { LOST_NO, LOST_WAIT, LOST_SHOWN, LOST_CLOSED } g_lost;
+static uint32_t g_lost_at;
+
+/* Günlüğün sonundan ekrana sığan kadar satır; uzun satır kesilir */
+static void draw_log_tail(uint32_t top) {
+    static char text[LOST_LOG + 1];
+    uint32_t len = klog_dump(text, LOST_LOG), rows = (g_vbe_height - top - 16) / 16, cols = (g_vbe_width - 32) / 8;
+    while (len && text[len - 1] == '\n') len--;
+    text[len] = '\0';
+    uint32_t at = len;
+    for (uint32_t n = 0; at; at--) if (text[at - 1] == '\n' && ++n == rows) break;
+    for (uint32_t y = top; at < len; y += 16) {
+        uint32_t end = at, n = 0;
+        while (end < len && text[end] != '\n') end++;
+        uint32_t cut = at;
+        while (cut < end && n < cols) { do cut++; while (cut < end && (text[cut] & 0xC0) == 0x80); n++; }
+        text[cut] = '\0';
+        vbe_draw_string(16, y, text + at, 0xC8D2DC, THEME_BLACK);
+        at = end + 1;
+    }
+}
+
+static void lost_draw(void) {
+    static const char *const TEXT[2][3] = {
+        { "The system disk does not answer",
+          "Unplug the USB stick and plug it back in; ZeruX goes on by itself. Esc: back to the desktop.",
+          "If it does not come back, take a photo of these last log lines:" },
+        { "Sistem diski yanıt vermiyor",
+          "USB belleği çıkarıp yeniden takın; ZeruX kendiliğinden sürer. Esc: masaüstüne dön.",
+          "Geri gelmezse bu son günlük satırlarının fotoğrafını çekin:" },
+    };
+    const char *const *text = TEXT[panic_language(NULL)[0] == 't'];
+    vbe_fill_rect(0, 0, g_vbe_width, g_vbe_height, THEME_BLACK);
+    draw_centered(24, text[0], 2, 0xFFFFFF);
+    draw_centered(76, text[1], 1, 0xFFFFFF);
+    draw_centered(108, text[2], 1, 0xC8D2DC);
+    draw_log_tail(LOST_TOP);
+    vbe_flush_rect(0, 0, (int32_t)g_vbe_width, (int32_t)g_vbe_height);
+}
+
+static int lost_frame(void) {
+    kbd_event_t key;
+    if (!disk_system_lost()) {
+        if (g_lost == LOST_SHOWN) compositor_repaint_all();
+        g_lost = LOST_NO;
+    } else if (g_lost == LOST_NO) {
+        g_lost_at = timer_get_uptime_ms();
+        g_lost = LOST_WAIT;
+    } else if (g_lost == LOST_WAIT && timer_get_uptime_ms() - g_lost_at >= LOST_WAIT_MS) {
+        lost_draw();
+        g_lost = LOST_SHOWN;
+    }
+    while (g_lost == LOST_SHOWN && keyboard_get_event(&key)) {
+        if (!key.pressed || key.code != ZX_KEY_ESC) continue;
+        g_lost = LOST_CLOSED;
+        compositor_repaint_all();
+    }
+    return g_lost == LOST_SHOWN;
+}
+
+int splash_frame(void) {
+    if (!g_bye) return lost_frame();
     if (g_bye_ms && timer_get_uptime_ms() - g_bye_start >= g_bye_ms) { splash_goodbye_end(); return 0; }
     if (!g_bye_drawn) goodbye_draw();
     return 1;
