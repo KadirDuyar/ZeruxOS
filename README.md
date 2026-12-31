@@ -1,19 +1,24 @@
 # ZeruX OS
 
-**Sıfırdan yazılmış x86 işletim sistemi: aynı kaynaktan 32 bit ve 64 bit.**
+**Sıfırdan yazılmış x86 işletim sistemi: aynı kaynaktan 32 bit ve 64 bit.** Gerçek bilgisayarda USB bellekten açılır.
 Kendi bootloader'ı, bellek yöneticisi, önleyici zamanlayıcısı, TCP/IP yığını, pencere yöneticisi ve web tarayıcısı ile birlikte.
 
 ![Dil](https://img.shields.io/badge/dil-C%20%2B%20Assembly-blue)
-![Mimari](https://img.shields.io/badge/mimari-IA--32%20(x86)-orange)
-![Satır](https://img.shields.io/badge/kod-~31.500%20satır-green)
+![Mimari](https://img.shields.io/badge/mimari-x86%20%7C%20x86--64-orange)
+![Satır](https://img.shields.io/badge/kod-~74.000%20satır-green)
 ![Durum](https://img.shields.io/badge/durum-aktif%20geliştirme-yellow)
+
+![ZeruX masaüstü](docs/ekran/bos-masaustu.png)
+
+> Bu dal (`surum-0.2`) güncel sürümdür. İlk sürüm [`main`](../../tree/main) dalında durur.
 
 ---
 
 ## İçindekiler
 
 - [Proje Hakkında](#proje-hakkında)
-- [Ekran Görüntüleri](#ekran-görüntüleri)
+- [Ekran Görüntüleri](#-ekran-görüntüleri)
+- [Gerçek Donanım](#gerçek-donanım)
 - [Özellik Matrisi](#özellik-matrisi)
 - [Mimari Genel Bakış](#mimari-genel-bakış)
 - [1. Boot Zinciri](#1-boot-zinciri)
@@ -58,46 +63,27 @@ Amaç bir üretim sistemi değil; işletim sistemi kavramlarının **çalışan,
 
 ## 📸 Ekran Görüntüleri
 
-### 1. Terminal
-![Terminal](assets/terminal.png)
+Hepsi 64 bit sürümün QEMU'daki ekranıdır. Arayüz İngilizce ve Türkçedir (`config language tr`).
 
-Etkileşimli komut satırı arayüzü. `help` komutu çıktısında görülebildiği üzere dosya yönetimi (`ls`, `cd`, `mkdir`, `rm`), ağ araçları (`ping`, `ifconfig`, `wget`, `tcpdump`) ve sistem yönetimi komutlarını sunar.
-
----
-
-### 2. Dosya Yöneticisi
-![Dosya Yöneticisi](assets/dosya%20y%C3%B6netici.png)
-
-İşletim sisteminin kök dizin yapısını (`/run`, `/cfg`, `/app`, `/user`, `/core`, `/disk`, `/wire`, `/live`) listeleyen grafiksel dosya yöneticisi.
+| | |
+|---|---|
+| ![Terminal](docs/ekran/terminal.png)<br>**Terminal** — kabuk, programlar, `ping` | ![Video](docs/ekran/video.png)<br>**Video** — AVI (MJPEG), sese eşitlenir |
+| ![Ayarlar](docs/ekran/ayarlar.png)<br>**Ayarlar** — ağ, ses, kullanıcılar, uzak bağlantı, aygıtlar, güvenlik, dil | ![Aurora](docs/ekran/tarayici.png)<br>**Aurora** — kendi yazdığımız web tarayıcısı (HTTP) |
+| ![Güvenlik duvarı](docs/ekran/guvenlik.png)<br>**Güvenlik duvarı** — adres, port ve protokole göre kurallar | ![Görev yöneticisi](docs/ekran/gorevler.png)<br>**Görev yöneticisi** — kernel görevleri ve programlar |
+| ![Metin düzenleyici](docs/ekran/duzenleyici.png)<br>**Metin düzenleyici** | ![Resimler](docs/ekran/resimler.png)<br>**Resim görüntüleyici** — PNG, JPEG, BMP |
+| ![Pencereler](docs/ekran/masaustu.png)<br>**Pencereler** — dosya gezgini ve görev yöneticisi | |
 
 ---
 
-### 3. Güvenlik Duvarı - Mevcut Kurallar
-![Güvenlik Duvarı Kurallar](assets/g%C3%BCvenlik%20duvar%C4%B1.png)
+## Gerçek Donanım
 
-Mevcut paket filtreleme kurallarının eylem (`DROP`), yön (`IN`), protokol (`TCP`), hedef IP/CIDR ve port detaylarıyla birlikte listelendiği yönetim ekranı.
+ZeruX; Foxconn H55MXV-LE anakart, Core i3-540, 6 GB RAM, ALC662 ses ve RTL8111DL ağ kartı olan bir bilgisayarda USB bellekten açılıp denendi (31 Aralık 2026):
 
----
-
-### 4. Güvenlik Duvarı - Kural Ekleme Formu
-![Güvenlik Duvarı Kural Ekleme](assets/g%C3%BCvenlik%20duvar%C4%B1%202.png)
-
-Kaynak IP, MAC, Ağ Maskesi, Port aralığı, Protokol (ANY/ICMP/TCP/UDP) ve Yön (Gelen/Giden) kriterlerine göre yeni trafik engelleme veya izin verme kurallarının tanımlandığı arayüz.
+- `testall` baştan sona koştu: **1170 sınama geçti, 2 kaldı**. Kalanlar tek bir süre ölçümünden; ölçüm düzeltildi, kartta henüz yinelenmedi
+- Dört mantıksal çekirdek, USB klavye ve fare, ağ, ses ve SATA diski tanıma çalışıyor
+- **Bilinen sorun:** USB bellekten okuma yavaştı (0,6 MB/sn; aynı bellek Linux'ta 16 MB/sn), video takılıyordu. Sebep olarak bulunan hata düzeltildi, kartta henüz ölçülmedi
 
 ---
-
-### 5. Aurora Tarayıcı - Ana Ekran
-![Aurora Tarayıcı Ana Ekran](assets/taray%C4%B1c%C4%B1-1.png)
-
-ZeruX OS üzerinde çalışan, adres çubuğu üzerinden ağ üzerindeki HTTP servislerine (`192.168.1.1:8080` vb.) erişim sağlayan hafif sıklet web tarayıcısı.
-
----
-
-### 6. Aurora Tarayıcı - Render Testi
-![Aurora Tarayıcı Render Testi](assets/taray%C4%B1c%C4%B1%202.png)
-
-Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), listeler, kod blokları, renkli arka planlar ve köprü bağlantılarını (links) işleme yeteneğini gösteren test sayfası.
-
 
 ## Özellik Matrisi
 
@@ -132,7 +118,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Pencere Yöneticisi | ✅ | 24 pencere, z-order, sürükleme, maximize, kenar çubuklarına yer ayırma |
 | Masaüstü | ✅ | Ring 3 program: dock, üst çubuk, sürükle-bırak simgeler, alan seçimi |
 | PNG / JPEG / BMP | ✅ | Sıfırdan DEFLATE + PNG; baseline ve progressive JPEG, EXIF yönü. Program tarafında çözülür |
-| USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma, USB bellekten açılış. Gerçek kartta henüz denenmedi |
+| USB | ✅ | EHCI + UHCI, hub, bellek (`/disk/usb0`), klavye, fare, takma/çıkarma, USB bellekten açılış. H55 kartta denendi |
 | Ses | ✅ | Intel HD Audio (H55 + ALC662, QEMU); WAV ve MP3, Müzik uygulaması, sistem sesleri |
 | Video | ✅ | AVI içinde MJPEG + PCM/MP3; sese eşitlenir. MP4 (H.264), YouTube yok |
 | Bildirimler | ✅ | USB takma/çıkarma, çöken program, ağ kablosu, bellek, sıcaklık: kısa yazı, ses, geçmiş |
@@ -142,7 +128,7 @@ Tarayıcının metin biçimlendirme (kalın, eğik, altı/üstü çizili), liste
 | Thread | ✅ | `pthread.h`: thread, mutex, koşul değişkeni, `__thread`; işlem başına 256 |
 | SMP / Çok çekirdek | ✅ | programlar ve thread'ler bütün çekirdeklerde; kernel kodu yalnızca ilk çekirdekte |
 | TLS / HTTPS | ❌ | Yol haritasında |
-| 64-bit (x86_64) | 🔶 | `make ARCH=x86_64`; QEMU'da açılıyor, gerçek donanımda denenmedi, 64 GB'a kadar RAM |
+| 64-bit (x86_64) | ✅ | `make ARCH=x86_64`; QEMU'da ve H55 + Core i3-540 kartta denendi, 64 GB'a kadar RAM |
 
 ---
 
@@ -1805,6 +1791,17 @@ config remote.telnet yes
 Ayrı bir telnet parolası yoktur: herkes kendi hesabının adı ve parolasıyla girer, kendi yetkileriyle çalışır; sistem işleri `sudo` ister. Parolasız hesap uzaktan giremez.
 Diskte yalnızca parolanın tuzlu özeti durur. Eski sürümden kalan `cfg/login.cfg` artık okunmaz, silebilirsiniz.
 
+**Anahtarla giriş** (betikler için): parola yerine 256 bitlik gizli bir anahtar kullanılır. ZeruX rastgele bir sayı sorar, istemci anahtarla yanıtlar;
+anahtar ağdan geçmez. Oturumun kendisi yine şifresizdir, yalnızca güvendiğiniz ağda kullanın. Anahtarlı imajı kimseye vermeyin.
+
+```bash
+python3 tools/zx.py yeni                          # ~/.zerux/anahtar dosyasını bir kez üretir
+make TELNET_KEY=~/.zerux/anahtar                  # anahtarı imaja koyar, telneti açar
+python3 tools/zx.py 192.168.1.50 "lsusb" "testall"  # komutları çalıştırır, çıktıyı yazar
+```
+
+Geçersiz kılmak için ZeruX'ta `cfg/anahtar/system` dosyasını silin.
+
 `TELNET_LOGIN` ile üretilen imaj masaüstünü parola sormadan açar (`cfg/giris.cfg`); kapatmak için `config login.auto -`.
 İmaj her `make run` ile yeniden oluşturulur. Gerçek makinede ya da `make run-tap` ile doğrudan `telnet <zerux-ip>` kullanılır.
 
@@ -2043,8 +2040,7 @@ zerux/
 ├── web/                        index.html (Aurora test sayfası) · eski web masaüstü kaynakları (imaja konmaz)
 ├── config/                     theme.cfg (imajda /CFG)
 ├── tools/mkfat32.py            FAT32 imaj üretici + otomatik ELF keşfi
-├── BURADA/                     Ekran görüntüleri ve PNG varlıkları
-├── Notlar/                     Geliştirme planları (FAZ1–FAZ6)
+├── docs/                       ABI, yapılacaklar, Firefox planı, ekran görüntüleri
 └── Makefile
 ```
 
@@ -2056,38 +2052,18 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 
 ### Mimari
 
-- **PAE yok** → 4 GB fiziksel bellek tavanı
+- 32 bit sürümde **PAE yok** → 4 GB fiziksel bellek tavanı (64 bitte 64 GB)
 - **Kernel tek çekirdekte** — programlar bütün çekirdeklerde çalışır, sistem çağrıları ilk çekirdekte sıraya girer
 - Shadow buffer statik `1024×768` boyutunda (BSS'te 3 MB); daha büyük çözünürlük için yeniden boyutlandırma gerekir
 
 ### Bellek ve Süreç
 
-- `sys_virtual_free` sanal haritayı kaldırıyor ama **fiziksel frame'i PMM'e iade etmiyor** (kod içinde yorumla belirtilmiş sızıntı)
-- `sys_virtual_protect` her zaman başarı döndürüyor (uygulanmadı)
-- ZXAPI `CreateThread` hâlâ "desteklenmiyor" döner; thread için `pthread.h` kullanılır
-- `SYS_TIME` tarih sorgusu sabit değer döndürüyor (2026/9/5) — RTC'ye bağlanmamış
-- `SYS_ENV` her zaman `-1` döndürüyor
-- **`kthread_create` dönüş adresi kurmuyor** — thread'ler `return` yapamaz, manuel ZOMBIE işaretlemesi gerekir
-
-### ZXAPI
-
-- **Syscall numarası uyuşmazlığı:** `libc/include/syscall.h` doğru numaraları kullanıyor, ancak ZXAPI'nin bir kısmı eski numaralandırmada kalmış:
-
-  | Dosya | Sabit | Değer | Kernel'deki gerçek |
-  |---|---|---:|---|
-  | `api/io/zx_io.c` | `SYS_OPEN` / `SYS_READ` | 6 / 7 | ❌ 6=SPAWN, 7=WAITPID |
-  | `api/process/zx_process.c` | `SYS_SPAWN` / `SYS_WAITPID` | 11 / 12 | ❌ 11=READDIR, 12=PIPE |
-  | `api/network/.../zx_socket.c` | `SYS_READ` | 7 | ❌ 7=WAITPID |
-
-  Bu nedenle `CreateFile()`, `ReadFile()`, `CreateProcess()`, `SocketRecv()` şu an yanlış handler'a gidiyor.
-
-- **`syscall4()`'ün 4. argümanı (ESI) kernel tarafında okunmuyor** — `syscall_handler_c` yalnızca EBX/ECX/EDX kullanıyor, 4. argüman sessizce yok sayılıyor
+- ZXAPI `CreateThread` ve `VirtualProtect` "desteklenmiyor" döner; yerlerine `pthread.h` ve `mprotect` kullanılır
 
 ### Dosya Sistemi
 
-- FAT32: harf eşleştirme yalnızca ASCII (`Ğ` ile `ğ` ayrı addır), dosya tarihleri 1 Ocak 1980, imaj 1 sektör/cluster
+- FAT32: harf eşleştirme yalnızca ASCII (`Ğ` ile `ğ` ayrı addır), imaj 1 sektör/cluster
 - `userfs` düğüm başına 4 KB, toplam 64 düğüm ile sınırlı
-- `SYS_CREAT` yalnızca `/disk/fat0/` kökünde, alt dizinsiz (flat) dosya yaratabiliyor
 
 ### Ağ ve Tarayıcı
 
@@ -2097,7 +2073,6 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 
 ### USB
 
-- Yalnızca QEMU'da sınandı; hızlı hub arkasındaki yavaş aygıtlar (split aktarım) QEMU'da taklit edilemez, gerçek kart ister
 - USB 3 (xHCI) yok; bellekte exFAT ve NTFS okunmaz, yalnızca ilk FAT32 bölümü ve ilk yuva (LUN 0), 512 baytlık sektör
 
 ### FTP ve Shell
@@ -2116,9 +2091,11 @@ Bu bölüm bilinçli olarak dürüst tutulmuştur. Kod okunurken karşılaşıla
 
 ## Yol Haritası
 
-- [ ] ZXAPI syscall numarası uyuşmazlığının düzeltilmesi
+- [x] ZXAPI syscall numarası uyuşmazlığının düzeltilmesi
+- [x] 64 bit sürüm ve gerçek donanımda (H55) tam test
+- [ ] Firefox: gereken Linux arayüzünün hazırlanması ([plan](docs/FIREFOX_PLANI.md))
 - [x] Kullanıcı thread'leri: `pthread.h`, futex, thread'e özel veri
-- [ ] `sys_virtual_free` fiziksel frame iadesi
+- [x] `sys_virtual_free` fiziksel frame iadesi
 - [x] FAT32 uzun dosya adı (LFN) desteği
 - [x] Aurora: chunked transfer-encoding çözücü
 - [ ] TLS/HTTPS katmanı (`ZX_SOCKET_TLS` zaten rezerve)

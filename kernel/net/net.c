@@ -526,6 +526,15 @@ void arp_send_reply(const uint8_t *target_mac, uint32_t target_ip) {
 
 static uint32_t g_ping_target = 0;      /* net_ping()'in yanıt beklediği adres */
 
+/* Bizimle konuşan komşunun MAC'i paketinden de öğrenilir: ARP yayını kaybolabilir (Wi-Fi). Bilinen kaydı başka
+ * bir MAC'e çevirmez; onu yalnızca ARP yapar. */
+static void arp_heard(uint32_t ip, const uint8_t *mac) {
+    uint8_t known[6], a[4] = { (uint8_t)(ip >> 24), (uint8_t)(ip >> 16), (uint8_t)(ip >> 8), (uint8_t)ip };
+    if (!ip || (mac[0] & 1) || ((ip ^ g_local_ip) & g_subnet_mask)) return;
+    if (arp_resolve(a, known)) for (int i = 0; i < 6; i++) if (known[i] != mac[i]) return;
+    arp_learn(ip, mac, true);
+}
+
 void ipv4_receive_from(const ipv4_hdr_t *ipv4, uint32_t len, const uint8_t *src_mac) {
     if (len < sizeof(ipv4_hdr_t)) return;
     uint8_t ihl = (ipv4->ihl_version & 0x0F) * 4;
@@ -588,6 +597,7 @@ void ipv4_receive_from(const ipv4_hdr_t *ipv4, uint32_t len, const uint8_t *src_
         g_net_rx_dropped++;
         return; /* Dropped by Firewall */
     }
+    if (src_mac && dst == g_local_ip) arp_heard(from, src_mac);
     
     if (ipv4->protocol == 1) { /* ICMP */
         icmp_receive(ipv4, (const icmp_hdr_t*)payload, payload_len);

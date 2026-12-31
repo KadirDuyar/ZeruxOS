@@ -253,16 +253,15 @@ static void program(const char *name) {
 
 static void stage_abi(void) { program("abitest"); }
 
-/* systest system'in parolasını, uzak bağlantı ve konsol ayarlarını değiştirip siler: yalnızca yeni kurulumda koşar */
+/* systest system'in parolasını ve konsol ayarını değiştirip siler: yalnızca yeni kurulumda koşar. Açık telnete dokunmaz */
 static void stage_system(void) {
     hesap_t list[HESAP_MAX];
-    struct { const char *path; } cfg[] = { { "/disk/fat0/cfg/uzak.cfg" }, { "/disk/fat0/cfg/console.cfg" } };
-    int own = hesap_list(list, HESAP_MAX) > 1 || hesap_has_password(HESAP_SYSTEM);
-    for (int i = 0; i < 2; i++) {
-        int fd = open(cfg[i].path, O_RDONLY);
-        if (fd >= 0) { own = 1; close(fd); }
+    int fd = open("/disk/fat0/cfg/console.cfg", O_RDONLY);
+    if (fd >= 0) close(fd);
+    if (fd >= 0 || hesap_list(list, HESAP_MAX) > 1 || hesap_has_password(HESAP_SYSTEM) || remote_cfg(REMOTE_FTP) == 1) {
+        skip("sistem testi: bu diskte hesap ya da uzak baglanti ayari var, bozulmasin diye kosulmadi (yeni yazilmis imajda deneyin)");
+        return;
     }
-    if (own) { skip("sistem testi: bu diskte hesap ya da uzak baglanti ayari var, bozulmasin diye kosulmadi (yeni yazilmis imajda deneyin)"); return; }
     program("systest");
 }
 

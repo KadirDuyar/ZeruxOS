@@ -147,10 +147,10 @@ def free_port():
                 pass
 
 
-def make_image(image, fat_lba, build, services):
+def make_image(image, fat_lba, build, services, key=""):
     """İmajın FAT bölümünü bu testin ayar dosyalarıyla yeniden yazar."""
     part = os.path.join(build, os.path.basename(image) + ".fat")      # testler birlikte koşabilir
-    env = dict(os.environ, ZERUX_LOGIN=f"{USER}:{PASSWORD}", ZERUX_SERVICES=services)
+    env = dict(os.environ, ZERUX_LOGIN=f"{USER}:{PASSWORD}", ZERUX_SERVICES=services, ZERUX_KEY=key)
     with open(part + ".log", "w", encoding="utf-8") as log:
         subprocess.run([sys.executable, "tools/mkfat32.py", part], env=env, stdout=log, check=True)
     with open(part, "rb") as src, open(image, "r+b") as dst:
@@ -532,6 +532,40 @@ def is_silent(port, request):
         return True
 
 
+def test_key(rep, port, path):
+    """Anahtarla giriş: istemcisi tools/zx.py"""
+    import zx
+    with open(path, encoding="ascii") as f:
+        key = bytes.fromhex(f.read())
+    t = zx.login(HOST, port, key)
+    if rep.check(t, "anahtar: system parolasiz giriyor"):
+        rep.check("\nsystem\r\n" in t.command("whoami") and key.hex() in t.command("cat /disk/fat0/cfg/anahtar/system"), "anahtar: oturum system'in yetkisiyle")
+        t.close()
+    rep.check(not zx.login(HOST, port, secrets.token_bytes(32)), "anahtar: yanlis anahtar reddedilir")
+    nonces, last = [], ""
+    for reply in ("", None, "0" * 64):                      # boş, önceki sayının doğru yanıtı, uydurma
+        t = Telnet(port)
+        t.expect("login: ")
+        t.send("key:system\r\n")
+        t.expect("challenge: ")
+        nonces.append((t.expect("\n") or "").strip())
+        t.send((last if reply is None else reply) + "\r\n")
+        rep.check(t.expect("Login failed", 10), f"anahtar: {('bos', 'eski', 'uydurma')[len(nonces) - 1]} yanit reddedilir")
+        last = zx.answer(key, "system", nonces[-1])
+        t.close()
+    rep.check(len(set(nonces)) == 3 and all(len(n) == 64 for n in nonces), "anahtar: her denemede yeni sayi")
+    t = Telnet(port)
+    t.expect("login: ")
+    t.send("key:../anahtar/system\r\n")
+    rep.check(t.expect("challenge: "), "anahtar: gecersiz hesap adi da ayni soruyu gorur")
+    t.send("\r\n")
+    rep.check(t.expect("Login failed", 10), "anahtar: gecersiz hesap adi giremez")
+    t.close()
+    r = subprocess.run([sys.executable, "tools/zx.py", f"{HOST}:{port}", "echo bir", "echo iki"], env=dict(os.environ, ZERUX_KEY=path),
+                       capture_output=True, text=True, timeout=60)
+    rep.check(r.returncode == 0 and r.stdout == "bir\niki\n", "anahtar: zx.py komutlari calistirir", repr(r.stdout + r.stderr))
+
+
 def test_log(rep, serial_text, debug_text):
     """Log toplama: kernel -> dosya yolu ve hata özeti (tools/run_logged.py)."""
     is_debug = re.compile(r"\[ *\d+\.\d{3}\] D ")
@@ -553,10 +587,13 @@ def test_log(rep, serial_text, debug_text):
 def main():
     image, fat_lba, build, mem = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     rep = Report(os.path.join(build, "test-net.log"))
+    key = os.path.abspath(os.path.join(build, "test-net.key"))
+    with open(key, "w", encoding="ascii") as f:
+        f.write(secrets.token_hex(32))
     make_image(image, fat_lba, build,
                "telnetd always /disk/fat0/bin/telnetd.elf 23;"
                "httpd never /disk/fat0/bin/httpd.elf 80;"
-               "ftpd always /disk/fat0/bin/ftpd.elf")
+               "ftpd always /disk/fat0/bin/ftpd.elf", key)
 
     telnet_port, ftp_port, data_port, http_port = (free_port() for _ in range(4))
     fwd = "".join(f",hostfwd=tcp:127.0.0.1:{h}-:{g}" for h, g in
@@ -571,7 +608,7 @@ def main():
     try:
         rep.line("[TEST] ZeruX aciliyor...")
         if rep.check(wait_boot(telnet_port, qemu), "acilis: telnet servisi disaridan yanit veriyor", f"bkz. {serial}"):
-            for name, test, ports in (("telnet", test_telnet, (telnet_port,)), ("ftp", test_ftp, (ftp_port, data_port)),
+            for name, test, ports in (("telnet", test_telnet, (telnet_port,)), ("anahtar", test_key, (telnet_port, key)), ("ftp", test_ftp, (ftp_port, data_port)),
                                       ("istemci", test_client, (telnet_port, ftp_port, data_port)),
                                       ("hesap", test_accounts, (telnet_port, ftp_port, data_port)), ("ayar", test_settings, (telnet_port,))):
                 try:

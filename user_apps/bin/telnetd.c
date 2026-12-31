@@ -7,6 +7,8 @@
  * Kullanım:  telnetd [port]              (init başlatır; varsayılan port 23)
  *
  * Giriş: parolası olan bir hesap (hesap.h). Ayarlar > Uzak bağlantı ya da "config remote.telnet" açar.
+ * Parola yerine anahtar: ad olarak "key:<hesap>" yazılır, sorulan sayıya anahtarla hesaplanan yanıt verilir
+ * (hesap_key; istemcisi tools/zx.py). Anahtar ağdan geçmez ama oturumun geri kalanı yine şifresizdir.
  * Oturum o hesabın kimliği ve yetkileriyle sürer. Telnet
  * şifreleme yapmaz: parola ağda açık gider, yalnızca güvenilen ağda kullanılmalıdır.
  *
@@ -425,16 +427,32 @@ static int run_line(const char *line) {
 
 /* ── Oturum ──────────────────────────────────────────────────────────── */
 
+/* Yanıtı program hesaplar: metinler çevrilmez */
+static int key_login(const char *name) {
+    static line_t answer;
+    char nonce[HESAP_NONCE];
+    if (hesap_nonce(nonce) < 0) return 0;
+    out_str("challenge: ");
+    out_str(nonce);
+    out_str("\nresponse: ");
+    return line_read(&answer, 1, 0, LOGIN_TIMEOUT) == L_DONE && hesap_key(name, nonce, answer.buf);
+}
+
 static int do_login(const char *peer, char *who) {
     line_t user, pass;
     for (int i = 0; i < LOGIN_TRIES; i++) {
         out_str(tr("login: "));
         if (line_read(&user, 0, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
-        out_str(tr("password: "));
-        if (line_read(&pass, 1, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
-        int ok = hesap_remote(user.buf, pass.buf);
-        memset(&pass, 0, sizeof(pass));
-        if (ok) { strcpy(who, user.buf); return 1; }        /* hesap adı: en çok 15 harf */
+        int by_key = !strncmp(user.buf, "key:", 4), ok;
+        const char *name = user.buf + (by_key ? 4 : 0);
+        if (by_key) ok = key_login(name);
+        else {
+            out_str(tr("password: "));
+            if (line_read(&pass, 1, 0, LOGIN_TIMEOUT) != L_DONE) return 0;
+            ok = hesap_remote(name, pass.buf);
+            memset(&pass, 0, sizeof(pass));
+        }
+        if (ok) { strcpy(who, name); return 1; }        /* hesap adı: en çok 15 harf */
         printf("[telnetd] %s: failed login (%d/%d)\n", peer, i + 1, LOGIN_TRIES);
         sleep(1000);
         out_str(tr("Login failed (after many attempts, wait a minute).\n"));

@@ -20,6 +20,7 @@
 #define DISKS_DIR "/disk"                /* USB bellekler: /disk/usbN */
 #define VAR_DIR "/disk/fat0/var"
 #define PASS_DIR CFG_DIR "/parola"       /* dosya adı = kullanıcı adı */
+#define KEY_DIR CFG_DIR "/anahtar"       /* uzaktan giriş anahtarları; dosya adı = kullanıcı adı */
 #define USERS_CFG CFG_DIR "/users.cfg"
 
 #define FILE_ALL (ZX_CAP_FILES | ZX_CAP_USERS)      /* standart hesapta USERS düşer: yalnızca kendi dosyaları */
@@ -129,6 +130,7 @@ int sec_path_foreign(const char *user, const char *path, int write) {
     if (!who) who = inside(path, KENV_USERS_DIR);
     if (who && *who) return first_is(who, user) ? 0 : write && first_is(who, KENV_USER) ? 2 : 1;
     if (who) return write || inside(path, PASS_DIR);                       /* klasörlerin kendisi */
+    if (inside(path, KEY_DIR)) return !root;
     if (same(path, USERS_CFG)) return write;
     if (same(path, CFG_DIR "/giris.cfg")) return write && !root ? 2 : 0;
     if (inside(path, DATA_DIR) || inside(path, VAR_DIR)) return !root;     /* var: loglar ve system'in geçici dosyaları */
@@ -151,7 +153,7 @@ uint32_t sec_path_need(const char *path, int write) {
     if (inside(path, VAR_DIR "/log")) return ZX_CAP_USERS;
     const char *cfg = inside(path, CFG_DIR);
     if (cfg && after(cfg, "login")) return ZX_CAP_SECRETS;                 /* eski sürümden kalmış düz parola olabilir */
-    if (inside(path, PASS_DIR) || (write && same(path, USERS_CFG))) return ZX_CAP_ACCOUNT;
+    if (inside(path, PASS_DIR) || inside(path, KEY_DIR) || (write && same(path, USERS_CFG))) return ZX_CAP_ACCOUNT;
     if (write && cfg && same(cfg, "sound.cfg")) return ZX_CAP_SYSFILES | ZX_CAP_SOUND;
     if (write && cfg && (same(cfg, "hostname.cfg") || same(cfg, "console.cfg") || same(cfg, "lang.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_USERS;
     if (write && cfg && same(cfg, "giris.cfg")) return ZX_CAP_ACCOUNT;

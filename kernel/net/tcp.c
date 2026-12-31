@@ -398,6 +398,11 @@ int tcp_connect(int socket_id, uint32_t remote_ip, uint16_t remote_port) {
     return r;
 }
 
+uint32_t tcp_rto(uint32_t rtt_ms) {
+    if (!rtt_ms) return 1000;                /* daha ölçülmedi */
+    return rtt_ms < 100 ? 200 : rtt_ms > 2500 ? 5000 : rtt_ms * 2;
+}
+
 static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags) {
     if (socket_id < 0 || socket_id >= MAX_TCP_SOCKETS) return -1;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
@@ -432,9 +437,7 @@ static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_
         copy_len = (uint32_t)(TCP_TX_BUF_SIZE - sock->tx_inflight_bytes);
     }
     
-    /* Use dynamically calculated RTO if available, else default */
-    if (sock->smoothed_rtt > 0) sock->rto = sock->smoothed_rtt * 2;
-    else sock->rto = 1000;
+    if (!sock->tx_queue_head) sock->rto = tcp_rto(sock->smoothed_rtt);     /* yanıt beklenirken uzamış süre kısaltılmaz */
     
     sock->last_activity_tick = timer_get_uptime_ms();
     
@@ -719,15 +722,8 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                 /* Karn's Algorithm: Ignore retransmitted segments for RTT */
                 if (seg->retry_count == 0) {
                     uint32_t rtt = timer_get_uptime_ms() - seg->send_time;
-                    if (sock->smoothed_rtt == 0) {
-                        sock->smoothed_rtt = rtt;
-                        sock->rto = rtt * 2;
-                    } else {
-                        sock->smoothed_rtt = (sock->smoothed_rtt * 7 + rtt) / 8;
-                        sock->rto = sock->smoothed_rtt * 2;
-                    }
-                    if (sock->rto < 200) sock->rto = 200; /* Min 200ms */
-                    if (sock->rto > 5000) sock->rto = 5000; /* Max 5s */
+                    sock->smoothed_rtt = sock->smoothed_rtt ? (sock->smoothed_rtt * 7 + rtt) / 8 : rtt;
+                    sock->rto = tcp_rto(sock->smoothed_rtt);
                 }
                 
                 sock->tx_inflight_bytes -= seg->len;

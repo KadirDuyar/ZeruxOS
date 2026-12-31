@@ -17,6 +17,7 @@
 #define AUTO_CFG  "/disk/fat0/cfg/giris.cfg"
 #define CONSOLE_CFG "/disk/fat0/cfg/console.cfg"
 #define PASS_DIR  "/disk/fat0/cfg/parola/"
+#define KEY_DIR   "/disk/fat0/cfg/anahtar/"
 #define HOME_DIR  "/disk/fat0/users/"
 #define ROUNDS    8192u                  /* i3'te ~20 ms, QEMU'da birkaç yüz ms */
 #define ROUNDS_MAX 1000000u              /* bozuk dosya girişi kilitlemesin */
@@ -314,10 +315,38 @@ int hesap_remote(const char *ad, const char *parola) {
     return r < 0 ? refuse(parola) : r;                       /* "bekleyin" demek de hesabın var olduğunu söylerdi */
 }
 
+int hesap_nonce(char out[HESAP_NONCE]) {
+    uint8_t raw[(HESAP_NONCE - 1) / 2];
+    if (getrandom_all(raw, sizeof(raw)) < 0) return -1;
+    to_hex(raw, sizeof(raw), out);
+    return 0;
+}
+
+static int read_key(const char *ad, uint8_t key[SHA256_LEN]) {
+    char path[64], text[80];
+    if (!hesap_name_ok(ad)) return -1;
+    snprintf(path, sizeof(path), KEY_DIR "%s", ad);
+    return read_text(path, text, sizeof(text)) > 0 && from_hex(text, key, SHA256_LEN) ? 0 : -1;
+}
+
+int hesap_key(const char *ad, const char *nonce, const char *answer) {
+    char text[ZX_USER_MAX + HESAP_NONCE + 16], got[SHA256_LEN * 2 + 1];
+    uint8_t key[SHA256_LEN], mac[SHA256_LEN];
+    hesap_t h;
+    if (hesap_find(ad, &h) < 0 || !hesap_direct(ad) || read_key(ad, key) < 0 || strlen(answer) != SHA256_LEN * 2) return 0;
+    int n = snprintf(text, sizeof(text), "zerux-telnet:%s:%s", ad, nonce), diff = 0;
+    hmac_sha256(key, sizeof(key), text, (uint32_t)n, mac);
+    to_hex(mac, SHA256_LEN, got);
+    memset(key, 0, sizeof(key));
+    for (int i = 0; i < SHA256_LEN * 2; i++) diff |= got[i] ^ answer[i];
+    return diff == 0;
+}
+
 int hesap_remote_ready(int admin) {
     hesap_t list[HESAP_MAX];
+    uint8_t key[SHA256_LEN];
     int n = hesap_list(list, HESAP_MAX), ready = 0;
-    for (int i = 0; i < n; i++) ready |= (!admin || list[i].rol != ROL_KULLANICI) && hesap_has_password(list[i].ad);
+    for (int i = 0; i < n; i++) ready |= (!admin || list[i].rol != ROL_KULLANICI) && (hesap_has_password(list[i].ad) || (!admin && read_key(list[i].ad, key) == 0));      /* anahtar yalnızca telnet içindir */
     return ready;
 }
 

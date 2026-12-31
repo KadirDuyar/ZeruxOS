@@ -1356,7 +1356,7 @@ clang'a 64 bit hedef verilerek ölçüldü: 88 kernel ve 99 kullanıcı kaynağ�
 - [x] ★★ Firefox'un 16 GB'lık boş ayırması (`PROT_NONE`) için söz tablosu değil bölge listesi gerekir: sayfa başına 8 baytla 32 MB tablo tutardı (durak D, `mmap` ile) _(2026-12-29: `kernel/mm/region.c`; 19 GB ayırmak 1 MB'tan az RAM harcıyor)_
 - [x] ★★ SSE'yi programlara açmak: kernel yazmaçları artık saklıyor (`fxsave`, testi var), derleme hâlâ `-mno-sse` _(2026-12-28: 64 bit programlar
       SSE2 ile derlenir; kernel ve 32 bit programlar kullanmaz)_
-- [ ] ★ SSE hatası (#XM, sıfıra bölme) QEMU'da üretilemiyor, `systest` orada "[SKIP]" yazar: H55'te `systest` çalıştırılıp bakılmalı
+- [x] ★ SSE hatası (#XM, sıfıra bölme) QEMU'da üretilemiyor, `systest` orada "[SKIP]" yazar: H55'te `systest` çalıştırılıp bakılmalı _(2026-12-31: kartta #XM üretildi, sınama geçti)_
 - [x] ★★ `cc` yalnızca 32 bit kod üretiyor, 64 bit imajda yok (`Belgeler` içindeki örnek `.c` dosyaları yine duruyor) _(2026-12-29: `-m32` ve `-m64`; iki sistemde üretilen dosyalar bayt bayt aynı)_
 - [x] ★★ Program alanı 3 GB (512 GB'ın hemen üstünde); Firefox için bütün 47 bitlik alan gerekecek (durak D) _(2026-12-29: `mmap` 1 TB – 128 TB arasını kullanır; program, heap ve yığın yine 3 GB'lık alanda)_
 - Kazanç: 6 GB RAM'in tamamı ve NX. i3-540 64 bittir. Sıra: 1. adım hemen başlayabilir; 3. adım görevleri çekirdeklere dağıtmaktan
@@ -1670,7 +1670,7 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
 - [x] Kopup geri gelen sistem belleği `/disk/fat0` olarak yeniden bağlanır; o sırada açık dosyalar hata alır
 - [x] Okunamayan disk "dosya yok" yerine "Input/output error" gösterir
 - [x] `make test DISK=usb`: bütün kernel testleri USB bellekten açılan sistemde
-- [ ] Bunları H55'te denemek (`testall` içindeki "usb-hata" grubu)
+- [x] Bunları H55'te denemek (`testall` içindeki "usb-hata" grubu) _(2026-12-31: kartta 7/7 geçti)_
 - [x] Disk tamamen koptuğunda son günlük satırlarını ekranda gösterecek bir yol (reset çalışmadığı için) _(2026-12-29: uyarı ekranının altında son günlük satırları; Esc masaüstüne döner)_
 - [x] Kökteki 15 PNG tek klasöre alındı: `/disk/fat0/images` (kendi duvar kağıdın için artık `images/wallpaper.jpg`)
 
@@ -1706,3 +1706,21 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
 - [x] ★★★ Thread'li program bitince belleği, thread kayıtları toplanana dek (0,1 saniyeye kadar) askıda kalabiliyordu; hemen ardından açılan program
       64 MB'lık makinede yer bulamıyordu. Artık program toplanınca hemen döner ("threadtest": islem)
 - [x] ★★ Kernel biten thread'lerin yığınlarını hiç geri vermiyordu (256 thread'den sonra 6 MB); artık en çok 32 boş yığın tutar
+
+## 51. Kartta uzaktan deneme (2026-12-31)
+
+- [x] ★★ Anahtarla telnet girişi (`tools/zx.py`, `make TELNET_KEY=dosya`): betikler parolasız komut çalıştırır, anahtar ağdan geçmez
+- [x] ★★★ TCP, yanıt 0,4 saniye gelmeyince bağlantıyı kapatıyordu (yineleme süresinin alt sınırı uygulanmıyordu); H55'te telnet testin ortasında koptu.
+      En kısa süre 200 ms, 8 yineleme (yaklaşık 100 sn) oldu; komşunun adresi artık gelen paketten de öğreniliyor.
+      Kartta doğrulandı: 9 dakikalık `testall` telnet üzerinden kopmadan bitti
+- [ ] ★★ H55'te USB bellekten okuma 641 KB/sn, yazma 276 KB/sn: çok yavaş, sebebi bulunmalı. 480x270 video bu yüzden de saniyede ancak 24 kare açılıyor.
+      Aynı bellek Mint'te 16 MB/sn. Ölçüm ("usb-hiz"): 64 KB'lık okuma 20 ms, yani tam bir zaman dilimi sürüyor
+- [ ] ★★★ Kernel, seri portu olmayan kartta da port var sayıyordu: boş port hep "veri geldi" der, konsol görevi hiç uyumaz, uyuyan herkes 20 ms
+      bekler. USB yavaşlığının beklenen sebebi. Port artık açılışta sınanıyor ("seri" testi) _(kartta doğrulanacak)_
+- [x] ★★★ H55'te ilk tam `testall` (2026-12-31, 561 sn): 1170 geçti, 2 kaldı. "disk-ortak" ve "usb-hata" geçti; koşudan önceki bellek Mint'te `fsck` ile
+      sağlam çıktı (bir koşu; sonraki denemelerde de bakılacak)
+- [ ] ★ Kalan iki hata aynı sınamadan: parola süresi ölçümüne araya giren görev karışıyordu; artık üç ölçümün en kısası alınıyor _(kartta doğrulanacak)_
+- [ ] ★★ H55'te video takılıyor, sesi bozuluyordu: ses çalma anında diskten okunuyordu, aygıtta 150 ms'lik yedek var. Artık ayrı bir thread
+      dosyanın sıradaki 1 MB'ını bellekte hazır tutuyor (`apps/video/onden.c`) _(kartta doğrulanacak)_
+- [x] ★★ README yenilendi: yeni ekran görüntüleri (`docs/ekran/`), H55 sonuçları, artık geçersiz olan sınırlamalar çıkarıldı (2026-12-31)
+- [x] Karta gidecek imaj QEMU'da kart gibi sınandı (USB'den açılış, seri portsuz, anahtarlı telnet): `testall` 1176 geçti, 0 kaldı

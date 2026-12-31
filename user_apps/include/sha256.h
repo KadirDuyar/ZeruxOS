@@ -19,6 +19,9 @@ void sha256_init(sha256_t *c);
 void sha256_add(sha256_t *c, const void *data, uint32_t n);
 void sha256_end(sha256_t *c, uint8_t out[SHA256_LEN]);
 
+/* HMAC-SHA256: anahtarı bilenin data için hesaplayabildiği özet */
+void hmac_sha256(const void *key, uint32_t key_len, const void *data, uint32_t n, uint8_t out[SHA256_LEN]);
+
 /* Paroladan yavaş hesaplanan özet: dosyayı ele geçiren her denemede rounds kadar iş yapar */
 void pbkdf2_sha256(const char *pass, const uint8_t *salt, uint32_t salt_len, uint32_t rounds, uint8_t out[SHA256_LEN]);
 

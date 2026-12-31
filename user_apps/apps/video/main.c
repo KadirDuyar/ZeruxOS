@@ -19,6 +19,7 @@
 #include "errno.h"
 #include "files.h"
 #include "lang.h"
+#include "onden.h"
 #include "ses.h"
 #include "stdio.h"
 #include "stdlib.h"
@@ -106,6 +107,7 @@ static void pause(int on) {
 
 static void video_close(void) {
     ses_stop();
+    onden_stop();
     avi_close(&g_avi);
     image_drop();
     free(g_buf);
@@ -128,6 +130,7 @@ static int video_open(const char *path) {
         video_close();
         return r;
     }
+    onden_start(g_avi.fd, g_avi.size);
     g_error[0] = '\0';
     g_open = 1;
     g_paused = g_half = 0;
@@ -478,6 +481,7 @@ static int self_test(void) {
     struct zx_rect box = place(320, 100), tall = place(100, 320);
     app_check(box.h == 100 && box.w == 133 && box.x == 93 && tall.w == 100 && tall.h == 75 && tall.y == 122, "video: en boy orani korunur");
     video_close();
+    app_check(test_ahead(path), "video: onden okuma: veri bellekten ve dogru gelir, birakilinca diskten");
     app_check(test_damage(path), "video: bozuk ve yarim dosyalar cokertmez");
     int fd = creat(path);
     if (fd >= 0) { write(fd, "\0\0\0 ftypisom", 12); close(fd); }

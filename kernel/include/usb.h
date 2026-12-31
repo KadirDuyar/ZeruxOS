@@ -243,6 +243,9 @@ int  usb_intr_open(usb_device_t *dev, const usb_ep_t *ep, usb_intr_fn fn, void *
 /* done(ctx) != 0 olana kadar bekler: 0 | USB_TIMEOUT | USB_GONE. Önce sırasını vererek, 30 ms sonra uyuyarak */
 int  usb_wait(int (*done)(void *ctx), void *ctx, const usb_device_t *dev, uint32_t ms);
 
+extern uint64_t g_usb_ack_ns;            /* ölçüm sayaçları */
+extern uint32_t g_usb_yields;
+
 /* Kök port ve hub portu ortak: bağlantı durumuna göre cihazı tanır ya da kaldırır */
 void usb_port_update(usb_hc_t *hc, usb_device_t *parent, uint8_t port, int connected, int changed, uint32_t *failed);
 

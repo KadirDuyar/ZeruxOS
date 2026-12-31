@@ -1964,9 +1964,10 @@ int main(int argc, char **argv) {
     }
 
     /* Uzak bağlantı kapalı gelir; hesaba parola koyup açınca init servisi başlatır */
-    check(remote_cfg(REMOTE_TELNET) < 0 && !remote_running(REMOTE_TELNET) && dial(23) < 0, "uzak: telnet kendiliginden acik degil");
-    check(!hesap_remote_ready(0) && remote_set(REMOTE_TELNET, 1, hesap_remote_ready(0)) && remote_cfg(REMOTE_TELNET) < 0, "uzak: parolali hesap yokken acilmaz");
-    int remote = hesap_password(g_user, g_password) == 0 && !remote_set(REMOTE_TELNET, 1, hesap_remote_ready(1));
+    int kept = remote_cfg(REMOTE_TELNET) == 1;             /* anahtarlı imaj: testi başlatan oturum telnetten olabilir, açık kalır */
+    if (!kept) check(remote_cfg(REMOTE_TELNET) < 0 && !remote_running(REMOTE_TELNET) && dial(23) < 0, "uzak: telnet kendiliginden acik degil");
+    if (!kept) check(!hesap_remote_ready(0) && remote_set(REMOTE_TELNET, 1, hesap_remote_ready(0)) && remote_cfg(REMOTE_TELNET) < 0, "uzak: parolali hesap yokken acilmaz");
+    int remote = hesap_password(g_user, g_password) == 0 && (kept || !remote_set(REMOTE_TELNET, 1, hesap_remote_ready(1)));
     int port = dial_wait(23);
     if (port >= 0) close(port);
     check(remote && port >= 0, "uzak: acilinca telnetd basladi");
@@ -1989,12 +1990,14 @@ int main(int argc, char **argv) {
         test_ftp_client();
         test_telnet();
     }
-    int left = tn_open();                                  /* girişte bekleyen oturum da kapanmalı */
-    remote = !remote_set(REMOTE_TELNET, 0, 0);
-    for (int i = 0; i < 50 && remote_running(REMOTE_TELNET); i++) sleep(100);
-    check(remote && left >= 0 && !remote_running(REMOTE_TELNET) && dial(23) < 0, "uzak: kapatinca servis ve acik oturumlar biter");
-    if (left >= 0) close(left);
-    unlink("/disk/fat0/cfg/uzak.cfg");
+    if (!kept) {
+        int left = tn_open();                              /* girişte bekleyen oturum da kapanmalı */
+        remote = !remote_set(REMOTE_TELNET, 0, 0);
+        for (int i = 0; i < 50 && remote_running(REMOTE_TELNET); i++) sleep(100);
+        check(remote && left >= 0 && !remote_running(REMOTE_TELNET) && dial(23) < 0, "uzak: kapatinca servis ve acik oturumlar biter");
+        if (left >= 0) close(left);
+        unlink("/disk/fat0/cfg/uzak.cfg");
+    }
     check(hesap_password(g_user, "") == 0, "uzak: sinama parolasi kaldirildi");
 
     printf("=== SONUC: %d/%d sistem testi basarili ===\n", g_pass, g_pass + g_fail);

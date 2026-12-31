@@ -66,7 +66,7 @@
  * =============================================================================
  */
 #define SERIAL_OK           0     /* İşlem başarılı */
-#define SERIAL_ERR_LOOPBACK (-1)  /* Loopback test başarısız — UART bulunamadı */
+#define SERIAL_ERR_NONE     (-1)  /* UART yok: çıktı yalnızca dmesg halkasına gider, girdi hiç gelmez */
 
 /* =============================================================================
  * Public API
@@ -82,15 +82,17 @@
  *   3. 8N1 formatını ayarlar: 8 data bit, parity yok, 1 stop bit
  *   4. FIFO'yu etkinleştirir ve sıfırlar
  *   5. Modem control register'ını ayarlar (DTR, RTS, OUT2)
- *   6. Loopback test yapar — UART'ın gerçekten var olduğunu doğrular
- *   7. Normal operasyon moduna geçer
+ * Önce portun gerçekten var olduğuna bakar (serial_probe).
  *
- * @return SERIAL_OK başarılı, SERIAL_ERR_LOOPBACK loopback test başarısız
+ * @return SERIAL_OK | SERIAL_ERR_NONE
  *
  * ÇAĞRI: kernel_main()'in en başında, VGA init'ten önce çağrılmalıdır.
  * Böylece VGA başlamadan önce bile debug mesajları alınabilir.
  */
 int serial_init(void);
+
+/* Bu adreste UART var mı? */
+int serial_probe(uint16_t base);
 
 /**
  * serial_putchar() — Tek bir ASCII karakteri gönderir.

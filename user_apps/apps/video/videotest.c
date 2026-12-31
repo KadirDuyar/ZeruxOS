@@ -7,6 +7,7 @@
  */
 #include "videotest.h"
 #include "avi.h"
+#include "onden.h"
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
@@ -114,6 +115,32 @@ static int walk(const char *path) {
             avi_ms(&a, i);
         }
     avi_close(&a);
+    return ok;
+}
+
+/* Dosya, hazırlandıktan sonra diskte değiştirilir: eski bayt gelirse bellekten okunmuştur */
+int test_ahead(const char *path) {
+    enum { SIZE = 200000 };
+    uint8_t *data = malloc(SIZE), got[1000], other = 0xEE;
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC), ok = data && fd >= 0;
+    for (int i = 0; ok && i < SIZE; i++) data[i] = (uint8_t)(i * 7 + (i >> 8));
+    ok = ok && write(fd, data, SIZE) == SIZE;
+    if (ok) {
+        onden_start(fd, SIZE);
+        for (int i = 0; onden_ready() < SIZE && i < 1000; i++) sleep(10);
+        ok = onden_ready() >= SIZE;
+        for (uint32_t at = 0; ok && at < SIZE; ) {
+            int r = onden_read(fd, got, sizeof(got), at);
+            ok = r > 0 && r <= (int)sizeof(got) && !memcmp(got, data + at, r);
+            at += (uint32_t)r;
+        }
+        ok = ok && data[150000] != other && pwrite(fd, &other, 1, 150000) == 1;
+        ok = ok && onden_read(fd, got, 1, 150000) == 1 && got[0] == data[150000];
+        onden_stop();
+        ok = ok && onden_read(fd, got, 1, 150000) == 1 && got[0] == other && onden_read(fd, got, 1, SIZE) == 0;
+    }
+    if (fd >= 0) close(fd);
+    free(data);
     return ok;
 }
 

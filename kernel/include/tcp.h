@@ -175,4 +175,8 @@ void tcp_timer_poll(void);
 void tcp_destroy_socket(tcp_socket_t *sock);
 void tcp_send_segment(tcp_socket_t *sock, uint32_t seq, uint8_t flags, const uint8_t *data, uint16_t data_len);
 
+/* Yanıt bu süre gelmezse segment yeniden yollanır; her yinelemede iki katına çıkar */
+uint32_t tcp_rto(uint32_t rtt_ms);
+#define TCP_RETRIES 8                        /* en kısa sürede (200 ms) bile bağlantı yaklaşık 100 sn beklenir */
+
 #endif /* TCP_H */

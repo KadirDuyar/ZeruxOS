@@ -7,6 +7,7 @@
  * sona taranır.
  */
 #include "avi.h"
+#include "onden.h"
 #include "stdlib.h"
 #include "string.h"
 #include "syscall.h"
@@ -41,7 +42,7 @@ static int read_at(const avi_t *a, uint32_t at, void *buf, uint32_t n) {
     uint32_t got = 0;
     if (at > a->size || n > a->size - at) return -1;
     while (got < n) {
-        int r = pread(a->fd, (uint8_t *)buf + got, (int)(n - got), (long)(at + got));
+        int r = onden_read(a->fd, (uint8_t *)buf + got, n - got, at + got);
         if (r <= 0) return -1;
         got += (uint32_t)r;
     }

@@ -68,20 +68,32 @@ static void hmac_end(sha256_t *in, const sha256_t *outer, uint8_t out[SHA256_LEN
     sha256_end(&o, out);
 }
 
-void pbkdf2_sha256(const char *pass, const uint8_t *salt, uint32_t salt_len, uint32_t rounds, uint8_t out[SHA256_LEN]) {
-    static const uint8_t first[4] = { 0, 0, 0, 1 };
-    uint8_t key[64], u[SHA256_LEN];
-    sha256_t inner, outer, c;
-    uint32_t n = (uint32_t)strlen(pass);
+static void hmac_start(const void *pass, uint32_t n, sha256_t *inner, sha256_t *outer) {
+    uint8_t key[64];
+    sha256_t c;
     memset(key, 0, sizeof(key));
     if (n > 64) { sha256_init(&c); sha256_add(&c, pass, n); sha256_end(&c, key); }
     else memcpy(key, pass, (int)n);
     for (int i = 0; i < 64; i++) key[i] ^= 0x36;
-    sha256_init(&inner);
-    sha256_add(&inner, key, 64);
+    sha256_init(inner);
+    sha256_add(inner, key, 64);
     for (int i = 0; i < 64; i++) key[i] ^= 0x36 ^ 0x5C;
-    sha256_init(&outer);
-    sha256_add(&outer, key, 64);
+    sha256_init(outer);
+    sha256_add(outer, key, 64);
+}
+
+void hmac_sha256(const void *key, uint32_t key_len, const void *data, uint32_t n, uint8_t out[SHA256_LEN]) {
+    sha256_t inner, outer;
+    hmac_start(key, key_len, &inner, &outer);
+    sha256_add(&inner, data, n);
+    hmac_end(&inner, &outer, out);
+}
+
+void pbkdf2_sha256(const char *pass, const uint8_t *salt, uint32_t salt_len, uint32_t rounds, uint8_t out[SHA256_LEN]) {
+    static const uint8_t first[4] = { 0, 0, 0, 1 };
+    uint8_t u[SHA256_LEN];
+    sha256_t inner, outer, c;
+    hmac_start(pass, (uint32_t)strlen(pass), &inner, &outer);
 
     c = inner;
     sha256_add(&c, salt, salt_len);

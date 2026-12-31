@@ -1114,6 +1114,38 @@ static void test_disk_shared(void) {
     if (back) kfree(back);
 }
 
+/* Portu olmayan adres "var" sayılırsa konsol görevi hiç uyumaz */
+static void test_serial(void) {
+    check(!serial_probe(0x2E8), "bos adreste seri port bulunmaz");
+    if (serial_probe(SERIAL_COM1_BASE)) note("COM1 var");
+    else check(!serial_has_char(), "seri port yokken girdi de yok");
+}
+
+/* USB belleğin ham hızı: gerçek kartta yavaşlığın veride mi komutta mı olduğunu gösterir. Sınır koymaz */
+static void test_usb_speed(void) {
+    static const uint32_t SIZE[] = { 1, 8, 32, 128 };
+    blk_dev_t *disk = disk_system();
+    if (!usb_msc_device(disk)) { note("sistem diski USB bellek degil, atlandi"); return; }
+    uint8_t *buf = kmalloc(128 * 512);
+    if (!check(buf != NULL, "tampon")) return;
+    bool ok = true;
+    for (int s = 0; s < 4; s++) {
+        uint64_t t0 = timer_get_ns(), ack = g_usb_ack_ns, worst = 0;
+        uint32_t yields = g_usb_yields;
+        for (uint32_t i = 0; i < 20 && ok; i++) {
+            uint64_t t = timer_get_ns();
+            ok = blk_read(disk, 2048 + i * SIZE[s], SIZE[s], buf) == 0;
+            t = timer_get_ns() - t;
+            if (t > worst) worst = t;
+        }
+        serial_printf("       %u KB okuma: ortalama %u us, en uzun %u us; onay beklemesi %u us, islemciyi birakma %u\n", (SIZE[s] + 1) / 2,
+                      (uint32_t)((uint32_t)((timer_get_ns() - t0) >> 10) / 20u * 1024u / 1000u), (uint32_t)(worst >> 10) * 1024u / 1000u,
+                      (uint32_t)((g_usb_ack_ns - ack) >> 10) / 20u * 1024u / 1000u, (g_usb_yields - yields) / 20u);
+    }
+    check(ok, "80 ham okuma");
+    kfree(buf);
+}
+
 /* Bilerek bozar: denetleyicinin onayı kaybolur, sonra belleğin portu sıfırlanır. Sistem diski USB değilse atlanır */
 static void test_usb_recovery(void) {
     blk_dev_t *disk = disk_system();
@@ -1458,6 +1490,8 @@ static void test_tcp(void) {
         tcp_close(s);
     }
     check(ok == ECHO_CONNS, "24 ardisik loopback baglantisi");
+    check(tcp_rto(0) == 1000 && tcp_rto(1) == 200 && tcp_rto(10) == 200 && tcp_rto(300) == 600 && tcp_rto(9000) == 5000 && (tcp_rto(10) << TCP_RETRIES) > 50000,
+          "yeniden yollama suresi: en az 200 ms, kisa ag kesintisi baglantiyi bitirmez");
 
     int s = tcp_socket_open();
     bool good = s >= 0 && tcp_connect(s, LOOPBACK, ECHO_PORT) == 0;
@@ -2186,6 +2220,9 @@ static void test_security(void) {
           sec_path_need(SCFG "users.cfg", 1) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "Users.cfg", 1) == 1 && !sec_path_need(SCFG "users.cfg", 0) &&
           !sec_path_need(SCFG "lang.cfg", 0) && sec_path_need(SCFG "lang.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_USERS) && !sec_path_need(SCFG "lang/tr.txt", 0) && sec_path_need(SCFG "lang/tr.txt", 1) == ZX_CAP_SYSFILES && sec_path_need(SCFG "language.cfg", 0),
           "parola ve hesap dosyalari");
+    check(sec_path_need(SCFG "anahtar/system", 0) == ZX_CAP_ACCOUNT && sec_path_need(SCFG "Anahtar", 1) == ZX_CAP_ACCOUNT && sec_path_foreign("ali", SCFG "anahtar/system", 0) == 1 &&
+          sec_path_foreign("ali", SCFG "anahtar/ali", 0) == 1 && sec_path_foreign("ali", SCFG "ANAHTAR/ali", 1) == 1 && !sec_path_foreign(KENV_USER, SCFG "anahtar/system", 1),
+          "uzaktan giris anahtarlarini yalnizca system okur ve yazar");
     check(sec_path_need(SCFG "uzak.cfg", 1) == (ZX_CAP_SYSFILES | ZX_CAP_NETWORK) && !sec_path_need(SCFG "uzak.cfg", 0) && sec_path_need(SCFG "giris.cfg", 1) == ZX_CAP_ACCOUNT &&
           sec_path_foreign("ali", SCFG "GIRIS.CFG", 1) == 2 && !sec_path_foreign("ali", SCFG "giris.cfg", 0) && !sec_path_foreign(KENV_USER, SCFG "giris.cfg", 1),
           "uzak baglanti ve otomatik giris dosyalari");
@@ -2343,6 +2380,8 @@ static const test_group_t g_groups[] = {
     { "png",      test_png      },
     { "grafik",   test_gfx      },
     { "disk-ortak", test_disk_shared },
+    { "seri",     test_serial },
+    { "usb-hiz",  test_usb_speed },
     { "usb-hata", test_usb_recovery },   /* sonda: basarisiz olursa otekileri etkilemesin */
 };
 

@@ -377,6 +377,8 @@ static int self_test(void) {
     sha256_end(&c, d);
     ok = ok && HEXED("27dd1f61b867b6a0f6e9d8a41c43231de52107e53ae424de8f847b821db4b711");
     app_check(ok, "config: SHA-256 bilinen ozetler");
+    hmac_sha256("Jefe", 4, "what do ya want for nothing?", 28, d);      /* RFC 4231, 2. örnek */
+    ok = ok && d[0] == 0x5b && d[1] == 0xdc && d[2] == 0xc1 && d[31] == 0x43 && d[30] == 0x38;
     pbkdf2_sha256("password", (const uint8_t *)"salt", 4, 2, d);
     ok = HEXED("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
     pbkdf2_sha256("passwordPASSWORDpassword", (const uint8_t *)"saltSALTsaltSALTsaltSALTsaltSALTsalt", 36, 4096, d);
@@ -409,11 +411,18 @@ static int self_test(void) {
               "hesap: system parolasiz kalamaz; parolali yonetici varken dogrudan acilmaz");
     app_check(run_as("sinama-a", "standart") == 0 && hesap_check("sinama-a", "yeni parola"), "hesap: standart hesabin sinirlari");
     app_check(run_as("sinama-b", "yonetici") == 0, "hesap: yonetici yalnizca sudo ile");
-    int t0 = uptime_ms(), t1;
-    hesap_check("sinama-a", "x");
-    t1 = uptime_ms();
-    ok = !hesap_remote("olmayan", "x") && !hesap_remote(HESAP_SYSTEM, "x");
-    app_check(ok && (uptime_ms() - t1) >= (t1 - t0), "hesap: olmayan hesabin reddi de parola hesabi kadar surer");
+    int real = 1 << 30, fake = 1 << 30;                      /* en kısası: araya giren görev ölçümü bozmasın */
+    ok = 1;
+    for (int i = 0; i < 3; i++) {
+        int t0 = uptime_ms(), t1, t2;
+        hesap_check("sinama-a", "x");
+        t1 = uptime_ms();
+        ok = !hesap_remote("olmayan", "x") && !hesap_remote(HESAP_SYSTEM, "x") && ok;
+        t2 = uptime_ms();
+        if (t1 - t0 < real) real = t1 - t0;
+        if (t2 - t1 < fake) fake = t2 - t1;
+    }
+    app_check(ok && fake >= real, "hesap: olmayan hesabin reddi de parola hesabi kadar surer");
     ok = 1;
     for (int i = 0; i < 5; i++) ok = hesap_try("sinama-a", "x") == 0 && ok;
     ok = ok && hesap_try("sinama-a", "yeni parola") < 0;

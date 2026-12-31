@@ -250,6 +250,23 @@ def test_firewall(rep, ip):
         server.server_close()
 
 
+def test_outage(rep):
+    """Kablo ya da Wi-Fi birkaç saniye kesilince açık telnet oturumu sürer. ZeruX o sırada veri yollamaktadır"""
+    t = Telnet(23)
+    if not rep.check(t.login(PASSWORD), "kesinti: telnet oturumu"):
+        return
+    t.send("ping 127.0.0.1 8\r\n")                # saniyede bir satır
+    t.expect("icmp_seq=1 ")
+    subprocess.run(["ip", "link", "set", "tap0", "down"], check=True)
+    time.sleep(4)
+    subprocess.run(["ip", "link", "set", "tap0", "up"], check=True)
+    out = t.expect("8 received", 20)
+    rep.check(out and all(f"icmp_seq={i} " in out for i in range(2, 9)), "kesinti: 4 saniyelik kopmada oturum kapanmiyor, cikti eksiksiz", repr((out or t.text)[-300:]))
+    t.expect("zerux:/# ")
+    rep.check("\nyasiyor\r\n" in t.command("echo yasiyor"), "kesinti: oturum komut calistirmayi surduruyor")
+    t.close()
+
+
 def test_persistence(rep, ip, qemu, start_qemu):
     """Kurallar yeniden başlatınca sürüyor mu? Dönüş: çalışan son QEMU"""
     def reopen():
@@ -375,7 +392,7 @@ def main():
                          ("ftp", lambda: test_net.test_ftp(rep, 2121, test_net.FTP_DATA_PORT)),
                          ("ftp", lambda: test_curl_ftp(rep, ip, build)),
                          ("istemci", lambda: test_net.test_client(rep, 23, 2121, test_net.FTP_DATA_PORT)),
-                         ("dns", lambda: test_dns(rep)), ("guvenlik duvari", lambda: test_firewall(rep, ip)))
+                         ("dns", lambda: test_dns(rep)), ("kesinti", lambda: test_outage(rep)), ("guvenlik duvari", lambda: test_firewall(rep, ip)))
                 for name, test in tests:
                     try:
                         test()

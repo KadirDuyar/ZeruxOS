@@ -172,10 +172,11 @@ void kernel_main(boot_info_t *boot_info) {
     for (uint8_t *p = __bss_start; p < __bss_end; p++) *p = 0;
 
     klog_init();
-    serial_init();
+    int serial = serial_init();
     serial_printf("\nZeruX %s (built %s %s) - %s kernel %u KB\n",
                   ZERUX_VERSION, __DATE__, __TIME__, ARCH_NAME,
                   (uint32_t)(_kernel_end - _kernel_start) / 1024);
+    if (serial != SERIAL_OK) kinfo("serial", "no serial port; messages go to dmesg and the log files only");
 
     /* 1. CPU tabloları ve bellek */
     gdt_init();

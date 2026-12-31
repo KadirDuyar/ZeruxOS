@@ -158,11 +158,21 @@ static void serial_wait_tx(void) {
  *  5. FCR → FIFO'yu etkinleştir ve sıfırla
  *     Başlangıçta temiz bir buffer ile başla
  */
+/* Portu olmayan kartta her yazmaç 0xFF okunur: "veri geldi" biti hep 1 görünür, konsol görevi hiç uyumaz ve
+ * uyuyan herkesi bir zaman dilimi (20 ms) bekletirdi (H55). Yazdığını geri veren SCR yazmacı ayırt eder. */
+int serial_probe(uint16_t base) {
+    outb(base + UART_SCR, 0x5A);
+    if (inb(base + UART_SCR) != 0x5A) return 0;
+    outb(base + UART_SCR, 0xA5);
+    return inb(base + UART_SCR) == 0xA5 && inb(base + UART_LSR) != 0xFF;
+}
+
 int serial_init(void) {
     com_base             = SERIAL_COM1_BASE;  /* 0x3F8 = COM1 */
-    com_ready            = 1;
+    com_ready            = serial_probe(com_base);
     s_uart_output_enabled = 1;
-    
+    if (!com_ready) return SERIAL_ERR_NONE;
+
     outb(com_base + UART_IER, 0x00);    /* Disable all interrupts */
     outb(com_base + UART_LCR, 0x80);    /* Enable DLAB (set baud rate divisor) */
     outb(com_base + 0, 0x03);           /* Set divisor to 3 (lo byte) 38400 baud */

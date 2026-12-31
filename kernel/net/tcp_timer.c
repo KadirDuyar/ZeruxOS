@@ -24,7 +24,7 @@ static void tcp_timer_retransmit(tcp_socket_t *sock, uint32_t current_ms) {
     
     while (seg && sock->active) {
         if (current_ms - seg->send_time >= sock->rto) {
-            if (seg->retry_count >= 5) {
+            if (seg->retry_count >= TCP_RETRIES) {
                 /* Max retries reached, kill socket */
                 tcp_send_segment(sock, sock->snd_nxt, TCP_RST, NULL, 0);
                 tcp_destroy_socket(sock);

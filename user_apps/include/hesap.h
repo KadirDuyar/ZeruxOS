@@ -7,6 +7,8 @@
  *   /disk/fat0/cfg/users.cfg      satır başına "ad tür"; herkes okur, yönetici yazar
  *   /disk/fat0/cfg/parola/<ad>    "1 <tur> <tuz> <özet>" (PBKDF2-HMAC-SHA256); yalnızca system okur ve
  *                                 yazar. Dosya yoksa hesap parolasızdır
+ *   /disk/fat0/cfg/anahtar/<ad>   uzaktan giriş anahtarı (64 onaltılık hane); yalnızca system okur ve yazar.
+ *                                 İmaja "make TELNET_KEY=dosya" koyar, dosya silinince geçersizdir
  *   /disk/fat0/users/<ad>         ev klasörü
  *
  * Türler: system (tek, silinemez), yonetici, kullanici. Yönetici ile standart hesabın oturumu aynı, dar
@@ -65,6 +67,10 @@ int         hesap_direct(const char *ad);
 
 /* Uzaktan giriş (telnetd, ftpd). Parolasız hesap giremez */
 int         hesap_remote(const char *ad, const char *parola);         /* 1 | 0: neden girilemediğini söylemez */
+#define HESAP_NONCE 65                   /* 64 onaltılık hane + '\0' */
+int         hesap_nonce(char out[HESAP_NONCE]);              /* her giriş denemesine yeni sayı: 0 | -1 */
+/* Anahtarla giriş: answer = HMAC-SHA256(anahtar, "zerux-telnet:<ad>:<nonce>"), onaltılık. Anahtar ağdan geçmez. 1 | 0 */
+int         hesap_key(const char *ad, const char *nonce, const char *answer);
 int         hesap_remote_ready(int admin);                   /* girebilecek hesap var mı (admin: yönetici türünde) */
 
 /* cfg/giris.cfg: "OTOMATIK=ad": açılışta parola sorulmadan açılan oturum. Yalnızca system yazar */

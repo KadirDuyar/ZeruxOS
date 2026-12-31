@@ -4,6 +4,7 @@
  * =============================================================================
  *   main.c   pencere, liste, düğmeler, hangi karenin ne zaman gösterileceği
  *   avi.c    dosya biçimi: karelerin ve ses parçalarının yeri
+ *   onden.c  dosyanın sıradaki 1 MB'ını ayrı bir thread bellekte hazır tutar
  *   ses.c    ses parçalarını çözüp aygıta yazar; videonun saati sestir
  *
  * Görüntü: MJPEG (her kare bir JPEG). Ses: PCM WAV ya da MP3. Dosya güvenilmez veridir:

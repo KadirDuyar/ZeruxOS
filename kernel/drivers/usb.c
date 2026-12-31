@@ -28,6 +28,8 @@ const char *usb_speed_name(usb_speed_t s) { return s == USB_HIGH ? "480 Mb/s" : 
 
 static int g_panic;                      /* saat ve zamanlayıcı durdu: beklerken yalnızca say */
 
+uint32_t g_usb_yields;                   /* 1 ms içinde bitmeyip işlemciyi bırakan beklemeler (test_usb_speed) */
+
 int usb_wait(int (*done)(void *), void *ctx, const usb_device_t *dev, uint32_t ms) {
     if (g_panic) {
         for (uint32_t us = 0; us < ms * 1000; us++, inb(0x80)) if (done(ctx)) return 0;
@@ -44,7 +46,7 @@ int usb_wait(int (*done)(void *), void *ctx, const usb_device_t *dev, uint32_t m
         if (t > ms) { r = USB_TIMEOUT; break; }
         /* Aktarımların çoğu 1 ms'den kısa sürer: işlemciyi hemen bırakmak 10 ms'lik bir dilim kaybettirirdi */
         if (spin < 1000) inb(0x80);              /* boş port: yaklaşık 1 us */
-        else if (t < 30) schedule();
+        else if (t < 30) { g_usb_yields++; schedule(); }
         else             task_sleep_ms(10);
     }
     irq_restore(fl);

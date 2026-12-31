@@ -15,6 +15,7 @@ import hashlib
 import glob
 import io
 import os
+import re
 import struct
 import sys
 
@@ -144,16 +145,22 @@ def config_files():
         user, password = "system", login
     if login and (user != "system" or not password or len(password) > 63 or not login.isascii() or any(c.isspace() for c in login)):
         raise RuntimeError("TELNET_LOGIN 'system:parola' olmali (en fazla 63 ASCII karakter, boslusuz); baska hesaplar ZeruX icinde acilir")
+    key = os.environ.get("ZERUX_KEY", "")            # telnet anahtarının dosyası (tools/zx.py yeni)
+    key = open(os.path.expanduser(key), encoding="ascii").read().strip() if key else ""
+    if key and not re.fullmatch("[0-9a-f]{64}", key):
+        raise RuntimeError("TELNET_KEY: dosyada 64 onaltilik hane olmali (python3 tools/zx.py yeni)")
     texts = {
         "boot.cfg": os.environ.get("ZERUX_BOOT_CFG", ""),
         "services.cfg": os.environ.get("ZERUX_SERVICES", ""),
-        "uzak.cfg": "TELNET=1;FTP=0" if login and not os.environ.get("ZERUX_SERVICES") else "",
+        "uzak.cfg": "TELNET=1;FTP=0" if (login or key) and not os.environ.get("ZERUX_SERVICES") else "",
         "giris.cfg": "OTOMATIK=system" if login else "",      # masaüstü yine parola sormadan açılsın
         "lang.cfg": f"LANG={os.environ['ZERUX_LANG']}" if os.environ.get("ZERUX_LANG") else "",
         "theme.cfg": open("config/theme.cfg", encoding="ascii").read(),
     }
     files = {name: ("\n".join(text.split(";")) + "\n").encode("ascii") for name, text in texts.items() if text}
     files["lang"] = {os.path.basename(p): open(p, "rb").read().replace(b"\r\n", b"\n") for p in glob.glob("user_apps/lang/*.txt")}
+    if key:
+        files["anahtar"] = {"system": (key + "\n").encode()}
     if login:                                        # biçim: user_apps/libc/hesap.c
         salt = os.urandom(16)
         files["parola"] = {"system": f"1 8192 {salt.hex()} {hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 8192).hex()}\n".encode()}

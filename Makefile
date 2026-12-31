@@ -52,6 +52,9 @@ TELNET_PORT ?= 2323
 # system hesabına parola koyar ve telneti açar: make run TELNET_LOGIN=system:parolam
 # Boşsa telnet kapalıdır; ZeruX içinde Ayarlar > Uzak bağlantı açar.
 TELNET_LOGIN ?=
+# Parolasız, anahtarla uzaktan komut (tools/zx.py): make TELNET_KEY=~/.zerux/anahtar
+# Anahtarı bilen system olur: bu imajı kimseye vermeyin.
+TELNET_KEY ?=
 
 # İmaja konacak müzik (Müzik uygulamasının klasörüne): make run MUSIC="a.mp3;b.wav"
 MUSIC ?=
@@ -147,8 +150,8 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	dd if=$(BOOT2_BIN)   of=$(DISK_IMAGE) bs=512 seek=1   conv=notrunc status=none
 	dd if=$(BUILD_DIR)/kernel.bin  of=$(DISK_IMAGE) bs=512 seek=5   conv=notrunc status=none
 	dd if=/dev/urandom   of=$(DISK_IMAGE) bs=1 seek=440 count=4 conv=notrunc status=none   # disk imzasi (disk.c)
-	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python3 tools/mkfat32.py; \
-	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python tools/mkfat32.py; fi
+	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_KEY="$(TELNET_KEY)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python3 tools/mkfat32.py; \
+	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_KEY="$(TELNET_KEY)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python tools/mkfat32.py; fi
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
 
 user_apps_build:

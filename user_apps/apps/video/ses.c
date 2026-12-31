@@ -9,6 +9,7 @@
 #include "ses.h"
 #include "errno.h"
 #include "lang.h"
+#include "onden.h"
 #include "poll.h"
 #include "stdlib.h"
 #include "string.h"
@@ -46,7 +47,7 @@ static int32_t feed_read(void *ctx, void *out, uint32_t n) {
     if (g_chunk >= g_avi->audio.n) return 0;
     const avi_chunk_t *c = &g_avi->audio.c[g_chunk];
     if (n > c->len - g_off) n = c->len - g_off;
-    int r = pread(g_avi->fd, out, (int)n, (long)(c->at + g_off));
+    int r = onden_read(g_avi->fd, out, n, c->at + g_off);
     if (r > 0) g_off += (uint32_t)r;
     return r;
 }

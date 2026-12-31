@@ -146,6 +146,8 @@ static void qh_fill(qh_t *q, const usb_device_t *dev, uint8_t ep, uint16_t mps, 
     if (dev->speed != USB_HIGH) q->cap |= (uint32_t)dev->tt_hub << 16 | (uint32_t)dev->tt_port << 23;
 }
 
+uint64_t g_usb_ack_ns;                   /* onay beklerken geçen toplam süre (test_usb_speed) */
+
 static int advanced(void *ctx) { return (rd((ehci_t *)ctx, STS) & STS_ADVANCED) != 0; }
 
 /* Biten aktarımın ardından hemen çağrılır: onay, bir sonraki aktarıma kadar kendiliğinden gelir */
@@ -178,7 +180,10 @@ static int unlink_work(usb_hc_t *hc) {
     ehci_t *e = (ehci_t *)hc->priv;
     if (!e->linked) return 0;
     if (e->linked == 1) unlink_start(e);
-    if (usb_wait(advanced, e, NULL, 100) < 0) {
+    uint64_t t0 = timer_get_ns();
+    int late = usb_wait(advanced, e, NULL, 100) < 0;
+    g_usb_ack_ns += timer_get_ns() - t0;
+    if (late) {
         uint32_t sts = rd(e, STS);
         if (async_restart(e) < 0) {
             kerr("usb", "%s: controller stopped (status 0x%x)", hc->name, sts);
