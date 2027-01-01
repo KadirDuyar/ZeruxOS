@@ -117,18 +117,26 @@ static uint32_t open_flags(uint32_t f) {
            (f & 0x400 ? ZX_O_APPEND : 0) | (f & 0x800 ? ZX_O_NONBLOCK : 0) | (f & 0x80000 ? ZX_O_CLOEXEC : 0);
 }
 
-/* 1970'ten beri ns. Saat yongası bir kez okunur, sonrası işlemci sayacından: geri gitmez */
+static uint64_t chip_ns(void) {
+    rtc_time_t t;
+    rtc_read_time(&t);
+    uint32_t y = t.month <= 2 ? t.year - 1u : t.year, era = y / 400, yoe = y - era * 400;
+    uint32_t doy = (153u * (t.month + (t.month > 2 ? -3u : 9u)) + 2) / 5 + t.day - 1;
+    uint64_t days = (uint64_t)era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    return (days * 86400 + t.hour * 3600u + t.minute * 60u + t.second) * NS;
+}
+
+/* 1970'ten beri ns; geri gitmez. Saniyenin kesri işlemci sayacından gelir. Kesmeler uzun süre kapalı kalınca timer_get_ns()
+ * geri kalır: saniyede bir saat yongasına bakılır, ilerideyse ona geçilir (dosya zamanları da yongadandır) */
 static uint64_t unix_ns(void) {
-    static uint64_t s_base;
-    if (!s_base) {
-        rtc_time_t t;
-        rtc_read_time(&t);
-        uint32_t y = t.month <= 2 ? t.year - 1u : t.year, era = y / 400, yoe = y - era * 400;
-        uint32_t doy = (153u * (t.month + (t.month > 2 ? -3u : 9u)) + 2) / 5 + t.day - 1;
-        uint64_t days = (uint64_t)era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-        s_base = (days * 86400 + t.hour * 3600u + t.minute * 60u + t.second) * NS - timer_get_ns();
+    static uint64_t s_base, s_checked;
+    uint64_t up = timer_get_ns();
+    if (!s_base || up - s_checked >= NS) {
+        uint64_t chip = chip_ns();
+        up = s_checked = timer_get_ns();
+        if (chip > s_base + up) s_base = chip - up;
     }
-    return s_base + timer_get_ns();
+    return s_base + up;
 }
 
 /* ── İzinler ────────────────────────────────────────────────────────────── */

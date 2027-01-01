@@ -2,9 +2,9 @@
 """
 ZeruX OS — "make test-ext2": Linux bölümü (/linux), bu bilgisayarın ext2 araçlarıyla denetlenir.
 
-Kullanım: test_ext2.py <disk imajı> <FAT başlangıç sektörü> <build dizini> <bellek> [blok|disk|bozuk]
+Kullanım: test_ext2.py <disk imajı> <FAT başlangıç sektörü> <build dizini> <bellek> [blok|disk|bozuk|linux]
 
-Makineler (aynı anda en çok üç tane; satır araları üç bölümü ayırır):
+Makineler (aynı anda en çok üç tane; satır araları bölümleri ayırır):
   blok1k    1 KB blok; burada hazırlanan klasör ZeruX'ta okunur, ZeruX'un yazdığı burada okunur, 70 MB dosya
   blok4k    aynısı 4 KB blokla
   kesme     yazarken elektrik kesilir (QEMU öldürülür): kapatılmış dosyalar e2fsck'ten sonra tam olmalı
@@ -14,6 +14,8 @@ Makineler (aynı anda en çok üç tane; satır araları üç bölümü ayırır
   salt      tanınmayan ro_compat özelliği: okunur, yazılmaz
 
   bozuk     rastgele bozulmuş bölüm: kernel ayakta kalmalı
+
+  linux     yazılabilir bölümde linuxtest (yalnızca 64-bit): "make test"te Linux bölümü olmadığından klasör, bağ ve kilit denemeleri orada atlanır
 """
 import hashlib
 import http.server
@@ -33,6 +35,7 @@ from test_usb import DATA, DataHandler, Machine, digest, read_fat
 os.environ["PATH"] += ":/sbin:/usr/sbin"
 BIG = os.urandom(1 << 20) * 70               # 1 KB blokta üç katlı dolaylı bloğa ulaşır (66 MB)
 MANY = 400
+LINUXTEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../user_apps/bin/linuxtest.elf")
 
 
 def make_tree(root):
@@ -245,6 +248,19 @@ def test_damaged(rep, m):
     rep.check(power_off(m, t), f"{m.name}: kapandi")
 
 
+def test_linux(rep, m, disk):
+    t = Telnet(m.port)
+    if not rep.check(t.login(PASSWORD), "linux: telnet girisi"):
+        return
+    out = t.command("linuxtest", 100)
+    passed, failed = re.findall(r"\[PASS\] linux: ([^\r\n]*)", out), re.findall(r"\[FAIL\] linux: ([^\r\n]*)", out)
+    failed = [x for x in failed if x not in ("argumanlar", "ortam degiskeni")]     # systest'in verdiği argümanları ister
+    rep.check("linuxtest: " in out and len(passed) > 100 and not failed, f"linux: linuxtest yazilabilir bolumde ({len(passed)} deneme)", "; ".join(failed) or repr(out[-300:]))
+    rep.check("cok acik dosya varken derin klasorler arasi tasima" in passed, "linux: dosya kaydi kullanilirken baskasina verilmez")
+    rep.check(power_off(m, t), "linux: kapandi")
+    check_fsck(rep, m, disk, "linuxtest'ten sonra bolum saglam")
+
+
 def main():
     base, fat_lba, build, mem = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     rep = Report(os.path.join(build, "test-ext2.log"))
@@ -325,9 +341,16 @@ def main():
             damage(disk, i + 1)
         together(*[(f"bozuk{i}", disk, lambda m: test_damaged(rep, m)) for i, disk in enumerate(broken)])
 
+    if only in (None, "linux") and os.path.exists(LINUXTEST):
+        os.makedirs(os.path.join(root, "bin"))
+        os.makedirs(os.path.join(root, "tmp"))
+        shutil.copy(LINUXTEST, os.path.join(root, "bin/linuxtest"))
+        ext2 = Linux(image("linux"), 128, root)
+        together(("linux", ext2, lambda m: test_linux(rep, m, ext2)))
+
     for name in sorted({m.name for m in machines}):
         m = next(x for x in machines if x.name == name)
-        rep.check(not any(x in m.log() for x in ("KERNEL PANIC", "kernel oops", "process fault")), f"{name}: panic, oops veya cokme yok", f"bkz. {m.serial}")
+        rep.check(not any(x in m.log() for x in ("KERNEL PANIC", "kernel oops", "process fault")[:2 if name == "linux" else 3]), f"{name}: panic, oops veya cokme yok", f"bkz. {m.serial}")
     shutil.rmtree(root)
     rep.line(f"=== SONUC: {rep.passed}/{rep.passed + rep.failed} ext2 testi basarili ===")
     return 1 if rep.failed else 0

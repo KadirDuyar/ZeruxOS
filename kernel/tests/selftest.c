@@ -2416,6 +2416,7 @@ static void act_as(const char *user) {
     for (; user && user[n] && n < ZX_USER_MAX - 1; n++) t->proc->user[n] = user[n];
     t->proc->user[n] = '\0';
     t->is_user = user != NULL;
+    t->lookup_mark = 0;                    /* öncekinin "çağrısı" bitti: syscall_enter() gibi */
 }
 
 static int open_null(int32_t *fds, int max)   { int n = 0; while (n < max && (fds[n] = vfs_open("/wire/null", 0)) >= 0) n++; return n; }

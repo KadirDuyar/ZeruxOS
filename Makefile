@@ -327,7 +327,7 @@ test-ahci: $(DISK_IMAGE)
 # =============================================================================
 # make test-ext2 — Linux bölümü (/linux): e2fsck ve debugfs ile iki yönlü denetim, ani kapanma, bozuk bölümler
 # =============================================================================
-# e2fsprogs gerekir. Çıktı: build/test-ext2*.log. Üçte biri: make test-ext2 EXT2=blok (ya da disk, bozuk)
+# e2fsprogs gerekir. Çıktı: build/test-ext2*.log. Üçte biri: make test-ext2 EXT2=blok (ya da disk, bozuk, linux)
 EXT2 ?=
 test-ext2: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-ext2.img

@@ -720,7 +720,8 @@ static void test_many_files(void) {
     char path[300] = "", to[320], back[16];
     pthread_t t;
     struct stat a, b;
-    int ok = !mkdir(D, 0755) && !chdir(D), deep = 0;
+    if (mkdir(D, 0755) && errno != EEXIST) return;
+    int ok = !chdir(D), deep = 0;
     for (int i = 0; i < 400; i++) {
         snprintf(to, sizeof(to), "k%03d", i);
         ok &= (fd[i] = open(to, O_CREAT | O_EXCL | O_RDWR, 0644)) >= 0;

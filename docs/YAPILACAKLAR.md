@@ -1776,8 +1776,11 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
 - [x] ★★★ Firefox ZeruX masaüstünde: dock'taki simgeyle kendi penceresinde açılır; adres yazma, bağlantıya tıklama, Türkçe harf, kaydırma, büyütme, tam ekran ve
       kapatma denendi _(2027-01-01, QEMU; `linuxekran PROGRAM` her X programını açar. Simge yalnızca Linux bölümünde Firefox varsa görünür)_
 - [ ] ★★ Firefox'un kendi korumalı alanı (sandbox) kapalı: gereken seccomp ve ad alanları ZeruX'ta yok, Firefox bunu uyarı çubuğuyla söylüyor
-- [ ] ★★★ ext2 ve FAT32: bir çağrının bulduğu dosya kaydı, çağrı bitmeden başka dosyaya verilebiliyordu (çok dosya açıkken Firefox'ta `/linux` "hasarlı" sayıldı) _(2027-01-01:
-      düzeltme yazıldı: `vfs_node_held`; `linuxtest` "cok acik dosya varken" sınar, tam test bekleniyor)_
+- [x] ★★★ ext2 ve FAT32: bir çağrının bulduğu dosya kaydı, çağrı bitmeden başka dosyaya verilebiliyordu (çok dosya açıkken Firefox'ta `/linux` "hasarlı" sayıldı) _(2027-01-01:
+      düzeltme yazıldı: `vfs_node_held`; `linuxtest` "cok acik dosya varken" sınar, tam test geçti: 64-bit 1157, 32-bit 1131, ağ 121, ext2 99 ve 92)_
+- [x] `make test-ext2` linuxtest'i yazılabilir Linux bölümünde de koşar (`EXT2=linux`) _(2027-01-01; klasör, bağ, kilit ve çok dosya denemeleri `make test`te bölüm olmadığından atlanıyordu)_
+- [x] Linux programlarının tarihi saat yongasının gerisinde kalmaz _(2027-01-01; test makinesinde bir dakikadan kısa sürede 3 saniye geri kalıyordu)_
+- [ ] Kaçan zamanlayıcı vuruşları telafi edilsin: kesmeler uzun süre kapalı kalınca açılıştan beri geçen süre (bekleme, zaman aşımı) yine geri kalır
 - [ ] ★★★ Linux programlarına gerçek terminal (pty): `bash` betikleri gerçek Linux'la aynı sonucu veriyor, ama etkileşimli kullanımda iş denetimi, ok tuşları ve
       Tab yok, yazılan satır iki kez görünüyor, Ctrl+C içindeki komutu değil `bash`'in kendisini kapatıyor
 - [ ] ★★ İşlem başına işlemci süresi tutulmuyor: `getrusage` bu yüzden yok, `wait4` sıfır bildiriyor
