@@ -201,7 +201,9 @@ static void test_process(chk_t check, void (*act)(const char *)) {
     ksprintf(path, "/proc/%d/fd", pid);
     check(list(path, "1", &found) == 2 && found, "fd: programin iki acik dosyasi");
     ksprintf(path, "/proc/%d/fd/1", pid);
-    check(links_to(path, "pipe:[0]") && linuxfs_fd(path) == -1, "fd/1 bir boru; baskasinin dosyasi dup edilemez");
+    char pipe[ZX_PATH_MAX] = "";
+    linuxfs_readlink(path, pipe);
+    check(!kstrncmp(pipe, "pipe:[", 6) && pipe[6] != '0' && linuxfs_fd(path) == -1, "fd/1 bir boru; baskasinin dosyasi dup edilemez");
     ksprintf(path, "/proc/%d/exe", pid);
     check(links_to(path, "/disk/fat0/bin/cat.elf"), "exe");
 

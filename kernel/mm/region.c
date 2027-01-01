@@ -34,8 +34,8 @@ static uintptr_t skip_empty(page_directory_t *pdir, uintptr_t va, uintptr_t end)
 
 /* Bu kadar yeni söz (ve tabloları) boş RAM'e sığıyor mu? */
 static int affordable(uintptr_t pages) {
-    uintptr_t need = pages + pages / (ARCH_TABLE_SPAN / VMM_PAGE_SIZE) + 4 + VMM_USER_RESERVE;
-    return need <= vmm_pages_available() || (filemap_reclaim() && need <= vmm_pages_available());
+    uintptr_t need = pages + pages / (ARCH_TABLE_SPAN / VMM_PAGE_SIZE) + 4;
+    return vmm_has_room(need);
 }
 
 /* ── Sayfalar ───────────────────────────────────────────────────────────── */
@@ -304,6 +304,50 @@ int vmm_munmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t 
     vmm_user_unmap(pdir, addr, end);
     region_cut(g, addr, end);
     return 0;
+}
+
+/* Dolu ya da söz verilmiş sayfa, izni ve çerçevesiyle yeni yerine geçer. 'to'nun tablosu hazır olmalı */
+static void move_page(page_directory_t *pdir, uintptr_t from, uintptr_t to) {
+    uint32_t flags;
+    uintptr_t phys = vmm_page(pdir, from, &flags);
+    if (flags) vmm_unmap_page(pdir, from);
+    if (flags & VMM_FLAG_PRESENT) vmm_map_page(pdir, to, phys, flags);
+    else if (flags)               vmm_reserve_page(pdir, to, flags);
+    else                          vmm_unmap_page(pdir, to);
+}
+
+intptr_t vmm_mremap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t old, uintptr_t len, int may_move) {
+    if ((addr & 0xFFFu) || !old || !len) return -ZX_EINVAL;
+    if (old >= hi - lo || len >= hi - lo) return -ZX_ENOMEM;
+    old = PAGE_UP(old); len = PAGE_UP(len);
+    const vm_region_t *at = vmm_region_at(g, addr);
+    if (!at || old > at->end - addr) return -ZX_EFAULT;
+    if (len < old) { int r = vmm_munmap(pdir, g, lo, hi, addr + len, old - len); return r < 0 ? r : (intptr_t)addr; }
+    if (len == old) return (intptr_t)addr;
+    if (at->kind & VMM_REGION_KEEP) return -ZX_ENOMEM;            /* paylaşılan bellek: boyu dosyanınkidir */
+
+    /* Eklenen sayfalar son sayfanın iznini alır. USER|PRESENT|LAZY: ortak sayfa, yazma izni ilk yazışta gelecek */
+    vm_region_t was = *at;
+    uint32_t last, flags = ZX_MAP_ANONYMOUS | (was.kind & VMM_REGION_UNCOUNTED ? ZX_MAP_NORESERVE : 0) | (was.kind & VMM_REGION_READONLY ? ZX_MAP_SHARED : ZX_MAP_PRIVATE);
+    vmm_page(pdir, addr + old - VMM_PAGE_SIZE, &last);
+    uint32_t prot = !(last & VMM_FLAG_USER) ? ZX_PROT_NONE : ZX_PROT_READ | (last & VMM_FLAG_NOEXEC ? 0 : ZX_PROT_EXEC) |
+                    ((last & VMM_FLAG_WRITABLE) || (last & (VMM_FLAG_PRESENT | VMM_FLAG_LAZY)) == (VMM_FLAG_PRESENT | VMM_FLAG_LAZY) ? ZX_PROT_WRITE : 0);
+    uint64_t offset = was.offset + (addr - was.start);
+    if (inside(lo, hi, addr, len) && !vmm_regions_hit(g, addr + old, addr + len)) {
+        intptr_t r = place(pdir, g, lo, hi, addr + old, len - old, prot, flags | ZX_MAP_FIXED, was.file, offset + old);
+        return r < 0 ? r : (intptr_t)addr;
+    }
+    /* Yeni yer önce bütünüyle söz verilir: tabloları hazır olur, taşırken bellek bitemez */
+    if (!may_move || make_room(g, 3) < 0) return -ZX_ENOMEM;
+    intptr_t to = place(pdir, g, lo, hi, 0, len, prot ? prot : ZX_PROT_READ, flags, was.file, offset);
+    if (to <= 0) return to;
+    for (uintptr_t i = 0; i < len; i += VMM_PAGE_SIZE) {
+        breathe(i);
+        if (i < old)    move_page(pdir, addr + i, (uintptr_t)to + i);
+        else if (!prot) vmm_unmap_page(pdir, (uintptr_t)to + i);
+    }
+    region_cut(g, addr, addr + old);
+    return to;
 }
 
 int vmm_mprotect(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t prot) {

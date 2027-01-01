@@ -6,6 +6,7 @@
  * program çökerken de duyurulabilir. Yavaş dinleyici kimseyi bekletmez; geride
  * kalırsa kaç olay kaçırdığını "event lost N" satırından öğrenir.
  */
+#include "filemap.h"
 #include "events.h"
 #include "cpu.h"
 #include "libc.h"
@@ -194,7 +195,7 @@ void events_tick(void) {
     }
 
     /* Sınırda gidip gelen bellek her saniye olay üretmesin: %5'te uyar, %10'da geçti say */
-    uint32_t left = vmm_pages_available(), all = pmm_get_total_blocks();
+    uint32_t left = vmm_pages_available() + filemap_pages(), all = pmm_get_total_blocks();
     if (!s_low && left < all / 20)      { s_low = 1; kevent_num("mem", "low", "free-mb", left / 256); }
     else if (s_low && left > all / 10)  { s_low = 0; kevent_num("mem", "ok", "free-mb", left / 256); }
 }

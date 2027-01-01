@@ -44,7 +44,9 @@ struct linux_signals {
     uint64_t pending;                                             /* işleme gönderilenler; thread'inkiler task_t'de */
     action_t act[SIGS + 1];
     info_t   info[SIGS + 1];                                      /* sinyal başına tek kayıt */
+    uint64_t alarm_at, alarm_every;                               /* setitimer: SIGALRM'ın anı (ns; 0: kurulu değil) ve aralığı */
 };
+static uint64_t g_next_alarm = ~0ull;                             /* en yakın alarm: çoğu vuruşta liste gezilmez */
 
 /* ── Programın yığınındaki çerçeve (Linux: struct rt_sigframe) ──────────── */
 typedef struct {
@@ -145,6 +147,52 @@ void linux_signal_child(task_t *leader) {
     } while (t != head);
 }
 
+/* Zamanlayıcı kesmesinden: çözünürlük bir vuruştur (10 ms) */
+void linux_signal_tick(void) {
+    uint64_t now = timer_get_ns();
+    if (now < g_next_alarm) return;
+    g_next_alarm = ~0ull;
+    task_t *head = task_get_list_head(), *t = head;
+    do {
+        struct linux_signals *s = t->proc->sig;
+        if (s && t == t->proc->leader && s->alarm_at && !t->proc->exiting && t->proc->threads) {
+            if (s->alarm_at <= now) {
+                s->alarm_at = s->alarm_every ? now + s->alarm_every : 0;
+                post(t->proc, NULL, 14, (info_t){ .code = 0x80 });            /* SIGALRM, SI_KERNEL */
+            }
+            if (s->alarm_at && s->alarm_at < g_next_alarm) g_next_alarm = s->alarm_at;
+        }
+        t = t->next;
+    } while (t != head);
+}
+
+/* ITIMER_REAL. İşlemci süresini ölçen ikisi (VIRTUAL, PROF) yok */
+static intptr_t interval_timer(uintptr_t which, uintptr_t set, uintptr_t old) {
+    struct linux_signals *s = self()->proc->sig;
+    int64_t v[4];                                                 /* aralık ve kalan: saniye, mikrosaniye */
+    uint64_t now = timer_get_ns(), left = !s->alarm_at ? 0 : s->alarm_at > now ? s->alarm_at - now : 1000;
+    if (which) return -ZX_EINVAL;
+    if (set && get(v, set, sizeof(v)) < 0) return -ZX_EFAULT;
+    for (int i = 0; set && i < 4; i++) if (v[i] < 0 || v[i] >= (i & 1 ? 1000000 : 0x7FFFFFFF)) return -ZX_EINVAL;
+    int64_t was[4] = { (int64_t)(s->alarm_every / 1000000000u), (int64_t)(s->alarm_every % 1000000000u / 1000), (int64_t)(left / 1000000000u), (int64_t)(left % 1000000000u / 1000) };
+    if (old && put(old, was, sizeof(was)) < 0) return -ZX_EFAULT;
+    if (!set) return 0;
+    uint64_t first = (uint64_t)v[2] * 1000000000u + (uint64_t)v[3] * 1000;
+    s->alarm_every = (uint64_t)v[0] * 1000000000u + (uint64_t)v[1] * 1000;
+    s->alarm_at = first ? now + first : 0;
+    if (first && s->alarm_at < g_next_alarm) g_next_alarm = s->alarm_at;
+    return 0;
+}
+
+static intptr_t alarm_seconds(uint32_t seconds) {
+    struct linux_signals *s = self()->proc->sig;
+    uint64_t now = timer_get_ns(), left = s->alarm_at > now ? s->alarm_at - now : 0;
+    s->alarm_every = 0;
+    s->alarm_at = seconds ? now + (uint64_t)seconds * 1000000000u : 0;
+    if (seconds && s->alarm_at < g_next_alarm) g_next_alarm = s->alarm_at;
+    return (intptr_t)((left + 999999999u) / 1000000000u);
+}
+
 void linux_signal_pipe(void) { post(self()->proc, self(), 13, (info_t){ .pid = self()->proc->pid }); }
 
 /* kill (tid 0), tgkill ve tkill (pid 0: fark etmez). Yalnızca aynı kullanıcının Linux programları görünür */
@@ -162,6 +210,61 @@ static intptr_t send(uint32_t pid, uint32_t tid, uintptr_t sig) {
     if (sig == 9) { task_kill((int32_t)t->proc->pid); return 0; }
     post(t->proc, tid ? t : NULL, (int)sig, (info_t){ .code = tid ? -6 : 0, .pid = me->proc->pid });       /* SI_TKILL, SI_USER */
     return 0;
+}
+
+/* ── İşlem grupları ve oturumlar ────────────────────────────────────────── */
+
+static process_t *linux_process(uint32_t pid) {
+    task_t *head = task_get_list_head(), *t = head;
+    do {
+        if (t->proc->pid == pid && t == t->proc->leader) return t->proc->linux_abi && t->proc->sig ? t->proc : NULL;
+        t = t->next;
+    } while (t != head);
+    return NULL;
+}
+
+/* kill(0) ve kill(-grup): gönderen de gruptaysa en son o alır */
+static intptr_t send_group(uint32_t group, uintptr_t sig) {
+    process_t *me = self()->proc;
+    uint32_t after = 0, found = 0;
+    intptr_t r = -ZX_ESRCH;
+    for (;;) {                                                    /* numara sırasıyla: gönderirken liste değişebilir */
+        task_t *head = task_get_list_head(), *t = head;
+        uint32_t next = 0;
+        do {
+            const process_t *p = t->proc;
+            if (t == p->leader && p != me && p->linux_abi && p->sig && p->threads && proc_group(p) == group && p->pid > after && (!next || p->pid < next)) next = p->pid;
+            t = t->next;
+        } while (t != head);
+        if (!next) break;
+        after = next;
+        intptr_t one = send(next, 0, sig);
+        if (one == 0) found = 1; else r = one;
+    }
+    if (proc_group(me) == group) return send(me->pid, 0, sig);
+    return found ? 0 : r;
+}
+
+static intptr_t set_group(uint32_t pid, uint32_t group) {
+    process_t *me = self()->proc, *p = pid ? linux_process(pid) : me;
+    if ((int32_t)group < 0) return -ZX_EINVAL;
+    if (!p || (p != me && p->leader->parent_pid != me->pid)) return -ZX_ESRCH;
+    if (!group) group = p->pid;
+    if (proc_session(p) == p->pid || proc_session(p) != proc_session(me)) return -ZX_EPERM;
+    if (group != p->pid) {                                        /* ancak aynı oturumda var olan bir gruba girilir */
+        task_t *head = task_get_list_head(), *t = head;
+        while (!(t->proc->linux_abi && proc_group(t->proc) == group && proc_session(t->proc) == proc_session(me)))
+            if ((t = t->next) == head) return -ZX_EPERM;
+    }
+    p->group = group;
+    return 0;
+}
+
+static intptr_t new_session(void) {
+    process_t *me = self()->proc;
+    if (proc_group(me) == me->pid) return -ZX_EPERM;
+    me->group = me->session = me->pid;
+    return (intptr_t)me->pid;
 }
 
 /* ── Teslim ─────────────────────────────────────────────────────────────── */
@@ -380,7 +483,17 @@ intptr_t linux_signal_call(uint32_t n, registers_t *r) {
         case 14:  return set_mask(a, b, c, d);
         case 15:  return sig_return(r);
         case 34:  return suspend(0, 0);
-        case 62:  return (int32_t)a > 0 ? send((uint32_t)a, 0, b) : -ZX_ESRCH;        /* işlem grupları yok */
+        case 36:  return b ? interval_timer(a, 0, b) : -ZX_EFAULT;
+        case 37:  return alarm_seconds((uint32_t)a);
+        case 38:  return interval_timer(a, b, c);
+        case 62:  return (int32_t)a > 0 ? send((uint32_t)a, 0, b) : (int32_t)a == -1 ? -ZX_EPERM : send_group(a ? 0u - (uint32_t)a : proc_group(self()->proc), b);
+        case 109: return set_group((uint32_t)a, (uint32_t)b);
+        case 111: return (intptr_t)proc_group(self()->proc);
+        case 112: return new_session();
+        case 121: case 124: {
+            const process_t *p = (uint32_t)a ? linux_process((uint32_t)a) : self()->proc;
+            return !p ? -ZX_ESRCH : (intptr_t)(n == 121 ? proc_group(p) : proc_session(p));
+        }
         case 127: {
             uint64_t p = (self()->sig_pending | self()->proc->sig->pending) & self()->sig_mask;
             return b == 8 ? put(a, &p, 8) : -ZX_EINVAL;

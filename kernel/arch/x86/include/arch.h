@@ -75,6 +75,7 @@ void arch_switch(uintptr_t *save_sp, uintptr_t next_sp);
 /* Hiç çalışmamış görevin ilk çerçevesi; dönen değer arch_switch'e verilecek next_sp */
 uintptr_t arch_thread_frame(uintptr_t stack_top, void (*entry)(void), void (*on_return)(void));
 uintptr_t arch_user_frame(uintptr_t stack_top, uintptr_t entry, uintptr_t user_sp);
+static inline void arch_set_gs(uintptr_t base) { (void)base; }                /* 32 bitte GS zaten TLS'tir */
 void arch_set_tls(uintptr_t base);                   /* gdt.c: Ring 3'ün GS tabanı; Ring 3'e dönüşte yüklenir */
 
 /* ── Sayfa tabloları: sayfa tablosunu gösteren dizin girdisi ────────────── */

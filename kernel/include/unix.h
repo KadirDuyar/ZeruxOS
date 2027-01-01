@@ -60,6 +60,7 @@ int32_t unix_sendmsg(int32_t fd, const unix_msg_t *m, uint32_t flags); /* bayt |
 int32_t unix_recvmsg(int32_t fd, unix_msg_t *m, uint32_t flags);       /* bayt | 0: karşı uç kapandı | -errno */
 int     unix_shutdown(int32_t fd, int how);                            /* 0: okuma, 1: yazma, 2: ikisi */
 int     unix_name(int32_t fd, int peer, char out[UNIX_NAME_MAX]);      /* uzunluk (0: adsız) | -errno */
+int     unix_pass_cred(int32_t fd, int set);                           /* SO_PASSCRED; set < 0: yalnızca sorar. 0 | 1 | -errno */
 int     unix_peer_cred(int32_t fd, unix_cred_t *out);                  /* bağlanırkenki karşı uç */
 int     unix_error(int32_t fd);                                        /* bekleyen hata (errno) ve sıfırlar: SO_ERROR */
 int     unix_type(int32_t fd);                                         /* SOCK_* | -ZX_EBADF | yerel soket değilse -ZX_EOPNOTSUPP */

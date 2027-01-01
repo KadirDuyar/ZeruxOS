@@ -696,13 +696,13 @@ static int self_test(void) {
               bar_hit(1024, 0, 20, 10) == HIT_LOGO && bar_hit(1024, 0, 20, BAR_H) == HIT_NONE, "desktop: ust cubuk dugmeleri");
     app_check(notify_test() && bar_hit(1024, 0, 130, 10) == HIT_BELL, "desktop: olaylar bildirime cevrilir, liste sinirli, art arda gelende tek ses");
     int apps = 1;
-    for (int i = 0; i < DOCK_APPS; i++) {
+    for (int i = 0; i < dock_count(); i++) {
         snprintf(p, sizeof(p), BIN_DIR "%s", DOCK_APP[i].program);
         apps &= there(p) && there(DOCK_APP[i].icon) && dock_app_of(DOCK_APP[i].program) == i &&
                 dock_cell(DOCK_PAD + i * DOCK_CELL) == i;
     }
     app_check(apps && dock_app_of("yok.elf") == -1 && dock_cell(DOCK_PAD - 1) == -1 &&
-              dock_cell(DOCK_PAD + DOCK_APPS * DOCK_CELL) == -1, "desktop: dock programlari ve simgeleri diskte");
+              dock_cell(DOCK_PAD + dock_count() * DOCK_CELL) == -1, "desktop: dock programlari ve simgeleri diskte");
     app_check(dock_wanted(0, 0, 0, 0) && !dock_wanted(1, 0, 0, 0) && !dock_wanted(1, 0, 1, 0) && dock_wanted(1, 0, 0, 1) &&
               dock_wanted(1, 1, 1, 0) && !dock_wanted(1, 1, 0, 0), "desktop: dock pencerenin onunden cekilir, alt kenarda geri gelir");
     app_check(mix(0x000000, 0xFFFFFF, 0) == 0 && mix(0x102030, 0x102030, 128) <= 0x102030 && mix(0, 0xFFFFFF, 255) >= 0xFEFEFE,

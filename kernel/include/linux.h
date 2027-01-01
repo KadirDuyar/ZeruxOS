@@ -24,6 +24,7 @@ void linux_signal_return(registers_t *r, uint64_t call);         /* programa dö
 int  linux_signal_fault(registers_t *r, uintptr_t addr);         /* işlemci hatası: 1: programın işleyicisine gidiyor */
 void linux_signal_child(task_t *leader);                         /* biten işlemin babasına SIGCHLD */
 void linux_signal_pipe(void);
+void linux_signal_tick(void);                                    /* her zamanlayıcı vuruşunda: süresi dolan alarmlar */
 void linux_signal_mask_for_call(uint64_t mask);
 intptr_t linux_signal_call(uint32_t n, registers_t *r);
 #else
@@ -31,6 +32,7 @@ static inline int  linux_signals_new(process_t *p, const process_t *from) { (voi
 static inline void linux_signals_exec(task_t *t) { (void)t; }
 static inline int  linux_signal_pending(const task_t *t) { (void)t; return 0; }
 static inline void linux_signal_return(registers_t *r, uint64_t call) { (void)r; (void)call; }
+static inline void linux_signal_tick(void) { }
 static inline int  linux_signal_fault(registers_t *r, uintptr_t addr) { (void)r; (void)addr; return 0; }
 static inline void linux_signal_child(task_t *leader) { (void)leader; }
 #endif

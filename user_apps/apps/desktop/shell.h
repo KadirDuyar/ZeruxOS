@@ -77,12 +77,13 @@ int shot_take(int window);               /* window: yalnızca öndeki pencere. 0
 int shot_clip(struct zx_rect *r, int32_t sw, int32_t sh);
 
 /* ── dock.c ─────────────────────────────────────────────────────────────── */
-#define DOCK_APPS 10
+#define DOCK_APPS 11
 #define DOCK_H    84                     /* pencere yüksekliği; altta 8 piksel boşluk */
 #define DOCK_CELL 64
 #define DOCK_PAD  12
 extern const struct dock_app { const char *label, *program, *icon; int takes_file; } DOCK_APP[DOCK_APPS];
 int  dock_app_of(const char *program);   /* "aurora.elf" -> sıra | -1 */
+int  dock_count(void);                   /* gösterilenler: Firefox kurulu değilse bir eksik */
 int  dock_cell(int32_t x);               /* dock penceresindeki x -> sıra | -1 */
 int  dock_open(int32_t sw, int32_t sh);
 void dock_tick(int wins_changed);

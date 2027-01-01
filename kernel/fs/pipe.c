@@ -171,6 +171,8 @@ int32_t pipe_create(int32_t *fd_read, int32_t *fd_write) {
     
     /* Write Node */
     w_node->flags = VFS_PIPE;
+    static uint32_t count;
+    r_node->inode = w_node->inode = __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED);      /* iki ayrı boru "aynı dosya" sanılmasın */
     w_node->ops = &pipe_ops;
     w_node->device_data = pipe;
     pipe->write_node = w_node;

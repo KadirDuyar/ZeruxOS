@@ -95,6 +95,7 @@ arch_dir_entry_t *vmm_dir_entry(page_directory_t *pdir, uintptr_t virt_addr);
 #define VMM_USER_RESERVE  64u           /* kernel'in kendi işlerine kalan çerçeve payı */
 void             vmm_lazy_count(int n);              /* paging.c: söz verildi (+1) / tutuldu ya da bırakıldı (-1) */
 uint32_t         vmm_lazy_pages(void);
+int              vmm_has_room(uintptr_t pages);      /* kernel'in payından sonra bu kadar yer var mı; yoksa boştaki dosya önbelleği bırakılır */
 uint32_t         vmm_pages_available(void);          /* boş ve kimseye söz verilmemiş çerçeve */
 void            *vmm_new_user_frame(void);           /* sıfırlı; söz verilenlere dokunmaz | NULL */
 int              vmm_unshare(page_directory_t *pdir, uintptr_t virt_addr);    /* ortak sayfaya yazma: 1: artık yazılır, 0: hakkı yok, -1: RAM bitti */
@@ -138,6 +139,8 @@ struct vfs_node;
 intptr_t         vmm_mmap_shared(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len,
                                  uint32_t prot, uint32_t flags, struct vfs_node *file, uint64_t offset);
 int              vmm_munmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len);
+/* Tek bölgedeki aralığın boyunu değiştirir; yanı doluysa ve may_move ise taşır. Yeni adresi | -errno */
+intptr_t         vmm_mremap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t old, uintptr_t len, int may_move);
 int              vmm_mprotect(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t prot);
 int              vmm_set_access(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t prot);   /* bölge sormaz; sayfa sınırında */
 int              vmm_madvise(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t advice);

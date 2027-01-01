@@ -12,6 +12,7 @@
 #include "lang.h"
 #include "stdio.h"
 #include "string.h"
+#include "sys/stat.h"
 #include "syscall.h"
 
 #define PANEL_Y 6
@@ -35,7 +36,9 @@ const struct dock_app DOCK_APP[DOCK_APPS] = {
     { TR_N("Firewall"),  "firewall.elf", "/disk/fat0/images/firewall.png", 0 },
     { TR_N("Task Manager"), "taskmgr.elf",  "/disk/fat0/images/taskmgr.png", 0 },
     { TR_N("Settings"),          "settings.elf", "/disk/fat0/images/settings.png", 0 },
+    { "Firefox",          "linuxekran.elf", "/linux/usr/share/pixmaps/firefox.png", 0 },      /* Linux bölümünde varsa: dock_count() */
 };
+#define FIREFOX "/usr/bin/firefox"
 
 static zui_window_t   g_dock, g_tip;
 static zui_surface_t *g_art[DOCK_APPS], *g_big[DOCK_APPS], *g_small[DOCK_APPS];
@@ -49,8 +52,15 @@ int dock_app_of(const char *program) {
     return -1;
 }
 
+int dock_count(void) {
+    static int n;
+    struct stat st;
+    if (!n) n = stat(DOCK_APP[DOCK_APPS - 1].icon, &st) == 0 ? DOCK_APPS : DOCK_APPS - 1;
+    return n;
+}
+
 int dock_cell(int32_t x) {
-    if (x < DOCK_PAD || x >= DOCK_PAD + DOCK_APPS * DOCK_CELL) return -1;
+    if (x < DOCK_PAD || x >= DOCK_PAD + dock_count() * DOCK_CELL) return -1;
     return (x - DOCK_PAD) / DOCK_CELL;
 }
 
@@ -75,7 +85,7 @@ static void draw(void) {
     else           wall_copy(s, 0, 0, g_x, g_y, s->w, s->h);
     glass(s, 0, PANEL_Y, s->w, PANEL_H, 16, t->border, 200);
     glass(s, 1, PANEL_Y + 1, s->w - 2, PANEL_H - 2, 15, t->bg_deep, 190);
-    for (int i = 0; i < DOCK_APPS; i++) {
+    for (int i = 0; i < dock_count(); i++) {
         int32_t x = DOCK_PAD + i * DOCK_CELL, cx = x + DOCK_CELL / 2;
         int big = i == g_hover || i == g_drop, front = 0, open = 0;
         zui_surface_t *img = big ? g_big[i] : g_art[i];
@@ -120,6 +130,7 @@ static void tip_show(int app) {
 
 void dock_launch(int app, const char *arg) {
     char path[64];
+    if (app == DOCK_APPS - 1) arg = FIREFOX;
     snprintf(path, sizeof(path), BIN_DIR "%s", DOCK_APP[app].program);
     const char *av[] = { path, arg, 0 };
     if (spawn(path, av) < 0) shell_error(tr(DOCK_APP[app].label));
@@ -147,13 +158,13 @@ void dock_target(int app) {
 }
 
 int dock_open(int32_t sw, int32_t sh) {
-    int32_t w = DOCK_APPS * DOCK_CELL + 2 * DOCK_PAD;
+    int32_t w = dock_count() * DOCK_CELL + 2 * DOCK_PAD;
     g_tip.id = -1;
     g_x = (sw - w) / 2;
     g_y = sh - DOCK_H;
     if (zui_win_open(&g_dock, "Dock", g_x, g_y, w, DOCK_H, ZX_WIN_FLAG_NO_CHROME | ZX_WIN_FLAG_NO_FOCUS | ZX_WIN_FLAG_HIDDEN,
                      ZX_WIN_LAYER_TASKBAR) < 0) return -1;
-    for (int i = 0; i < DOCK_APPS; i++) {
+    for (int i = 0; i < dock_count(); i++) {
         zui_surface_t *img = zui_png_load(DOCK_APP[i].icon);
         g_art[i] = zui_image_shrink(img, ART);
         g_big[i] = zui_image_shrink(img, ART_BIG);

@@ -112,6 +112,8 @@ void isr_report(const char *kind, const char *reason, const registers_t *regs, c
                       (regs->err_code & 4) ? "user" : "kernel");
     }
     arch_print_regs(regs);
+    const vm_region_t *at = t && regs_from_user(regs) ? vmm_region_at(&t->proc->regions, regs_ip(regs)) : NULL;
+    if (at && at->file) serial_printf("  file   : %s + 0x%x\n", filemap_name(at->file), (uint32_t)(at->offset + (regs_ip(regs) - at->start)));
 
     uintptr_t bt[12];
     int n = collect_backtrace(regs, bt, 12);

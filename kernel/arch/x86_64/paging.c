@@ -204,7 +204,7 @@ static int fork_table(table_t *to, table_t *from, const table_t *k, int level) {
         uint64_t *e = &from->e[i], ke = k ? k->e[i] : 0;
         if (level == 0) {
             if (is_lazy(*e)) {
-                if (is_counted(*e) && vmm_pages_available() <= VMM_USER_RESERVE) return -1;
+                if (is_counted(*e) && !vmm_has_room(1)) return -1;
                 if (is_counted(*e)) vmm_lazy_count(1);
                 to->e[i] = *e;
             }

@@ -100,6 +100,10 @@ vfs_node_t* vfs_lookup_link(const char *path);        /* son bileşen bağsa ba�
 int  vfs_real(const char *path, int follow_last, char out[256]);
 int  vfs_lookup_error(void);                 /* bu görevin son vfs_lookup'ı NULL döndüyse nedeni: -ZX_ENOENT, -ZX_EIO */
 void vfs_set_lookup_error(int err);          /* dosya sistemi finddir'inden */
+/* vfs_lookup'ın döndürdüğü düğüm açılmadan da kullanılır: dosya sistemi kaydını, onu bulmuş olabilecek çağrı bitmeden
+ * başka dosyaya veremez. Kayda her dokunuşta stamp = vfs_node_stamp(); vfs_node_held(stamp, oldest) ise dokunulmaz. */
+uint32_t    vfs_node_stamp(void);
+static inline int vfs_node_held(uint32_t stamp, uint32_t oldest) { return oldest && (int32_t)(stamp - oldest) >= 0; }
 int32_t     vfs_alloc_fd(vfs_node_t *node, uint32_t flags);
 vfs_node_t* vfs_get_node(int32_t fd);
 int32_t     vfs_open(const char *path, uint32_t flags);

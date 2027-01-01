@@ -51,6 +51,7 @@ void     syscall_enter(void);                                    /* ilk çekirde
 intptr_t syscall_native(uint32_t n, uintptr_t a, uintptr_t b, uintptr_t c);
 intptr_t syscall_execve(registers_t *regs, const char *path, uintptr_t argv, uintptr_t envp);      /* 0: regs yeni programın başı */
 intptr_t syscall_mmap(const struct zx_mmap *m);
+intptr_t syscall_mremap(uintptr_t addr, uintptr_t old, uintptr_t len, int may_move);
 intptr_t syscall_pio(uintptr_t fd, const struct zx_pio *p, int write);
 int      syscall_path_op(const char *path, int which);           /* 0: mkdir, 1: unlink, 2: rmdir */
 int      syscall_rename(const char *from, const char *to);

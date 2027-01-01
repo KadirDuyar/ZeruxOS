@@ -190,6 +190,10 @@ uint32_t vmm_pages_available(void) {
     return left > owed ? left - owed : 0;
 }
 
+int vmm_has_room(uintptr_t pages) {
+    return pages + VMM_USER_RESERVE <= vmm_pages_available() || (filemap_reclaim() && pages + VMM_USER_RESERVE <= vmm_pages_available());
+}
+
 static void *zero_frame(void) {
     uint32_t *p = pmm_alloc_block();
     for (uint32_t i = 0; p && i < VMM_PAGE_SIZE / 4; i++) p[i] = 0;
@@ -197,7 +201,7 @@ static void *zero_frame(void) {
 }
 
 void *vmm_new_user_frame(void) {
-    return vmm_pages_available() > VMM_USER_RESERVE || (filemap_reclaim() && vmm_pages_available() > VMM_USER_RESERVE) ? zero_frame() : NULL;
+    return vmm_has_room(1) ? zero_frame() : NULL;
 }
 
 int vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr) {

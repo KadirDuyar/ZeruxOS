@@ -9,6 +9,7 @@
  *  - Bellek haritası yalnızca program alanını gezer: kernel adresi görünmez.
  * =============================================================================
  */
+#include "filemap.h"
 #include "linuxfs.h"
 #include "cpu.h"
 #include "kheap.h"
@@ -254,8 +255,12 @@ static void make_stat(text_t *b, const loc_t *l) {
     put_comm(b, t, 0);
     put_s(b, st);
     put_u(b, parent_of(t));
-    /* 5-19: grup, oturum, terminal (yok: -1), bayraklar, sayfa hataları, işlemci süreleri, öncelik, nice */
-    put_s(b, " 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 ");
+    put_s(b, " ");
+    put_u(b, proc_group(t->proc));
+    put_s(b, " ");
+    put_u(b, proc_session(t->proc));
+    /* 7-19: terminal (yok), onun grubu (-1), bayraklar, sayfa hataları, işlemci süreleri, öncelik, nice */
+    put_s(b, " 0 -1 0 0 0 0 0 0 0 0 0 20 0 ");
     put_u(b, t->proc->threads);
     put_s(b, " 0 0 ");                                   /* 21, 22: zamanlayıcı, başlama anı */
     put_u(b, m.size * VMM_PAGE_SIZE);
@@ -378,10 +383,11 @@ static uint32_t shm_pages(void);
 
 static void make_meminfo(text_t *b, const loc_t *l) {
     (void)l;
-    /* Disk önbelleği ve takas alanı yoktur; Linux /dev/shm'i Cached'e de yazar */
+    /* Takas alanı yoktur; Linux /dev/shm'i Cached'e de yazar */
+    uint32_t files = filemap_pages();
     const struct { const char *name; uint32_t pages; } v[] = {
         { "MemTotal:       ", pmm_get_total_blocks() }, { "MemFree:        ", pmm_get_free_blocks() },
-        { "MemAvailable:   ", vmm_pages_available() },  { "Buffers:        ", 0 }, { "Cached:         ", shm_pages() },
+        { "MemAvailable:   ", vmm_pages_available() + files },  { "Buffers:        ", 0 }, { "Cached:         ", shm_pages() + files },
         { "SwapTotal:      ", 0 }, { "SwapFree:       ", 0 }, { "Shmem:          ", shm_pages() },
     };
     for (uint32_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {

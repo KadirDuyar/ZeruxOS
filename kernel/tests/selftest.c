@@ -17,6 +17,7 @@
  * bildirir ki logdaki "kernel oops" satırı gerçek bir sorun sanılmasın.
  * =============================================================================
  */
+#include "filelock.h"
 #include "selftest.h"
 #include "shell_cmd.h"
 #include "boot_cfg.h"
@@ -430,9 +431,24 @@ static void test_filemap(void) {
     if (m) filemap_drop(m);
 
     t->page_directory = own;
+    vmm_switch_page_directory(own);              /* okurken görev değiştiyse işlemci u'ya geçmiştir */
     vmm_free_dir(u);
     bool idle = node.map != NULL && filemap_reclaim() > 0 && filemap_reclaim() == 0;
     vmm_regions_free(g);
+    /* Boşta bekler: yeniden açınca ve read() ile diske gidilmez; silinince ve ayrılınca bırakılır */
+    static uint8_t got[200];
+    fd = vfs_alloc_fd(&node, ZX_O_RDONLY);
+    bool kept = node.map != NULL && vfs_pread(fd, got, 200, 4000) == 200 && got[150] == mapped_byte(4150);
+    reads = g_mapped_reads;
+    kept = kept && vfs_pread(fd, got, 200, P) == 200 && g_mapped_reads == reads && filemap_pages() > 0 && vfs_pread(fd, got, 200, 6 * P) == 10 && vfs_pread(fd, got, 200, 7 * P) == 0;
+    m = filemap_open(&node);
+    filemap_forget(&node);
+    bool gone = node.map == m;
+    if (m) filemap_drop(m);
+    gone = gone && !node.map && vfs_pread(fd, got, 8, 0) == 8 && node.map;
+    vfs_close(fd);
+    filemap_forget_idle();
+    gone = gone && !node.map;
     irq_restore(fl);
 #undef BYTE
     check(lazy, "dosya sayfasi: mmap hicbir sey okumaz");
@@ -444,8 +460,27 @@ static void test_filemap(void) {
     check(written, "dosya sayfasi: dosyaya yazilan eslemede gorunur, kopyada gorunmez");
     check(cut, "dosya sayfasi: dosya kisalinca artani sifirlanir");
     check(readonly, "dosya sayfasi: ortak esleme yalnizca okunur, egri yer reddedilir");
-    check(idle && !node.map, "dosya sayfasi: kimsenin eslemedigi sayfalar geri alinir, son pay dosyayi birakir");
+    check(idle, "dosya sayfasi: kimsenin eslemedigi sayfalar geri alinir");
+    check(kept, "dosya onbellegi: kapanan dosya RAM'de kalir, read() diske gitmez, dosyanin sonu dogru");
+    check(gone, "dosya onbellegi: silinen ve ayrilan birimin dosyasi birakilir");
     check(pmm_get_free_blocks() + 4 >= before && kheap_get_used_size() <= used + 64, "dosya sayfasi: sizinti yok");
+}
+
+static void test_filelock(void) {
+    static vfs_node_t a, b;
+    enum { ME = FILELOCK_PROC(1000000), YOU = FILELOCK_PROC(1000001), RD = FILELOCK_READ, WR = FILELOCK_WRITE, NO = FILELOCK_NONE };
+    uint32_t used = kheap_get_used_size(), count = filelock_count();
+    bool ok = filelock_set(&a, 0, ME, WR, 0, 99) == 0 && filelock_set(&a, 0, YOU, RD, 99, 99) == -ZX_EAGAIN && filelock_set(&a, 0, YOU, WR, 100, FILELOCK_END) == 0;
+    check(ok && filelock_set(&b, 0, YOU, WR, 0, 99) == 0 && filelock_set(&a, 1, YOU, WR, 0, FILELOCK_END) == 0, "kilit: aralik, baska dosya ve flock birbirini gormez");
+    filelock_t l = { RD, 0, 45, 120 };
+    ok = filelock_set(&a, 0, ME, NO, 40, 49) == 0 && filelock_count() == count + 5 && filelock_test(&a, YOU, &l) && l.type == WR && l.owner == ME && l.first == 50 && l.last == 99;
+    check(ok && filelock_set(&a, 0, YOU, RD, 40, 49) == 0 && filelock_set(&a, 0, ME, WR, 39, 41) == -ZX_EAGAIN, "kilit: ortasi birakilinca bolunur");
+    filelock_drop(&a, YOU);
+    ok = filelock_count() == count + 3 && filelock_set(&a, 0, ME, WR, 40, 49) == 0 && filelock_count() == count + 2;      /* iki parça tek kilit oldu */
+    ok = ok && filelock_set(&a, 0, ME, RD, 0, FILELOCK_END) == 0 && filelock_count() == count + 2 && filelock_set(&a, 0, YOU, RD, 0, 5) == 0 && filelock_set(&a, 0, YOU, WR, 0, 5) == -ZX_EAGAIN;
+    check(ok, "kilit: komsular birlesir, yazmadan okumaya iner");
+    filelock_drop(&a, ME); filelock_drop(&a, YOU); filelock_drop(&b, YOU);
+    check(filelock_count() == count && kheap_get_used_size() <= used, "kilit: sahibi gidince hepsi birakildi");
 }
 
 static void test_heap(void) {
@@ -1324,6 +1359,7 @@ static void test_vfs(void) {
     check(vfs_path_normalize("/a/b", "../c/./d", out, sizeof(out)) == 0 && bytes_eq(out, "/a/c/d", 7), "yol: ../c/./d");
     check(vfs_path_normalize("/", "../../..", out, sizeof(out)) == 0 && bytes_eq(out, "/", 2), "yol: kokun ustune cikilmaz");
     check(vfs_lookup("/livex/tasks") == NULL, "/livex, /live sanilmaz");
+    check(vfs_lookup("/disk/fat0/bin/login.elf") && !vfs_lookup("/disk/fat0/bin/login.elf/x") && vfs_lookup_error() == -ZX_ENOTDIR, "yol: dosyanin altinda ad aranmaz");
     check(vfs_read(9999, out, 1) < 0 && vfs_close(-5) < 0, "gecersiz fd reddedilir");
 
     static const char *const files[] = {
@@ -2469,6 +2505,7 @@ static const test_group_t g_groups[] = {
     { "ortak",    test_shared_frames },
     { "bolge",    test_regions  },
     { "dosyamap", test_filemap  },
+    { "filelock", test_filelock },
     { "heap",     test_heap     },
     { "gorev",    test_tasks    },
     { "fpu",      test_fpu      },

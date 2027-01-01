@@ -4,6 +4,7 @@
  * =============================================================================
  */
 
+#include "filemap.h"
 #include "surface.h"
 #include "kheap.h"
 #include "pmm.h"
@@ -43,7 +44,7 @@ gfx_surface_t *surface_create_shared(uint32_t width, uint32_t height) {
     if (width == 0 || height == 0 || width > 2048u || height > 2048u) return NULL;
     uint32_t bytes = (width * height * (uint32_t)sizeof(uint32_t) + PMM_PAGE_SIZE - 1u) & ~(PMM_PAGE_SIZE - 1u);
     uint32_t pages = bytes / PMM_PAGE_SIZE;
-    if (pages + SHARED_RESERVE > vmm_pages_available()) return NULL;
+    if (pages + SHARED_RESERVE > vmm_pages_available() && (!filemap_reclaim() || pages + SHARED_RESERVE > vmm_pages_available())) return NULL;
 
     gfx_surface_t *surf = (gfx_surface_t *)kzalloc(sizeof(gfx_surface_t));
     if (!surf) return NULL;

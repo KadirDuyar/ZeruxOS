@@ -8,6 +8,7 @@
  * =============================================================================
  */
 
+#include "filemap.h"
 #include "klog.h"
 #include "cpu.h"
 #include "pmm.h"
@@ -186,6 +187,7 @@ int pmm_block_shared(const void *phys_addr) {
 void* pmm_alloc_block(void) {
     uint32_t fl = irq_save();
     void* r = pmm_alloc_block_nl();
+    if (!r && filemap_reclaim()) r = pmm_alloc_block_nl();
     irq_restore(fl);
     return r;
 }
@@ -237,6 +239,7 @@ static void* take_run(uint32_t count, uint32_t from, uint32_t to) {
 void* pmm_alloc_dma(uint32_t count) {
     uint32_t fl = irq_save();
     void* r = take_run(count, g_hint[0] * 32, LOW_BLOCKS);
+    if (!r && filemap_reclaim()) r = take_run(count, 0, LOW_BLOCKS);
     irq_restore(fl);
     return r;
 }
@@ -245,6 +248,10 @@ void* pmm_alloc_blocks(uint32_t count) {
     uint32_t fl = irq_save();
     void* r = g_high_ready ? take_run(count, g_hint[1] * 32, g_total_blocks) : NULL;
     if (!r) r = take_run(count, g_hint[0] * 32, LOW_BLOCKS);
+    if (!r && filemap_reclaim()) {               /* boştaki dosya önbelleği araya girmiş olabilir */
+        if (g_high_ready) r = take_run(count, g_hint[1] * 32, g_total_blocks);
+        if (!r) r = take_run(count, g_hint[0] * 32, LOW_BLOCKS);
+    }
     irq_restore(fl);
     return r;
 }

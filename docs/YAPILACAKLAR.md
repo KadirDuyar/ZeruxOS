@@ -1588,9 +1588,9 @@ Aşağıdakiler duraklardır; maddelerin kendisi o dosyadadır (bölüm 8.4). He
 - [x] ★★★ **C.** 64 bit, 6 GB RAM, 4 GB altı DMA belleği, NX, SSE (bölüm 34) _(H55'te 2026-12-29 açıldı)_
 - [ ] ★★★ **D.** Bellek yöneticisi, thread, futex, sinyal, TSC saati _(2026-12-29: mmap, thread, futex ve saat bitti; sinyal, `fork` ve sayfa önbelleği kaldı)_
 - [ ] ★★★ **E.** ext2, yerel soket, CSPRNG, ağ ve belge izinleri (bölüm 39, 42) _(2026-12-29: CSPRNG, `epoll`, `eventfd` ve beklemeyen soketler bitti; yerel soket, ext2 ve izinler kaldı)_
-- [ ] ★★ **F.** Linux kapısı (`kernel/linux/`, kapatılabilir): busybox → glibc → bash → Python → curl
-- [ ] ★★ **G.** Xvfb penceresi, xterm, Pale Moon, `firefox --headless`
-- [ ] ★★ **H.** Firefox penceresi, HTTPS, YouTube, ses, çok çekirdek (bölüm 10)
+- [x] ★★ **F.** Linux kapısı (`kernel/linux/`, kapatılabilir): busybox → glibc → bash → Python → curl _(2027-01-01: hepsi çalıştı; `bash` etkileşimli kullanımda eksik, bölüm 52)_
+- [ ] ★★ **G.** Xvfb penceresi, xterm, Pale Moon, `firefox --headless` _(2027-01-01: Xvfb ve `firefox --headless` tamam; xterm ve Pale Moon denenmedi)_
+- [ ] ★★ **H.** Firefox penceresi, HTTPS, YouTube, ses, çok çekirdek (bölüm 10) _(2027-01-01: pencere QEMU'da açıldı, gerisi sırada)_
 
 Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapısı ayrı ve kapatılabilirdir, Linux kaynak kodu kopyalanmaz. Firefox ESR 153'ün istediği çağrılar ve ortam ölçüldü (`FIREFOX_PLANI.md` bölüm 9, araç `tools/linux/trace.c`).
 
@@ -1701,7 +1701,7 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
       yanıt vermiyordu (QEMU'da yük altında). Artık yer alma ve yazma bölünmez; "nic" testi eski sürücüde tıkanıyor. H55'teki RTL8168 etkilenmiyordu
 - [x] ★★ Kaybolan SYN|ACK 2 saniyede bir yeniden gönderiliyor (eskiden karşı tarafın yinelemesi bekleniyordu)
 - [x] ★ Testler: `DISK=usb` süresi 900 sn; ölçüm sırasında bildirim sesi ya da masaüstünün ilk sayfası sızıntı sanılmıyor
-- [ ] ★ `mremap` yok: büyük bloğu büyüten `realloc` her seferinde kopyalıyor
+- [x] ★ `mremap` yoktu: büyük bloğu büyüten `realloc` her seferinde kopyalıyordu _(2027-01-01: sayfalar kopyalanmadan taşınır; `MREMAP_FIXED` yok)_
 - [ ] ★ `user_apps/linker.ld`: ilk değerli `__thread` değişkeni olmayan programda TLS bölümü eksik kalıyor; bugün `malloc.c` içinden gideriliyor
 - [x] ★★★ Thread'li program bitince belleği, thread kayıtları toplanana dek (0,1 saniyeye kadar) askıda kalabiliyordu; hemen ardından açılan program
       64 MB'lık makinede yer bulamıyordu. Artık program toplanınca hemen döner ("threadtest": islem)
@@ -1748,15 +1748,44 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
       `libxul.so` dosyası bu hâliyle belleğe sığmaz _(2027-01-01: `kernel/mm/filemap.c`. `mmap` okumaz, sayfa ilk dokunuşta 64 KB'lık parçayla gelir, aynı
       dosyayı eşleyen programlar aynı RAM'i kullanır. 128 MB RAM'de 200 MB'lık dosya 0,1 saniyede eşlendi; dinamik program 1,2-1,4 saniyede
       yanıt veriyor. Yalnızca ext2 bölümünde)_
-- [ ] ★★ Önbellekten kalan: hiçbir program eşlemiyorken sayfalar hemen bırakılıyor, sonraki açılış diskten okur. RAM dolunca eşli duran
-      sayfalar geri alınmıyor. Programın kendisi ve `ld.so` hâlâ baştan okunuyor. `MAP_SHARED` dosya eşlemesi yalnızca okunur
+- [x] ★★★ Dosya önbelleği kalıcı _(2027-01-01: program kapanınca sayfalar RAM'de kalır, `read()` ve program yükleme de oradan okur. `curl`'ün ikinci
+      açılışı QEMU'da 9 sn'den 0,4 sn'ye indi. RAM azalınca en eskisi bırakılır)_
+- [ ] ★★ Önbellekten kalan: RAM dolunca eşli duran sayfalar geri alınmıyor (64 MB'ta Python belleksiz kalıp kapanıyor). `MAP_SHARED` dosya eşlemesi yalnızca okunur
 - [x] ★★ Yazma izni yola göre; ext2 birleşince sembolik bağla aşılamayacak biçimde dosyanın kendi iznine bağlanmalı _(2027-01-01: yol önce bağsız
       hâline çevrilir (`vfs_real`), sınır dosyanın gerçek yerine bakar; dosyanın sahip/izin alanlarına da uyulur)_
 - [x] ★★ Dosya çağrıları: `symlink` `link` `lstat` `readlink` `chmod` `chown` `umask` `utimensat` `statx` `statfs` `truncate` `time` _(2027-01-01:
       `linuxtest` gerçek Linux'ta ve ZeruX'ta aynı sonucu verdi)_
-- [ ] ★★ ext2'den kalan: yazma yavaş (QEMU'da 70 MB ~95 sn), journal yok (ani kesintiden sonra `e2fsck` gerekir), dosya en çok 2 GB, kilit yok
-      (`F_SETLK`, `flock`), değiştirilebilir ortak dosya eşlemesi yok. H55'te denenmedi
-- [ ] ★ ZeruX'tan başlatılan Linux programına ZeruX'un `PATH`'i geçiyor: `bash` `/bin`'deki komutları bulamıyor, şimdilik elle `PATH=/bin` gerekiyor
+- [ ] ★★ ext2'den kalan: yazma yavaş (QEMU'da 70 MB ~95 sn), journal yok (ani kesintiden sonra `e2fsck` gerekir), dosya en çok 2 GB,
+      değiştirilebilir ortak dosya eşlemesi yok. H55'te denenmedi
+- [x] ★ ZeruX'tan başlatılan Linux programına ZeruX'un `PATH`'i geçiyordu _(2027-01-01: `/disk` ve `/user` gösteren değişkenler ayıklanır, `PATH` ve `HOME` verilir)_
+- [x] ★★ Dosya kilitleri: `F_SETLK` `F_SETLKW` `F_GETLK`, OFD kilitleri, `flock` _(2027-01-01: `filelock.c`; birbirini bekleyen işlemler ayırt edilmez)_
+- [x] ★★ İlk gerçek programlar _(2027-01-01: Kali'nin `busybox` `bash` `perl` `tar` `gzip` `sqlite3` `curl` programları ve Python 3.14; `curl` ve Python gerçek
+      bir siteden HTTPS ile sayfa aldı)_
+- [x] ★★★ Xvfb (Linux'un ekran sunucusu) ZeruX'ta çalışıyor _(2027-01-01: dört X programının penceresi çizildi, günlükte önemli eksik çağrı kalmadı)_
+- [x] ★★★ **Firefox ESR 153 ZeruX'ta çalışıyor** _(2027-01-01, QEMU'da 4 çekirdek, KVM yok: penceresiz ekran görüntüsü alındı, Xvfb içinde
+      penceresi açıldı, yerel sayfa ve JavaScript tamam. H55'te, gerçek sitelerde, sesle ve videoyla denenmedi)_
+- [x] ★★★ Firefox'u her seferinde başka yerde çökerten bellek bozulması _(2027-01-01: Linux kapısından gelen `munmap` ve `madvise`, harita kilidini işten
+      sonra alıyordu (`syscall_native`, belirsiz argüman sırası). Diskten sayfa beklenirken liste kayıyor, yanlış dosya sayfası bağlanıyordu.
+      `linuxtest` "dosya sayfasi beklenirken harita degisir" eski kodda düşer)_
+- [x] ★★ Firefox için eklenenler: `SO_PASSCRED`, `fallocate` (RAM dosyası), GS tabanı (`arch_prctl`), `getpriority` ailesi, `sched_getparam`, `readahead`;
+      çökme raporunda kitaplığın adı ve yeri _(2027-01-01)_
+- [x] ★★★ `dosya/ad` biçimindeki yol, dosyanın içeriğini dizin diye okuyup bütün `/linux`'u "hasarlı" sayıyor ve yazmaya kapatıyordu; yetkisiz program da
+      yapabilirdi _(2027-01-01: `walk` ve ext2 artık `ENOTDIR` döner; `linuxtest` ve `test_vfs` sınar)_
+- [x] ★ İki boru `stat` ile aynı dosya görünüyordu (`diff <(a) <(b)` hep "aynı" derdi) _(2027-01-01)_
+- [x] ★★★ Gerçek siteler: Firefox `https://example.com` ve Türkçe Vikipedi'yi açtı _(2027-01-01, QEMU, penceresiz görüntü)_
+- [x] ★★★ Firefox ZeruX masaüstünde: dock'taki simgeyle kendi penceresinde açılır; adres yazma, bağlantıya tıklama, Türkçe harf, kaydırma, büyütme, tam ekran ve
+      kapatma denendi _(2027-01-01, QEMU; `linuxekran PROGRAM` her X programını açar. Simge yalnızca Linux bölümünde Firefox varsa görünür)_
+- [ ] ★★ Firefox'un kendi korumalı alanı (sandbox) kapalı: gereken seccomp ve ad alanları ZeruX'ta yok, Firefox bunu uyarı çubuğuyla söylüyor
+- [ ] ★★★ ext2 ve FAT32: bir çağrının bulduğu dosya kaydı, çağrı bitmeden başka dosyaya verilebiliyordu (çok dosya açıkken Firefox'ta `/linux` "hasarlı" sayıldı) _(2027-01-01:
+      düzeltme yazıldı: `vfs_node_held`; `linuxtest` "cok acik dosya varken" sınar, tam test bekleniyor)_
+- [ ] ★★★ Linux programlarına gerçek terminal (pty): `bash` betikleri gerçek Linux'la aynı sonucu veriyor, ama etkileşimli kullanımda iş denetimi, ok tuşları ve
+      Tab yok, yazılan satır iki kez görünüyor, Ctrl+C içindeki komutu değil `bash`'in kendisini kapatıyor
+- [ ] ★★ İşlem başına işlemci süresi tutulmuyor: `getrusage` bu yüzden yok, `wait4` sıfır bildiriyor
+- [ ] ★ Firefox'un isteyip onsuz sürdürdükleri: `inotify`, `timerfd`, netlink, SysV `shmget`, `ioprio_get`, `clone3`, `/proc/self/maps`'ta dosya adları
+- [ ] ★★ Firefox kökü imajda hazır gelmiyor: deneme kökü Kali'nin paketlerinden elle kuruluyor (434 MB) ve Kali'nin yer imlerini taşıyor
+- [ ] ★★★ Xvfb'nin ekranını masaüstünde gösteren küçük ZeruX programı: ekranı `/dev/shm`'deki dosyadan okur, fare ve klavyeyi X'e yollar
+- [ ] ★★ Sabit adrese derlenmiş (PIE olmayan) Linux programı çalışmaz: `0x400000`'de çekirdeğin birebir haritası var. Kali'nin `python3`'ü böyledir, şimdilik
+      `libpython` ile küçük bir başlatıcı kullanıldı. Firefox ve Xvfb PIE'dir
 - [ ] ★ İzinden kalan: yol çözülürken aradaki klasörlerin `x` izni ve `/tmp`'nin yapışkan biti denetlenmez; yol çözüldükten sonra başka program
       aradaki klasörü bağla değiştirirse sınır aşılabilir (ikisi de `/linux` içinde kalır)
 - [x] ★ Açık klasöre göre yollar (`openat(fd, ...)`, `fchdir`) ve `#!` betikleri _(2027-01-01: `linuxtest` gerçek Linux'ta ve ZeruX'ta aynı sonucu verdi)_
@@ -1765,4 +1794,4 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
 - [ ] ★★ Soketlerden kalan: TCP'de tek yönlü `shutdown`, `SO_RCVTIMEO`, `recvmmsg`, IPv6 ve netlink yok (programa "yok" denir). Bütün sistemde 64 TCP/UDP
       soketi var, Firefox'a az gelebilir. Yerel soketin yolu `stat` ile görünmez
 - [ ] ★ `/proc`'tan kalan: `cmdline` boş, `maps`'te dosya adı yok, işlemci süreleri ve yük 0
-- [ ] ★ `memfd_create` mühürleri (`MFD_ALLOW_SEALING`), durdurma sinyalleri, işlem grupları
+- [ ] ★ `memfd_create` mühürleri (`MFD_ALLOW_SEALING`), durdurma sinyalleri, ~~işlem grupları~~ _(2027-01-01)_

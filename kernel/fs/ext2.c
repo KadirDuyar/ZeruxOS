@@ -19,6 +19,7 @@
  * Silinen dosya açıksa içeriği son kapanışa kadar durur. Aynı inode'un bütün adları tek düğümdür.
  */
 #include "ext2.h"
+#include "filemap.h"
 #include "vfs.h"
 #include "blk.h"
 #include "kheap.h"
@@ -46,7 +47,7 @@
 #define BUFS           64u
 #define CHUNK          64u               /* düğümler bu kadar kadar ayrılır, geri verilmez: açık fd'ler onları gösterir */
 #define CHUNKS         32u
-#define CHUNKS_IDLE    4u                /* kapalı düğümler için bundan fazla büyümez */
+#define IDLE_MIN       64u               /* boştaki düğüm bundan azsa eskisi alınmaz, yer açılır: çekirdek görevlerinin elindekiler de korunur */
 
 typedef struct {
     uint32_t inodes, blocks, reserved, free_blocks, free_inodes, first_block, log_block, log_frag;
@@ -92,7 +93,7 @@ typedef struct {
     uint32_t    ino;
     inode_t     in;
     uint8_t     in_use, orphan;          /* orphan: adı kalmadı, son kapanışta silinecek */
-    uint32_t    open_count, last_used;
+    uint32_t    open_count, last_used, stamp;            /* stamp: vfs_node_stamp() */
     uint32_t    goal;                    /* dosyanın sıradaki bloğu için en iyi yer */
     uint32_t    list_index, list_at;     /* sırayla listelemenin kaldığı yer */
     vfs_node_t  node;
@@ -564,14 +565,21 @@ static void reap(vol_t *v, int all) {
 
 static vfs_node_ops_t g_file_ops, g_dir_ops, g_link_ops, g_other_ops;
 
+static void touch(vol_t *v, file_t *f) {
+    f->last_used = ++v->clock;
+    f->stamp     = vfs_node_stamp();
+}
+
 static file_t *file_slot(vol_t *v) {
     file_t *idle = NULL;
+    uint32_t count = 0, oldest = task_oldest_lookup();
     FOR_FILES(v, f) {
-        if (f->open_count || f->orphan) continue;
+        if (f->open_count || f->orphan || vfs_node_held(f->stamp, oldest)) continue;
         if (!f->in_use) return f;
+        count++;
         if (!idle || f->last_used < idle->last_used) idle = f;
     }
-    if (idle && v->chunks >= CHUNKS_IDLE) return idle;
+    if (count >= IDLE_MIN) return idle;
     if (v->chunks < CHUNKS && (v->chunk[v->chunks] = kzalloc(CHUNK * sizeof(file_t)))) return &v->chunk[v->chunks++][0];
     if (!idle) kwarn("ext2", "%s: too many open files", v->path);
     return idle;
@@ -584,7 +592,7 @@ static void node_fill(vol_t *v, file_t *f, uint32_t ino, const char *name) {
     f->vol        = v;
     f->ino        = ino;
     f->in_use     = 1;
-    f->last_used  = ++v->clock;
+    touch(v, f);
     f->goal       = f->list_index = f->list_at = 0;
     for (; i < VFS_MAX_NAME_LEN - 1 && name[i]; i++) n->name[i] = name[i];
     n->name[i]     = '\0';
@@ -600,7 +608,7 @@ static void node_fill(vol_t *v, file_t *f, uint32_t ino, const char *name) {
 }
 
 static file_t *file_get(vol_t *v, uint32_t ino, const char *name) {
-    FOR_FILES(v, f) if (f->in_use && f->ino == ino) { f->last_used = ++v->clock; return f; }
+    FOR_FILES(v, f) if (f->in_use && f->ino == ino) { touch(v, f); return f; }
     if (ino != ROOT_INO && (ino < v->first_inode || ino > v->inodes)) { corrupt(v, "inode number out of range"); return NULL; }
     inode_t *in = inode_at(v, ino);
     file_t *f = in ? file_slot(v) : NULL;
@@ -702,6 +710,7 @@ static uint32_t entry_size(uint32_t name_len) { return (8 + name_len + 3) & ~3u;
 /* at'teki girdi: 1 | 0 (dizin bitti) | -EIO. Sonraki girdi at + (*e)->len'dedir */
 static int dir_entry(vol_t *v, file_t *dir, uint32_t at, entry_t **e, uint32_t *block) {
     uint32_t off = at & (v->bs - 1), b;
+    if (type_of(dir) != ZX_S_IFDIR) return -ZX_ENOTDIR;
     if (at >= dir->in.size) return 0;
     if (at && !(at & 0xFFFF)) breathe();
     int r = map_block(v, dir, at >> v->shift, &b, NULL);
@@ -712,7 +721,10 @@ static int dir_entry(vol_t *v, file_t *dir, uint32_t at, entry_t **e, uint32_t *
     *e = (entry_t *)(p + off);
     *block = b;
     if (v->bs - off < 12 || (*e)->len < entry_size((*e)->name_len) || (*e)->len < 12 || ((*e)->len & 3) || (*e)->len > v->bs - off ||
-        ((*e)->ino && !(*e)->name_len) || (*e)->ino > v->inodes) return corrupt(v, "directory entry");
+        ((*e)->ino && !(*e)->name_len) || (*e)->ino > v->inodes) {
+        kerr("ext2", "directory %u, offset %u of %u, block %u: inode %u, length %u, name length %u", dir->ino, at, dir->in.size, b, (*e)->ino, (*e)->len, (*e)->name_len);
+        return corrupt(v, "directory entry");
+    }
     return 1;
 }
 
@@ -926,7 +938,9 @@ static int rename_nl(vol_t *v, file_t *od, const char *on, file_t *nd, const cha
     for (uint32_t c = nd->ino, n = 0; moved && c != ROOT_INO; n++) {     /* dizin kendi altına taşınamaz */
         if (c == f->ino) return -ZX_EINVAL;
         file_t *d = n < 256 ? file_get(v, c, "") : NULL;
-        if (!d || dir_find(v, d, "..", &up) != 1) return corrupt(v, "directory loop");
+        if (!d && n < 256) return -ZX_EIO;
+        if (!d || (r = dir_find(v, d, "..", &up)) == 0) return corrupt(v, "directory loop");
+        if (r < 0) return r;
         c = up.ino;
     }
     if (moved && !old && nd->in.links >= MAX_LINKS) return -ZX_EMLINK;
@@ -969,7 +983,7 @@ static vol_t *enter(vfs_node_t *node) {
     file_t *f = node->device_data;
     vol_t *v = f->vol;
     lock(v);
-    if (v->mounted && !v->dev->gone && f->in_use) { f->last_used = ++v->clock; return v; }
+    if (v->mounted && !v->dev->gone && f->in_use) { touch(v, f); return v; }
     unlock(v);
     return NULL;
 }
@@ -997,7 +1011,7 @@ static vfs_node_t *op_finddir(vfs_node_t *node, const char *name) {
     if (!v) { vfs_set_lookup_error(-ZX_EIO); return NULL; }
     int r = dir_find(v, FILE_OF(node), name, &p);
     file_t *f = r == 1 ? file_get(v, p.ino, name) : NULL;
-    if (r < 0 || (r == 1 && !f)) vfs_set_lookup_error(-ZX_EIO);
+    if (r < 0 || (r == 1 && !f)) vfs_set_lookup_error(r < 0 ? r : -ZX_EIO);
     unlock(v);
     return f ? &f->node : NULL;
 }
@@ -1212,6 +1226,7 @@ static int settle(vol_t *v, int all) {
 int ext2_unmount(const char *path, int force) {
     vol_t *v = volume_at(path);
     if (!v) return -ZX_EINVAL;
+    filemap_forget_idle();
     lock(v);
     int busy = FILE_OF(v->root)->open_count > 1, r = 0;
     FOR_FILES(v, f) busy |= f->open_count && &f->node != v->root;

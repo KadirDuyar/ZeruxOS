@@ -31,6 +31,7 @@
 #include "timer.h"
 #include "scheduler.h"
 #include "vfs.h"
+#include "filelock.h"
 #include "klog.h"
 #include <stdbool.h>
 
@@ -471,11 +472,17 @@ int task_set_env(task_t *t, const task_args_t *args) {
     return 0;
 }
 
+void proc_close_kfd(const process_t *p, int32_t kfd) {
+    if (kfd < 0) return;
+    filelock_drop(vfs_get_node(kfd), FILELOCK_PROC(p->pid));      /* POSIX: dosyanın başka fd'si açık olsa da */
+    vfs_close(kfd);
+}
+
 static void proc_close_fds(process_t *p) {
     for (uint32_t i = 0; i < p->fd_cap; i++) {
         int32_t kfd = p->fds[i];
         p->fds[i] = TASK_FD_FREE;      /* önce bırak: kapatma hata verirse yeniden denenmesin */
-        if (kfd >= 0) vfs_close(kfd);
+        proc_close_kfd(p, kfd);
     }
 }
 
@@ -491,11 +498,22 @@ void proc_exec_fds(process_t *p) {
         if (!proc_cloexec(p, i)) continue;
         proc_set_cloexec(p, i, 0);
         p->fds[i] = TASK_FD_FREE;
-        if (kfd >= 0) vfs_close(kfd);
+        proc_close_kfd(p, kfd);
     }
 }
 
 uint32_t g_user_procs_max = SEC_USER_PROCS;
+
+uint32_t task_oldest_lookup(void) {
+    uint32_t oldest = 0, fl = irq_save();
+    task_t *t = g_task_list_head;
+    if (t) do {
+        if (t->lookup_mark && (!oldest || (int32_t)(t->lookup_mark - oldest) < 0)) oldest = t->lookup_mark;
+        t = t->next;
+    } while (t != g_task_list_head);
+    irq_restore(fl);
+    return oldest;
+}
 
 uint32_t task_count_user(const char *user, int threads) {
     uint32_t n = 0, fl = irq_save();
@@ -669,6 +687,8 @@ static int clone_process(task_t *t, const task_t *me, const task_clone_t *c) {
     p->heap_end   = from->heap_end;
     p->linux_abi  = 1;
     p->linux_umask = from->linux_umask;
+    p->group      = proc_group(from);
+    p->session    = proc_session(from);
     p->shares     = from->shares;
     kstrncpy(p->cwd, from->cwd, sizeof(p->cwd));
     kstrncpy(p->app, from->app, sizeof(p->app));
@@ -727,6 +747,7 @@ int task_clone(const registers_t *regs, const task_clone_t *c) {
     t->time_slice = 2;
     t->is_user = 1;
     t->tls = c->flags & CLONE_SETTLS ? c->tls : me->tls;
+    t->gs = me->gs;
     t->tid_addr = c->flags & CLONE_CHILD_CLEARTID ? c->child_tid : 0;
     t->sig_mask = me->sig_mask;
     if (!thread) { t->sig_alt = me->sig_alt; t->sig_alt_size = me->sig_alt_size; }
@@ -830,6 +851,7 @@ static void task_zombie(task_t *t) {
 /* Görev kaydını ZOMBIE yapar ve bir daha dönmez */
 static void __attribute__((noreturn)) task_finish(task_t *curr) {
     cpu_cli();
+    curr->lookup_mark = 0;
     task_zombie(curr);
 
     /* ZOMBIE görev ASLA kendi kod akışına geri dönmemeli. schedule() başka
@@ -1102,7 +1124,7 @@ void task_destroy(task_t *task) {
  * pid == -1 ise herhangi bir çocuğun sonlanmasını bekler.
  * =============================================================================
  */
-/* task_wait() — pid (veya -1: herhangi biri) çocuğunun bitmesini bekler.
+/* task_wait() — pid (veya -1: herhangi biri; Linux programında -grup) çocuğunun bitmesini bekler.
  * Dönüş: toplanan çocuğun pid'i (çıkış kodu *status'a), uygun çocuk yoksa -1.
  * nohang != 0 ise beklemez: çocuk var ama henüz bitmemişse 0 döner. */
 int32_t task_wait(int32_t pid, int32_t *status, int nohang) {
@@ -1118,7 +1140,7 @@ int32_t task_wait(int32_t pid, int32_t *status, int nohang) {
         task_t *curr = g_task_list_head->next;
         while (curr != g_task_list_head) {
             if (curr->parent_pid == current->proc->pid &&
-                (pid == -1 || curr->pid == (uint32_t)pid)) {
+                (pid == -1 || curr->pid == (uint32_t)pid || (pid < -1 && current->proc->linux_abi && proc_group(curr->proc) == 0u - (uint32_t)pid))) {
                 has_children = true;
                 if (task_reapable(curr)) {
                     zombie_to_reap = curr;

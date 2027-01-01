@@ -66,6 +66,11 @@ uintptr_t arch_user_frame(uintptr_t stack_top, uintptr_t entry, uintptr_t user_s
 static inline void arch_set_tls(uintptr_t base) {
     __asm__ volatile ("wrmsr" : : "c"(0xC0000100u), "a"((uint32_t)base), "d"((uint32_t)(base >> 32)));
 }
+/* GS tabanı (yalnızca Linux programları ister). Kernel'in kendi GS'i ayrı yazmaçtadır, bkz. linux_entry.
+ * Adres Ring 3'ün alanında olmalı: biçimsiz adresi işlemci hatayla geri çevirir */
+static inline void arch_set_gs(uintptr_t base) {
+    __asm__ volatile ("wrmsr" : : "c"(0xC0000101u), "a"((uint32_t)base), "d"((uint32_t)(base >> 32)));
+}
 
 /* ── Sayfa tabloları: sayfa tablosunu gösteren dizin girdisi ────────────── */
 typedef uint64_t arch_dir_entry_t;

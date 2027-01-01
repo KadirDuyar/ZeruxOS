@@ -62,6 +62,7 @@ MUSIC ?=
 # AVI'ye çevirmek için: ffmpeg -i film.mp4 -vf scale=640:-2 -c:v mjpeg -q:v 4 -c:a libmp3lame film.avi
 VIDEO ?=
 # İmaja ikinci bölüm olarak konacak Linux kök klasörü (ext2, ZeruX'ta /linux): make LINUX_ROOT=~/kok
+# Firefox'lu kökü tools/firefox_kok.sh kurar
 # Boyu kendiliğinden seçilir; elle: LINUX_MB=2048. Kali'de e2fsprogs (mke2fs) gerekir
 LINUX_ROOT ?=
 LINUX_MB   ?=
@@ -91,7 +92,7 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
 	$(BUILD_DIR)/thread.o $(BUILD_DIR)/scheduler.o \
 	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/ata.o \
-	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/linuxfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/ext2.o $(BUILD_DIR)/rootfs.o \
+	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/filelock.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/linuxfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/ext2.o $(BUILD_DIR)/rootfs.o \
 	$(BUILD_DIR)/userfs.o $(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
@@ -100,7 +101,7 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-video test-testall test-ext2 user_apps_build
+.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-video test-testall test-ext2 test-xbridge user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -354,6 +355,10 @@ test-ekran: $(DISK_IMAGE)
 	python3 tools/test_ekran.py zerux-ekran.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
 
 # =============================================================================
+# make test-xbridge — Linux penceresinin köprüsü; ZeruX açılmaz, bu bilgisayarın Xvfb'si kullanılır (64 bit)
+test-xbridge: user_apps_build
+	python3 tools/test_xbridge.py user_apps/bin/xbridge.elf
+
 # make test-video — video: karelerin sırası ve hızı, ses, sarma, tam ekran. Çıktı: build/test-video*
 # =============================================================================
 test-video: $(DISK_IMAGE)

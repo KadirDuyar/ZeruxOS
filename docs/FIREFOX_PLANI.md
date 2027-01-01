@@ -153,7 +153,8 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - [x] Görev ve işlem ayrılır: thread'ler adres alanını, açık dosyaları ve sinyal tablosunu paylaşır _(2026-12-29: `process_t` ve `task_t`; sinyal tablosu sinyallerle gelecek)_
 - [x] `clone`, `CLONE_SETTLS`, `CLONE_CHILD_CLEARTID`, `set_tid_address`; `fork` ve `vfork` _(2026-12-29: ilk üçünün işi ZeruX çağrısında var, Linux adı Aşama 6'da; `fork` yok)_ _(2027-01-01: hepsi var)_
 - [ ] `futex` bekle/uyandır (bitset, süre sınırı, iki saat türü) _(2026-12-29: saat türü dışında hazır, süre 10 ms adımlı)_ _(2027-01-01: Linux kapısında iki saat türü de var; süre hâlâ 10 ms adımlı)_
-- [x] Sinyaller: işleyici çerçevesi, `sigaltstack`, maske, `SIGSEGV`, `SIGCHLD`, `SIGPIPE` _(2027-01-01; durdurma sinyalleri ve işlem grupları yok)_
+- [x] Sinyaller: işleyici çerçevesi, `sigaltstack`, maske, `SIGSEGV`, `SIGCHLD`, `SIGPIPE` _(2027-01-01; durdurma sinyalleri yok)_
+- [x] `setitimer`, `alarm`; işlem grupları ve oturumlar (`setpgid`, `setsid`, `kill(-grup)`) _(2027-01-01)_
 - [ ] TSC tabanlı saat (bugün 10 ms); kısa beklemeler için uygun zamanlayıcı _(2026-12-29: saat yapıldı, `uptime_ns`; bekleme ve uyku hâlâ 10 ms adımlı)_
 - [ ] VFS kilitleri (YAPILACAKLAR 39): paylaşılan açık dosyada konum ve kapanış
 - **Bitti sayılır:** 200 thread aynı sayacı mutex ile 10 milyon kez doğru artırıyor; 1 saatte kilitlenme yok _(ilki 2026-12-29'da sağlandı, `threadtest`; 1 saatlik deneme yapılmadı)_
@@ -161,7 +162,7 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 ### Aşama 4 — Diskte Linux ortamı
 - [x] **ext2 okuma/yazma** (ayrı bölüm, 2 GB+). FAT32'de bağlantı, izin ve büyük/küçük harf ayrımı yok _(2027-01-01; tek dosya en çok 2 GB)_
 - [x] Linux programları bu bölümü `/` görür; ZeruX dosyaları görünmez _(2027-01-01)_
-- [ ] ~~`rename` üstüne yazma, `fsync`~~ _(2027-01-01)_, ~~`ftruncate`, `pread/pwrite`~~ _(2026-12-29)_, `fcntl` kilitleri
+- [x] ~~`rename` üstüne yazma, `fsync`~~ _(2027-01-01)_, ~~`ftruncate`, `pread/pwrite`~~ _(2026-12-29)_, ~~`fcntl` kilitleri~~ _(2027-01-01)_
 - [ ] İmaj aracı: Kali'de `debootstrap` ile küçük bir kök klasör → `mke2fs -d` ile bölüm
 - [x] Program başına 1024 açık dosya _(2026-12-29; sistemde 2048, `system` dışındaki kullanıcı 1280)_
 - **Bitti sayılır:** Kali'deki `e2fsck` hata bulmuyor; SQLite aç/yaz/kapat testi ve ani kapanma testi geçiyor
@@ -176,28 +177,33 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - **Bitti sayılır:** açık dosya öbür işleme geçiyor, gönderen ölünce sızıntı yok; 100 MB indirme özeti doğru
 
 ### Aşama 6 — Linux programları (küçükten büyüğe)
-1. [ ] Statik "merhaba" (glibc'siz)
-2. [ ] Statik `busybox`: `ls`, `sh`
-3. [ ] Dinamik glibc programı (`ld-linux-x86-64.so.2`)
-4. [ ] Dinamik `bash`, `python3` (thread ve sinyal için iyi sınav)
-5. [ ] `curl https://...` (DNS, TLS, sertifika)
+1. [x] Statik "merhaba" _(doğrudan `-static-pie` glibc ile geçildi)_
+2. [x] Statik `busybox`: `ls`, `sh` _(2027-01-01)_
+3. [x] Dinamik glibc programı (`ld-linux-x86-64.so.2`) _(2027-01-01)_
+4. [x] Dinamik `bash`, `python3` (thread ve sinyal için iyi sınav) _(2027-01-01: Python `libpython` üzerinden)_
+5. [x] `curl https://...` (DNS, TLS, sertifika) _(2027-01-01)_
 - [x] `strace` benzeri kayıt: eksik çağrı loga bir kez yazılır _(2027-01-01: programın adı ve çağrının numarasıyla)_
 - **Bitti sayılır:** Python'un `threading`, `mmap`, `socket`, `subprocess` testleri geçiyor
 
 ### Aşama 7 — Ekran
-- [ ] `Xvfb :1 -screen 0 1024x768x24 -fbdir /run/x`: ekran 3,1 MB'lık bir dosyadadır (denendi)
-- [ ] `linuxekran.elf`: dosyayı eşler, değişen yerleri ZeruX penceresine kopyalar
-- [ ] Klavye ve fare: X sunucusuna XTEST ile gönderilir; Türkçe Q düzeni
+- [x] `Xvfb :1 -screen 0 1024x768x24 -fbdir /run/x`: ekran 3,1 MB'lık bir dosyadadır _(2027-01-01: ZeruX'ta açılıyor; `xclock` `xeyes` `xlogo` `xmessage`
+      pencereleri çizildi. Klasör şimdilik `/dev/shm`: diskteki dosyanın yazılabilir ortak eşlemesi yok)_
+- [x] `linuxekran.elf`: dosyayı eşler, değişen yerleri ZeruX penceresine kopyalar _(2027-01-01: dosya yerine ortak bellek; X sunucusu değişen satırları doğrudan oraya
+      yazar, kernel'e yeni çağrı gerekmedi. Linux tarafı `xbridge.elf`: Xvfb'yi açar, pencere yöneticiliğini de yapar. Boyut değişimi ve tam ekran var. `make test-xbridge`)_
+- [x] Klavye ve fare: X sunucusuna XTEST ile gönderilir; Türkçe Q düzeni _(2027-01-01: harf Unicode olarak gider, ZeruX'un klavye düzeni ne ise o yazılır)_
 - [ ] Pano: ZeruX ↔ X
+- [ ] Fare imlecinin biçimi (el, metin çubuğu): şimdilik hep ok
+- [x] Firefox'lu kök klasörü tek komutla kurulur: `tools/firefox_kok.sh KLASOR` _(2027-01-01; kurulu paketlerden kopyalar, indirmez)_
+- [ ] `/etc/resolv.conf` DHCP'den gelen DNS'i göstersin: şimdilik QEMU'nun adresi sabit, H55'te `DNS=` ile kurmak gerekir
 - [ ] Yazı tipleri: DejaVu ve Noto kök klasöre konur
 - **Bitti sayılır:** `xterm` ve bir GTK3 örneği kullanılabiliyor
 - Sonra: Xvfb yerine küçük bir Wayland sunucusu; her Linux penceresi ayrı ZeruX penceresi olur
 
 ### Aşama 8 — Tarayıcı
-1. [ ] Pale Moon SSE2 yapısı: yerel sayfa (tek işlemli, hata bulmak kolay)
-2. [ ] `firefox --headless --screenshot`: pencere olmadan
-3. [ ] Firefox penceresi, yerel deneme sayfası (metin, JavaScript, Worker, 360p video)
-4. [ ] HTTPS siteleri: Wikipedia, GitHub
+1. [ ] Pale Moon SSE2 yapısı: yerel sayfa (tek işlemli, hata bulmak kolay) _(2027-01-01: denenmedi, doğrudan Firefox'a geçildi)_
+2. [x] `firefox --headless --screenshot`: pencere olmadan _(2027-01-01: Firefox ESR 153 yerel sayfayı ağdan açtı, JavaScript çalıştı, görüntüyü kaydedip 0 ile çıktı; QEMU'da KVM'siz 42 saniye)_
+3. [ ] Firefox penceresi, yerel deneme sayfası (metin, JavaScript, Worker, 360p video) _(2027-01-01: pencere Xvfb içinde açıldı; metin ve JavaScript tamam. Sayfadan Worker ve 360p video denenmedi)_
+4. [ ] HTTPS siteleri: Wikipedia, GitHub _(2027-01-01: Wikipedia açıldı, penceresiz; GitHub denenmedi)_
 5. [ ] YouTube, önce sessiz ve 360p
 - **Bitti sayılır:** 30 dakika YouTube; çökme yok, bellek sürekli büyümüyor
 
@@ -320,14 +326,14 @@ Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekt
 
 - [x] ★★★ _(2027-01-01; `AT_BASE` dinamik yükleyiciyle gelecek)_ **`auxv`.** glibc açılışta yığında `AT_PHDR`, `AT_BASE`, `AT_ENTRY`, `AT_PAGESZ`, `AT_RANDOM`, `AT_SECURE` ister; ZeruX yalnızca argc, argv, envp kurar.
       Eksikse ilk dinamik program açılmaz. `uname` da glibc'nin kabul edeceği bir sürüm döndürmeli
-- [ ] ★★ **Saat çok sık sorulur.** vDSO olmadan her `clock_gettime` bir sistem çağrısıdır; önce böyle, yavaşsa vDSO
+- [ ] ★★ **Saat çok sık sorulur.** vDSO olmadan her `clock_gettime` bir sistem çağrısıdır; önce böyle, yavaşsa vDSO _(2027-01-01: görüldü; Firefox izlenen çağrılarının çoğu `clock_gettime`. vDSO hızlandırma adayı)_
 - [ ] ★★★ **Linux programının yetkisi.** ZeruX'ta izin program yoluna bağlı. Linux programları için: hiçbir `ZX_CAP_*` yok, ayrı kullanıcı, yalnızca
       Linux bölümü ve `downloads`, ağ izni ayrı. Bu, bölüm 39 ve 42'deki ağ ve belge izinleriyle aynı iştir; Aşama 8'den önce bitmeli
 - [x] ★★ _(2026-12-29)_ Rastgele sayı: `net_random()` ağ numaraları içindir, anahtar üretmeye uygun değildir
 
 **Aşama 7'ye eklenecek**
 
-- [ ] ★★ Xvfb klavye düzeni için `xkbcomp` programını kabukla başlatır: kök klasörde `/bin/sh` ve `xkb` verileri bulunmalı, `fork`/`exec` yolu çalışmalı
+- [x] ★★ _(2027-01-01)_ Xvfb klavye düzeni için `xkbcomp` programını kabukla başlatır: kök klasörde `/bin/sh` ve `xkb` verileri bulunmalı, `fork`/`exec` yolu çalışmalı
 
 ### 8.3 Deneme ortamı (bu gece bakıldı)
 
@@ -409,7 +415,7 @@ Yalnız `epoll_pwait` kapatıldığında 4 denemenin 3'ünde video testi süresi
 
 ### 9.3 Parametrelerden çıkan istekler
 
-- [ ] ★★★ **`fork` şart.** İşlemlerin çoğu `execve` olmadan, `forkserver` içinden `clone` ile çoğalıyor. ZeruX'ta yalnızca `spawn` var;
+- [x] ★★★ **`fork` şart.** İşlemlerin çoğu `execve` olmadan, `forkserver` içinden `clone` ile çoğalıyor. ZeruX'ta yalnızca `spawn` var; _(2027-01-01: `fork` ve `forkserver` Firefox'ta çalışıyor)_
       yazılınca kopyalanan bellek (copy-on-write) gerekir (Aşama 2 ve 3)
 - [ ] ★★★ **futex:** `WAIT`, `WAKE`, `WAIT_BITSET` ve `CLOCK_REALTIME`. 12 çağrı `PRIVATE` değildi: işlemler arası da çalışmalı
 - [ ] ★★★ **Zaman aşımı kesin olmalı:** 27.056 futex beklemesi `ETIMEDOUT` ile bitti
@@ -418,7 +424,7 @@ Yalnız `epoll_pwait` kapatıldığında 4 denemenin 3'ünde video testi süresi
 - [x] ★★ **`madvise`:** `DONTNEED`, `FREE`, `NOHUGEPAGE`, `DONTDUMP`, `WILLNEED`, `GUARD_INSTALL` (102, yeni glibc'nin thread yığını koruması) _(2026-12-29; `GUARD_INSTALL` `-EINVAL` döner, glibc o zaman `mprotect` kullanır)_
 - [x] ★★★ **Yerel soket:** `STREAM` ve `SEQPACKET`; `SCM_RIGHTS` 87 kez. X11 bağlantısı `@/tmp/.X11-unix/X…` soyut adresinden _(2027-01-01: Linux programlarına açıldı; ayrıntı YAPILACAKLAR 52)_
 - [ ] ★★ **`memfd_create`:** mühür (`F_ADD_SEALS`) isteniyor _(2026-12-29: `memfd_create` ve `MAP_SHARED` var, mühür yok)_
-- [ ] ★★ **Dosya kilidi:** `F_SETLK` 281 kez (SQLite)
+- [x] ★★ **Dosya kilidi:** `F_SETLK` 281 kez (SQLite) _(2027-01-01)_
 - [x] ★★ **epoll:** kenar tetikleme (`EPOLLET`) ve `EPOLLONESHOT` _(2026-12-29)_
 - [ ] ★★ **Netlink soketi** 44 kez açıldı (ağ kartı listesi). Kapatılarak denenmedi
 - [ ] ★★ **Saat:** yalnız 7 `clock_gettime` görüldü, çünkü Linux saati vDSO ile çağrısız verir. ZeruX'ta vDSO olmazsa gerçek sayı çok yüksek olur

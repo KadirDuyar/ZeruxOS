@@ -262,20 +262,24 @@ static int32_t inet_receive(const sock_t *s, const unix_iov_t *v, uint32_t count
     return done;
 }
 
-/* Gelen açık dosyaları programa verir ve denetim bilgisini yazar; m->ctl_len yazılan boydur */
-static void give_files(msghdr_t *m, const int32_t *fds, uint32_t n, uint32_t flags) {
+/* Denetim bilgisini yazar: istenmişse gönderenin kimliği, sonra gelen açık dosyalar. m->ctl_len yazılan boydur */
+#define CRED_SPACE 32u                       /* cmsghdr, üç sayı ve hizalama */
+static void give_control(msghdr_t *m, const unix_cred_t *from, const int32_t *fds, uint32_t n, uint32_t flags) {
+    uint64_t room = m->ctl ? m->ctl_len : 0, at = 0;
     uint32_t done = 0;
+    if (from) {
+        struct { cmsghdr_t c; uint32_t pid, uid, gid, pad; } cred = { { CRED_SPACE - 4, 1, 2 }, from->pid, LINUX_UID, LINUX_UID, 0 };
+        if (room >= CRED_SPACE - 4 && linux_put(m->ctl, &cred, CRED_SPACE - 4) == 0) at = room < CRED_SPACE ? room : CRED_SPACE;
+        else m->flags |= UNIX_MSG_CTRUNC;
+    }
     for (uint32_t i = 0; i < n; i++) {
         int fd = syscall_fd_give(fds[i], flags & MSG_CLOEXEC ? ZX_O_CLOEXEC : 0);
         if (fd < 0) m->flags |= UNIX_MSG_CTRUNC;
-        else if (linux_put(m->ctl + CONTROL + done * 4, &fd, 4) == 0) done++;
+        else if (linux_put(m->ctl + at + CONTROL + done * 4, &fd, 4) == 0) done++;
     }
     cmsghdr_t c = { .len = CONTROL + done * 4, .level = 1, .type = 1 };
-    uint64_t room = m->ctl_len;
-    m->ctl_len = 0;
-    if (!done || linux_put(m->ctl, &c, sizeof(c)) < 0) return;
-    m->ctl_len = (c.len + 7) & ~7ull;
-    if (m->ctl_len > room) m->ctl_len = room;
+    if (done && linux_put(m->ctl + at, &c, sizeof(c)) == 0) at += (c.len + 7) & ~7ull;
+    m->ctl_len = at < room ? at : room;
 }
 
 /* Gönderenin adresi m->name'e yazılır, m->name_len gerçek boyu olur */
@@ -294,9 +298,12 @@ static intptr_t receive_message(uintptr_t fd, message_t *msg, uint32_t flags) {
         int64_t total = load_parts(msg, (uint64_t)done, 1, v, &count, &more);
         if (total < 0) return done ? done : total;
         if (m->name && !syscall_user_ok(m->name, room ? room : 1, 1)) return -ZX_EFAULT;
-        uint64_t space = m->ctl && m->ctl_len > CONTROL ? (m->ctl_len - CONTROL) / 4 : 0;
+        int cred = s.id < 0 && unix_pass_cred(s.kfd, -1) > 0;
+        uint32_t lead = CONTROL + (cred ? CRED_SPACE : 0);
+        uint64_t space = m->ctl && m->ctl_len > lead ? (m->ctl_len - lead) / 4 : 0;
         if (space > UNIX_MSG_FDS) space = UNIX_MSG_FDS;
-        if (space && !syscall_user_ok(m->ctl, CONTROL + space * 4, 1)) return -ZX_EFAULT;
+        if (space && !syscall_user_ok(m->ctl, lead + space * 4, 1)) return -ZX_EFAULT;
+        unix_cred_t from_cred = { 0 };
         uint32_t got_fds = 0;
         if (s.id < 0) {
             unix_msg_t u = { .iov = v, .iovcnt = count, .fds = fds, .nfds = (uint32_t)space };
@@ -305,6 +312,7 @@ static intptr_t receive_message(uintptr_t fd, message_t *msg, uint32_t flags) {
                 sockaddr_un_t a;
                 m->flags |= u.flags;
                 got_fds = u.nfds;
+                from_cred = u.from;
                 uint32_t len = u.name_len ? unix_out(&a, u.name, u.name_len) : 0;
                 if (m->name && len) linux_put(m->name, &a, len < room ? len : room);
                 m->name_len = len;
@@ -320,7 +328,8 @@ static intptr_t receive_message(uintptr_t fd, message_t *msg, uint32_t flags) {
         }
         if (r >= 0) {
             done += r;
-            if (got_fds) { give_files(m, fds, got_fds, flags); return done; }
+            cred = cred && from_cred.pid;
+            if (got_fds || cred) { give_control(m, cred ? &from_cred : NULL, fds, got_fds, flags); return done; }
             int again = (flags & UNIX_MSG_WAITALL) && s.type == SOCK_STREAM && !(flags & UNIX_MSG_PEEK) && r && (r < total || more);
             if (!again) { m->ctl_len = 0; return done; }
             if (r == total) continue;
@@ -502,6 +511,7 @@ static intptr_t set_option(uintptr_t fd, uint32_t level, uint32_t name, uintptr_
     if (linux_get(&value, from, 4) < 0) return -ZX_EFAULT;
     if (level == 1) switch (name) {
         case 2: case 7: case 8: case 9: case 12: return 0;      /* REUSEADDR, SNDBUF, RCVBUF, KEEPALIVE, PRIORITY */
+        case 16: if (s.id >= 0) break; unix_pass_cred(s.kfd, value != 0); return 0;      /* PASSCRED */
         case 13: return value ? -ZX_ENOPROTOOPT : 0;             /* LINGER: kapatmak beklemez */
     }
     if (level == 6 && s.id >= 0 && s.type == SOCK_STREAM) switch (name) {
@@ -509,6 +519,7 @@ static intptr_t set_option(uintptr_t fd, uint32_t level, uint32_t name, uintptr_
     }
     if (level == 0 && s.id >= 0) switch (name) {
         case 1: case 10: return 0;                               /* TOS, MTU_DISCOVER */
+        case 11: return 0;                                       /* RECVERR: ICMP hatası hiç bildirilmez, hata kuyruğu hep boştur. glibc'nin ad çözücüsü onsuz başlamaz */
     }
     return -ZX_ENOPROTOOPT;
 }
@@ -528,6 +539,7 @@ static intptr_t get_option(uintptr_t fd, uint32_t level, uint32_t name, uintptr_
         case 3:  v[0] = s.type; break;
         case 4:  v[0] = s.id < 0 ? unix_error(s.kfd) : inet_failed(&s, 0); if (v[0] < 0) v[0] = -v[0]; break;
         case 7: case 8: v[0] = s.id < 0 ? (int32_t)UNIX_BUF : TCP_RX_BUF_SIZE; break;
+        case 16: if (s.id >= 0) return -ZX_ENOPROTOOPT; v[0] = unix_pass_cred(s.kfd, -1); break;
         case 17: {
             unix_cred_t c;
             if (s.id >= 0) return -ZX_ENOPROTOOPT;

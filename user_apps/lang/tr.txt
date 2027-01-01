@@ -30,6 +30,12 @@
 ; to set a password: config user password NAME	; parola için: config user password AD
 <title>Start</title><h1>Aurora</h1><p>The ZeruX web browser. Type an address in the address bar and press Enter.</p><ul><li><a href=\"/index.html\">Feature test page</a> (from the disk)<li><a href=\"/notes.txt\">notes.txt</a> (plain text)<li><a href=\"http://example.com/\">example.com</a> (needs an internet connection)</ul><h3>Shortcuts</h3><table><tr><th>Key</th><th>Action</th></tr><tr><td>Ctrl+L</td><td>Address bar</td></tr><tr><td>F5</td><td>Reload</td></tr><tr><td>Alt+Left, Alt+Right</td><td>Back, forward</td></tr><tr><td>Esc</td><td>Stop loading</td></tr></table><p><small>HTTPS, CSS and JavaScript are not supported.</small></p>	<title>Başlangıç</title><h1>Aurora</h1><p>ZeruX web tarayıcısı. Adres çubuğuna bir adres yazıp Enter'a basın.</p><ul><li><a href=\"/index.html\">Özellik testi sayfası</a> (diskten)<li><a href=\"/notes.txt\">notes.txt</a> (düz metin)<li><a href=\"http://example.com/\">example.com</a> (internet bağlantısı gerekir)</ul><h3>Kısayollar</h3><table><tr><th>Tuş</th><th>İşlev</th></tr><tr><td>Ctrl+L</td><td>Adres çubuğu</td></tr><tr><td>F5</td><td>Yenile</td></tr><tr><td>Alt+Sol, Alt+Sağ</td><td>Geri, ileri</td></tr><tr><td>Esc</td><td>Yüklemeyi durdur</td></tr></table><p><small>HTTPS, CSS ve JavaScript desteklenmez.</small></p>
 Already connected	Zaten bağlı
+Starting...	Açılıyor...
+The Linux program closed before opening a window.	Linux programı pencere açmadan kapandı.
+The Linux program was not found.	Linux programı bulunamadı.
+The X server (/usr/bin/Xvfb) could not be started.	X sunucusu (/usr/bin/Xvfb) başlatılamadı.
+The X server lacks a needed extension.	X sunucusunda gereken bir eklenti yok.
+Usage: linuxekran <program> [arguments]   (an X program under /linux)\n	Kullanım: linuxekran <program> [argümanlar]   (/linux içindeki bir X programı)\n
 Value too large	Değer çok büyük
 [exit code %d]\n	[çıkış kodu %d]\n
 [sudo] password for %s: 	[sudo] %s parolası: 

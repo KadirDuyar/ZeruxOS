@@ -94,6 +94,7 @@ typedef struct process {
     uint32_t            vfork_tid;          /* belleği babasından ödünç: execve'yi ya da çıkışı bekleyen thread; 0: kendi belleği */
     uint8_t             linux_abi;          /* Linux programı: çağrıları linux.c'ye gider, int 0x80 ona kapalıdır */
     uint16_t            linux_umask;        /* Linux programının açtığı dosyalarda kapalı izinler */
+    uint32_t            group, session;     /* Linux işlem grubu ve oturumu; 0: kendi numarası (proc_group) */
     struct linux_signals *sig;              /* Linux programının sinyal işleyicileri (signal.c); ötekilerde NULL */
     uint32_t            caps;               /* ZX_CAP_* (bkz. security.h) */
     char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */
@@ -103,7 +104,10 @@ typedef struct process {
 
 static inline int32_t proc_fd(const process_t *p, uintptr_t fd) { return fd < p->fd_cap ? p->fds[fd] : TASK_FD_FREE; }
 static inline int proc_cloexec(const process_t *p, uint32_t fd) { return (p->cloexec[fd / 32] >> (fd % 32)) & 1u; }
+static inline uint32_t proc_group(const process_t *p)   { return p->group ? p->group : p->pid; }
+static inline uint32_t proc_session(const process_t *p) { return p->session ? p->session : p->pid; }
 void proc_set_cloexec(process_t *p, uint32_t fd, int on);
+void     proc_close_kfd(const process_t *p, int32_t kfd);      /* işlemin fd'si kapanıyor: kfd'yi ve işlemin kilitlerini bırakır */
 void proc_exec_fds(process_t *p);                     /* execve: FD_CLOEXEC olanları kapatır */
 int proc_fd_grow(process_t *p, uint32_t need);        /* tabloda en az need yer olsun: 0 | -errno */
 
@@ -125,6 +129,7 @@ typedef struct task {
 
     /* Kullanıcı thread'i */
     uintptr_t           tls;                /* FS (64 bit) / GS (32 bit) tabanı */
+    uintptr_t           gs;                 /* GS tabanı (Linux programı, arch_prctl) */
     uintptr_t           tid_addr;           /* biterken sıfırlanıp futex ile uyandırılan sözcük; 0: yok */
     uintptr_t           futex_key;          /* beklediği sözcüğün fiziksel adresi */
     uint32_t            futex_bits;
@@ -146,6 +151,7 @@ typedef struct task {
     /* Sistem çağrısı sürerken tutulanlar; thread öldürülürse task_drop_held() bırakır */
     uint8_t             mm_state;           /* MM_* (thread.c) */
     int32_t             lookup_err;         /* son vfs_lookup neden bulamadı (vfs_lookup_error) */
+    uint32_t            lookup_mark;        /* çağrının ilk vfs_lookup'ının sırası; 0: bakmadı (vfs_node_held) */
     int32_t             held_fd;            /* kernel fd'si + 1: başka thread kapatsa da çağrı bitene dek durur */
     zx_kernel_object_t *held_obj;
     void               *held_buf;           /* diskten okurken kullanılan tampon: görev o sırada öldürülürse geri verilir */
@@ -227,6 +233,7 @@ void     task_exit_thread(void);            /* yalnızca çağıran thread; sonu
 void     task_kill_siblings(page_directory_t *pdir);   /* execve: çağıran tek thread kalır, işlemin dizini pdir olur */
 void     task_exit_raw(void);               /* temizlik de hata verdiyse: hiçbir şeye dokunmadan bitir */
 void     task_make_ready(task_t *t);        /* uyuyan görevi hazır yapar ve öne alır (IRQ'da güvenli) */
+uint32_t task_oldest_lookup(void);           /* süren çağrıların en eski lookup_mark'ı; 0: yok */
 uint32_t task_count_user(const char *user, int threads);   /* kullanıcının işlem ya da thread sayısı */
 extern uint32_t g_user_procs_max;                    /* SEC_USER_PROCS; test küçültür */
 void     task_kill(int32_t pid);

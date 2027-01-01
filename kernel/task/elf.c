@@ -159,7 +159,10 @@ static int elf_headers(elf_file_t *f, const char *path, int loader, elf_image_t 
     m->phdr  = m->end = 0;
     m->interp[0] = '\0';
     uintptr_t limit = loader ? VMM_USER_BASE + INTERP_SPAN : USER_HEAP_LIMIT;
-    if (m->entry < VMM_USER_BASE || m->entry >= limit) return -ZX_ENOEXEC;
+    if (m->entry < VMM_USER_BASE || m->entry >= limit) {
+        if (m->eh.e_type == ET_EXEC) kwarn("elf", "'%s' is built for fixed address %p; only position independent (PIE) Linux programs run", path, (void *)m->entry);
+        return -ZX_ENOEXEC;
+    }
 
     for (uint32_t i = 0; i < m->eh.e_phnum; i++) {
         const elf_phdr_t *ph = &m->ph[i];
@@ -196,7 +199,7 @@ static int elf_segment(elf_file_t *f, page_directory_t *pdir, const elf_image_t 
             uint32_t flags;
             vmm_page(pdir, page, &flags);
             if (flags & VMM_FLAG_LAZY) continue;
-            if (vmm_pages_available() <= VMM_USER_RESERVE || vmm_reserve_page(pdir, page, segment_flags(m, page)) != 0) return -ZX_ENOMEM;
+            if (!vmm_has_room(1) || vmm_reserve_page(pdir, page, segment_flags(m, page)) != 0) return -ZX_ENOMEM;
             continue;
         }
         if (!dest) {
@@ -304,10 +307,45 @@ static int elf_script(char abs[ZX_PATH_MAX], task_args_t *args) {
 }
 
 /* Programı ya da betiğin yorumlayıcısını yükler. Betiğin yorumlayıcısı da betik olabilir: en çok 4 kat */
+static int starts(const char *s, const char *with) {
+    while (*with && *s == *with) { s++; with++; }
+    return !*with;
+}
+
+/* ZeruX'un ortamındaki yollar /linux'un içinde yoktur: PATH, HOME, TMPDIR gibi /disk'i ya da /user'ı gösterenler
+ * ayıklanır, PATH ve HOME Linux'un alıştığı yerleri gösterir */
+static int linux_env(task_args_t *args) {
+    static const char *const BAD[] = { "/disk/", "/user/" };
+    int path = 0, home = 0, n = 0;
+    const char **env = kzalloc(((uint32_t)args->envc + 3) * sizeof(*env));
+    if (!env) return -ZX_ENOMEM;
+    for (int i = 0; i < args->envc; i++) {
+        const char *e = args->envp[i], *v = e;
+        while (*v && *v != '=') v++;
+        if (*v) v++;
+        int bad = 0;
+        for (uint32_t k = 0; k < 2; k++) bad |= starts(v, BAD[k]);
+        if (bad) continue;
+        path |= starts(e, "PATH=");
+        home |= starts(e, "HOME=");
+        env[n++] = e;
+    }
+    if (!path) env[n++] = "PATH=/usr/local/bin:/usr/bin:/bin";
+    if (!home) env[n++] = "HOME=/home/user";
+    task_args_t now;
+    int r = task_args_pack(&now, (const char *const *)args->argv, env, 0);
+    kfree(env);
+    if (r < 0) return r;
+    task_args_free(args);
+    *args = now;
+    return 0;
+}
+
 static int elf_load_program(char abs[ZX_PATH_MAX], task_args_t *args, program_t *img) {
     int r = -ZX_ENOEXEC;
     for (int depth = 0; ARCH_LINUX && depth < 5; depth++) {
-        if ((r = elf_load_image(abs, img)) != -ZX_ENOEXEC) return r;
+        if ((r = elf_load_image(abs, img)) == 0 && img->linux_abi && !task_get_current()->proc->linux_abi && (r = linux_env(args)) < 0) vmm_free_dir(img->pdir);
+        if (r != -ZX_ENOEXEC) return r;
         int s = elf_script(abs, args);
         if (s <= 0) return s < 0 ? s : r;
     }
@@ -397,8 +435,9 @@ int elf_execve(const char *path, const char *const *argv, const char *const *env
     wm_release_owner_windows((int32_t)t->proc->pid);
     page_directory_t *old = t->page_directory;
     task_kill_siblings(img.pdir);
-    t->tls = t->tid_addr = 0;
+    t->tls = t->gs = t->tid_addr = 0;
     arch_set_tls(0);
+    arch_set_gs(0);
     vmm_switch_page_directory(img.pdir);
     vmm_free_dir(old);
     uint32_t fl = irq_save();

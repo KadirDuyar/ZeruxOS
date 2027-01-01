@@ -342,7 +342,7 @@ static intptr_t sys_close_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3
     int kfd = curr->proc->fds[arg1], r = 0;
     curr->proc->fds[arg1] = TASK_FD_FREE;                /* önce: iki thread aynı fd'yi iki kez kapatmasın */
     if (kfd >= 0 && (vfs_fd_flags(kfd) & ZX_O_ACCMODE) != ZX_O_RDONLY) r = vfs_sync(kfd);
-    if (kfd >= 0) vfs_close(kfd);
+    proc_close_kfd(curr->proc, kfd);
     return r;                      /* hata olsa da fd kapanmıştır */
 }
 
@@ -923,7 +923,7 @@ static intptr_t sys_info_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
     for (uint32_t i = 0; i < sizeof(ver); i++) out[i] = ver[i];
     uint32_t *info = (uint32_t *)arg2;
     /* Alanlar 32 bit bayt sayısıdır: 4 GB ve üstü en büyük değer olarak görünür (tamı: /live/meminfo) */
-    uint32_t total = pmm_get_total_blocks(), left = vmm_pages_available();
+    uint32_t total = pmm_get_total_blocks(), left = vmm_pages_available() + filemap_pages();
     info[8]  = total >= 0x100000u ? 0xFFFFF000u : total * PMM_PAGE_SIZE;
     info[9]  = left  >= 0x100000u ? 0xFFFFF000u : left * PMM_PAGE_SIZE;
     info[10] = timer_get_uptime_ms() / 1000;
@@ -1070,8 +1070,9 @@ static intptr_t sys_dup2_handler(uintptr_t arg1, uintptr_t arg2, uintptr_t arg3)
 
     int32_t kfd = proc_fd(curr->proc, arg1);
     if (kfd >= 0 && vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
-    if (curr->proc->fds[arg2] >= 0) vfs_close(curr->proc->fds[arg2]);
+    int32_t old = curr->proc->fds[arg2];
     curr->proc->fds[arg2] = kfd;
+    if (old != TASK_FD_FREE) proc_close_kfd(curr->proc, old);
     proc_set_cloexec(curr->proc, (uint32_t)arg2, 0);
     return (int32_t)arg2;
 }
@@ -1565,6 +1566,7 @@ void syscall_freeze(int on) { g_freezer = on ? task_get_current()->proc : NULL; 
 
 void syscall_enter(void) {
     if (smp_cpu_index() != 0) smp_go_home(0);
+    task_get_current()->lookup_mark = 0;
     for (task_t *me = task_get_current(); g_freezer && me->proc != g_freezer && !me->proc->exiting;) task_sleep_ms(50);
 }
 
@@ -1598,12 +1600,14 @@ void syscall_handler_c(registers_t *regs) {
     /* execve başarıda regs'i yeni programın başına çevirir */
     intptr_t ret = n == ZX_SYS_EXECVE ? sys_execve_regs(regs) : syscall_table[n](regs_arg1(regs), regs_arg2(regs), regs_arg3(regs));
     regs_set_result(regs, call_end(t, ret));
+    t->lookup_mark = 0;
 }
 
 /* ── Linux kapısı için (syscall.h) ──────────────────────────────────────── */
 
 intptr_t syscall_native(uint32_t n, uintptr_t a, uintptr_t b, uintptr_t c) {
-    return call_end(call_begin(n, a), syscall_table[n](a, b, c));
+    task_t *t = call_begin(n, a);                /* ayrı satırda: argümanların sırası belirsizdir, kilit çağrıdan önce alınmalı */
+    return call_end(t, syscall_table[n](a, b, c));
 }
 
 intptr_t syscall_execve(registers_t *regs, const char *path, uintptr_t argv, uintptr_t envp) {
@@ -1614,6 +1618,11 @@ intptr_t syscall_execve(registers_t *regs, const char *path, uintptr_t argv, uin
 intptr_t syscall_mmap(const struct zx_mmap *m) {
     task_t *t = call_begin(ZX_SYS_MMAP, 0);
     return call_end(t, do_mmap(t, *m));
+}
+
+intptr_t syscall_mremap(uintptr_t addr, uintptr_t old, uintptr_t len, int may_move) {
+    task_t *t = call_begin(ZX_SYS_MMAP, 0);
+    return call_end(t, vmm_mremap(t->page_directory, &t->proc->regions, mmap_lo(t), mmap_hi(), addr, old, len, may_move));
 }
 
 intptr_t syscall_pio(uintptr_t fd, const struct zx_pio *p, int write) {

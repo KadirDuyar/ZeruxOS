@@ -23,6 +23,7 @@
 #include "zerux/abi.h"
 #include "cpu.h"
 #include "security.h"
+#include "filelock.h"
 #include <stdbool.h>
 
 #define MAX_MOUNTS 12
@@ -193,7 +194,19 @@ static int next_name(const char **rest, char comp[VFS_MAX_NAME_LEN]) {
 }
 
 /* real: gezilen gerçek yol (bağsız); aranan yoksa kalan adlar olduğu gibi eklenir */
+static uint32_t g_lookups = 1;
+
+uint32_t vfs_node_stamp(void) { return g_lookups; }
+
+static void mark_lookup(void) {
+    task_t *t = task_get_current();
+    if (!t || !t->is_user || t->lookup_mark) return;      /* çağrı bitince syscall.c ve linux.c siler */
+    if (!++g_lookups) ++g_lookups;
+    t->lookup_mark = g_lookups;
+}
+
 static vfs_node_t *walk(const char *path, int follow_last, char *real) {
+    mark_lookup();
     vfs_set_lookup_error(-ZX_ENOENT);
     if (!path || path[0] != '/') return NULL;
 
@@ -231,6 +244,7 @@ static vfs_node_t *walk(const char *path, int follow_last, char *real) {
     for (int links = 0; r == 0 && (r = next_name(&rest, comp)) > 0; ) {
         vfs_node_t *dir = curr;
         uint32_t before = out.n;
+        if (vfs_node_type(dir) != VFS_DIRECTORY) { r = -ZX_ENOTDIR; break; }      /* "dosya/ad": dosyanın içeriği dizin sanılmasın */
         curr = dir->ops && dir->ops->finddir ? dir->ops->finddir(dir, comp) : NULL;
         r = real ? real_add(&out, comp) : 0;
         if (!curr) { if (r == 0) r = vfs_lookup_error(); break; }
@@ -314,13 +328,17 @@ vfs_node_t* vfs_get_node(int32_t fd) {
     return g_fd_table[fd].node;
 }
 
+static int32_t read_node(vfs_node_t *node, uint32_t offset, uint32_t size, void *to) {
+    return node->flags & VFS_KEEPS ? filemap_read(node, offset, size, to) : node->ops->read(node, offset, size, to);
+}
+
 int32_t vfs_read(int32_t fd, void *buffer, uint32_t size) {
     if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -1;
 
     vfs_node_t *node = g_fd_table[fd].node;
     if (!node || !node->ops || !node->ops->read) return -1;
 
-    int32_t bytes_read = node->ops->read(node, g_fd_table[fd].offset, size, (uint8_t*)buffer);
+    int32_t bytes_read = read_node(node, g_fd_table[fd].offset, size, buffer);
     if (bytes_read > 0) {
         g_fd_table[fd].offset += bytes_read;
     }
@@ -329,7 +347,7 @@ int32_t vfs_read(int32_t fd, void *buffer, uint32_t size) {
 
 int32_t vfs_pread(int32_t fd, void *buffer, uint32_t size, uint32_t offset) {
     vfs_node_t *node = vfs_get_node(fd);
-    return node && node->ops && node->ops->read ? node->ops->read(node, offset, size, (uint8_t *)buffer) : -1;
+    return node && node->ops && node->ops->read ? read_node(node, offset, size, buffer) : -1;
 }
 
 int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size) {
@@ -365,6 +383,7 @@ static int32_t vfs_close_nl(int32_t fd) {
 
     if (g_fd_table[fd].watched) epoll_forget(fd);
     vfs_node_t *node = g_fd_table[fd].node;
+    filelock_drop(node, FILELOCK_OPEN(fd));
     if (node && node->ops && node->ops->close) {
         node->ops->close(node);
     }
@@ -585,7 +604,12 @@ static int vfs_dir_op(const char *abs_path, int which) {
         default: return -ZX_EINVAL;
     }
     if (!op) return -ZX_EROFS;
-    return op(dir, name);
+    /* Silinen dosya önbellek yüzünden diskte kalmasın; silinirken okunmuş olabilir: sonra da bakılır */
+    vfs_node_t *node = which == 2 ? vfs_lookup_link(abs_path) : NULL;
+    if (node) filemap_forget(node);
+    r = op(dir, name);
+    if (node && r == 0) filemap_forget(node);
+    return r;
 }
 
 int vfs_create(const char *abs_path) { return vfs_dir_op(abs_path, 0); }
@@ -604,6 +628,8 @@ int vfs_rename(const char *abs_old, const char *abs_new) {
     if (vfs_node_type(od) != VFS_DIRECTORY || vfs_node_type(nd) != VFS_DIRECTORY) return -ZX_ENOTDIR;
     if (!od->ops || !od->ops->rename) return -ZX_EROFS;
     if (!nd->ops || nd->ops->rename != od->ops->rename) return -ZX_EXDEV;
+    vfs_node_t *over = vfs_lookup_link(abs_new);
+    if (over) filemap_forget(over);
     return od->ops->rename(od, oname, nd, nname);
 }
 

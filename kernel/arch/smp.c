@@ -267,6 +267,7 @@ static void run_user(cpu_info_t *me) {
     vmm_switch_page_directory(t->page_directory);        /* eski TLB girdileri de gider */
     tss_set_kernel_stack((int)(me - g_cpu), t->kernel_stack_top);
     arch_set_tls(t->tls);
+    arch_set_gs(t->gs);
     __asm__ volatile ("clts");
     if (t->fpu_used) arch_fpu_load(t->fpu); else arch_fpu_init();
     arch_switch(&me->loop_sp, t->sp);

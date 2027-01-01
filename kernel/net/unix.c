@@ -47,6 +47,7 @@ typedef struct usock {
     uint8_t           linked;                /* adı tabloda bulunur */
     uint8_t           gone;                  /* DGRAM: bağlı olduğu soket kapandı */
     uint8_t           mark;                  /* collect() */
+    uint8_t           pass_cred;             /* SO_PASSCRED: alınan mesajda gönderenin kimliği de istenir */
     uint32_t          inflight;              /* mesajlarda bekleyen referans sayısı */
     uint32_t          out_seq;               /* karşı uç değiştikçe de artan yazma sayacı (pulse) */
     struct usock     *peer;                  /* STREAM, SEQPACKET: karşılıklı. DGRAM: tek yönlü */
@@ -643,6 +644,7 @@ static int connect_nl(usock_t *s, const char *name, uint32_t len) {
     link_peers(s, c);
     s->cred = l->me;
     c->cred = self();
+    c->pass_cred = l->pass_cred;
     c->name_len = l->name_len;
     copy(c->name, l->name, l->name_len);
     usock_t **end = &l->conn;
@@ -705,6 +707,15 @@ int unix_peer_cred(int32_t fd, unix_cred_t *out) {
     usock_t *s = from_fd(fd);
     int r = !s ? not_unix(fd) : s->cred.pid ? 0 : -ZX_ENOTCONN;
     if (r == 0) *out = s->cred;
+    irq_restore(fl);
+    return r;
+}
+
+int unix_pass_cred(int32_t fd, int set) {
+    uint32_t fl = irq_save();
+    usock_t *s = from_fd(fd);
+    if (s && set >= 0) s->pass_cred = set != 0;
+    int r = s ? s->pass_cred : not_unix(fd);
     irq_restore(fl);
     return r;
 }

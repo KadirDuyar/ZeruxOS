@@ -21,6 +21,7 @@
 #include "usb.h"
 #include "smp.h"
 #include "fpu.h"
+#include "linux.h"
 
 static volatile uint32_t g_schedule_count    = 0;
 static volatile uint8_t  g_scheduler_enabled = 0;
@@ -119,7 +120,7 @@ static void schedule_nl(void) {
         vmm_switch_page_directory(next->page_directory);
     }
 
-    if (next->is_user) arch_set_tls(next->tls);
+    if (next->is_user) { arch_set_tls(next->tls); arch_set_gs(next->gs); }
     fpu_on_switch(next);
 
     arch_switch(&old->sp, next->sp);
@@ -180,6 +181,7 @@ static void scheduler_timer_callback(registers_t *regs) {
         curr_task = curr_task->next;
     } while (curr_task != NULL && curr_task != current);
 
+    linux_signal_tick();
     smp_tick();
 
     /* Time-Slice Takibi (100 Hz = her tick 10ms, 2 tick = 20ms zaman dilimi) */

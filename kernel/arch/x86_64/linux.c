@@ -14,13 +14,17 @@
  * =============================================================================
  */
 #include "linux_abi.h"
+#include "cpu.h"
 #include "events.h"
 #include "ext2.h"
+#include "filelock.h"
 #include "klog.h"
 #include "linuxfs.h"
+#include "pmm.h"
 #include "random.h"
 #include "rtc.h"
 #include "security.h"
+#include "shm.h"
 #include "smp.h"
 #include "syscall.h"
 #include "task.h"
@@ -498,6 +502,31 @@ static intptr_t set_umask(uint32_t mask) {
     return (intptr_t)old;
 }
 
+/* Paylaşılan belleğin sayfaları şimdi ayrılır: sonraki dokunuşta RAM bitmiş olmaz. Diskteki dosyada
+ * yer ayırma yoktur; -EOPNOTSUPP alan C kütüphanesi dosyayı kendisi doldurur */
+static intptr_t allocate_file(uintptr_t fd, uint32_t mode, int64_t from, int64_t len) {
+    task_t *t = self();
+    int32_t kfd = proc_fd(t->proc, fd);
+    if (kfd == TASK_FD_FREE) return -ZX_EBADF;
+    vfs_node_t *node = kfd < 0 ? NULL : vfs_get_node(kfd);
+    if (from < 0 || len <= 0) return -ZX_EINVAL;
+    if (vfs_node_type(node) != VFS_FILE) return -ZX_ESPIPE;
+    if ((vfs_fd_flags(kfd) & ZX_O_ACCMODE) == ZX_O_RDONLY) return -ZX_EBADF;
+    if (mode || !shm_is(node)) return -ZX_EOPNOTSUPP;
+    if (len > ZX_SHM_MAX || from > ZX_SHM_MAX - len) return -ZX_EFBIG;
+    if (vfs_fd_ref(kfd) < 0) return -ZX_ENOMEM;
+    t->held_fd = kfd + 1;                                  /* aşağıda kesmelere pencere açılır */
+    uint32_t old = (uint32_t)node->length, end = (uint32_t)(from + len);
+    int r = end > old ? shm_resize(node, end) : 0;
+    for (uint32_t page = (uint32_t)from / VMM_PAGE_SIZE; r == 0 && page <= (end - 1) / VMM_PAGE_SIZE; page++) {
+        if (!(page & 63u)) cpu_irq_window();
+        if (!shm_frame(node, page)) r = -ZX_ENOSPC;
+    }
+    if (r < 0 && end > old) shm_resize(node, old);
+    task_drop_held(t);
+    return r;
+}
+
 static intptr_t truncate_path(uintptr_t upath, uintptr_t size) {
     intptr_t fd = open_at(AT_FDCWD, upath, 1, 0), r;
     if (fd < 0) return fd;
@@ -583,7 +612,63 @@ static intptr_t make_pipe(uintptr_t to, uint32_t flags) {
 }
 
 /* İlk beş komutun ve DUPFD_CLOEXEC'in numaraları ZeruX'unkilerle aynıdır; kilitler (F_SETLK) yok */
+/* fcntl kilitleri: 5-7 GETLK, SETLK, SETLKW (sahibi işlem); 36-38 aynısı, sahibi açık dosya (OFD). Birbirini
+ * bekleyen işlemler ayırt edilmez: EDEADLK yerine beklerler */
+static intptr_t range_lock(uintptr_t fd, uint32_t cmd, uintptr_t uarg) {
+    struct { int16_t type, whence; int32_t pad; int64_t start, len; int32_t pid, pad2; } f;
+    task_t *t = self();
+    int32_t kfd = proc_fd(t->proc, fd);
+    vfs_node_t *node = kfd < 0 ? NULL : vfs_get_node(kfd);
+    if (kfd == TASK_FD_FREE) return -ZX_EBADF;
+    if (get(&f, uarg, sizeof(f)) < 0) return -ZX_EFAULT;
+    if (!node || vfs_node_type(node) != VFS_FILE || f.type < 0 || f.type > 2 || f.whence < 0 || f.whence > 2) return -ZX_EINVAL;
+    int open = cmd >= 36, what = (int)(cmd - (open ? 36 : 5));
+    if (open && f.pid) return -ZX_EINVAL;
+    int64_t from = f.whence == 0 ? 0 : f.whence == 1 ? (int64_t)vfs_lseek(kfd, 0, ZX_SEEK_CUR) : (int64_t)node->length;
+    if (f.start > 0x7FFFFFFFFFFFFFFFll - from || f.len < -0x7FFFFFFFFFFFFFFFll) return -ZX_EOVERFLOW;
+    from += f.start;
+    if (f.len < 0) from += f.len;
+    if (from < 0) return -ZX_EINVAL;
+    uint64_t first = (uint64_t)from, last = !f.len ? FILELOCK_END : first + (uint64_t)(f.len < 0 ? -f.len : f.len) - 1;
+    uint32_t owner = open ? FILELOCK_OPEN(kfd) : FILELOCK_PROC(t->proc->pid), acc = vfs_fd_flags(kfd) & ZX_O_ACCMODE;
+    if (what == 0) {
+        filelock_t l = { f.type, 0, first, last };
+        if (f.type == FILELOCK_NONE) return -ZX_EINVAL;
+        if (!filelock_test(node, owner, &l)) f.type = FILELOCK_NONE;
+        else {
+            f.type = (int16_t)l.type; f.whence = 0;
+            f.start = (int64_t)l.first; f.len = l.last == FILELOCK_END ? 0 : (int64_t)(l.last - l.first + 1);
+            f.pid = l.owner & 1 ? (int32_t)(l.owner >> 1) : -1;
+        }
+        return put(uarg, &f, sizeof(f));
+    }
+    if ((f.type == FILELOCK_READ && acc == ZX_O_WRONLY) || (f.type == FILELOCK_WRITE && acc == ZX_O_RDONLY)) return -ZX_EBADF;
+    if (what == 1) return filelock_set(node, 0, owner, f.type, first, last);
+    if (vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
+    t->held_fd = kfd + 1;
+    int r = filelock_wait(node, 0, owner, f.type, first, last);
+    task_drop_held(t);
+    return r;
+}
+
+static intptr_t whole_lock(uintptr_t fd, uint32_t op) {
+    task_t *t = self();
+    int32_t kfd = proc_fd(t->proc, fd);
+    if (kfd == TASK_FD_FREE) return -ZX_EBADF;
+    vfs_node_t *node = kfd < 0 ? NULL : vfs_get_node(kfd);
+    uint32_t how = op & ~4u;
+    if (!node || (how != 1 && how != 2 && how != 8)) return -ZX_EINVAL;
+    int type = how == 1 ? FILELOCK_READ : how == 2 ? FILELOCK_WRITE : FILELOCK_NONE;
+    if (op & 4) return filelock_set(node, 1, FILELOCK_OPEN(kfd), type, 0, FILELOCK_END);
+    if (vfs_fd_ref(kfd) < 0) return -ZX_EBADF;
+    t->held_fd = kfd + 1;
+    int r = filelock_wait(node, 1, FILELOCK_OPEN(kfd), type, 0, FILELOCK_END);
+    task_drop_held(t);
+    return r;
+}
+
 static intptr_t fcntl(uintptr_t fd, uintptr_t cmd, uintptr_t arg) {
+    if ((cmd >= 5 && cmd <= 7) || (cmd >= 36 && cmd <= 38)) return range_lock(fd, (uint32_t)cmd, arg);
     if (cmd == ZX_F_SETFL) arg = open_flags((uint32_t)arg & 0xC00);
     intptr_t r = syscall_native(ZX_SYS_FCNTL, fd, cmd, arg);
     if (cmd != ZX_F_GETFL || r < 0) return r;
@@ -598,6 +683,8 @@ static intptr_t dup3(uintptr_t fd, uintptr_t to, uintptr_t flags) {
 }
 
 /* getresuid, getresgid */
+static int same_id(uintptr_t id) { return (uint32_t)id == LINUX_UID || (uint32_t)id == 0xFFFFFFFFu; }
+
 static intptr_t three_ids(uintptr_t a, uintptr_t b, uintptr_t c) {
     uint32_t id = LINUX_UID;
     return put(a, &id, 4) < 0 || put(b, &id, 4) < 0 || put(c, &id, 4) < 0 ? -ZX_EFAULT : 0;
@@ -781,6 +868,12 @@ static intptr_t time_of_day(uintptr_t to) {
 }
 
 /* absolute: verilen an gelene dek. Sinyal keserse göreli uykunun kalanı left'e yazılır */
+static intptr_t clock_step(uintptr_t id, uintptr_t to) {
+    uint64_t ns, ts[2] = { 0, 1 };                                /* saat TSC'den okunur */
+    int r = clock_now(id, &ns);
+    return r < 0 || !to ? r : put(to, ts, sizeof(ts));
+}
+
 static intptr_t sleep_until(uintptr_t id, int absolute, uintptr_t uts, uintptr_t left) {
     uint64_t ts[2], now;
     int r = clock_now(id, &now);
@@ -803,9 +896,16 @@ static intptr_t sleep_until(uintptr_t id, int absolute, uintptr_t uts, uintptr_t
 /* ── Thread ve işlem ────────────────────────────────────────────────────── */
 
 static intptr_t arch_prctl(uintptr_t op, uintptr_t addr) {
-    uint64_t tls = self()->tls;
+    uint64_t tls = self()->tls, gs = self()->gs;
     if (op == 0x1002) return syscall_native(ZX_SYS_THREAD, ZX_THREAD_TLS, addr, 0);     /* ARCH_SET_FS */
     if (op == 0x1003) return put(addr, &tls, sizeof(tls));                              /* ARCH_GET_FS */
+    if (op == 0x1004) return put(addr, &gs, sizeof(gs));                                /* ARCH_GET_GS */
+    if (op == 0x1001) {                                                                 /* ARCH_SET_GS: belleğe bakılmaz, yalnızca sınıra */
+        if (addr >= VMM_MMAP_END) return -ZX_EPERM;
+        self()->gs = addr;
+        arch_set_gs(addr);
+        return 0;
+    }
     return -ZX_EINVAL;
 }
 
@@ -840,9 +940,8 @@ static intptr_t execve(registers_t *r) {
 static intptr_t wait4(intptr_t pid, uintptr_t status, uintptr_t options, uintptr_t usage) {
     static const uint8_t ZERO[144];
     if (options & ~(uintptr_t)0xE000000Bu) return -ZX_EINVAL;
-    if (pid < -1) return -ZX_ECHILD;                      /* işlem grupları yok */
     if ((status && !syscall_user_ok(status, 4, 1)) || (usage && !syscall_user_ok(usage, sizeof(ZERO), 1))) return -ZX_EFAULT;
-    int32_t code = 0, got = task_wait(pid ? (int32_t)pid : -1, &code, options & 1);
+    int32_t code = 0, got = task_wait(pid ? (int32_t)pid : -(int32_t)proc_group(self()->proc), &code, options & 1);
     if (got < 0) return got == -ZX_EINTR ? got : -ZX_ECHILD;
     code = code < 0 ? -code & 0x7F : (code & 0xFF) << 8;
     if (got && status) put(status, &code, sizeof(code));
@@ -851,9 +950,9 @@ static intptr_t wait4(intptr_t pid, uintptr_t status, uintptr_t options, uintptr
 }
 
 static intptr_t waitid(uintptr_t type, uintptr_t id, uintptr_t to, uintptr_t options) {
-    if (type > 1 || !(options & 4) || (options & ~(uintptr_t)0xE000000Fu)) return -ZX_EINVAL;      /* P_ALL, P_PID; WEXITED */
+    if (type > 2 || !(options & 4) || (options & ~(uintptr_t)0xE000000Fu)) return -ZX_EINVAL;      /* P_ALL, P_PID, P_PGID; WEXITED */
     if (to && !syscall_user_ok(to, 128, 1)) return -ZX_EFAULT;
-    int32_t code = 0, got = task_wait(type ? (int32_t)id : -1, &code, options & 1);
+    int32_t code = 0, got = task_wait(type == 2 ? -(int32_t)(id ? (uint32_t)id : proc_group(self()->proc)) : type ? (int32_t)id : -1, &code, options & 1);
     if (got < 0) return got == -ZX_EINTR ? got : -ZX_ECHILD;
     int32_t info[32] = { 0 };
     if (got) { info[0] = 17; info[2] = code < 0 ? 2 : 1; info[4] = got; info[5] = LINUX_UID; info[6] = code < 0 ? -code : code & 0xFF; }
@@ -891,6 +990,17 @@ static intptr_t futex(const registers_t *r) {
         f.timeout_ms = ms > 0x7FFFFFFF ? 0x7FFFFFFF : (int32_t)ms;
     }
     return futex_op(&f);
+}
+
+static intptr_t system_info(uintptr_t to) {
+    struct { int64_t uptime; uint64_t load[3], total, free, shared, buffer, swap, swap_free; uint16_t procs, pad[3]; uint64_t high[2]; uint32_t unit, pad2; } s = { 0 };
+    _Static_assert(sizeof(s) == 112, "struct sysinfo");
+    s.uptime = timer_get_uptime_ms() / 1000;
+    s.total = pmm_get_total_blocks();
+    s.free = pmm_get_free_blocks();
+    s.unit = 4096;
+    s.procs = (uint16_t)task_count_user(self()->proc->user, 1);
+    return put(to, &s, sizeof(s));
 }
 
 static intptr_t uname(uintptr_t to) {
@@ -971,7 +1081,7 @@ static intptr_t dispatch(registers_t *r) {
         case 10:  return protect(a, b, c);
         case 11:  return borrowed() ? -ZX_ENOMEM : syscall_native(ZX_SYS_MUNMAP, a, b, 0);
         case 12:  return borrowed() ? (intptr_t)self()->proc->heap_end : syscall_brk(a);
-        case 13: case 14: case 15: case 34: case 62: case 127: case 128: case 130: case 131: case 200: case 234:
+        case 13: case 14: case 15: case 34: case 36: case 37: case 38: case 62: case 109: case 111: case 112: case 121: case 124: case 127: case 128: case 130: case 131: case 200: case 234:
             return linux_signal_call((uint32_t)r->rax, r);
         case 16:  return io_control(a, (uint32_t)b, c);
         case 17:  return rw_at(a, b, c, d, 0);
@@ -982,6 +1092,9 @@ static intptr_t dispatch(registers_t *r) {
         case 22:  return make_pipe(a, 0);
         case 23:  return select_call(r, 0);
         case 24:  return syscall_native(SYS_YIELD, 0, 0, 0);
+        case 25:  return d & ~(uintptr_t)1 ? -ZX_EINVAL : borrowed() ? -ZX_ENOMEM : syscall_mremap(a, b, c, d & 1);      /* yalnızca MAYMOVE */
+        case 26:                                                         /* msync: ortak eşlemeler zaten dosyanın kendi sayfalarıdır */
+            return (c & ~(uintptr_t)7) || (c & 5) == 5 ? -ZX_EINVAL : borrowed() ? -ZX_ENOMEM : syscall_native(ZX_SYS_MADVISE, a, b, ZX_MADV_NORMAL);
         case 28:  return borrowed() ? -ZX_ENOMEM : syscall_native(ZX_SYS_MADVISE, a, b, c);
         case 32:  return syscall_native(ZX_SYS_DUP, a, 0, 0);
         case 33:  return syscall_native(ZX_SYS_DUP2, a, b, 0);
@@ -990,6 +1103,7 @@ static intptr_t dispatch(registers_t *r) {
         case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55:
         case 288: case 307:
             return linux_socket_call((uint32_t)r->rax, r);
+        case 285: return allocate_file(a, (uint32_t)b, (int64_t)c, (int64_t)d);
         case 56:  return clone(r, (uint32_t)a, b, c, d, r->r8);
         case 57:  return clone(r, 0, 0, 0, 0, 0);
         case 58:  return clone(r, CLONE_VM | CLONE_VFORK, 0, 0, 0, 0);
@@ -998,6 +1112,7 @@ static intptr_t dispatch(registers_t *r) {
         case 61:  return wait4((int32_t)a, b, c, d);
         case 63:  return uname(a);
         case 72:  return fcntl(a, b, c);
+        case 73:  return whole_lock(a, (uint32_t)b);
         case 74: case 75: return sync_fd(a);
         case 76:  return truncate_path(a, b);
         case 77:  return syscall_native(ZX_SYS_FTRUNCATE, a, b, 0);
@@ -1019,21 +1134,34 @@ static intptr_t dispatch(registers_t *r) {
         case 95:  return set_umask((uint32_t)a);
         case 96:  return time_of_day(a);
         case 97:  return limits(0, a, 0, b);
+        case 99:  return system_info(a);
         case 102: case 104: case 107: case 108: return LINUX_UID;          /* getuid, getgid, geteuid, getegid */
+        case 105: case 106: return (uint32_t)a == LINUX_UID ? 0 : -ZX_EPERM;      /* setuid, setgid */
         case 110: return syscall_native(ZX_SYS_GETPPID, 0, 0, 0);
+        case 113: case 114: return same_id(a) && same_id(b) ? 0 : -ZX_EPERM;      /* setreuid, setregid */
+        case 117: case 119: return same_id(a) && same_id(b) && same_id(c) ? 0 : -ZX_EPERM;      /* setresuid, setresgid */
         case 118: case 120: return three_ids(a, b, c);
         case 137: return a ? volume_info(a, 0, b) : -ZX_EFAULT;
         case 138: return volume_info(0, a, b);
+        case 140: return a > 2 ? -ZX_EINVAL : 20;                        /* getpriority: 20 - nice; nice hep 0 */
+        case 141: return a > 2 ? -ZX_EINVAL : (int32_t)c ? -ZX_EACCES : 0;
+        case 143: { static const int32_t NONE; return b ? put(b, &NONE, 4) : -ZX_EINVAL; }        /* sched_getparam: SCHED_OTHER'ın önceliği hep 0 */
+        case 145: return 0;                                              /* sched_getscheduler: SCHED_OTHER */
         case 157: return process_control(a, b);
         case 158: return arch_prctl(a, b);
         case 186: return (intptr_t)self()->pid;
+        case 187: return proc_fd(self()->proc, a) == TASK_FD_FREE ? -ZX_EBADF : 0;      /* readahead: yalnızca öneri */
+        case 188: case 189: case 190: case 191: case 192: case 193: case 194: case 195: case 196: case 197: case 198: case 199:
+            return -ZX_EOPNOTSUPP;                                       /* ek öznitelikler (xattr): dosya sistemi tutmuyor */
         case 201: return seconds(a);
         case 202: return futex(r);
         case 204: return affinity(b, c);
         case 213: return (int32_t)a > 0 ? new_fd(ZX_FD_EPOLL, 0, 0) : -ZX_EINVAL;
         case 217: return read_dir(a, b, c);
         case 218: self()->tid_addr = syscall_user_ok(a, 4, 1) && !(a & 3) ? a : 0; return (intptr_t)self()->pid;
+        case 221: return proc_fd(self()->proc, a) == TASK_FD_FREE ? -ZX_EBADF : 0;      /* fadvise64: yalnızca öneri */
         case 228: return clock_get(a, b);
+        case 229: return clock_step(a, b);
         case 230: return sleep_until(a, b & 1, c, d);
         case 231: task_exit((int32_t)(a & 0xFF)); return 0;
         case 232: return epoll_wait(r, 0);
@@ -1072,6 +1200,7 @@ void linux_syscall(registers_t *regs) {
     syscall_enter();
     uint64_t call = regs->rax;
     intptr_t ret = self()->proc->linux_abi ? dispatch(regs) : -ZX_ENOSYS;
+    self()->lookup_mark = 0;
     if (self()->proc->exiting) task_exit(-1);
     if ((call != 59 && call != 15) || ret < 0) regs->rax = (uint64_t)ret;       /* execve ve rt_sigreturn yazmaçların hepsini kurar */
     linux_signal_return(regs, call == 15 || call == 59 ? LINUX_NO_CALL : call);

@@ -1968,7 +1968,7 @@ int main(int argc, char **argv) {
         int zst = -1, zpid = spawnvp("zuidemo", zav);
         check(zpid > 0 && wait_pid(zpid, &zst) == zpid && zst == 0, "zui: libzui testleri basarili");
 
-        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "video", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "testall", "cc", "threadtest", "eject", "malloctest" };
+        static const char *const apps[] = { "terminal", "taskmgr", "firewall", "explorer", "viewer", "play", "music", "video", "netpanel", "soundpanel", "settings", "aurora", "init", "login", "desktop", "editor", "config", "events", "service", "testall", "cc", "threadtest", "eject", "malloctest", "linuxekran" };
         /* Aurora diskin köküne yazamaz; httpd'nin de sunacağı deneme sayfasını burada hazırlarız */
         static const char PAGE[] = "<img src=autest.png><img src=\"AUTEST.png\"><img src=yok.png alt=yok>";
         copy_file("/disk/fat0/images/logo.png", "/disk/fat0/autest.png");       /* httpd yalnızca kökteki dosyaları sunar */

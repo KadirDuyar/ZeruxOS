@@ -62,6 +62,7 @@ typedef struct {
     uint32_t open_count;  /* Açık FD sayısı — slot ancak 0 iken yeniden kullanılır */
     uint32_t pos_index;   /* Son okunan cluster'ın dosyadaki sırası... */
     uint32_t pos_cluster; /* ...ve numarası (0 = bilinmiyor): sıralı okuma zinciri baştan yürümez */
+    uint32_t stamp;       /* vfs_node_stamp(): onu bulan çağrı sürerken slot başkasına verilmez */
     uint32_t last_used;   /* Son erişim sırası: havuz dolunca en eski kapalı slot geri alınır */
 } fat32_real_file_t;
 
@@ -877,15 +878,17 @@ static vfs_node_t *get_vnode(vol_t *v, const dir_item_t *it, uint32_t dir) {
     int s = find_slot(v, dir, it->name);
     if (s >= 0) {
         v->files[s].last_used = ++v->use_clock;
+        v->files[s].stamp = vfs_node_stamp();
         return &v->nodes[s];
     }
     /* Önce silinmiş ve açık FD'si kalmamış bir slotu geri kazan */
+    uint32_t oldest = task_oldest_lookup();
     for (uint32_t i = 0; i < v->node_count && s < 0; i++)
-        if (!v->files[i].in_use && v->files[i].open_count == 0) s = (int)i;
+        if (!v->files[i].in_use && v->files[i].open_count == 0 && !vfs_node_held(v->files[i].stamp, oldest)) s = (int)i;
     if (s < 0 && v->node_count < FAT32_MAX_NODES) s = (int)v->node_count++;
     /* Havuz dolu: açık olmayan en eski kaydı at (yalnızca önbellektir; diskte duruyor) */
     for (uint32_t i = 0, full = s < 0; full && i < v->node_count; i++)
-        if (v->files[i].open_count == 0 && (s < 0 || v->files[i].last_used < v->files[s].last_used)) s = (int)i;
+        if (v->files[i].open_count == 0 && !vfs_node_held(v->files[i].stamp, oldest) && (s < 0 || v->files[i].last_used < v->files[s].last_used)) s = (int)i;
     if (s < 0) {
         kwarn("fat32", "vnode pool exhausted: %u files open", (uint32_t)FAT32_MAX_NODES);
         return NULL;
@@ -904,6 +907,7 @@ static vfs_node_t *get_vnode(vol_t *v, const dir_item_t *it, uint32_t dir) {
     f->open_count        = 0;
     f->pos_cluster       = 0;
     f->last_used         = ++v->use_clock;
+    f->stamp             = vfs_node_stamp();
     name_copy(n->name, it->name);
     n->flags       = is_dir ? VFS_DIRECTORY : VFS_FILE;
     n->inode       = f->first_cluster;

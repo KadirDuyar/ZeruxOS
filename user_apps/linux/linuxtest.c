@@ -22,6 +22,7 @@
 #include <sys/auxv.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/resource.h>
@@ -109,6 +110,126 @@ static void test_memory(void) {
     check(ok, "calisma aninda yazilan kod");
 }
 
+static int filled(const char *p, size_t n, char c) { for (size_t i = 0; i < n; i++) if (p[i] != c) return 0; return 1; }
+
+static int status_of(pid_t pid) { int st = -1; return pid > 0 && waitpid(pid, &st, 0) == pid ? st : -1; }
+static int exited(int st, int code) { return WIFEXITED(st) && WEXITSTATUS(st) == code; }
+
+static uint64_t gs_word(void) { uint64_t v; __asm__ volatile ("movq %%gs:8, %0" : "=r"(v)); return v; }
+static void *gs_thread(void *own) {
+    uint64_t first = gs_word();                         /* açanınki geçer */
+    int ok = !syscall(SYS_arch_prctl, 0x1001, own);
+    for (int i = 0; ok && i < 50; i++) { ok = gs_word() == ((uint64_t *)own)[1]; usleep(200); }
+    return (void *)(intptr_t)(ok && first == 111);
+}
+
+static void test_gs(void) {
+    uint64_t a[2] = { 0, 111 }, b[2] = { 0, 222 }, now = 1;
+    pthread_t t;
+    void *r = NULL;
+    int ok = !syscall(SYS_arch_prctl, 0x1004, &now) && now == 0 && !syscall(SYS_arch_prctl, 0x1001, a) && gs_word() == 111 && !pthread_create(&t, NULL, gs_thread, b);
+    for (int i = 0; ok && i < 50; i++) { ok = gs_word() == 111; usleep(200); }
+    ok = ok && !pthread_join(t, &r) && r && !syscall(SYS_arch_prctl, 0x1004, &now) && now == (uintptr_t)a;
+    fflush(stdout);
+    pid_t pid = ok ? fork() : -1;
+    if (pid == 0) _exit(gs_word() == 111 ? 7 : 1);
+    ok = ok && exited(status_of(pid), 7) && error_of(syscall(SYS_arch_prctl, 0x1001, 0xFFFF800000000000)) == EPERM && error_of(syscall(SYS_arch_prctl, 0x1001, 0x1234000000000000)) == EPERM && gs_word() == 111;
+    check(ok && !syscall(SYS_arch_prctl, 0x1001, 0), "GS tabani: her thread'in kendi, fork'ta gecer");
+}
+
+/* Dosya sayfası diskten beklenirken öteki thread bölge listesini kaydırır: gelen sayfa yine doğru yerinki olmalı */
+static void *shifter(void *stop) {
+    intptr_t rounds = 0;
+    for (; !*(volatile int *)stop; rounds++) {
+        char *a = mmap(NULL, 3 * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (a == MAP_FAILED) return NULL;
+        mprotect(a + 4096, 4096, PROT_READ);
+        munmap(a + 4096, 4096); munmap(a, 4096); munmap(a + 2 * 4096, 4096);
+    }
+    return (void *)rounds;
+}
+
+static void test_shifting_map(void) {
+    enum { P = 4096, PART = 16 * P, PARTS = 48 };
+    int f = open("/tmp/lt-kayan", O_RDWR | O_CREAT | O_TRUNC, 0600), ok = 1, stop = 0;
+    if (f < 0) { printf("kayan harita: yazilabilir /tmp yok, atlandi\n"); return; }
+    static uint32_t part[PART / 4];
+    for (uint32_t i = 0; i < PARTS; i++) {
+        for (uint32_t k = 0; k < PART / 4; k++) part[k] = (i * PART + k * 4) / P;
+        if (write(f, part, PART) != PART) ok = 0;
+    }
+    char *m[PARTS];                                     /* her parça ayrı bölge: aralarına başka tür girer */
+    for (int i = 0; i < PARTS; i++) m[i] = mmap(NULL, PART, i & 1 ? PROT_READ | PROT_EXEC : PROT_READ, MAP_PRIVATE, f, (off_t)(PARTS - 1 - (i * 7) % PARTS) * PART);
+    pthread_t t;
+    void *rounds = NULL;
+    int bad = 0;
+    ok = ok && !pthread_create(&t, NULL, shifter, &stop);
+    for (int i = 0; ok && i < PARTS; i++)
+        for (int k = 0; k < PART; k += P)
+            bad += m[i] == MAP_FAILED || *(volatile uint32_t *)(m[i] + k) != (uint32_t)((PARTS - 1 - (i * 7) % PARTS) * 16 + k / P);
+    stop = 1;
+    ok = ok && !pthread_join(t, &rounds) && rounds;
+    for (int i = 0; i < PARTS; i++) munmap(m[i], PART);
+    close(f); unlink("/tmp/lt-kayan");
+    if (bad) printf("kayan harita: %d yanlis sayfa\n", bad);
+    check(ok && !bad, "dosya sayfasi beklenirken harita degisir");
+}
+
+static void test_mremap(void) {
+    enum { P = 4096 };
+    char *area = mmap(NULL, 64 * P, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *m, *to;
+    munmap(area, 64 * P);
+    m = mmap(area, 4 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    memset(m, 'a', 4 * P);
+    to = mremap(m, 4 * P, 8 * P, 0);
+    int ok = to == m && filled(m, 4 * P, 'a') && filled(m + 4 * P, 4 * P, 0);
+    m[8 * P - 1] = 'z';
+    check(ok && mremap(m, 8 * P, 2 * P, 0) == m && error_of(madvise(m + 2 * P, P, MADV_NORMAL)) == ENOMEM, "mremap: yerinde buyur ve kuculur");
+
+    mmap(m + 2 * P, P, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    ok = mremap(m, 2 * P, 6 * P, 0) == MAP_FAILED && errno == ENOMEM && filled(m, 2 * P, 'a');
+    to = mremap(m, 2 * P, 300 * P, MREMAP_MAYMOVE);
+    ok = ok && to != MAP_FAILED && to != m && filled(to, 2 * P, 'a') && filled(to + 2 * P, 298 * P, 0) && error_of(madvise(m, P, MADV_NORMAL)) == ENOMEM;
+    if (ok) memset(to + P, 'b', 299 * P);
+    check(ok && to[0] == 'a' && to[300 * P - 1] == 'b', "mremap: yani doluysa tasinir, icerik kalir");
+    char *ro = mmap(area, P, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);      /* üstünde m + 2 * P var, arada bir boş sayfa */
+    ro = mremap(ro, P, 9 * P, MREMAP_MAYMOVE);
+    int pp[2];
+    ok = ro != MAP_FAILED && ro != area && filled(ro, 9 * P, 0) && !pipe(pp) && write(pp[1], "k", 1) == 1;
+    check(ok && error_of(read(pp[0], ro, 1)) == EFAULT && error_of(read(pp[0], ro + 8 * P, 1)) == EFAULT, "mremap: izin tasinir, eklenen sayfalar da onu alir");
+    close(pp[0]); close(pp[1]); munmap(ro, 9 * P);
+
+    fflush(stdout);
+    pid_t pid = fork();                                 /* ortak sayfalar taşınırken ötekininki değişmemeli */
+    if (pid == 0) {
+        mmap(to + 300 * P, P, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        char *n = mremap(to, 300 * P, 310 * P, MREMAP_MAYMOVE);
+        if (n == MAP_FAILED || n[P + 1] != 'b') _exit(1);
+        memset(n + P, 'c', 309 * P);
+        _exit(n[310 * P - 1] == 'c' && n[0] == 'a' ? 0 : 2);
+    }
+    int st = -1;
+    waitpid(pid, &st, 0);
+    check(st == 0 && filled(to + P + 1, 299 * P - 1, 'b'), "mremap: fork'tan sonra iki taraf ayri");
+    ok = error_of((long)mremap(to + 1, P, 2 * P, 1)) == EINVAL && error_of((long)mremap(to, P, 0, 1)) == EINVAL && error_of((long)mremap(to, P, P, 128)) == EINVAL;
+    check(!msync(to, 300 * P, MS_SYNC) && error_of(msync(to, P, MS_SYNC | MS_ASYNC)) == EINVAL && error_of(msync(to + 1, P, MS_SYNC)) == EINVAL, "msync");
+    munmap(to, 300 * P); munmap(m + 2 * P, P);
+    ok = ok && error_of(msync(to, P, MS_SYNC)) == ENOMEM;
+    check(ok && error_of((long)mremap(to, P, 2 * P, MREMAP_MAYMOVE)) == EFAULT, "mremap: bozuk istekler");
+
+    int f = open("/tmp/lt-mremap", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (f < 0) { printf("mremap: yazilabilir /tmp yok, dosya denemesi atlandi\n"); return; }
+    static char page[P];
+    ok = 1;
+    for (int i = 0; i < 6; i++) { memset(page, '0' + i, P); if (write(f, page, P) != P) ok = 0; }
+    m = mmap(NULL, 2 * P, PROT_READ | PROT_WRITE, MAP_PRIVATE, f, P);
+    m[0] = 'x';
+    to = mremap(m, 2 * P, 5 * P, MREMAP_MAYMOVE);
+    ok = ok && to != MAP_FAILED && to[0] == 'x' && to[1] == '1' && to[P] == '2' && to[2 * P] == '3' && to[4 * P] == '5';
+    munmap(to, 5 * P); close(f); unlink("/tmp/lt-mremap");
+    check(ok, "mremap: dosya eslemesi buyur");
+}
+
 static __attribute__((noinline)) int deep(int n) {
     volatile char pad[4000];
     pad[0] = (char)n;
@@ -150,6 +271,7 @@ static void test_time(void) {
     ok = !clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
     check(ok && now(CLOCK_MONOTONIC) - m0 >= 0.029, "belirli bir ana kadar uyku");
     check(error_of(clock_gettime(99, &ts)) == EINVAL, "olmayan saat -> EINVAL");
+    check(!clock_getres(CLOCK_MONOTONIC, &ts) && ts.tv_sec == 0 && ts.tv_nsec > 0 && !clock_getres(CLOCK_REALTIME, NULL) && error_of(clock_getres(99, &ts)) == EINVAL, "clock_getres");
     ts.tv_nsec = 1000000000;
     check(error_of(nanosleep(&ts, NULL)) == EINVAL, "bozuk sure -> EINVAL");
 
@@ -194,8 +316,6 @@ static void test_system(void) {
 /* ── fork, execve, wait, thread ── */
 
 static char g_page[3][4096] __attribute__((aligned(4096)));
-static int status_of(pid_t pid) { int st = -1; return pid > 0 && waitpid(pid, &st, 0) == pid ? st : -1; }
-static int exited(int st, int code) { return WIFEXITED(st) && WEXITSTATUS(st) == code; }
 
 static void test_fork(void) {
     fflush(stdout);
@@ -429,6 +549,54 @@ static void test_signals(void) {
     check(!sigaction(SIGUSR1, NULL, &now_act) && now_act.sa_handler == SIG_DFL && error_of(sigaction(SIGKILL, &now_act, NULL)) == EINVAL && error_of(kill(getpid(), 99)) == EINVAL, "SA_RESETHAND ve gecersiz sinyal");
 }
 
+static void test_alarm(void) {
+    struct itimerval v = { { 0, 20000 }, { 0, 30000 } }, was;
+    handle(SIGALRM, on_signal, 0);
+    int from = g_got;
+    double t = now(CLOCK_MONOTONIC);
+    int ok = !setitimer(ITIMER_REAL, &v, NULL);
+    while (g_got < from + 3 && now(CLOCK_MONOTONIC) - t < 5) pause();
+    double took = now(CLOCK_MONOTONIC) - t;
+    check(ok && g_got >= from + 3 && g_last == SIGALRM && took >= 0.068 && took < 3, "setitimer: tekrarlayan SIGALRM");
+    ok = !getitimer(ITIMER_REAL, &was) && was.it_interval.tv_usec == 20000;
+    memset(&v, 0, sizeof(v));
+    setitimer(ITIMER_REAL, &v, NULL);
+    from = g_got;
+    usleep(60000);
+    check(ok && g_got == from && !getitimer(ITIMER_REAL, &was) && !was.it_value.tv_sec && !was.it_value.tv_usec, "setitimer: kapatilir");
+    /* Araya giren hesap da kesilir: programa dönmeden sinyal gelmeliydi */
+    v.it_value.tv_usec = 20000;
+    setitimer(ITIMER_REAL, &v, NULL);
+    for (t = now(CLOCK_MONOTONIC); g_got == from && now(CLOCK_MONOTONIC) - t < 5; ) { }
+    check(g_got == from + 1, "setitimer: calisan programi keser");
+    ok = alarm(100) == 0;
+    unsigned left = alarm(0);
+    check(ok && left >= 99 && left <= 100 && alarm(0) == 0, "alarm");
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) { signal(SIGALRM, SIG_DFL); v.it_value.tv_usec = 10000; setitimer(ITIMER_REAL, &v, NULL); for (;;) pause(); }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    check(WIFSIGNALED(st) && WTERMSIG(st) == SIGALRM, "alarm: isleyicisiz program biter");
+}
+
+static void test_groups(void) {
+    fflush(stdout);
+    pid_t me = getpgrp(), kid[2];
+    for (int i = 0; i < 2; i++) if ((kid[i] = fork()) == 0) { for (;;) pause(); }
+    int ok = me > 0 && getpgid(kid[0]) == me && getsid(kid[0]) == getsid(0);
+    ok = ok && !setpgid(kid[0], 0) && !setpgid(kid[1], kid[0]) && getpgid(kid[1]) == kid[0] && getpgrp() == me;
+    check(ok && error_of(setpgid(kid[1], 999999)) == EPERM && error_of(getpgid(999999)) == ESRCH && error_of(setpgid(1, 1)) == ESRCH, "islem grubu kurulur, cocuklar katilir");
+    int st[2] = { 0, 0 };
+    ok = !kill(-kid[0], 0) && waitpid(-kid[0], st, WNOHANG) == 0 && !kill(-kid[0], SIGTERM);
+    pid_t a = waitpid(-kid[0], &st[0], 0), b = waitpid(-kid[0], &st[1], 0);
+    ok = ok && a > 0 && b > 0 && a != b && WTERMSIG(st[0]) == SIGTERM && WTERMSIG(st[1]) == SIGTERM;
+    check(ok && error_of(kill(-kid[0], 0)) == ESRCH && error_of(waitpid(-kid[0], st, 0)) == ECHILD, "kill(-grup) ve waitpid(-grup)");
+    if ((kid[0] = fork()) == 0) _exit(setsid() == getpid() && getpgrp() == getpid() && getsid(0) == getpid() && error_of(setsid()) == EPERM && error_of(setpgid(0, 0)) == EPERM ? 0 : 1);
+    waitpid(kid[0], st, 0);
+    check(st[0] == 0, "setsid");
+}
+
 static void test_thread_signals(void) {
     pthread_t t;
     void *r = NULL;
@@ -513,6 +681,9 @@ static void test_waiting(void) {
     if (pid == 0) { m[1024] = 1234; _exit(0); }
     ok = ok && exited(status_of(pid), 0) && m[1024] == 1234 && lseek(fd, 4096, SEEK_SET) == 4096 && read(fd, &ok, 4) == 4 && ok == 1234;
     check(ok, "memfd fork'tan sonra ortak");
+    struct stat ms;
+    ok = !fallocate(fd, 0, 4096, 20000) && !fstat(fd, &ms) && ms.st_size == 24096 && !fallocate(fd, 0, 0, 1) && !fstat(fd, &ms) && ms.st_size == 24096;
+    check(ok && m[1024] == 1234 && error_of(fallocate(fd, 0, 0, 0)) == EINVAL && error_of(fallocate(999, 0, 0, 1)) == EBADF, "fallocate: memfd buyur, icerik kalir");
     close(fd);
 
     cpu_set_t cpus;
@@ -534,6 +705,42 @@ static int has_entry(const char *dir, const char *name, int *count) {
     return found;
 }
 
+/* Kernel dosya kayıtlarını sınırlı tutar: çoğu açıkken, derin klasörler arası taşıma kendi kullandığı kaydı başkasına vermemeli */
+static volatile int g_walk;
+static void *walker(void *unused) {
+    char path[32];
+    struct stat st;
+    for (int i = 0; g_walk; i++) { snprintf(path, sizeof(path), "k%03d", i % 400); stat(path, &st); }
+    return unused;
+}
+
+static void test_many_files(void) {
+    static const char D[] = "/tmp/linuxtest.k";
+    static int fd[400];
+    char path[300] = "", to[320], back[16];
+    pthread_t t;
+    struct stat a, b;
+    int ok = !mkdir(D, 0755) && !chdir(D), deep = 0;
+    for (int i = 0; i < 400; i++) {
+        snprintf(to, sizeof(to), "k%03d", i);
+        ok &= (fd[i] = open(to, O_CREAT | O_EXCL | O_RDWR, 0644)) >= 0;
+        if (i >= 250 && fd[i] >= 0) close(fd[i]);            /* 250'si açık kalır */
+    }
+    for (; deep < 40; deep++) { strcat(path, deep ? "/d" : "d"); ok &= !mkdir(path, 0755); }
+    ok = ok && !mkdir("gezen", 0755) && !stat("gezen", &a);
+    g_walk = 1;
+    int walking = !pthread_create(&t, NULL, walker, NULL), moved = 0;
+    snprintf(to, sizeof(to), "%s/gezen", path);
+    for (; ok && moved < 60; moved++) if (rename("gezen", to) || stat(to, &b) || b.st_ino != a.st_ino || rename(to, "gezen")) break;
+    g_walk = 0;
+    if (walking) pthread_join(t, NULL);
+    check(ok && walking && moved == 60 && !stat("gezen", &b) && b.st_ino == a.st_ino, "cok acik dosya varken derin klasorler arasi tasima");
+    for (int i = 0; i < 400; i++) { snprintf(back, sizeof(back), "k%03d", i); ok &= !unlink(back); if (i < 250) close(fd[i]); }
+    ok &= !rmdir("gezen");
+    for (; deep; deep--) { ok &= !rmdir(path); path[deep > 1 ? 2 * (deep - 1) - 1 : 0] = '\0'; }
+    check(ok && !chdir("/") && !rmdir(D), "derin klasorler ve dosyalar silinir, yazma surer");
+}
+
 static void test_folders(void) {
     static const char D[] = "/tmp/linuxtest.d";
     char path[64], text[8192];
@@ -550,6 +757,17 @@ static void test_folders(void) {
     ok &= has_entry(".", "dosya-uzun-adli-199", &n) && n == 202;
     check(ok, "200 dosya: olustur ve listele");
     check(error_of(open("dosya-uzun-adli-000", O_RDONLY | O_DIRECTORY)) == ENOTDIR && error_of(rmdir(D)) != 0, "O_DIRECTORY ve dolu klasor");
+    static char junk[8192];                                  /* içeriği dizin sanılırsa dosya sistemi "hasarlı" olur */
+    memset(junk, 0xA7, sizeof(junk));
+    int jf = open("dosya-uzun-adli-001", O_RDWR | O_TRUNC);
+    ok = write(jf, junk, sizeof(junk)) == sizeof(junk) && error_of(open("dosya-uzun-adli-001/alt", O_RDONLY)) == ENOTDIR && error_of(open("dosya-uzun-adli-001/alt", O_CREAT | O_WRONLY, 0600)) == ENOTDIR;
+    ok = ok && error_of(mkdir("dosya-uzun-adli-001/alt", 0700)) == ENOTDIR && error_of(unlink("dosya-uzun-adli-001/alt")) == ENOTDIR && error_of(access("dosya-uzun-adli-001/alt", F_OK)) == ENOTDIR;
+    check(ok && !fsync(jf) && write(jf, "y", 1) == 1 && !close(jf), "dosyanin altinda ad -> ENOTDIR, yazma surer");
+    struct stat s1, s2;
+    int p1[2], p2[2];
+    ok = !pipe(p1) && !pipe(p2) && !fstat(p1[0], &s1) && !fstat(p2[0], &s2);
+    check(ok && (s1.st_ino != s2.st_ino || s1.st_dev != s2.st_dev), "iki borunun kimligi ayri");
+    close(p1[0]); close(p1[1]); close(p2[0]); close(p2[1]);
 
     for (size_t i = 0; i < sizeof(text); i++) text[i] = (char)(i * 7);
     int fd = open("yeni", O_CREAT | O_TRUNC | O_RDWR, 0644);
@@ -676,6 +894,46 @@ static void test_links(void) {
     check(ok && !rmdir("alt") && !rmdir("izinli") && !chdir("/") && !rmdir(D), "baglarin kendisi silinir, klasor bos kalir");
 }
 
+static int range(int fd, int cmd, int type, off_t start, off_t len) {
+    struct flock l = { .l_type = (short)type, .l_whence = SEEK_SET, .l_start = start, .l_len = len };
+    return error_of(fcntl(fd, cmd, &l));
+}
+
+static void test_locks(void) {
+    static const char P[] = "/tmp/linuxtest.k";
+    int fd = open(P, O_CREAT | O_RDWR, 0644), st = 0, go[2];
+    if (fd < 0) return;
+    int ok = !range(fd, F_SETLK, F_WRLCK, 0, 100) && !range(fd, F_SETLK, F_UNLCK, 40, 10) && !range(fd, F_SETLK, F_RDLCK, 200, 0) && !pipe(go);
+    pid_t child = fork();
+    if (child == 0) {                                        /* babasının kilitleri çocuğa geçmez */
+        struct flock l = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 45, .l_len = 100 };
+        ok = range(fd, F_SETLK, F_RDLCK, 39, 1) == EAGAIN && !range(fd, F_SETLK, F_WRLCK, 40, 10) && range(fd, F_SETLK, F_RDLCK, 50, 1) == EAGAIN;
+        ok = ok && !range(fd, F_SETLK, F_RDLCK, 5000, 10) && range(fd, F_SETLK, F_WRLCK, 5000, 10) == EAGAIN;
+        ok = ok && !fcntl(fd, F_GETLK, &l) && l.l_type == F_WRLCK && l.l_start == 50 && l.l_len == 50 && l.l_pid == getppid();
+        ok = ok && write(go[1], "x", 1) == 1 && !range(fd, F_SETLKW, F_WRLCK, 0, 0);      /* babası bırakana dek bekler */
+        _exit(ok ? 21 : 1);
+    }
+    char c;
+    ok = ok && read(go[0], &c, 1) == 1 && !usleep(50000) && waitpid(child, &st, WNOHANG) == 0;
+    int other = open(P, O_RDONLY);
+    ok = ok && range(other, F_SETLK, F_WRLCK, 0, 1) == EBADF;
+    close(other);                                            /* POSIX: dosyanın herhangi bir fd'si kapanınca işlemin kilitleri düşer */
+    ok = waitpid(child, &st, 0) == child && ok && WIFEXITED(st) && WEXITSTATUS(st) == 21;
+    check(ok, "fcntl kilitleri: aralik, bolme, GETLK, bekleme, kapanista dusme");
+
+    int a = open(P, O_RDWR), b = open(P, O_RDWR), a2 = dup(a);
+    ok = !flock(a, LOCK_EX) && error_of(flock(b, LOCK_SH | LOCK_NB)) == EAGAIN && !flock(a2, LOCK_SH) && !flock(b, LOCK_SH | LOCK_NB) && !flock(b, LOCK_UN) && !flock(a, LOCK_EX);
+    close(a);
+    ok = ok && error_of(flock(b, LOCK_EX | LOCK_NB)) == EAGAIN;
+    close(a2);
+    check(ok && !flock(b, LOCK_EX | LOCK_NB), "flock: acik dosyaya bagli, son kopyayla duser");
+    ok = !range(b, F_OFD_SETLK, F_WRLCK, 0, 10) && range(fd, F_OFD_SETLK, F_RDLCK, 5, 1) == EAGAIN && range(fd, F_SETLK, F_RDLCK, 5, 1) == EAGAIN;
+    close(b);
+    check(ok && !range(fd, F_SETLK, F_WRLCK, 0, 0), "OFD kilitleri ayni islemde de catisir");
+    close(fd); close(go[0]); close(go[1]);
+    unlink(P);
+}
+
 /* ── Soketler ───────────────────────────────────────────────────────────── */
 
 static int send_fd(int s, int fd, const char *text) {
@@ -737,6 +995,26 @@ static void test_local_sockets(void) {
     close(got);
     check(ok && read(pipes[0], text, 8) == 0, "SCM_RIGHTS: acik dosya gecer, son kopya kapaninca boru biter");
     close(pipes[0]);
+
+    /* SO_PASSCRED: çekirdek gönderenin kimliğini ekler, dosyalardan önce gelir */
+    int on = 1, cp[2], carried = -1;
+    ok = !socketpair(AF_UNIX, SOCK_SEQPACKET, 0, cp) && !setsockopt(cp[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof(on));
+    fflush(stdout);
+    pid_t sender = fork();
+    if (sender == 0) _exit(!send_fd(cp[0], cp[0], "kim"));
+    union { struct cmsghdr h; char room[CMSG_SPACE(sizeof(cr)) + CMSG_SPACE(sizeof(int))]; } ctl;
+    struct iovec part = { text, sizeof(text) };
+    struct msghdr mh = { .msg_iov = &part, .msg_iovlen = 1, .msg_control = &ctl, .msg_controllen = sizeof(ctl) };
+    ok = ok && recvmsg(cp[1], &mh, 0) > 0;
+    memset(&cr, 0, sizeof(cr));
+    for (struct cmsghdr *h = ok ? CMSG_FIRSTHDR(&mh) : NULL; h; h = CMSG_NXTHDR(&mh, h)) {
+        if (h->cmsg_type == SCM_CREDENTIALS && h->cmsg_len == CMSG_LEN(sizeof(cr))) memcpy(&cr, CMSG_DATA(h), sizeof(cr));
+        if (h->cmsg_type == SCM_RIGHTS && cr.pid) memcpy(&carried, CMSG_DATA(h), sizeof(int));
+    }
+    waitpid(sender, NULL, 0);
+    len = sizeof(on); on = 0;
+    check(ok && cr.pid == sender && cr.uid == getuid() && carried >= 0 && !getsockopt(cp[1], SOL_SOCKET, SO_PASSCRED, &on, &len) && on == 1, "SO_PASSCRED: gonderenin kimligi ve dosya birlikte gelir");
+    close(carried); close(cp[0]); close(cp[1]);
 
     /* Çocuk bir memfd yollar: iki işlem aynı belleği görür (Firefox'un işlemleri böyle konuşur) */
     pid_t child = fork();
@@ -1002,6 +1280,12 @@ int main(int argc, char **argv) {
     g_zerux = !uname(&u) && !strcmp(u.nodename, "zerux");
     test_start(argc, argv);
     test_memory();
+    test_mremap();
+    test_shifting_map();
+    test_gs();
+    check(getpriority(PRIO_PROCESS, 0) == 0 && !setpriority(PRIO_PROCESS, 0, 0) && error_of(getpriority(9, 0)) == EINVAL, "getpriority/setpriority");
+    struct sched_param sp = { 5 };
+    check(!sched_getparam(0, &sp) && sp.sched_priority == 0 && sched_getscheduler(0) == SCHED_OTHER, "sched_getparam");
     test_cpu();
     test_time();
     test_files();
@@ -1009,9 +1293,13 @@ int main(int argc, char **argv) {
     test_fork();
     test_exec();
     test_signals();
+    test_alarm();
+    test_groups();
     test_waiting();
     test_folders();
+    test_many_files();
     test_links();
+    test_locks();
     test_local_sockets();
     test_inet_sockets();
     test_proc();
