@@ -274,6 +274,7 @@ struct zx_epoll_wait  { uint64_t events; int32_t max, timeout_ms; };       /* ti
 #define ZX_EPROTO       71
 #define ZX_EOVERFLOW    75
 #define ZX_EMSGSIZE     90
+#define ZX_EPROTOTYPE   91
 #define ZX_EPROTONOSUPPORT 93
 #define ZX_EOPNOTSUPP   95
 #define ZX_EADDRINUSE   98

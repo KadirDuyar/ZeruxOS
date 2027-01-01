@@ -94,6 +94,7 @@ struct dirent* vfs_readdir(int32_t fd, uint32_t index);
 /* Global fd'ye ek referans (dup / fork-benzeri miras). vfs_close() referansı
  * düşürür; node yalnızca son referans kapandığında gerçekten kapanır. */
 int32_t     vfs_fd_ref(int32_t fd);
+uint32_t    vfs_fd_refs(int32_t fd);
 void        vfs_watch(int32_t fd);           /* son kapanışta epoll_forget() çağrılsın */
 uint32_t    vfs_fd_flags(int32_t fd);
 void        vfs_fd_set_flags(int32_t fd, uint32_t flags);   /* yalnızca O_NONBLOCK ve O_APPEND */

@@ -89,6 +89,8 @@ int      sec_data_dir(const char *user, const char *app, char *out, uint32_t max
 #define SEC_ALL_FILES   1664         /* VFS_MAX_FDS: 2048 */
 #define SEC_USER_SOCKETS  32
 #define SEC_ALL_SOCKETS   48         /* MAX_BSD_SOCKETS: 64 */
+#define SEC_USER_UNIX    512
+#define SEC_ALL_UNIX     768         /* UNIX_MAX: 1024 */
 #define SEC_USER_EVENTS    8
 #define SEC_ALL_EVENTS    12         /* EVENT_SUBS: 16 */
 
