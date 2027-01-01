@@ -3,12 +3,13 @@
  * File: kernel/drivers/disk.c
  * =============================================================================
  * Makinede başka diskler de olabilir. Yalnızca BIOS'un ZeruX'u açtığı disk bağlanır;
- * ötekilere (örneğin Windows'un EFI bölümüne) hiçbir şey yazılmaz. Açılış diski SATA/IDE'de
+ * ötekilere (örneğin Windows'un EFI bölümüne, Linux'un ext4'üne) hiçbir şey yazılmaz. Açılış diski SATA/IDE'de
  * yoksa USB bellektir: usbd takılı bellekleri tanırken disk_mount_usb()'ye sorar.
  */
 #include "disk.h"
 #include "ahci.h"
 #include "ata.h"
+#include "ext2.h"
 #include "fat32.h"
 #include "klog.h"
 #include "pci.h"
@@ -63,10 +64,24 @@ static int is_boot_disk(blk_dev_t *d) {
     return 1;
 }
 
+static uint32_t le32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* Sistem diskinin ikinci bölümü Linux türündeyse (0x83) bağlanır. Başka hiçbir diske ve bölüme bakılmaz. */
+static void mount_linux(blk_dev_t *d) {
+    uint8_t s[BLK_SECTOR];
+    const uint8_t *fat = s + 446, *e = fat + 16;
+    ext2_unmount(LINUX_DIR, 1);                          /* kopup geri gelen diskin eski kaydı */
+    if (blk_read(d, 0, 1, s) != 0 || e[4] != 0x83) return;
+    uint32_t start = le32(e + 8), count = le32(e + 12), end = le32(fat + 8) + le32(fat + 12);
+    int r = start < end || start >= d->sectors || count > d->sectors - start ? -ZX_EINVAL : ext2_mount(LINUX_DIR, d, start, count);
+    if (r < 0) kwarn("disk", "%s: partition 2 cannot be mounted as ext2 (errno %d)", d->name, -r);
+}
+
 static int mount_system(blk_dev_t *d) {
     int r = fat32_mount("/disk/fat0", d);
     if (r < 0) kerr("disk", "%s: no FAT32 volume (errno %d)", d->name, -r);
     g_system = d;
+    mount_linux(d);
     return r;
 }
 
@@ -81,6 +96,7 @@ int disk_mount_usb(blk_dev_t *d) {
     if (!g_system) { mount_system(d); return 1; }
     if (fat32_remount_system(d) < 0) return 0;
     g_system = d;
+    mount_linux(d);
     kwarn("disk", "%s: the system disk is back", d->name);
     return 1;
 }

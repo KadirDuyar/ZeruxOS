@@ -10,6 +10,7 @@
 #include "blk.h"
 #include "disk.h"
 #include "fat32.h"
+#include "ext2.h"
 #include "usb.h"
 #include "hda.h"
 #include "pcm.h"
@@ -42,6 +43,9 @@ static const char *err_text(int err) {
         case ZX_EROFS:        return "not supported here (use /disk/fat0 or /user)";
         case ZX_ENAMETOOLONG: return "name too long (max 127 bytes)";
         case ZX_EINVAL:       return "invalid name";
+        case ZX_EXDEV:        return "on another disk";
+        case ZX_EPERM:        return "not supported on this disk";
+        case ZX_ELOOP:        return "too many symbolic links";
         default:              return "I/O error";
     }
 }
@@ -161,6 +165,29 @@ int cmd_rm(int argc, char **argv, char *out, uint32_t max) {
     return 0;
 }
 
+/* mv ESKI YENI: ext2'de var olan hedefin üstüne yazar */
+int cmd_mv(int argc, char **argv, char *out, uint32_t max) {
+    if (argc < 3) { cmd_printf(out, max, "Usage: mv <old> <new>\n"); return -1; }
+    char from[256], to[256];
+    resolve_path(argv[1], from, sizeof(from));
+    resolve_path(argv[2], to, sizeof(to));
+    int r = vfs_rename(from, to);
+    if (r < 0) cmd_printf(out, max, "mv: '%s': %s\n", argv[1], err_text(r));
+    return r;
+}
+
+/* ln [-s] HEDEF AD: yalnızca ext2'de (/linux) */
+int cmd_ln(int argc, char **argv, char *out, uint32_t max) {
+    int soft = argc > 1 && !kstrcmp(argv[1], "-s");
+    if (argc < 3 + soft) { cmd_printf(out, max, "Usage: ln [-s] <target> <name>\n"); return -1; }
+    char target[256], path[256];
+    resolve_path(argv[1 + soft], target, sizeof(target));
+    resolve_path(argv[2 + soft], path, sizeof(path));
+    int r = soft ? vfs_symlink(argv[2], path) : vfs_link(target, path);
+    if (r < 0) cmd_printf(out, max, "ln: '%s': %s\n", path, err_text(r));
+    return r;
+}
+
 int cmd_edit(int argc, char **argv, char *out, uint32_t max) {
     if (argc < 2) {
         cmd_printf(out, max, "Usage: edit <filename>\n");
@@ -247,6 +274,9 @@ int cmd_mount(int argc, char **argv, char *out, uint32_t max) {
     blk_dev_t dev;
     for (uint32_t i = 0; fat32_volume(i, path, sizeof(path), &dev) >= 0; i++)
         if (path[0]) cmd_printf(out, max, "  %s  %u MB FAT32 (disk %s, %u MB)\n", path, fat32_size_mb(path), dev.name, dev.sectors / 2048);
+    int ro = 0;
+    uint32_t mb = ext2_size_mb(LINUX_DIR, &ro);
+    if (mb) cmd_printf(out, max, "  %s  %u MB ext2%s (disk %s)\n", LINUX_DIR, mb, ro ? " read-only" : "", disk_system()->name);
     return 0;
 }
 
@@ -254,9 +284,9 @@ int cmd_umount(int argc, char **argv, char *out, uint32_t max) {
     if (argc < 2) { cmd_printf(out, max, "Usage: umount /disk/usb0\n"); return -1; }
     char path[256];
     resolve_path(argv[1], path, sizeof(path));
-    int r = fat32_unmount(path);
+    int r = kstrcmp(path, LINUX_DIR) ? fat32_unmount(path) : ext2_unmount(path, 0);
     if (r < 0) { cmd_printf(out, max, "umount: '%s': %s\n", path, r == -ZX_EINVAL ? "not a mounted disk" : err_text(r)); return -1; }
-    cmd_printf(out, max, "umount: '%s' can be removed\n", path);
+    cmd_printf(out, max, "umount: '%s' %s\n", path, kstrcmp(path, LINUX_DIR) ? "can be removed" : "closed");
     return 0;
 }
 
@@ -298,7 +328,7 @@ int cmd_sound(int argc, char **argv, char *out, uint32_t max) {
     return 0;
 }
 
-/* Diskler ve bölümleri. Yalnızca FAT32 açılabilir; ötekilerin adı bilinir, içi okunmaz */
+/* Diskler ve bölümleri. FAT32 ve sistem diskindeki ext2 açılır; ötekilerin adı bilinir, içi okunmaz */
 int cmd_lsblk(int argc, char **argv, char *out, uint32_t max) {
     (void)argc; (void)argv;
     const blk_dev_t *d;
@@ -312,6 +342,7 @@ int cmd_lsblk(int argc, char **argv, char *out, uint32_t max) {
     blk_dev_t v;
     for (uint32_t i = 0; fat32_volume(i, path, sizeof(path), &v) >= 0; i++)
         if (path[0]) cmd_printf(out, max, "  %s  open as %s  %u MB\n", v.name, path, fat32_size_mb(path));
+    if ((mb = ext2_size_mb(LINUX_DIR, NULL))) cmd_printf(out, max, "  %s  open as %s  %u MB\n", disk_system()->name, LINUX_DIR, mb);
     return 0;
 }
 

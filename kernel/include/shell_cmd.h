@@ -86,6 +86,8 @@ int cmd_touch(int argc, char **argv, char *out, uint32_t max);
 int cmd_rm(int argc, char **argv, char *out, uint32_t max);
 int cmd_edit(int argc, char **argv, char *out, uint32_t max);
 int cmd_mount(int argc, char **argv, char *out, uint32_t max);
+int cmd_mv(int argc, char **argv, char *out, uint32_t max);
+int cmd_ln(int argc, char **argv, char *out, uint32_t max);
 int cmd_umount(int argc, char **argv, char *out, uint32_t max);
 int cmd_sound(int argc, char **argv, char *out, uint32_t max);
 int cmd_lsusb(int argc, char **argv, char *out, uint32_t max);

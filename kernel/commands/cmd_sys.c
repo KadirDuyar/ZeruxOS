@@ -13,6 +13,7 @@
 #include "rtc.h"
 #include "klog.h"
 #include "fat32.h"
+#include "ext2.h"
 #include "keyboard.h"
 #include "panic.h"
 #include "splash.h"
@@ -157,6 +158,7 @@ static void power_prepare(int restart) {
     fw_config_wait();
     klog_flush_to_disk(1);
     fat32_sync_all();
+    ext2_sync_all(1);
 }
 
 static void power_failed(void) {

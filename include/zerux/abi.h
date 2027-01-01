@@ -264,9 +264,11 @@ struct zx_epoll_wait  { uint64_t events; int32_t max, timeout_ms; };       /* ti
 #define ZX_EINVAL       22
 #define ZX_ENFILE       23
 #define ZX_EMFILE       24
+#define ZX_EFBIG        27
 #define ZX_ENOSPC       28
 #define ZX_ESPIPE       29
 #define ZX_EROFS        30
+#define ZX_EMLINK       31
 #define ZX_EPIPE        32
 #define ZX_ERANGE       34
 #define ZX_ENAMETOOLONG 36
@@ -309,6 +311,7 @@ struct zx_epoll_wait  { uint64_t events; int32_t max, timeout_ms; };       /* ti
 /* ── st_mode dosya tipleri (POSIX değerleri) ────────────────────────────── */
 #define ZX_S_IFMT    0170000
 #define ZX_S_IFSOCK  0140000
+#define ZX_S_IFLNK   0120000
 #define ZX_S_IFREG   0100000
 #define ZX_S_IFBLK   0060000
 #define ZX_S_IFDIR   0040000

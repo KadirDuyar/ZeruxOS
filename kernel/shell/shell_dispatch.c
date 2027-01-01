@@ -142,6 +142,8 @@ static const shell_command_t g_commands[] = {
     { "mkdir",       cmd_mkdir,       "Create directory" },
     { "touch",       cmd_touch,       "Create empty file" },
     { "rm",          cmd_rm,          "Delete file or directory" },
+    { "mv",          cmd_mv,          "Rename or move a file" },
+    { "ln",          cmd_ln,          "Link on a Linux disk: ln [-s] <target> <name>" },
     { "edit",        cmd_edit,        "Simple in-terminal text editor" },
     { "lspci",       cmd_lspci,       "List PCI devices" },
     { "ls-pci",      cmd_lspci,       "Same as lspci" },

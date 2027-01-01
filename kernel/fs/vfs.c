@@ -25,7 +25,7 @@
 #include "security.h"
 #include <stdbool.h>
 
-#define MAX_MOUNTS 8
+#define MAX_MOUNTS 12
 
 typedef struct {
     char        path[VFS_MAX_PATH_LEN];
@@ -144,7 +144,24 @@ int vfs_lookup_error(void) {
     return t && t->lookup_err ? t->lookup_err : -ZX_ENOENT;
 }
 
-vfs_node_t* vfs_lookup(const char *path) {
+/* Bağın hedefini yolun kalanının önüne koyar; ikisi de buf'tadır (2 * LINK_MAX). 0 | -errno */
+#define LINK_MAX  1024
+#define LINKS_MAX 40
+
+static int follow_link(vfs_node_t *link, const char *rest, char *buf) {
+    char *tail = buf + LINK_MAX;
+    size_t n = kstrlen(rest) + 1;
+    if (n > LINK_MAX) return -ZX_ENAMETOOLONG;
+    for (size_t i = n; i-- > 0; ) tail[i] = rest[i];            /* rest buf'ın başında olabilir: sondan başa */
+    int32_t len = link->ops->readlink(link, buf, LINK_MAX);
+    if (len <= 0) return len < 0 ? len : -ZX_ENOENT;
+    if ((size_t)len + 1 + n > LINK_MAX) return -ZX_ENAMETOOLONG;
+    buf[len] = '/';
+    for (size_t i = 0; i < n; i++) buf[len + 1 + i] = tail[i];
+    return 0;
+}
+
+static vfs_node_t *walk(const char *path, int follow_last) {
     vfs_set_lookup_error(-ZX_ENOENT);
     if (!path || path[0] != '/') return NULL;
 
@@ -166,31 +183,34 @@ vfs_node_t* vfs_lookup(const char *path) {
     }
 
     irq_restore(fl);
-    if (!curr) return NULL;
-    const char *rel_path = path + best_len;
-    if (*rel_path == '/') rel_path++;
-    if (*rel_path == '\0') return curr;
 
     /* 2. Dizin yollarını tek tek finddir ile tara */
-    char comp[VFS_MAX_NAME_LEN];
-    while (*rel_path != '\0') {
+    vfs_node_t *root = curr;
+    const char *rest = path + best_len;
+    char comp[VFS_MAX_NAME_LEN], *buf = NULL;
+    for (int links = 0; curr; ) {
         int i = 0;
-        while (*rel_path != '\0' && *rel_path != '/' && i < VFS_MAX_NAME_LEN - 1) {
-            comp[i++] = *rel_path++;
-        }
+        while (*rest == '/') rest++;
+        if (!*rest) break;
+        while (*rest && *rest != '/' && i < VFS_MAX_NAME_LEN - 1) comp[i++] = *rest++;
         comp[i] = '\0';
-        if (*rel_path == '/') rel_path++;
+        if (*rest && *rest != '/') { vfs_set_lookup_error(-ZX_ENAMETOOLONG); curr = NULL; break; }
+        while (*rest == '/') rest++;
 
-        if (curr->ops && curr->ops->finddir) {
-            curr = curr->ops->finddir(curr, comp);
-            if (!curr) return NULL;
-        } else {
-            return NULL;
-        }
+        vfs_node_t *dir = curr;
+        curr = dir->ops && dir->ops->finddir ? dir->ops->finddir(dir, comp) : NULL;
+        if (!curr || vfs_node_type(curr) != VFS_SYMLINK || (!*rest && !follow_last)) continue;
+        int r = ++links > LINKS_MAX ? -ZX_ELOOP : buf || (buf = kmalloc(2 * LINK_MAX)) ? follow_link(curr, rest, buf) : -ZX_ENOMEM;
+        if (r < 0) { vfs_set_lookup_error(r); curr = NULL; break; }
+        rest = buf;
+        curr = buf[0] == '/' ? root : dir;
     }
-
+    if (buf) kfree(buf);
     return curr;
 }
+
+vfs_node_t *vfs_lookup(const char *path)      { return walk(path, 1); }
+vfs_node_t *vfs_lookup_link(const char *path) { return walk(path, 0); }
 
 /* =============================================================================
  * vfs_open(), vfs_read(), vfs_write(), vfs_close() API'leri
@@ -382,7 +402,7 @@ void vfs_fd_set_flags(int32_t fd, uint32_t flags) {
 
 uint32_t vfs_node_type(const vfs_node_t *node) {
     if (!node) return 0;
-    /* flags alanının alt 3 biti tip değeridir (VFS_FILE=1 .. VFS_PIPE=5);
+    /* flags alanının alt 3 biti tip değeridir (VFS_FILE=1 .. VFS_SYMLINK=6);
      * bit maskesi DEĞİL — VFS_CHARDEVICE (3) & VFS_DIRECTORY (2) != 0 olur. */
     return node->flags & 0x07u;
 }
@@ -489,18 +509,22 @@ static int vfs_split_parent(const char *abs, char *parent, uint32_t psz, char *n
     return 0;
 }
 
+/* abs_path'in klasörü ve son adı: 0 | -errno */
+static int parent_of(const char *abs_path, vfs_node_t **dir, char name[ZX_NAME_MAX]) {
+    char parent[ZX_PATH_MAX];
+    int r = vfs_split_parent(abs_path, parent, sizeof(parent), name, ZX_NAME_MAX);
+    if (r < 0) return r;
+    if (!(*dir = vfs_lookup(parent))) return vfs_lookup_error();
+    return vfs_node_type(*dir) != VFS_DIRECTORY ? -ZX_ENOTDIR : (*dir)->ops ? 0 : -ZX_EROFS;
+}
+
 typedef int (*vfs_dirop_t)(struct vfs_node *dir, const char *name);
 
 static int vfs_dir_op(const char *abs_path, int which) {
-    char parent[ZX_PATH_MAX];
     char name[ZX_NAME_MAX];
-    int r = vfs_split_parent(abs_path, parent, sizeof(parent), name, sizeof(name));
+    vfs_node_t *dir;
+    int r = parent_of(abs_path, &dir, name);
     if (r < 0) return r;
-
-    vfs_node_t *dir = vfs_lookup(parent);
-    if (!dir) return vfs_lookup_error();
-    if (vfs_node_type(dir) != VFS_DIRECTORY) return -ZX_ENOTDIR;
-    if (!dir->ops) return -ZX_EROFS;
 
     vfs_dirop_t op = NULL;
     switch (which) {
@@ -531,6 +555,23 @@ int vfs_rename(const char *abs_old, const char *abs_new) {
     if (!od->ops || !od->ops->rename) return -ZX_EROFS;
     if (!nd->ops || nd->ops->rename != od->ops->rename) return -ZX_EXDEV;
     return od->ops->rename(od, oname, nd, nname);
+}
+
+int vfs_symlink(const char *target, const char *abs_path) {
+    char name[ZX_NAME_MAX];
+    vfs_node_t *dir;
+    int r = parent_of(abs_path, &dir, name);
+    return r < 0 ? r : dir->ops->symlink ? dir->ops->symlink(dir, name, target) : -ZX_EPERM;
+}
+
+int vfs_link(const char *abs_old, const char *abs_new) {
+    char name[ZX_NAME_MAX];
+    vfs_node_t *dir, *node;
+    int r = parent_of(abs_new, &dir, name);
+    if (r < 0) return r;
+    if (!(node = vfs_lookup_link(abs_old))) return vfs_lookup_error();
+    if (!dir->ops->link) return -ZX_EPERM;
+    return node->ops && node->ops->getattr == dir->ops->getattr ? dir->ops->link(dir, name, node) : -ZX_EXDEV;
 }
 
 struct dirent* vfs_readdir(int32_t fd, uint32_t index) {
