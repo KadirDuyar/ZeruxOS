@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <math.h>
+#include <netinet/in.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <ucontext.h>
@@ -24,11 +25,15 @@
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/resource.h>
+#include <sys/ioctl.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/time.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <poll.h>
@@ -603,6 +608,251 @@ static void test_folders(void) {
     check(error_of(open("/bin/linuxtest.yeni", O_CREAT | O_WRONLY, 0755)) == EACCES, "program klasorune yazilamaz");
 }
 
+/* ── Soketler ───────────────────────────────────────────────────────────── */
+
+static int send_fd(int s, int fd, const char *text) {
+    union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
+    struct iovec v = { (void *)text, strlen(text) };
+    struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = &c, .msg_controllen = sizeof(c) };
+    memset(&c, 0, sizeof(c));
+    c.h.cmsg_len = CMSG_LEN(sizeof(int)); c.h.cmsg_level = SOL_SOCKET; c.h.cmsg_type = SCM_RIGHTS;
+    memcpy(CMSG_DATA(&c.h), &fd, sizeof(fd));
+    return sendmsg(s, &m, 0) == (ssize_t)strlen(text);
+}
+
+static int receive_fd(int s, char *text, size_t size, int flags) {
+    union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
+    struct iovec v[2] = { { text, 2 }, { text + 2, size - 2 } };
+    struct msghdr m = { .msg_iov = v, .msg_iovlen = 2, .msg_control = &c, .msg_controllen = sizeof(c) };
+    int fd = -1;
+    ssize_t n = recvmsg(s, &m, flags);
+    struct cmsghdr *h = n > 0 ? CMSG_FIRSTHDR(&m) : NULL;
+    if (h && h->cmsg_level == SOL_SOCKET && h->cmsg_type == SCM_RIGHTS && h->cmsg_len == CMSG_LEN(sizeof(int)) && !(m.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) memcpy(&fd, CMSG_DATA(h), sizeof(fd));
+    if (n >= 0) text[n] = '\0';
+    return fd;
+}
+
+enum { FLOOD = 1500000 };
+static void *flood(void *arg) {
+    static char block[70000];
+    for (size_t i = 0; i < sizeof(block); i++) block[i] = (char)(i % 251);
+    int s = *(int *)arg, sent = 0;
+    while (sent < FLOOD) {
+        size_t at = (size_t)sent % 251, n = sizeof(block) - at < (size_t)(FLOOD - sent) ? sizeof(block) - at : (size_t)(FLOOD - sent);
+        ssize_t r = write(s, block + at, n);
+        if (r != (ssize_t)n) break;                           /* beklemeli yazma hepsini gönderir */
+        sent += (int)r;
+    }
+    shutdown(s, SHUT_WR);
+    return (void *)(intptr_t)sent;
+}
+
+static void test_local_sockets(void) {
+    int p[2], q[2], n, ok;
+    char text[64], big[4000];
+    ok = !socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, p) && write(p[0], "merhaba", 7) == 7 && recv(p[1], text, 3, MSG_PEEK) == 3 && read(p[1], text, 64) == 7;
+    struct stat st;
+    check(ok && !memcmp(text, "merhaba", 7) && !fstat(p[0], &st) && S_ISSOCK(st.st_mode) && (fcntl(p[0], F_GETFD) & FD_CLOEXEC), "socketpair, MSG_PEEK, fstat");
+
+    struct ucred cr;
+    socklen_t len = sizeof(cr);
+    int type = 0;
+    ok = !getsockopt(p[0], SOL_SOCKET, SO_PEERCRED, &cr, &len) && len == sizeof(cr) && cr.pid == getpid() && cr.uid == getuid();
+    len = sizeof(type);
+    check(ok && !getsockopt(p[0], SOL_SOCKET, SO_TYPE, &type, &len) && type == SOCK_STREAM, "SO_PEERCRED ve SO_TYPE");
+
+    int pipes[2], got = -1;
+    ok = !pipe(pipes) && send_fd(p[0], pipes[1], "boru");
+    close(pipes[1]);
+    got = ok ? receive_fd(p[1], text, sizeof(text) - 1, MSG_CMSG_CLOEXEC) : -1;
+    ok = got >= 0 && !strcmp(text, "boru") && (fcntl(got, F_GETFD) & FD_CLOEXEC) && write(got, "xy", 2) == 2 && read(pipes[0], text, 8) == 2;
+    close(got);
+    check(ok && read(pipes[0], text, 8) == 0, "SCM_RIGHTS: acik dosya gecer, son kopya kapaninca boru biter");
+    close(pipes[0]);
+
+    /* Çocuk bir memfd yollar: iki işlem aynı belleği görür (Firefox'un işlemleri böyle konuşur) */
+    pid_t child = fork();
+    if (child == 0) {
+        int m = memfd_create("ortak", 0);
+        char *a = ftruncate(m, 4096) ? MAP_FAILED : mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, m, 0);
+        if (a == MAP_FAILED) _exit(1);
+        strcpy(a, "cocuktan");
+        ok = send_fd(p[0], m, "bellek") && read(p[0], text, 1) == 1 && !strcmp(a, "babadan");
+        _exit(ok ? 9 : 1);
+    }
+    int m = receive_fd(p[1], text, sizeof(text) - 1, 0), status = 0;
+    char *a = m >= 0 ? mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, m, 0) : MAP_FAILED;
+    ok = a != MAP_FAILED && !strcmp(a, "cocuktan");
+    if (ok) { strcpy(a, "babadan"); ok = write(p[1], "!", 1) == 1; }
+    else close(p[1]);
+    check(waitpid(child, &status, 0) == child && ok && WIFEXITED(status) && WEXITSTATUS(status) == 9, "iki islem soketten gecen ortak bellekte");
+    if (m >= 0) close(m);
+
+    pthread_t t;
+    void *sent = NULL;
+    int bad = 0, total = 0;
+    ok = !pthread_create(&t, NULL, flood, &p[0]);
+    while (ok && (n = (int)read(p[1], big, sizeof(big))) > 0) for (int i = 0; i < n; i++, total++) bad += big[i] != (char)(total % 251);
+    if (ok) pthread_join(t, &sent);
+    check(ok && !bad && total == FLOOD && (intptr_t)sent == FLOOD, "iki thread: 1,5 MB yerel soketten, yazan dolunca bekler");
+    close(p[1]);
+    signal(SIGPIPE, SIG_IGN);
+    check(error_of(send(p[0], "x", 1, 0)) == EPIPE, "karsisi kapali sokete yazma EPIPE");
+    signal(SIGPIPE, SIG_DFL);
+    close(p[0]);
+
+    /* İleti sınırları korunur: writev tek ileti */
+    struct iovec v[2] = { { "bir", 3 }, { "iki", 3 } };
+    ok = !socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, q) && writev(q[0], v, 2) == 6 && write(q[0], "uc", 2) == 2;
+    ok = ok && read(q[1], text, 64) == 6 && !memcmp(text, "biriki", 6) && read(q[1], text, 1) == 1 && error_of(read(q[1], text, 64)) == EAGAIN;
+    check(ok, "SEQPACKET: writev tek ileti, sigmayan kesilir, EAGAIN");
+    close(q[0]); close(q[1]);
+
+    /* Adlı soket: soyut ad, accept4, epoll */
+    struct sockaddr_un un = { .sun_family = AF_UNIX }, who;
+    int l = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0), c = socket(AF_UNIX, SOCK_STREAM, 0), ep = epoll_create1(0);
+    len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + sprintf(un.sun_path + 1, "linuxtest-%d", (int)getpid()));
+    struct epoll_event e = { .events = EPOLLIN, .data.u32 = 5 };
+    ok = error_of(connect(c, (void *)&un, len)) == ECONNREFUSED && !bind(l, (void *)&un, len) && !listen(l, 4) && error_of(accept(l, NULL, NULL)) == EAGAIN;
+    ok = ok && !epoll_ctl(ep, EPOLL_CTL_ADD, l, &e) && epoll_wait(ep, &e, 1, 0) == 0 && !connect(c, (void *)&un, len) && epoll_wait(ep, &e, 1, 1000) == 1 && e.data.u32 == 5;
+    socklen_t wl = sizeof(who);
+    int s = ok ? accept4(l, (void *)&who, &wl, SOCK_CLOEXEC) : -1;
+    ok = s >= 0 && wl == 2 && write(s, "selam", 5) == 5 && read(c, text, 64) == 5;
+    wl = sizeof(who);
+    ok = ok && !getpeername(c, (void *)&who, &wl) && wl == len && !memcmp(&who, &un, len);
+    check(ok, "soyut adli soket: bind, listen, epoll, accept4, getpeername");
+    close(s); close(c); close(l); close(ep);
+
+    if (!access("/tmp", W_OK)) {
+        strcpy(un.sun_path, "/tmp/linuxtest.sock");
+        unlink(un.sun_path);
+        l = socket(AF_UNIX, SOCK_DGRAM, 0); c = socket(AF_UNIX, SOCK_DGRAM, 0);
+        ok = !bind(l, (void *)&un, sizeof(un)) && sendto(c, "yol", 3, 0, (void *)&un, sizeof(un)) == 3 && recvfrom(l, text, 64, 0, NULL, NULL) == 3 && !unlink(un.sun_path);
+        check(ok && sendto(c, "yol", 3, 0, (void *)&un, sizeof(un)) == -1, "yol adli DGRAM soket, unlink");
+        close(l); close(c);
+    }
+    check(error_of(getsockname(0, (void *)&who, &wl)) == ENOTSOCK && error_of(socket(AF_UNIX, 77, 0)) != 0 && error_of(send(99, "x", 1, 0)) == EBADF, "soket olmayan fd ENOTSOCK");
+}
+
+static void *echo_server(void *arg) {
+    int l = *(int *)arg, s = accept(l, NULL, NULL), n;
+    char buf[3000];
+    while (s >= 0 && (n = (int)read(s, buf, sizeof(buf))) > 0) if (write(s, buf, (size_t)n) != n) break;
+    close(s);
+    return NULL;
+}
+
+static void test_inet_sockets(void) {
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) }, from;
+    socklen_t len = sizeof(a);
+    char text[64];
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP), c = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0), n = 0, ok;
+    ok = !bind(s, (void *)&a, len) && !getsockname(s, (void *)&a, &len) && a.sin_port && len == sizeof(a);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    struct iovec v[3] = { { "bir", 3 }, { "-", 1 }, { "iki", 3 } };
+    struct mmsghdr mm[2] = { { .msg_hdr = { .msg_iov = v, .msg_iovlen = 3 } }, { .msg_hdr = { .msg_iov = v + 2, .msg_iovlen = 1 } } };
+    ok = ok && !connect(c, (void *)&a, sizeof(a)) && sendmmsg(c, mm, 2, 0) == 2 && mm[0].msg_len == 7 && mm[1].msg_len == 3;
+    struct pollfd pf = { .fd = s, .events = POLLIN };
+    ok = ok && poll(&pf, 1, 2000) == 1 && !ioctl(s, FIONREAD, &n) && n == 7;
+    len = sizeof(from);
+    ok = ok && recvfrom(s, text, 64, 0, (void *)&from, &len) == 7 && !memcmp(text, "bir-iki", 7) && len == sizeof(from) && from.sin_family == AF_INET;
+    ok = ok && recv(s, text, 64, 0) == 3 && sendto(s, "yanit", 5, 0, (void *)&from, len) == 5;
+    pf.fd = c;
+    ok = ok && poll(&pf, 1, 2000) == 1 && read(c, text, 64) == 5 && error_of(read(c, text, 64)) == EAGAIN;
+    check(ok, "UDP: sendmmsg, FIONREAD, recvfrom, yanit");
+    close(s); close(c);
+
+    int l = socket(AF_INET, SOCK_STREAM, 0), one = 1, err = -1;
+    a.sin_port = htons((uint16_t)(20000 + getpid() % 20000));
+    c = socket(AF_INET, SOCK_STREAM, 0);
+    check(error_of(connect(c, (void *)&a, sizeof(a))) == ECONNREFUSED, "TCP: dinleyeni olmayan port ECONNREFUSED");
+    close(c);
+    c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    pthread_t t;
+    ok = !setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) && !bind(l, (void *)&a, sizeof(a)) && !listen(l, 4) && !pthread_create(&t, NULL, echo_server, &l);
+    if (!ok) { check(0, "TCP: dinleme"); close(l); close(c); return; }
+    err = connect(c, (void *)&a, sizeof(a)) ? errno : 0;
+    pf = (struct pollfd){ .fd = c, .events = POLLOUT };
+    ok = (err == 0 || err == EINPROGRESS) && poll(&pf, 1, 3000) == 1 && (pf.revents & POLLOUT);
+    len = sizeof(err);
+    ok = ok && !getsockopt(c, SOL_SOCKET, SO_ERROR, &err, &len) && !err && !setsockopt(c, IPPROTO_TCP, 1, &one, sizeof(one));
+    fcntl(c, F_SETFL, 0);
+    static char big[40000], back[40000];
+    for (size_t i = 0; i < sizeof(big); i++) big[i] = (char)(i * 13);
+    size_t out = 0, in = 0;
+    while (ok && in < sizeof(big)) {
+        if (out < sizeof(big)) { ssize_t w = send(c, big + out, sizeof(big) - out < 2000 ? sizeof(big) - out : 2000, MSG_NOSIGNAL); if (w <= 0) ok = 0; else out += (size_t)w; }
+        if (in == 0) ok = ok && recv(c, back, 1, MSG_PEEK) == 1 && back[0] == big[0];
+        ssize_t r = recv(c, back + in, out - in, 0);
+        if (r <= 0) ok = 0; else in += (size_t)r;
+    }
+    check(ok && !memcmp(big, back, sizeof(big)), "TCP: beklemesiz baglanma, 40 KB gidis donus, MSG_PEEK");
+    close(c);
+    pthread_join(t, NULL);
+    close(l);
+    if (g_zerux) check(error_of(socket(AF_INET6, SOCK_STREAM, 0)) == EAFNOSUPPORT && error_of(socket(AF_NETLINK, SOCK_RAW, 0)) == EAFNOSUPPORT, "olmayan aile EAFNOSUPPORT");
+}
+
+/* ── /proc ve /dev ──────────────────────────────────────────────────────── */
+
+static void test_proc(void) {
+    char line[512], path[64], text[256];
+    FILE *f = fopen("/proc/self/maps", "r");
+    int stack = 0, exec = 0, lines = 0;
+    while (f && fgets(line, sizeof(line), f)) {
+        unsigned long lo, hi;
+        char perm[5] = "";
+        if (sscanf(line, "%lx-%lx %4s", &lo, &hi, perm) != 3) continue;
+        lines++;
+        if (strstr(line, "[stack]") && (uintptr_t)line >= lo && (uintptr_t)line < hi) stack = 1;
+        if (perm[2] == 'x' && (uintptr_t)test_proc >= lo && (uintptr_t)test_proc < hi) exec = 1;
+    }
+    if (f) fclose(f);
+    check(stack && exec && lines > 3, "/proc/self/maps: yigin ve kod");
+
+    pthread_attr_t at;
+    void *base = NULL;
+    size_t size = 0;
+    int ok = !pthread_getattr_np(pthread_self(), &at) && !pthread_attr_getstack(&at, &base, &size);
+    check(ok && (char *)line >= (char *)base && (char *)line < (char *)base + size, "pthread_getattr_np: ana thread'in yigini");
+
+    struct stat st;
+    int fd = open("/dev/null", O_RDWR), z = open("/dev/zero", O_RDONLY), u = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    text[0] = 'x';
+    ok = fd >= 0 && write(fd, "abc", 3) == 3 && read(fd, text, 5) == 0 && read(z, text, 5) == 5 && !text[0] && !text[4] && read(u, text, 16) == 16;
+    check(ok && !fstat(fd, &st) && S_ISCHR(st.st_mode) && st.st_rdev == makedev(1, 3) && !stat("/dev/zero", &st) && st.st_rdev == makedev(1, 5), "/dev/null, zero, urandom");
+    close(z); close(u);
+
+    sprintf(path, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, text, sizeof(text));
+    ok = n == 9 && !memcmp(text, "/dev/null", 9) && !lstat("/proc/self/exe", &st) && S_ISLNK(st.st_mode);
+    int copy = open(path, O_RDWR), seen = 0;
+    DIR *d = opendir("/proc/self/fd");
+    for (struct dirent *e; d && (e = readdir(d)); ) seen |= atoi(e->d_name) == fd;
+    if (d) closedir(d);
+    check(ok && copy >= 0 && write(copy, "x", 1) == 1 && seen, "/proc/self/fd: baglari ve listesi");
+    close(copy); close(fd);
+
+    f = fopen("/proc/self/status", "r");
+    int pid = 0;
+    while (f && fgets(line, sizeof(line), f)) sscanf(line, "Pid: %d", &pid);
+    if (f) fclose(f);
+    long kb = 0;
+    f = fopen("/proc/meminfo", "r");
+    ok = f && fgets(line, sizeof(line), f) && sscanf(line, "MemTotal: %ld kB", &kb) == 1;
+    if (f) fclose(f);
+    check(ok && pid == getpid() && kb > 10000 && sysconf(_SC_NPROCESSORS_ONLN) >= 1, "/proc/self/status ve meminfo");
+
+    sprintf(path, "/linuxtest-%d", (int)getpid());
+    int s = shm_open(path, O_CREAT | O_EXCL | O_RDWR, 0600), s2 = shm_open(path, O_RDWR, 0);
+    char *a = s < 0 || ftruncate(s, 8192) ? MAP_FAILED : mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, s, 0);
+    char *b = s2 < 0 || a == MAP_FAILED ? MAP_FAILED : mmap(NULL, 8192, PROT_READ, MAP_SHARED, s2, 0);
+    if (b != MAP_FAILED) strcpy(a + 5000, "ortak");
+    check(b != MAP_FAILED && !strcmp(b + 5000, "ortak") && !shm_unlink(path) && error_of(shm_open(path, O_RDWR, 0)) == ENOENT, "shm_open: adla ortak bellek");
+    close(s); close(s2);
+    check(error_of(open("/proc/yok", O_RDONLY)) == ENOENT && error_of(open("/dev/yok", O_RDONLY)) == ENOENT && error_of(mkdir("/proc/x", 0755)) != 0, "/proc ve /dev'de olmayan ad");
+}
+
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static int g_count, g_turn;
@@ -693,6 +943,9 @@ int main(int argc, char **argv) {
     test_signals();
     test_waiting();
     test_folders();
+    test_local_sockets();
+    test_inet_sockets();
+    test_proc();
     test_threads();
     test_thread_signals();
     if (g_zerux) test_attack();

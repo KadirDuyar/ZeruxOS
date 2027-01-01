@@ -13,15 +13,18 @@
  *    eksik çağrıda eski yola geçebilir, yanlış sonuçta geçemez.
  * =============================================================================
  */
-#include "linux.h"
+#include "linux_abi.h"
 #include "events.h"
 #include "klog.h"
+#include "linuxfs.h"
 #include "random.h"
 #include "rtc.h"
+#include "security.h"
 #include "smp.h"
 #include "syscall.h"
 #include "task.h"
 #include "timer.h"
+#include "unix.h"
 #include "vfs.h"
 #include "zerux/abi.h"
 
@@ -38,17 +41,8 @@ static int same(const char *a, const char *b) {
 
 static task_t *self(void) { return task_get_current(); }
 
-static int put(uintptr_t to, const void *from, uint32_t n) {
-    if (!syscall_user_ok(to, n, 1)) return -ZX_EFAULT;
-    for (uint32_t i = 0; i < n; i++) ((uint8_t *)to)[i] = ((const uint8_t *)from)[i];
-    return 0;
-}
-
-static int get(void *to, uintptr_t from, uint32_t n) {
-    if (!syscall_user_ok(from, n, 0)) return -ZX_EFAULT;
-    for (uint32_t i = 0; i < n; i++) ((uint8_t *)to)[i] = ((const uint8_t *)from)[i];
-    return 0;
-}
+#define put linux_put
+#define get linux_get
 
 /* ── Yollar ─────────────────────────────────────────────────────────────── */
 
@@ -63,6 +57,8 @@ static const char *cwd(void) {
     const char *v = visible(self()->proc->cwd);
     return v ? v : "/";                          /* ZeruX klasöründen başlatıldı */
 }
+
+const char *linux_cwd(void) { return cwd(); }
 
 /* Göreli yolun başladığı klasör: 0 | -errno */
 static int folder(int32_t dir, const char **from) {
@@ -103,21 +99,68 @@ static uint32_t open_flags(uint32_t f) {
            (f & 0x400 ? ZX_O_APPEND : 0) | (f & 0x800 ? ZX_O_NONBLOCK : 0) | (f & 0x80000 ? ZX_O_CLOEXEC : 0);
 }
 
+static void rooted(const char *path, char out[PATH_MAX]) {
+    uint32_t n = sizeof(LINUX_ROOT) - 1;
+    for (uint32_t i = 0; i < n; i++) out[i] = LINUX_ROOT[i];
+    for (uint32_t i = 0; n < PATH_MAX - 1 && path[i]; i++) out[n++] = path[i];
+    out[n] = '\0';
+}
+
+/* /proc ve /dev diskte değildir. Yol oradaysa oradaki adı, değilse NULL */
+static const char *special(const char *path) {
+    const char *v = visible(path);
+    return v && linuxfs_owns(v) ? v : NULL;
+}
+
+/* /proc ve /dev'deki bağları izler; path hedefle değişir. Hedefi yol olmayan açık dosya: numarası | -1: yol çözüldü | -errno - 1 */
+static int follow(char path[PATH_MAX]) {
+    for (int i = 0; i < 8; i++) {
+        const char *v = special(path);
+        if (!v) return -1;
+        int n = linuxfs_fd(v);
+        if (n >= 0) return n;
+        char to[PATH_MAX];
+        n = linuxfs_readlink(v, to);
+        if (n < 0 && n != -ZX_EINVAL && n != -ZX_ENOENT) return n - 1;      /* ENOENT: /dev/shm'de yeni dosya olabilir, açan karar verir */
+        if (n <= 0 || to[0] != '/') return -1;
+        rooted(to, path);
+    }
+    return -ZX_ELOOP - 1;
+}
+
 static intptr_t open_at(int32_t dir, uintptr_t upath, uint32_t flags) {
     char path[PATH_MAX];
     int r = resolve(dir, upath, path);
+    if (r < 0) return r;
+    if ((r = follow(path)) >= 0) {
+        intptr_t fd = syscall_native(ZX_SYS_DUP, (uintptr_t)r, 0, 0);
+        if (fd >= 0 && (flags & LINUX_CLOEXEC)) proc_set_cloexec(self()->proc, (uint32_t)fd, 1);
+        return fd;
+    }
+    if (r < -1) return r + 1;
+    const char *v = special(path);
     struct zx_stat z;
-    if (r == 0 && (flags & 0x10000) && syscall_stat(path, &z) == 0 && (z.st_mode & ZX_S_IFMT) != ZX_S_IFDIR) r = -ZX_ENOTDIR;      /* O_DIRECTORY */
-    intptr_t fd = r < 0 ? r : syscall_open(path, open_flags(flags));
-    int32_t kfd = fd < 0 ? -1 : proc_fd(self()->proc, (uintptr_t)fd);
-    if (kfd >= 0 && vfs_node_type(vfs_get_node(kfd)) == VFS_DIRECTORY) vfs_fd_set_path(kfd, path);      /* yer yoksa: ona göre yol ENOTDIR alır */
+    if (!v && (flags & 0x10000) && syscall_stat(path, &z) == 0 && (z.st_mode & ZX_S_IFMT) != ZX_S_IFDIR) return -ZX_ENOTDIR;      /* O_DIRECTORY */
+    int32_t kfd = v ? linuxfs_open(v, open_flags(flags)) : -1;
+    if (v && kfd < 0) return kfd;
+    intptr_t fd = v ? syscall_fd_give(kfd, open_flags(flags)) : syscall_open(path, open_flags(flags));
+    if (fd < 0) return fd;
+    kfd = proc_fd(self()->proc, (uintptr_t)fd);
+    if (kfd >= 0) {
+        if ((flags & 0x10000) && vfs_node_type(vfs_get_node(kfd)) != VFS_DIRECTORY) { syscall_native(SYS_CLOSE, (uintptr_t)fd, 0, 0); return -ZX_ENOTDIR; }
+        vfs_fd_set_path(kfd, path);              /* yer yoksa: klasöre göre yol ENOTDIR alır, /proc/self/fd adı göstermez */
+    }
     return fd;
 }
 
 static intptr_t path_op(int32_t dir, uintptr_t upath, int which) {
     char path[PATH_MAX];
     int r = resolve(dir, upath, path);
-    return r < 0 ? r : syscall_path_op(path, which);
+    if (r < 0) return r;
+    const char *v = special(path);
+    if (v) return which == 1 ? linuxfs_unlink(v) : -ZX_EPERM;
+    if (which == 1 && sec_check_path(path, 1) == 0 && (r = unix_unlink(visible(path))) != -ZX_ENOENT) return r;      /* yerel soketin adı */
+    return syscall_path_op(path, which);
 }
 
 static intptr_t rename_at(int32_t dir, uintptr_t ufrom, int32_t dir2, uintptr_t uto, uintptr_t flags) {
@@ -180,16 +223,40 @@ typedef struct {
 } stat_t;
 _Static_assert(sizeof(stat_t) == 144, "struct stat");
 
-static int put_stat(uintptr_t to, const struct zx_stat *z) {
-    stat_t s = { .dev = 1, .ino = z->st_ino, .nlink = z->st_nlink, .mode = z->st_mode, .uid = LINUX_UID, .gid = LINUX_UID,
+static int put_stat(uintptr_t to, const struct zx_stat *z, uint32_t rdev) {
+    stat_t s = { .dev = 1, .rdev = rdev, .ino = z->st_ino, .nlink = z->st_nlink, .mode = z->st_mode, .uid = LINUX_UID, .gid = LINUX_UID,
                  .size = z->st_size, .blksize = 4096, .blocks = ((uint64_t)z->st_size + 511) / 512 };
     return put(to, &s, sizeof(s));
 }
 
 static intptr_t stat_fd(uintptr_t fd, uintptr_t to) {
     struct zx_stat z;
-    int r = syscall_fstat(fd, &z);
-    return r < 0 ? r : put_stat(to, &z);
+    uint32_t uid, rdev = 0;
+    int32_t kfd = proc_fd(self()->proc, fd);
+    int r = kfd >= 0 && linuxfs_stat(vfs_get_node(kfd), &z, &uid, &rdev) == 0 ? 0 : syscall_fstat(fd, &z);
+    if (r == 0 && linux_is_socket(fd)) z.st_mode = 0140777;
+    return r < 0 ? r : put_stat(to, &z, rdev);
+}
+
+/* link: son bağ izlenmez (lstat). 0 | -errno */
+static int stat_path(char path[PATH_MAX], int link, struct zx_stat *z, uint32_t *rdev) {
+    char to[PATH_MAX];
+    *rdev = 0;
+    const char *v = special(path);
+    if (v && link && linuxfs_readlink(v, to) >= 0) {
+        *z = (struct zx_stat){ .st_ino = 1, .st_mode = 0120777, .st_nlink = 1 };
+        return 0;
+    }
+    int n = follow(path);
+    if (n < -1) return n + 1;
+    if (n >= 0) return syscall_fstat((uintptr_t)n, z);
+    if (!(v = special(path))) return syscall_stat(path, z);
+    vfs_node_t *node = linuxfs_lookup(v);
+    if (!node) return vfs_lookup_error();
+    uint32_t uid;
+    n = linuxfs_stat(node, z, &uid, rdev);
+    linuxfs_release(node);
+    return n < 0 ? -ZX_ENOENT : 0;
 }
 
 static intptr_t stat_at(int32_t dir, uintptr_t upath, uintptr_t to, uint32_t flags) {
@@ -197,29 +264,35 @@ static intptr_t stat_at(int32_t dir, uintptr_t upath, uintptr_t to, uint32_t fla
     if ((flags & AT_EMPTY) && get(&first, upath, 1) == 0 && !first) return stat_fd((uintptr_t)dir, to);
     char path[PATH_MAX];
     struct zx_stat z;
+    uint32_t rdev = 0;
     int r = resolve(dir, upath, path);
-    if (r == 0) r = syscall_stat(path, &z);
-    return r < 0 ? r : put_stat(to, &z);
+    if (r == 0) r = stat_path(path, (flags & 0x100) != 0, &z, &rdev);
+    return r < 0 ? r : put_stat(to, &z, rdev);
 }
 
 static intptr_t access_at(int32_t dir, uintptr_t upath) {
     char path[PATH_MAX];
     struct zx_stat z;
     int r = resolve(dir, upath, path);
-    return r < 0 ? r : syscall_stat(path, &z);
+    uint32_t rdev;
+    return r < 0 ? r : stat_path(path, 0, &z, &rdev);
 }
 
 static intptr_t readlink_at(int32_t dir, uintptr_t upath, uintptr_t to, uintptr_t size) {
     char path[PATH_MAX];
     int r = resolve(dir, upath, path);
     if (r < 0) return r;
-    if (!is_self(path)) {
+    char target[PATH_MAX];
+    const char *app = self()->proc->app, *v = visible(app), *in = special(path);
+    if (!v) v = app;
+    if (in && !is_self(path)) {
+        if ((r = linuxfs_readlink(in, target)) < 0) return r;
+        v = target;
+    } else if (!in) {
         struct zx_stat z;
         r = syscall_stat(path, &z);
         return r < 0 ? r : -ZX_EINVAL;           /* var ama bağ değil */
     }
-    const char *app = self()->proc->app, *v = visible(app);
-    if (!v) v = app;
     uint32_t n = kstrlen(v);
     if (!size) return -ZX_EINVAL;
     if (n > size) n = (uint32_t)size;
@@ -597,7 +670,7 @@ static intptr_t futex(const registers_t *r) {
 }
 
 static intptr_t uname(uintptr_t to) {
-    char u[6][65] = { "Linux", "zerux", "6.1.0", "#1 ZeruX", "x86_64", "(none)" };
+    char u[6][65] = { "Linux", "zerux", LINUXFS_RELEASE, "#1 ZeruX", "x86_64", "(none)" };
     return put(to, u, sizeof(u));
 }
 
@@ -623,6 +696,24 @@ static intptr_t get_random(uintptr_t to, uintptr_t len, uintptr_t flags) {
     return done;
 }
 
+/* ioctl: FIONREAD, FIONBIO, FIOCLEX, FIONCLEX. Uçbirim yok */
+static intptr_t io_control(uintptr_t fd, uint32_t op, uintptr_t arg) {
+    int32_t v;
+    if (proc_fd(self()->proc, fd) == TASK_FD_FREE) return -ZX_EBADF;
+    switch (op) {
+        case 0x541B:
+            v = linux_socket_waiting(fd);
+            return v < 0 ? -ENOTTY : put(arg, &v, 4);
+        case 0x5421: {
+            if (get(&v, arg, 4) < 0) return -ZX_EFAULT;
+            intptr_t old = syscall_native(ZX_SYS_FCNTL, fd, ZX_F_GETFL, 0);
+            return old < 0 ? old : syscall_native(ZX_SYS_FCNTL, fd, ZX_F_SETFL, v ? (uintptr_t)old | ZX_O_NONBLOCK : (uintptr_t)old & ~(uintptr_t)ZX_O_NONBLOCK);
+        }
+        case 0x5450: case 0x5451: proc_set_cloexec(self()->proc, (uint32_t)fd, op == 0x5451); return 0;
+        default: return -ENOTTY;
+    }
+}
+
 /* Okuyanı kalmayan boruya yazmak SIGPIPE'tır */
 static intptr_t wrote(intptr_t r) {
     if (r == -ZX_EPIPE) linux_signal_pipe();
@@ -643,11 +734,12 @@ static intptr_t missing(uint32_t n) {
 static intptr_t dispatch(registers_t *r) {
     uintptr_t a = r->rdi, b = r->rsi, c = r->rdx, d = r->r10;
     switch ((uint32_t)r->rax) {
-        case 0:   return syscall_native(SYS_READ, a, b, c);
-        case 1:   return wrote(syscall_native(SYS_WRITE, a, b, c));
+        case 0:   return linux_is_socket(a) ? linux_socket_rw1(a, b, c, 0) : syscall_native(SYS_READ, a, b, c);
+        case 1:   return linux_is_socket(a) ? linux_socket_rw1(a, b, c, 1) : wrote(syscall_native(SYS_WRITE, a, b, c));
         case 2:   return open_at(AT_FDCWD, a, (uint32_t)b);
         case 3:   return syscall_native(SYS_CLOSE, a, 0, 0);
-        case 4: case 6: return stat_at(AT_FDCWD, a, b, 0);
+        case 4:   return stat_at(AT_FDCWD, a, b, 0);
+        case 6:   return stat_at(AT_FDCWD, a, b, 0x100);
         case 5:   return stat_fd(a, b);
         case 7:   return syscall_native(ZX_SYS_POLL, a, b, (uintptr_t)(intptr_t)(int32_t)c);
         case 8:   return seek(a, (intptr_t)b, c);
@@ -657,11 +749,11 @@ static intptr_t dispatch(registers_t *r) {
         case 12:  return borrowed() ? (intptr_t)self()->proc->heap_end : syscall_brk(a);
         case 13: case 14: case 15: case 34: case 62: case 127: case 128: case 130: case 131: case 200: case 234:
             return linux_signal_call((uint32_t)r->rax, r);
-        case 16:  return proc_fd(self()->proc, a) == TASK_FD_FREE ? -ZX_EBADF : -ENOTTY;
+        case 16:  return io_control(a, (uint32_t)b, c);
         case 17:  return rw_at(a, b, c, d, 0);
         case 18:  return wrote(rw_at(a, b, c, d, 1));
-        case 19:  return rw_vector(SYS_READ, a, b, c);
-        case 20:  return wrote(rw_vector(SYS_WRITE, a, b, c));
+        case 19:  return linux_is_socket(a) ? linux_socket_rw(a, b, c, 0) : rw_vector(SYS_READ, a, b, c);
+        case 20:  return linux_is_socket(a) ? linux_socket_rw(a, b, c, 1) : wrote(rw_vector(SYS_WRITE, a, b, c));
         case 21:  return access_at(AT_FDCWD, a);
         case 22:  return make_pipe(a, 0);
         case 23:  return select_call(r, 0);
@@ -671,6 +763,9 @@ static intptr_t dispatch(registers_t *r) {
         case 33:  return syscall_native(ZX_SYS_DUP2, a, b, 0);
         case 35:  return sleep_until(1, 0, a, b);
         case 39:  return (intptr_t)self()->proc->pid;
+        case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55:
+        case 288: case 307:
+            return linux_socket_call((uint32_t)r->rax, r);
         case 56:  return clone(r, (uint32_t)a, b, c, d, r->r8);
         case 57:  return clone(r, 0, 0, 0, 0, 0);
         case 58:  return clone(r, CLONE_VM | CLONE_VFORK, 0, 0, 0, 0);

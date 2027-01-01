@@ -138,7 +138,7 @@ static uint32_t access_of(uint32_t f) {
     if (!(f & VMM_FLAG_USER)) return 0;
     /* PRESENT ile LAZY birlikteyse sayfa fork'tan beri ortaktır: yazma hakkı durur */
     int cow = (f & VMM_FLAG_PRESENT) && (f & VMM_FLAG_LAZY);
-    return P_READ | ((f & VMM_FLAG_WRITABLE) || cow ? P_WRITE : 0) | (f & VMM_FLAG_NOEXEC ? 0 : P_EXEC) | (f & VMM_FLAG_SHARED ? P_SHARED : 0);
+    return P_READ | ((f & VMM_FLAG_WRITABLE) || cow ? P_WRITE : 0) | (f & VMM_FLAG_NOEXEC ? 0 : P_EXEC) | (f & (VMM_FLAG_SHARED | VMM_FLAG_COMMON) ? P_SHARED : 0);
 }
 
 static const char *area_name(const process_t *p, uintptr_t va) {
@@ -888,6 +888,7 @@ static int put_fd(text_t *b, int32_t kfd) {
     if (!n) return -ZX_ENOENT;
     const char *kind = vfs_node_type(n) == VFS_PIPE ? "pipe:[" : !vfs_node_type(n) && !kstrncmp(n->name, "socket", 6) ? "socket:[" : NULL;
     int chr = vfs_node_type(n) == VFS_CHARDEVICE;
+    const char *disk = vfs_fd_path(kfd) ? shown(vfs_fd_path(kfd)) : NULL;
     if (mine(n)) put_path(b, &((const lnode_t *)n)->at);
     else if (shm_is(n)) {
         int named = 0;
@@ -899,6 +900,7 @@ static int put_fd(text_t *b, int32_t kfd) {
     else if (kind) { put_s(b, kind); put_u(b, n->inode); put_s(b, "]"); }
     else if (chr && !kstrcmp(n->name, "epoll"))   put_s(b, "anon_inode:[eventpoll]");
     else if (chr && !kstrcmp(n->name, "eventfd")) put_s(b, "anon_inode:[eventfd]");
+    else if (disk) put_s(b, disk);                       /* açılırken verilen yol: dosyanın adı sonra değişmiş olabilir */
     else return -ZX_ENOENT;
     return 0;
 }

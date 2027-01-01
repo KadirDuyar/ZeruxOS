@@ -61,6 +61,7 @@ int      syscall_poll_one(int32_t fd, int events);               /* hazır olan 
 intptr_t syscall_brk(uintptr_t end);                             /* heap'in yeni sonu | değişmediyse eskisi */
 int      syscall_mprotect_image(uintptr_t addr, uintptr_t len, uint32_t prot);
 int      syscall_open(const char *path, uint32_t flags);         /* path: tam ve sadeleşmiş; fd | -errno */
+int      syscall_fd_give(int32_t kfd, uint32_t flags);           /* kernel fd'sini işleme verir; flags: ZX_O_CLOEXEC. fd | -errno (kapatılmış) */
 int      syscall_stat(const char *path, struct zx_stat *st);
 int      syscall_fstat(uintptr_t fd, struct zx_stat *st);
 int      syscall_user_path(uintptr_t upath, const char *cwd, char *out);      /* programın verdiği yolu çözer */

@@ -327,6 +327,9 @@ static int take_error(tcp_socket_t *sock) {
     return e;
 }
 
+uint16_t tcp_local_port(int socket_id) { return socket_id >= 0 && socket_id < MAX_TCP_SOCKETS ? g_tcp_sockets[socket_id].local_port : 0; }
+int tcp_waiting(int socket_id) { return socket_id >= 0 && socket_id < MAX_TCP_SOCKETS ? (int)g_tcp_sockets[socket_id].rx_len : 0; }
+
 int tcp_take_error(int socket_id) {
     uint32_t fl = irq_save();
     int e = socket_id >= 0 && socket_id < MAX_TCP_SOCKETS ? take_error(&g_tcp_sockets[socket_id]) : 0;
@@ -521,6 +524,7 @@ static int tcp_recv_nl(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_
     if (read_len > max_len) read_len = max_len;
     
     kmemcpy(buffer, sock->rx_buffer, read_len);
+    if (flags & TCP_PEEK) return (int)read_len;
     
     /* Shift remaining data in rx_buffer */
     if (sock->rx_len > read_len) {

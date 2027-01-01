@@ -143,6 +143,8 @@ static int fd_install_flags(task_t *t, int32_t kfd, uint32_t flags) {
     return slot;
 }
 
+int syscall_fd_give(int32_t kfd, uint32_t flags) { return fd_install_flags(task_get_current(), kfd, flags); }
+
 /* Kullanıcı yol dizesini doğrular ve cwd'ye göre normalize eder */
 static int user_path_resolve(task_t *t, const char *upath, char *out) {
     if (strnlen_user(t, upath, ZX_PATH_MAX) < 0) return -ZX_EFAULT;

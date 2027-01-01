@@ -318,6 +318,14 @@ int udp_sock_recv(int id, void *buf, uint32_t len, uint32_t *ip, uint16_t *port,
     return (int)len;
 }
 
+int udp_sock_waiting(int id) {
+    uint32_t fl = irq_save();
+    const udp_sock_t *s = udp_sock(id);
+    int n = s && s->head ? s->head->len : 0;
+    irq_restore(fl);
+    return n;
+}
+
 uint32_t udp_sock_pulse(int id, short events) {
     const udp_sock_t *s = udp_sock(id);
     return s && (events & POLLIN) ? s->rxq.seq : 0;

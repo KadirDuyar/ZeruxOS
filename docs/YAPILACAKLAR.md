@@ -1738,8 +1738,9 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
 - [x] ★ `poll` ve `epoll` beklemesi istenenden 10 ms'ye kadar erken bitebiliyordu; ZeruX programlarında da düzeldi
 - [x] `linuxtest`: aynı program hem gerçek Linux'ta hem ZeruX'ta koşar, sonuçlar karşılaştırılır
 - [ ] ★★★ ext2 bölümü (`/linux`) _(ayrı dalda yazılıyor)_
-- [ ] ★★★ Yerel soketler ve açık dosya aktarma _(ayrı dalda yazılıyor)_
-- [ ] ★★ Linux programları için `/proc` ve `/dev` _(ayrı dalda yazılıyor)_
+- [x] ★★★ Yerel soketler ve açık dosya aktarma _(2027-01-01: dal birleşti, `linux_socket.c` ile Linux programlarına açıldı; iki işlem soketten
+      geçen `memfd` ile aynı belleği kullanıyor)_
+- [x] ★★ Linux programları için `/proc` ve `/dev` _(2027-01-01: dal birleşti ve kapıya bağlandı; `/proc/self/maps`, `/proc/self/fd`, `/dev/shm` çalışıyor)_
 - [x] ★★★ Dinamik yükleyici (`PT_INTERP`): Kali'nin kendi `bash`, `dash`, `ls`, `cat` programları ve kitaplıkları çalıştı _(ext2 dalıyla birlikte, deneme
       klasöründe)_. Programın 4 MB'lık boy sınırı kalktı: dosya parça parça okunur
 - [x] ★★ `getdents64`, `mkdir`, `rmdir`, `unlink`, `rename`, `chdir`, `fsync`. Linux programı `/linux` içinde yalnızca `home`, `tmp`, `run`, `var` klasörlerine yazar
@@ -1752,5 +1753,8 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
 - [ ] ★★ Yazma izni yola göre; ext2 birleşince sembolik bağla aşılamayacak biçimde dosyanın kendi iznine bağlanmalı
 - [x] ★ Açık klasöre göre yollar (`openat(fd, ...)`, `fchdir`) ve `#!` betikleri _(2027-01-01: `linuxtest` gerçek Linux'ta ve ZeruX'ta aynı sonucu verdi)_
 - [ ] ★ Listelenirken silinen klasörde girdi atlanabilir; açık klasörün adı değişirse ona göre yollar eskisini gösterir
-- [ ] ★★ TCP/UDP soket çağrılarının Linux karşılıkları
+- [x] ★★ TCP/UDP soket çağrılarının Linux karşılıkları _(2027-01-01: `linux_socket.c`; `sendmmsg`, `FIONREAD`, `MSG_PEEK`, beklemesiz bağlanma)_
+- [ ] ★★ Soketlerden kalan: TCP'de tek yönlü `shutdown`, `SO_RCVTIMEO`, `recvmmsg`, IPv6 ve netlink yok (programa "yok" denir). Bütün sistemde 64 TCP/UDP
+      soketi var, Firefox'a az gelebilir. Yerel soketin yolu `stat` ile görünmez
+- [ ] ★ `/proc`'tan kalan: `cmdline` boş, `maps`'te dosya adı yok, işlemci süreleri ve yük 0
 - [ ] ★ `memfd_create` mühürleri (`MFD_ALLOW_SEALING`), durdurma sinyalleri, işlem grupları

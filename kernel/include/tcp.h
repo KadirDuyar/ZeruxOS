@@ -161,6 +161,9 @@ int tcp_take_error(int socket_id);    /* bekleyen hata | 0; sıfırlar */
 int tcp_connect_start(int socket_id, uint32_t dest_ip, uint16_t dest_port);     /* beklemez: 0 | -EINPROGRESS | -errno */
 int tcp_connect(int socket_id, uint32_t dest_ip, uint16_t dest_port);
 int tcp_send(int socket_id, const uint8_t *data, uint32_t len, uint32_t flags);
+#define TCP_PEEK 0x2u                /* tcp_recv: veri soketten alınmaz */
+uint16_t tcp_local_port(int socket_id);      /* 0: seçilmemiş */
+int tcp_waiting(int socket_id);              /* okunmamış bayt */
 int tcp_recv(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_t flags);
 int tcp_poll(int socket_id, short events);
 uint32_t tcp_pulse(int socket_id, short events);

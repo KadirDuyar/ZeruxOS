@@ -167,10 +167,10 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - **Bitti sayılır:** Kali'deki `e2fsck` hata bulmuyor; SQLite aç/yaz/kapat testi ve ani kapanma testi geçiyor
 
 ### Aşama 5 — Yerel soket ve yardımcı dosyalar
-- [ ] `AF_UNIX`: `STREAM`, `SEQPACKET`, `socketpair`, adlı soket, `SCM_RIGHTS`
+- [x] `AF_UNIX`: `STREAM`, `SEQPACKET`, `socketpair`, adlı soket, `SCM_RIGHTS` _(2027-01-01: Linux programlarına açıldı; ayrıntı YAPILACAKLAR 52)_
 - [x] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine) _(2026-12-29; Linux adlarıyla 2027-01-01)_
 - [x] Beklemeyen fd'ler: `fcntl` (`F_GETFL/SETFL/GETFD/SETFD/DUPFD`), `O_CLOEXEC`, `pipe2`, `accept4`, beklemeyen `connect`, `SO_ERROR` _(2026-12-29; kilitler ve diğer soket seçenekleri yok)_
-- [ ] Bölüm 2.4'teki `/proc` ve `/dev` dosyaları
+- [x] Bölüm 2.4'teki `/proc` ve `/dev` dosyaları _(2027-01-01: Linux programlarına açıldı; ayrıntı YAPILACAKLAR 52)_
 - [x] CSPRNG: `getrandom`, `/dev/urandom` (kesme zamanları + TSC; i3-540'ta `RDRAND` yok). **HTTPS bundan önce açılmaz**
 - [ ] TCP hızı: pencere ölçekleme, hızlı yeniden gönderim, 256+ soket, bağlanırken beklememe
 - **Bitti sayılır:** açık dosya öbür işleme geçiyor, gönderen ölünce sızıntı yok; 100 MB indirme özeti doğru
@@ -416,7 +416,7 @@ Yalnız `epoll_pwait` kapatıldığında 4 denemenin 3'ünde video testi süresi
 - [ ] ★★★ **`mmap`:** sabit adrese dosya eşleme, `MAP_SHARED`, 16 GB'lık boş ayırma (`PROT_NONE`). 9 istek hem yazılır hem çalıştırılırdı (`prot=7`)
 - [x] ★★★ **`mprotect`:** yazılır ↔ çalıştırılır geçişi 2368'er kez _(2026-12-29)_
 - [x] ★★ **`madvise`:** `DONTNEED`, `FREE`, `NOHUGEPAGE`, `DONTDUMP`, `WILLNEED`, `GUARD_INSTALL` (102, yeni glibc'nin thread yığını koruması) _(2026-12-29; `GUARD_INSTALL` `-EINVAL` döner, glibc o zaman `mprotect` kullanır)_
-- [ ] ★★★ **Yerel soket:** `STREAM` ve `SEQPACKET`; `SCM_RIGHTS` 87 kez. X11 bağlantısı `@/tmp/.X11-unix/X…` soyut adresinden
+- [x] ★★★ **Yerel soket:** `STREAM` ve `SEQPACKET`; `SCM_RIGHTS` 87 kez. X11 bağlantısı `@/tmp/.X11-unix/X…` soyut adresinden _(2027-01-01: Linux programlarına açıldı; ayrıntı YAPILACAKLAR 52)_
 - [ ] ★★ **`memfd_create`:** mühür (`F_ADD_SEALS`) isteniyor _(2026-12-29: `memfd_create` ve `MAP_SHARED` var, mühür yok)_
 - [ ] ★★ **Dosya kilidi:** `F_SETLK` 281 kez (SQLite)
 - [x] ★★ **epoll:** kenar tetikleme (`EPOLLET`) ve `EPOLLONESHOT` _(2026-12-29)_
