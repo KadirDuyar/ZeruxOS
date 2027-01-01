@@ -14,6 +14,7 @@
 #define AF_INET     2
 #define SOCK_STREAM 1
 #define SOCK_DGRAM  2
+#define SOCK_SEQPACKET 5            /* yalnızca yerel soketler (unix.h) */
 
 /* Generic socket address structure */
 struct sockaddr {

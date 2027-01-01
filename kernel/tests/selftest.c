@@ -47,6 +47,7 @@
 #include "elf.h"
 #include "security.h"
 #include "socket.h"
+#include "unix.h"
 #include "events.h"
 #include "kenv.h"
 #include "net.h"
@@ -2384,6 +2385,8 @@ static int open_null(int32_t *fds, int max)   { int n = 0; while (n < max && (fd
 static int open_events(int32_t *fds, int max) { int n = 0; while (n < max && (fds[n] = event_open(0)) >= 0) n++; return n; }
 static int open_socks(int32_t *fds, int max)  { int n = 0; while (n < max && (fds[n] = socket(AF_INET, SOCK_DGRAM, 0)) >= 0) n++; return n; }
 
+static int open_unix(int32_t *fds, int max)   { int n = 0; while (n < max && (fds[n] = unix_socket(SOCK_STREAM)) >= 0) n++; return n; }
+
 /* İki kullanıcı alabildiğini alır: ilki payında durur, ikisi birlikte ortak sınırda; system'e yer kalır */
 static bool quota_holds(int (*open)(int32_t *, int), int mine, int all) {
     static int32_t fds[VFS_MAX_FDS + 1];
@@ -2413,6 +2416,7 @@ static void test_quota(void) {
     check(quota_holds(open_null, SEC_USER_FILES, SEC_ALL_FILES), "acik dosya siniri: bir kullanici tabloyu dolduramaz");
     check(quota_holds(open_events, SEC_USER_EVENTS, SEC_ALL_EVENTS), "olay dinleyicisi siniri");
     check(quota_holds(open_socks, SEC_USER_SOCKETS, SEC_ALL_SOCKETS), "soket siniri");
+    check(quota_holds(open_unix, SEC_USER_UNIX, SEC_ALL_UNIX), "yerel soket siniri");
 
     /* Biten ama beklenmeyen işlem de sayılır, bu yüzden hemen bitmeleri sonucu değiştirmez */
     static const char *const av[] = { "cat", "/wire/null", NULL };
@@ -2442,6 +2446,11 @@ static void test_linuxfs(void) {
     selftest_linuxfs(check, act_as);
 }
 
+static void test_unix(void) {
+    extern void selftest_unix(bool (*chk)(bool cond, const char *what));
+    selftest_unix(check);
+}
+
 static void test_watchdog(void) {
     extern void selftest_watchdog(bool (*chk)(bool cond, const char *what));
     selftest_watchdog(check);
@@ -2466,6 +2475,7 @@ static const test_group_t g_groups[] = {
     { "pipe",     test_pipe     },
     { "olay",     test_events   },
     { "linuxfs",  test_linuxfs  },
+    { "unix",     test_unix     },
     { "panik",    test_panic_text },
     { "bekci",    test_watchdog },
     { "disk",     test_disk     },

@@ -98,6 +98,7 @@ struct dirent* vfs_readdir(int32_t fd, uint32_t index);
 /* Global fd'ye ek referans (dup / fork-benzeri miras). vfs_close() referansı
  * düşürür; node yalnızca son referans kapandığında gerçekten kapanır. */
 int32_t     vfs_fd_ref(int32_t fd);
+uint32_t    vfs_fd_refs(int32_t fd);
 void        vfs_watch(int32_t fd);           /* son kapanışta epoll_forget() çağrılsın */
 /* Klasör fd'sinin açıldığı yol: Linux programı ona göre yol verir. Klasörün adı sonradan değişirse eskisini gösterir */
 int         vfs_fd_set_path(int32_t fd, const char *path);

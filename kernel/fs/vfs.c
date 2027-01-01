@@ -360,6 +360,8 @@ int32_t vfs_fd_ref(int32_t fd) {
     return r;
 }
 
+uint32_t vfs_fd_refs(int32_t fd) { return vfs_get_node(fd) ? g_fd_table[fd].refs : 0; }
+
 void vfs_watch(int32_t fd) { if (vfs_get_node(fd)) g_fd_table[fd].watched = 1; }
 
 uint32_t vfs_fd_flags(int32_t fd) {
