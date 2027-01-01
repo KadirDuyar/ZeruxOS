@@ -42,7 +42,7 @@ class Machine:
         self.err = open(os.path.join(build, f"test-ekran-{name}.iz"), "w+", encoding="utf-8", errors="replace")
         self.qemu = subprocess.Popen(
             [os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={self.image}", "-m", mem, "-smp", "2", "-no-reboot", "-display", "none",
-             "-device", "VGA,vgamem_mb=16", "-serial", f"file:{self.serial}", "-monitor", f"unix:{sock},server,nowait",
+             "-device", "VGA,vgamem_mb=16,xres=1024,yres=768", "-serial", f"file:{self.serial}", "-monitor", f"unix:{sock},server,nowait",
              "-netdev", f"user,id=n1,hostfwd=tcp:127.0.0.1:{self.port}-:23", "-device", "rtl8139,netdev=n1", *extra],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.err)
         self.mon = socket.socket(socket.AF_UNIX)

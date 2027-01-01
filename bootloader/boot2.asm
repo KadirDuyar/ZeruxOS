@@ -7,6 +7,9 @@ CHUNK_SEG       equ 0x1000              ; Physical 0x10000: one read at a time g
 CHUNK_SECTORS   equ 64                  ; 32 KB: never crosses a 64 KB DMA boundary
 KERNEL_FINAL    equ 0x100000            ; Kernel final address (1 MB)
 E820_BUF        equ 0x9800              ; E820 map (VBE buffers: 0x9200-0x94FF)
+EDID_BUF        equ 0x9500              ; the monitor's own description, 128 bytes; zero if it gave none
+MODE_LIST       equ 0x9580              ; word count, then width and height of every 32-bit mode (vbe.c logs them)
+MODE_LIST_MAX   equ 128                 ; ends at 0x9782
 E820_MAX        equ 64                  ; 64 * 24 bytes = 0x600 -> ends at 0x9E00, below 0x10000
 
 ; Segment Selectors for GDT
@@ -112,7 +115,13 @@ setup_vesa:
     cmp ax, 0x004F
     jne .vesa_failed
     
+    call read_edid
+    call pick_best              ; The monitor's own resolution, or the largest mode that fits in it
+    jnc .found
+
     ; Target 1: 1024x768x32
+.fixed:
+    mov byte [fixed_only], 1
     mov word [target_w], 1024
     mov word [target_h], 768
     mov byte [target_bpp], 32
@@ -160,6 +169,13 @@ setup_vesa:
     mov bx, [vbe_mode]
     or bx, 0x4000       ; Enable LFB
     int 0x10
+    cmp ax, 0x004F
+    je .set_ok
+    mov dword [0x7E0C], 0
+    cmp byte [fixed_only], 0
+    je .fixed                   ; The chosen mode does not open: back to 1024x768
+    jmp .vesa_failed
+.set_ok:
 
     mov si, msg_vesa_ok
     call print_string_serial
@@ -173,6 +189,120 @@ setup_vesa:
 target_w dw 0
 target_h dw 0
 target_bpp db 0
+fixed_only db 0
+
+; Limits for pick_best from the first detailed timing of the EDID; 1024x768 if there is none
+read_edid:
+    mov di, EDID_BUF
+    mov cx, (MODE_LIST - EDID_BUF) / 2 + 1
+    xor ax, ax
+    rep stosw
+    mov word [target_w], 1024
+    mov word [target_h], 768
+
+    pusha
+    mov ax, 0x4F15
+    mov bl, 1
+    xor cx, cx
+    xor dx, dx
+    mov di, EDID_BUF
+    int 0x10
+    cmp ax, 0x004F
+    popa
+    jne .done
+    cmp dword [EDID_BUF], 0xFFFFFF00
+    jne .done
+    cmp word [EDID_BUF + 54], 0         ; Pixel clock 0: not a timing
+    je .done
+    movzx ax, byte [EDID_BUF + 58]
+    and al, 0xF0
+    shl ax, 4
+    mov al, [EDID_BUF + 56]
+    movzx bx, byte [EDID_BUF + 61]
+    and bl, 0xF0
+    shl bx, 4
+    mov bl, [EDID_BUF + 59]
+    cmp ax, 800
+    jb .done
+    cmp bx, 600
+    jb .done
+    cmp ax, 1920                        ; The kernel's limit (vbe.c)
+    jbe .w_ok
+    mov ax, 1920
+.w_ok:
+    cmp bx, 1200
+    jbe .h_ok
+    mov bx, 1200
+.h_ok:
+    mov [target_w], ax
+    mov [target_h], bx
+.done:
+    ret
+
+; Largest 32-bit mode within target_w x target_h -> vbe_mode, its info at 0x9400; carry = none
+pick_best:
+    mov dword [best_area], 0
+    push ds
+    lds si, [0x920E]
+.mode_loop:
+    mov cx, [si]
+    cmp cx, 0xFFFF
+    je .end
+    add si, 2
+    pusha
+    mov ax, 0x4F01
+    mov di, 0x9400
+    push cs
+    pop es
+    int 0x10
+    cmp ax, 0x004F
+    jne .next
+    mov ax, [es:di]
+    and ax, 0x0091
+    cmp ax, 0x0091
+    jne .next
+    cmp byte [es:di + 0x19], 32
+    jne .next
+    mov ax, [es:di + 0x12]
+    mov dx, [es:di + 0x14]
+
+    mov bx, [es:MODE_LIST]
+    cmp bx, MODE_LIST_MAX
+    jae .listed
+    inc word [es:MODE_LIST]
+    shl bx, 2
+    mov [es:bx + MODE_LIST + 2], ax
+    mov [es:bx + MODE_LIST + 4], dx
+.listed:
+    cmp ax, [cs:target_w]
+    ja .next
+    cmp dx, [cs:target_h]
+    ja .next
+    movzx eax, ax
+    movzx edx, dx
+    imul eax, edx
+    cmp eax, [cs:best_area]
+    jbe .next
+    mov [cs:best_area], eax
+    mov [cs:vbe_mode], cx
+.next:
+    popa
+    jmp .mode_loop
+.end:
+    pop ds
+    cmp dword [best_area], 0
+    je .none
+    mov cx, [vbe_mode]
+    mov ax, 0x4F01
+    mov di, 0x9400
+    int 0x10
+    clc
+    ret
+.none:
+    stc
+    ret
+
+best_area dd 0
 
 find_mode:
     mov ax, ds

@@ -24,6 +24,8 @@
 #include "vbe.h"
 #include "pci.h"
 #include "vmm.h"
+#include "pmm.h"
+#include "net.h"                         /* kmemset */
 #include "serial.h"
 #include "boot_info.h"
 #include "dirty_rect.h"
@@ -38,7 +40,18 @@ uint32_t *g_vbe_buffer  = 0;
 int       g_vbe_enabled = 0;
 
 
-uint32_t g_vbe_shadow[1024 * 768]; /* 3MB Shadow Buffer in BSS */
+uint32_t *g_vbe_shadow;                /* ekranın RAM'deki kopyası */
+#define MAX_W 1920u
+#define MAX_H 1200u
+
+/* Monitörün kendi çözünürlüğü ve kartın sundukları: istenen kip açılmadıysa nedeni logdan okunur */
+static void log_modes(void) {
+    const uint8_t  *e = (const uint8_t *)(uintptr_t)BOOT_EDID_ADDR;
+    const uint16_t *m = (const uint16_t *)(uintptr_t)BOOT_MODES_ADDR;
+    if (e[1] == 0xFF && (e[54] || e[55])) kinfo("video", "monitor's own resolution: %ux%u", e[56] | (e[58] & 0xF0) << 4, e[59] | (e[61] & 0xF0) << 4);
+    else kinfo("video", "the monitor gave no EDID");
+    for (uint32_t i = 0; i < m[0] && i < 128; i++) kdbg("video", "  mode %ux%u", m[1 + i * 2], m[2 + i * 2]);
+}
 
 /* ── vbe_init() ────────────────────────────────────────────────────────────── */
 void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp) {
@@ -58,10 +71,15 @@ void vbe_init(uint16_t xres, uint16_t yres, uint16_t bpp) {
     g_vbe_pitch  = info->vbe_pitch;
     g_vbe_bpp    = info->vbe_bpp;
     
-    if ((uint32_t)g_vbe_width * g_vbe_height > sizeof(g_vbe_shadow) / 4 || (g_vbe_bpp != 32 && g_vbe_bpp != 24)) {
+    log_modes();
+    if (!g_vbe_width || !g_vbe_height || g_vbe_width > MAX_W || g_vbe_height > MAX_H || (g_vbe_bpp != 32 && g_vbe_bpp != 24)) {
         kerr("video", "unsupported mode %dx%dx%d", g_vbe_width, g_vbe_height, g_vbe_bpp);
         return;                      /* g_vbe_enabled 0 kalır: seri konsolla devam */
     }
+
+    uint32_t pages = ((uint32_t)g_vbe_width * g_vbe_height * 4 + 4095) / 4096;
+    if (!(g_vbe_shadow = pmm_alloc_blocks(pages))) { kerr("video", "no memory for a %dx%d screen", g_vbe_width, g_vbe_height); return; }
+    kmemset(g_vbe_shadow, 0, (size_t)pages * 4096);
 
     uint32_t phys_base = info->vbe_phys_base;
     uint32_t size_bytes = g_vbe_pitch * g_vbe_height;

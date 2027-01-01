@@ -259,7 +259,7 @@ test: check64 $(DISK_IMAGE)
 	@rm -f $(BUILD_DIR)/test.log
 	@echo "[TEST] QEMU calisiyor (en fazla $(TEST_TIMEOUT) sn)..."
 	@timeout $(TEST_TIMEOUT) $(QEMU) $(QEMU_$(DISK)) -drive $(TEST_DRIVE)format=raw,file=$(TEST_IMAGE) -m $(TEST_MEM) -smp $(TEST_SMP) \
-		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16 \
+		-no-reboot -display none -monitor none -device VGA,vgamem_mb=16,xres=1024,yres=768 \
 		-serial file:$(BUILD_DIR)/test.log -debugcon file:$(BUILD_DIR)/test-debug.log -netdev user,id=n1 -device rtl8139,netdev=n1 \
 		-device isa-ide,id=ek,iobase=0x1e8,iobase2=0x3ee,irq=10 -device ide-hd,drive=ekdisk,bus=ek.0 \
 		-drive if=none,id=ekdisk,format=raw,file=$(BUILD_DIR)/fat32_test.img \

@@ -385,7 +385,7 @@ def main():
     only = sys.argv[5] if len(sys.argv) > 5 else None
     setups = [
         ("ehci", image, test_ehci, [
-            "-device", "VGA,vgamem_mb=16", "-device", "ich9-usb-ehci1,id=ehci,multifunction=on,addr=1d.7",
+            "-device", "VGA,vgamem_mb=16,xres=1024,yres=768", "-device", "ich9-usb-ehci1,id=ehci,multifunction=on,addr=1d.7",
             "-device", "ich9-usb-uhci1,masterbus=ehci.0,firstport=0,multifunction=on,addr=1d.0",
             "-device", "ich9-usb-uhci2,masterbus=ehci.0,firstport=2,multifunction=on,addr=1d.1",
             "-device", "ich9-usb-uhci3,masterbus=ehci.0,firstport=4,multifunction=on,addr=1d.2",

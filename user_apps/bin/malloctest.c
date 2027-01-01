@@ -35,6 +35,18 @@ static int missing(int want) {
     return v;
 }
 
+/* Önceki denemenin yığınları geri dönerken ölçüme başlanmaz: 200 ms değişmeyen sayı */
+static int settled_pages(void) {
+    int v = free_pages();
+    for (int i = 0, same = 0; i < 60 && same < 4; i++) {
+        sleep(50);
+        int now = free_pages();
+        same = now == v ? same + 1 : 0;
+        v = now;
+    }
+    return v;
+}
+
 static uint32_t rnd(uint32_t *s) { *s = *s * 1664525u + 1013904223u; return *s >> 8; }
 
 /* Çoğu küçük, arada büyük: programlarınki gibi */
@@ -331,7 +343,7 @@ static void run(void *(*fn)(void *)) {
 static void test_return(void) {
     enum { BIG = 4 << 20 };
     g_bad = 0;
-    int before = free_pages();
+    int before = settled_pages();
     char *p = malloc(BIG);
     if (p) memset(p, 1, BIG);
     int used = before - free_pages();

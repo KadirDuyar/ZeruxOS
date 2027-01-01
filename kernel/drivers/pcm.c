@@ -9,8 +9,10 @@
 #include "hda.h"
 #include "cpu.h"
 #include "libc.h"
+#include "net.h"                         /* kmemcpy */
 #include "poll.h"
 #include "task.h"
+#include "kheap.h"
 #include "vfs.h"
 #include "wait.h"
 #include "zerux/abi.h"
@@ -25,11 +27,57 @@ typedef struct {
     hda_stream_t pos;
     vfs_node_t   node;
     int          open;
+    uint8_t     *fifo;                   /* OSS: programın tamponu, cap bayt; yoksa NULL */
+    uint32_t     cap, frag, in, out, heard;   /* giren, sürücüye geçen, duyulan bayt (sıfırlamadan beri) */
+    uint32_t     rate, phase;            /* programın hızı; son iki karesinin (from, to) arasındaki yer, 1/65536 */
+    int16_t      from[2], to[2];
     char         app[32];                /* açan program */
 } stream_t;
 static stream_t g_stream[PCM_STREAMS];
 
-static void on_space(void) { wake_up_all(&g_wait); }             /* sürücünün kesmesinden */
+#define ONE 65536u
+
+/* En çok n kare 48000 Hz ses: programın kareleri arasında doğrusal geçiş. Dönen: üretilen kare */
+static uint32_t convert(stream_t *s, int16_t *to, uint32_t n) {
+    uint32_t step = s->rate * 512u / 375u /* ONE / 48000 */, i;
+    for (i = 0; i < n; i++, s->phase += step) {
+        for (; s->phase >= ONE; s->phase -= ONE, s->out += 4) {
+            if (s->in == s->out) return i;
+            const int16_t *next = (const int16_t *)(s->fifo + s->out % s->cap);
+            for (int c = 0; c < 2; c++) { s->from[c] = s->to[c]; s->to[c] = next[c]; }
+        }
+        for (int c = 0; c < 2; c++) to[i * 2 + c] = (int16_t)(s->from[c] + (s->to[c] - s->from[c]) * (int32_t)(s->phase / 2) / 32768);
+    }
+    return n;
+}
+
+/* OSS tamponundan sürücüye. Kesmeler kapalı */
+static void pump(stream_t *s) {
+    while (s->rate != 48000) {
+        int16_t part[256 * 2];
+        uint32_t n = hda_pcm_space(&s->pos);
+        if (!(n = convert(s, part, n < 256 ? n : 256))) break;
+        hda_pcm_write(&s->pos, part, n);
+    }
+    while (s->rate == 48000 && s->in != s->out) {
+        uint32_t at = s->out % s->cap, n = s->in - s->out;
+        if (n > s->cap - at) n = s->cap - at;
+        n = hda_pcm_write(&s->pos, (const int16_t *)(s->fifo + at), n / 4);
+        if (!n) break;
+        s->out += n * 4;
+    }
+    uint32_t heard = s->out - (HDA_QUEUE_MAX - hda_pcm_space(&s->pos)) * s->rate / 48000u * 4;
+    if ((int32_t)(heard - s->heard) > 0) s->heard = heard;       /* geri gitmez */
+    if (s->heard >= 1u << 30) {                                  /* sayaçlar taşmasın: tamponun katı kadar geri alınır */
+        uint32_t back = s->heard / s->cap * s->cap;
+        s->heard -= back; s->in -= back; s->out -= back;
+    }
+}
+
+static void on_space(void) {                                     /* sürücünün kesmesinden */
+    for (stream_t *s = g_stream; s < g_stream + PCM_STREAMS; s++) if (s->open && s->fifo) pump(s);
+    wake_up_all(&g_wait);
+}
 
 static int32_t pcm_write(vfs_node_t *n, uint32_t off, uint32_t size, const uint8_t *buf) {
     hda_stream_t *s = &((stream_t *)n->device_data)->pos;
@@ -48,8 +96,14 @@ static int32_t pcm_write(vfs_node_t *n, uint32_t off, uint32_t size, const uint8
 }
 
 static void pcm_close(vfs_node_t *n) {
+    stream_t *s = n->device_data;
     hda_pcm_start();                     /* birikmeyi bekleyen kısa ses de çalınsın */
-    ((stream_t *)n->device_data)->open = 0;
+    uint32_t fl = irq_save();
+    uint8_t *fifo = s->fifo;
+    s->fifo = NULL;
+    s->open = 0;
+    irq_restore(fl);
+    kfree(fifo);
 }
 
 static int pcm_poll(vfs_node_t *n, short events) {
@@ -58,7 +112,7 @@ static int pcm_poll(vfs_node_t *n, short events) {
 
 static vfs_node_ops_t g_ops = { .write = pcm_write, .close = pcm_close, .poll = pcm_poll };
 
-int32_t pcm_open(void) {
+static int32_t open_with(vfs_node_ops_t *ops, uint32_t flags) {
     if (!hda_present()) return -ZX_ENOENT;
     stream_t *s = g_stream;
     uint32_t fl = irq_save();
@@ -67,8 +121,12 @@ int32_t pcm_open(void) {
     irq_restore(fl);
     if (s == g_stream + PCM_STREAMS) return -ZX_EBUSY;
     s->pos = (hda_stream_t){ 0, 0 };
-    s->node = (vfs_node_t){ .name = "pcm", .flags = VFS_CHARDEVICE, .ops = &g_ops, .device_data = s };
-    int32_t fd = vfs_alloc_fd(&s->node, ZX_O_WRONLY);
+    s->node = (vfs_node_t){ .name = "pcm", .flags = VFS_CHARDEVICE, .ops = ops, .device_data = s };
+    s->fifo = NULL;
+    s->in = s->out = s->heard = s->phase = 0;
+    s->rate = 48000;
+    kmemset(s->to, 0, sizeof(s->to));
+    int32_t fd = vfs_alloc_fd(&s->node, ZX_O_WRONLY | flags);
     if (fd < 0) { s->open = 0; return -ZX_ENFILE; }
     hda_set_notify(on_space);
     const char *path = task_get_current()->proc->app, *name = path;
@@ -77,6 +135,113 @@ int32_t pcm_open(void) {
     for (; name[i] && i < sizeof(s->app) - 1; i++) s->app[i] = name[i] <= ' ' || name[i] == '"' || name[i] == '\\' ? '_' : name[i];
     s->app[i] = '\0';
     return fd;
+}
+
+int32_t pcm_open(void) { return open_with(&g_ops, 0); }
+
+/* ── /dev/dsp (OSS) ─────────────────────────────────────────────────────── */
+
+#define OSS_MAX   131072u                /* en büyük tampon: 0,7 sn */
+#define OSS_FRAG  4096u
+#define OSS_COUNT 4u
+#define ENOTTY    25
+
+static int set_buffer(stream_t *s, uint32_t frag, uint32_t count) {
+    if (count > OSS_MAX / frag) count = OSS_MAX / frag;
+    uint8_t *fifo = kmalloc(frag * count), *old;
+    if (!fifo) return -ZX_ENOMEM;
+    uint32_t fl = irq_save();
+    old = s->fifo;
+    s->fifo = fifo;
+    s->frag = frag;
+    s->cap  = frag * count;
+    s->in = s->out = s->heard = 0;
+    irq_restore(fl);
+    kfree(old);
+    return 0;
+}
+
+static uint32_t room(stream_t *s) {
+    uint32_t fl = irq_save();
+    pump(s);
+    uint32_t n = s->cap - (s->in - s->heard);
+    irq_restore(fl);
+    return n;
+}
+
+static int32_t oss_write(vfs_node_t *node, uint32_t off, uint32_t size, const uint8_t *buf) {
+    stream_t *s = node->device_data;
+    uint32_t done = 0, n;
+    (void)off;
+    size &= ~3u;
+    if (!size) return -ZX_EINVAL;
+    if (!s->fifo && set_buffer(s, OSS_FRAG, OSS_COUNT) < 0) return -ZX_ENOMEM;
+    for (int stuck = 0; done < size; ) {
+        if (!(n = room(s))) {
+            if (node->nonblock) break;
+            if (!wait_event_timeout(&g_wait, 20)) hda_pcm_poll();
+            if (++stuck > STUCK_MAX) return done ? (int32_t)done : -ZX_EIO;
+            continue;
+        }
+        stuck = 0;
+        uint32_t at = s->in % s->cap;
+        if (n > size - done) n = size - done;
+        if (n > s->cap - at) n = s->cap - at;
+        kmemcpy(s->fifo + at, buf + done, n);
+        s->in += n;
+        done  += n;
+    }
+    (void)room(s);
+    return done ? (int32_t)done : -ZX_EAGAIN;
+}
+
+static int oss_poll(vfs_node_t *n, short events) {
+    stream_t *s = n->device_data;
+    return !s->fifo || room(s) >= s->frag ? (events & POLLOUT) : 0;
+}
+
+static vfs_node_ops_t g_oss_ops = { .write = oss_write, .close = pcm_close, .poll = oss_poll };
+
+int32_t pcm_oss_open(uint32_t flags) { return open_with(&g_oss_ops, flags & ZX_O_NONBLOCK); }
+
+int pcm_oss_ioctl(int32_t kfd, uint32_t op, uint32_t v[4]) {
+    vfs_node_t *node = vfs_get_node(kfd);
+    if (!node || node->ops != &g_oss_ops || (op >> 8 & 0xFF) != 'P') return -ENOTTY;
+    stream_t *s = node->device_data;
+    if (!s->fifo && (op & 0xFF) != 10 && set_buffer(s, OSS_FRAG, OSS_COUNT) < 0) return -ZX_ENOMEM;
+    uint32_t left = s->fifo ? room(s) : 0;
+    switch (op & 0xFF) {
+        case 0:  s->in = s->out = s->heard = 0; return 0;                            /* RESET: sürücüye geçmiş son parça duyulur */
+        case 1:                                                                      /* SYNC: hepsi duyulana dek */
+            hda_pcm_start();
+            for (int i = 0; room(s) < s->cap && i < STUCK_MAX; i++) if (!wait_event_timeout(&g_wait, 20)) hda_pcm_poll();
+            return 0;
+        case 2:                                                                      /* SPEED */
+            s->rate = v[0] < 8000 ? 8000 : v[0] > 192000 ? 192000 : v[0];
+            v[0] = s->rate;
+            return 4;
+        case 3:  v[0] = 1; return 4;                                                 /* STEREO, CHANNELS, SETFMT: yalnız bunlar */
+        case 6:  v[0] = 2; return 4;
+        case 5: case 11: v[0] = 0x10; return 4;                                      /* AFMT_S16_LE */
+        case 4:  v[0] = s->frag; return 4;
+        case 8:  hda_pcm_start(); return 0;                                          /* POST */
+        case 10: {                                                                   /* SETFRAGMENT: adet << 16 | log2(boy) */
+            uint32_t shift = v[0] & 0xFFFF, count = v[0] >> 16;
+            if (shift < 4) shift = 4;
+            if (shift > 15) shift = 15;
+            int r = set_buffer(s, 1u << shift, count < 2 ? 2 : count);
+            return r < 0 ? r : 4;
+        }
+        case 12: v[0] = left / s->frag; v[1] = s->cap / s->frag; v[2] = s->frag; v[3] = left; return 16;       /* GETOSPACE */
+        case 14: node->nonblock = 1; return 0;
+        case 15: v[0] = 0x1200; return 4;                                            /* GETCAPS: REALTIME | TRIGGER */
+        case 16:                                                                     /* SETTRIGGER | GETTRIGGER */
+            if (op >> 30 & 1) { if (v[0] & 2) hda_pcm_start(); } else v[0] = 2;
+            return 4;
+        case 18: v[0] = s->heard; v[1] = s->heard / s->frag; v[2] = s->heard % s->cap; return 12;              /* GETOPTR */
+        case 23: v[0] = s->in - s->heard; return 4;                                  /* GETODELAY */
+        default: return -ZX_EINVAL;
+    }
 }
 
 int         pcm_volume(void) { return g_volume; }

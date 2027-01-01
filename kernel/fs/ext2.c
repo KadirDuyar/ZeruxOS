@@ -451,16 +451,6 @@ static int free_from(vol_t *v, file_t *f, uint32_t first) {
 
 /* ── Inode ──────────────────────────────────────────────────────────────── */
 
-/* Saat ayarsızsa 2020-09: silinme zamanı küçük bir sayı olursa e2fsck onu inode numarası sanar */
-static uint32_t now(void) {
-    rtc_time_t t;
-    rtc_read_time(&t);
-    if (t.year < 1980 || t.year > 2105 || t.month < 1 || t.month > 12 || t.day < 1 || t.day > 31) return 1600000000u;
-    uint32_t y = t.year - (t.month <= 2), m = (t.month + 9u) % 12u;                    /* yıl marttan başlar: artık gün sonda */
-    uint32_t days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + t.day - 1 - 719468u;
-    return days * 86400u + t.hour * 3600u + t.minute * 60u + t.second;
-}
-
 static uint32_t type_of(const file_t *f) { return f->in.mode & ZX_S_IFMT; }
 
 static inode_t *inode_at(vol_t *v, uint32_t ino) {
@@ -551,7 +541,7 @@ static int destroy(vol_t *v, file_t *f) {
     if (r == 0 && blocks) r = free_from(v, f, 0);
     if (r < 0) return r;
     f->in.size = f->in.size_high = 0;
-    f->in.dtime = now();
+    f->in.dtime = rtc_unix_time();
     if ((r = inode_write(v, f)) < 0) return r;
     return inode_free(v, f->ino, type_of(f) == ZX_S_IFDIR);
 }
@@ -679,7 +669,7 @@ static int32_t write_nl(vol_t *v, file_t *f, uint32_t at, uint32_t size, const u
         if (at + done > f->in.size) f->in.size = at + done;
     }
     if (type_of(f) == ZX_S_IFREG) f->node.length = f->in.size;
-    f->in.mtime = f->in.ctime = now();
+    f->in.mtime = f->in.ctime = rtc_unix_time();
     if (inode_write(v, f) < 0) r = -ZX_EIO;                      /* yer bitse de ayrılan bloklar kayda geçmeli */
     return done ? (int32_t)done : r;
 }
@@ -697,7 +687,7 @@ static int truncate_nl(vol_t *v, file_t *f, uint32_t size) {
             if (p) { kmemset(p + in, 0, v->bs - in); mark(v, p); } else r = -ZX_EIO;
         }
     }
-    f->in.mtime = f->in.ctime = now();
+    f->in.mtime = f->in.ctime = rtc_unix_time();
     return inode_write(v, f) < 0 ? -ZX_EIO : r;
 }
 
@@ -748,7 +738,7 @@ static int dir_find(vol_t *v, file_t *dir, const char *name, place_t *p) {
 
 static int dir_changed(vol_t *v, file_t *dir) {
     dir->in.flags &= ~FL_INDEX;
-    dir->in.mtime = dir->in.ctime = now();
+    dir->in.mtime = dir->in.ctime = rtc_unix_time();
     dir->list_index = dir->list_at = 0;
     return inode_write(v, dir);
 }
@@ -843,7 +833,7 @@ static int begin(vol_t *v) {
 /* Bir adı eksildi; sonuncusuysa dosya silinir ya da son kapanışı bekler */
 static int unlinked(vol_t *v, file_t *f) {
     f->in.links = type_of(f) == ZX_S_IFDIR ? 0 : f->in.links - 1;
-    f->in.ctime = now();
+    f->in.ctime = rtc_unix_time();
     if (f->in.links || f->open_count) {
         if (!f->in.links && !f->orphan) { f->orphan = 1; v->orphans++; }
         return inode_write(v, f);
@@ -869,7 +859,7 @@ static int make_nl(vol_t *v, file_t *dir, const char *name, uint32_t mode, const
     kmemset(&f->in, 0, sizeof(f->in));
     f->in.mode  = (uint16_t)mode;
     f->in.links = is_dir ? 2 : 1;
-    f->in.atime = f->in.ctime = f->in.mtime = now();
+    f->in.atime = f->in.ctime = f->in.mtime = rtc_unix_time();
     f->in.generation = f->in.ctime ^ ino * 2654435761u;
     node_fill(v, f, ino, name);
 
@@ -955,7 +945,7 @@ static int rename_nl(vol_t *v, file_t *od, const char *on, file_t *nd, const cha
     if (old && is_dir && nd->in.links > 2) nd->in.links--;
     if (inode_write(v, nd) < 0 || dir_find(v, od, on, &from) != 1) return -ZX_EIO;       /* ekleme girdinin yerini değiştirmiş olabilir */
     if ((r = dir_del(v, od, &from)) < 0) return r;
-    f->in.ctime = now();
+    f->in.ctime = rtc_unix_time();
     if ((r = inode_write(v, f)) < 0) return r;
     return old ? unlinked(v, old) : 0;
 }
@@ -969,7 +959,7 @@ static int link_nl(vol_t *v, file_t *dir, const char *name, file_t *f) {
     if (f->in.links >= MAX_LINKS) return -ZX_EMLINK;
     if ((r = dir_find(v, dir, name, &p)) != 0) return r < 0 ? r : -ZX_EEXIST;
     f->in.links++;
-    f->in.ctime = now();
+    f->in.ctime = rtc_unix_time();
     if ((r = inode_write(v, f)) == 0 && (r = dir_add(v, dir, name, f)) == 0) return 0;
     f->in.links--;
     inode_write(v, f);
@@ -1112,7 +1102,7 @@ static int setattr_nl(vol_t *v, file_t *f, const vfs_attr_t *a, uint32_t what) {
     if (what & VFS_SET_GID)   { f->in.gid = (uint16_t)a->gid; f->in.gid_high = (uint16_t)(a->gid >> 16); }
     if (what & VFS_SET_ATIME) f->in.atime = a->atime;
     if (what & VFS_SET_MTIME) f->in.mtime = a->mtime;
-    f->in.ctime = now();
+    f->in.ctime = rtc_unix_time();
     return inode_write(v, f);
 }
 

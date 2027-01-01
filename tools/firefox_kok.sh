@@ -4,7 +4,7 @@
 # Kullanım: tools/firefox_kok.sh KLASOR        sonra: make ARCH=x86_64 LINUX_ROOT=KLASOR
 #
 # Hiçbir şey indirilmez: programlar ve kitaplıkları bu bilgisayardan kopyalanır (x86_64 Debian/Kali).
-# Gereken paketler: firefox-esr xvfb x11-apps x11-utils fonts-dejavu-core curl bash dash
+# Gereken paketler: firefox-esr libasound2-plugins xvfb x11-apps x11-utils fonts-dejavu-core curl bash dash
 # KLASOR yoksa ya da boşsa çalışır: var olanın üstüne yazmaz.
 set -euo pipefail
 R=${1:?kullanim: firefox_kok.sh KLASOR}
@@ -29,13 +29,14 @@ done
 ln -s dash "$R/usr/bin/sh"
 cp -rL $FF "$R/usr/lib/"
 rm -f "$R"/usr/lib/firefox-esr/{crashreporter,pingsender,libmozinference.so}
+rm -rf "$R"/usr/lib/firefox-esr/distribution         # dağıtımın kendi yer imleri (Kali: OffSec, Exploit-DB...) ve ayarları
 
 # Kitaplıklar: yukarıdakilerin ve çalışırken açılanların (dlopen) bütün bağımlılıkları
 {
     ls "$R"/usr/bin/* $FF/*.so $FF/firefox-esr $FF/glxtest
     for l in libXcursor.so.1 libXtst.so.6 libXss.so.1 libasound.so.2 libXinerama.so.1 libnss_dns.so.2 libnss_files.so.2 libsoftokn3.so libfreebl3.so libfreeblpriv3.so \
              libnssckbi.so; do ls /$L/$l; done
-    ls /$L/gdk-pixbuf-2.0/*/loaders/*.so
+    ls /$L/gdk-pixbuf-2.0/*/loaders/*.so /$L/alsa-lib/libasound_module_pcm_oss.so
 } 2>/dev/null | while read -r p; do
     { ldd "$p" 2>/dev/null || true; } | { grep -o '/[^ ]*' || true; }
     case $p in /$L/*) echo "$p";; esac
@@ -45,6 +46,14 @@ done
 cp -L /$L/libgcc_s.so.1 "$R/$L/"
 cp -L /lib64/ld-linux-x86-64.so.2 "$R/usr/lib64/"
 [ ! -d /$L/gdk-pixbuf-2.0 ] || cp -rL /$L/gdk-pixbuf-2.0 "$R/$L/"
+
+# Ses: ALSA'nın hazır "oss" eklentisi ZeruX'un /dev/dsp'sine yazar. Hızı ZeruX çevirir, örnek biçimini ALSA
+mkdir -p "$R/$L/alsa-lib" "$R/usr/share/alsa"
+cp -L /$L/alsa-lib/libasound_module_pcm_oss.so "$R/$L/alsa-lib/"
+cat > "$R/usr/share/alsa/alsa.conf" <<'F'
+pcm.zerux { type oss device /dev/dsp }
+pcm.!default { type plug slave.pcm zerux }
+F
 
 # Veri: sertifikalar, klavye, yazı tipi, simge, dil
 cp -L /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/"
@@ -100,6 +109,7 @@ user_pref("gfx.webrender.software", true);
 user_pref("layers.acceleration.disabled", true);
 user_pref("layers.gpu-process.enabled", false);
 user_pref("webgl.disabled", true);
+user_pref("media.av1.enabled", false);
 user_pref("fission.autostart", false);
 user_pref("dom.ipc.processCount", 1);
 user_pref("dom.ipc.processPrelaunch.enabled", false);
@@ -110,5 +120,6 @@ user_pref("dom.max_script_run_time", 0);
 user_pref("dom.ipc.tabs.shutdownTimeoutSecs", 0);
 user_pref("browser.startup.homepage", "https://tr.wikipedia.org/");
 user_pref("browser.startup.page", 1);
+user_pref("browser.toolbars.bookmarks.visibility", "never");
 F
 du -sh "$R"

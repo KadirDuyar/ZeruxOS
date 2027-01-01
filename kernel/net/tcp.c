@@ -13,6 +13,7 @@
 #include "fcntl.h"
 #include "timer.h"
 #include "kheap.h"
+#include "pmm.h"
 #include "task.h"
 #include "tcp.h"
 #include "serial.h"
@@ -21,6 +22,12 @@
 
 #define MAX_TCP_SOCKETS 64
 tcp_socket_t g_tcp_sockets[MAX_TCP_SOCKETS];
+
+#define RCV_SCALE  3             /* pencere 8 baytlık birimlerle bildirilir: en çok 512 KB */
+#define OUR_MSS    1460          /* 1500 - IP ve TCP başlığı. Söylenmezse karşı taraf 536 kullanır */
+#define OOO_MAX    512u          /* soket başına sırası gelmemiş segment */
+#define OOO_TOTAL  4096u
+static uint32_t g_ooo;
 
 /* Sıra numaraları 2^32'de sarar: karşılaştırma farkın işaretiyle yapılır (RFC 793 3.3) */
 static inline bool seq_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
@@ -73,6 +80,40 @@ void tcp_init(void) {
     kdbg("tcp", "Transmission Control Protocol Initialized.");
 }
 
+/* Alış tamponu: karşı taraf bir gidiş-dönüşte en çok bu kadar yollayabilir, yani hız = boy / gecikme */
+uint32_t tcp_rx_size(void) { return pmm_get_total_blocks() >= 131072u ? 262144u : 65536u; }      /* 512 MB RAM'den sonra 256 KB */
+
+static bool rx_alloc(tcp_socket_t *sock) {
+    for (uint32_t size = tcp_rx_size(); !sock->rx_buffer && size >= 2 * PMM_PAGE_SIZE; size /= 2)
+        if ((sock->rx_buffer = pmm_alloc_blocks(size / PMM_PAGE_SIZE))) sock->rx_cap = size;
+    sock->window = sock->rx_cap;
+    return sock->rx_buffer != NULL;
+}
+
+static void rx_free(tcp_socket_t *sock) {
+    if (sock->rx_buffer) pmm_free_blocks(sock->rx_buffer, sock->rx_cap / PMM_PAGE_SIZE);
+    sock->rx_buffer = NULL;
+    sock->rx_cap = sock->rx_head = sock->rx_len = 0;
+}
+
+/* Yer olduğuna çağıran baktı */
+static void rx_put(tcp_socket_t *sock, const uint8_t *data, uint32_t n) {
+    uint32_t at = (sock->rx_head + sock->rx_len) % sock->rx_cap, first = sock->rx_cap - at < n ? sock->rx_cap - at : n;
+    kmemcpy(sock->rx_buffer + at, data, first);
+    kmemcpy(sock->rx_buffer, data + first, n - first);
+    sock->rx_len  += n;
+    sock->rcv_nxt += n;
+}
+
+static void ooo_drop(tcp_socket_t *sock) {
+    tcp_segment_t *seg = sock->rx_ooo_queue_head;
+    sock->rx_ooo_queue_head = seg->next;
+    sock->rx_ooo--;
+    g_ooo--;
+    kfree(seg->payload);
+    kfree(seg);
+}
+
 /* Helper to free transmission queue and deactivate socket */
 void tcp_destroy_socket(tcp_socket_t *sock) {
     sock->state = TCP_STATE_CLOSED;
@@ -93,14 +134,8 @@ void tcp_destroy_socket(tcp_socket_t *sock) {
     sock->tx_inflight_bytes = 0;
     
     /* Free Out-Of-Order RX Queue */
-    seg = sock->rx_ooo_queue_head;
-    while (seg) {
-        tcp_segment_t *next = seg->next;
-        if (seg->payload) kfree(seg->payload);
-        kfree(seg);
-        seg = next;
-    }
-    sock->rx_ooo_queue_head = NULL;
+    while (sock->rx_ooo_queue_head) ooo_drop(sock);
+    if (!sock->owned) rx_free(sock);      /* sahibi varsa gelmiş veriyi hâlâ okuyabilir */
     
     wake_up_all(&sock->tx_wait_queue);
     wake_up_all(&sock->rx_wait_queue);
@@ -143,7 +178,10 @@ static uint16_t tcp_checksum(uint32_t src_ip, uint32_t dest_ip, const uint8_t *t
 
 /* Internal helper: build and transmit a TCP segment */
 void tcp_send_segment(tcp_socket_t *sock, uint32_t seq, uint8_t flags, const uint8_t *data, uint16_t data_len) {
-    uint32_t tcp_total_len = sizeof(tcp_hdr_t) + data_len;
+    /* SYN'in seçenekleri: MSS ve, karşı taraf da biliyorsa, pencere ölçeği */
+    uint8_t opt[8] = { 2, 4, OUR_MSS >> 8, OUR_MSS & 0xFF, 1, 3, 3, RCV_SCALE };
+    uint32_t opt_len = !(flags & TCP_SYN) ? 0 : sock->rcv_wscale ? 8 : 4, hdr_len = sizeof(tcp_hdr_t) + opt_len;
+    uint32_t tcp_total_len = hdr_len + data_len;
     uint8_t *tcp_packet = kmalloc(tcp_total_len);
     if (!tcp_packet) return;
     
@@ -158,16 +196,21 @@ void tcp_send_segment(tcp_socket_t *sock, uint32_t seq, uint8_t flags, const uin
         hdr->ack_num = 0;
     }
     
-    /* 5 words (20 bytes) data offset */
-    hdr->data_offset_flags = htons((5 << 12) | flags);
-    hdr->window_size = htons(sock->window);
+    /* SYN'deki pencere ölçeksizdir. window = karşı tarafın gördüğü değer */
+    uint32_t shift = flags & TCP_SYN ? 0 : sock->rcv_wscale, room = (sock->rx_cap - sock->rx_len) >> shift;
+    if (room > 65535) room = 65535;
+    sock->window = room << shift;
+
+    hdr->data_offset_flags = htons((uint16_t)((hdr_len / 4) << 12 | flags));
+    hdr->window_size = htons((uint16_t)room);
     hdr->urgent_ptr = 0;
     hdr->checksum = 0;
     
     /* Copy payload if any */
     if (data_len > 0 && data) {
-        kmemcpy(tcp_packet + sizeof(tcp_hdr_t), data, data_len);
+        kmemcpy(tcp_packet + hdr_len, data, data_len);
     }
+    kmemcpy(tcp_packet + sizeof(tcp_hdr_t), opt, opt_len);
     
     /* Compute checksum */
     hdr->checksum = tcp_checksum(g_local_ip, sock->remote_ip, tcp_packet, tcp_total_len);
@@ -193,7 +236,6 @@ static int tcp_socket_open_nl(void) {
             sock->owned  = true;    /* tcp_close() ile bırakılır */
             sock->state = TCP_STATE_CLOSED;
             sock->local_port = tcp_get_ephemeral_port();
-            sock->window = TCP_RX_BUF_SIZE;
             sock->snd_wnd = TCP_TX_BUF_SIZE;
             
             /* Congestion Control Init */
@@ -353,6 +395,8 @@ static int tcp_connect_start_nl(int socket_id, uint32_t remote_ip, uint16_t remo
      * bağlantı da o adresle kurulmalı, yoksa SYN|ACK eşleşmez. */
     if ((remote_ip >> 24) == 127) remote_ip = g_local_ip;
     sock->closed_by_peer = false;
+    if (!rx_alloc(sock)) return -ZX_ENOMEM;
+    sock->rcv_wscale = RCV_SCALE;            /* öneri; SYN|ACK'te yoksa sıfırlanır */
 
     sock->remote_ip = remote_ip;
     sock->remote_port = remote_port;
@@ -523,22 +567,17 @@ static int tcp_recv_nl(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_
     uint32_t read_len = (uint32_t)sock->rx_len;
     if (read_len > max_len) read_len = max_len;
     
-    kmemcpy(buffer, sock->rx_buffer, read_len);
+    uint32_t first = sock->rx_cap - sock->rx_head < read_len ? sock->rx_cap - sock->rx_head : read_len;
+    kmemcpy(buffer, sock->rx_buffer + sock->rx_head, first);
+    kmemcpy(buffer + first, sock->rx_buffer, read_len - first);
     if (flags & TCP_PEEK) return (int)read_len;
     
-    /* Shift remaining data in rx_buffer */
-    if (sock->rx_len > read_len) {
-        for (uint32_t i = 0; i < sock->rx_len - read_len; i++) {
-            sock->rx_buffer[i] = sock->rx_buffer[read_len + i];
-        }
-    }
+    sock->rx_head = (sock->rx_head + read_len) % sock->rx_cap;
     sock->rx_len -= read_len;
-    uint32_t old_window = sock->window;
-    sock->window = TCP_RX_BUF_SIZE - sock->rx_len; /* Update window size dynamically */
 
-    /* Pencere kapanmak üzereyken yer açıldıysa karşı tarafa bildir; aksi halde
-     * gönderen, keep-alive gelene kadar (10 sn) beklerdi. */
-    if (old_window < 2048 && sock->window >= 2048 && sock->state == TCP_STATE_ESTABLISHED) {
+    /* Karşı tarafın bildiğinden epeyce fazla yer açıldıysa bildir: yeni veri gelmezse
+     * gönderen, keep-alive'a kadar (10 sn) beklerdi. */
+    if (sock->rx_cap - sock->rx_len >= sock->window + sock->rx_cap / 4 && sock->state == TCP_STATE_ESTABLISHED) {
         tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
     }
     
@@ -559,6 +598,8 @@ static void tcp_close_nl(int socket_id) {
     if (!sock->active) return;
 
     sock->owned = false;                           /* slot artık geri verilebilir */
+    while (sock->rx_ooo_queue_head) ooo_drop(sock);
+    rx_free(sock);                                 /* bundan sonra gelen veri okunmaz, yalnızca onaylanır */
     sock->last_activity_tick = timer_get_uptime_ms();
     sock->last_send_tick     = sock->last_activity_tick;
 
@@ -624,10 +665,9 @@ static void tcp_parse_options(tcp_socket_t *sock, const uint8_t *options, uint32
             uint8_t scale = options[i + 2];
             if (scale > 14) scale = 14; /* RFC 1323 limit */
             /* RFC 7323: ölçekleme ancak İKİ taraf da seçeneği gönderirse geçerlidir.
-             * Biz SYN'de göndermiyoruz; karşı tarafın penceresi de ölçeksizdir. */
-            (void)scale;
-            sock->snd_wscale = 0;
-            sock->rcv_wscale = 0;
+             * Bizim SYN'imizde vardır, SYN|ACK'imize de bu yüzden konur. */
+            sock->snd_wscale = scale;
+            sock->rcv_wscale = RCV_SCALE;
         }
         
         i += opt_len;
@@ -646,12 +686,11 @@ static void tcp_discard_payload(tcp_socket_t *sock, uint32_t seq, uint32_t paylo
  * taraf zaman aşımını beklemeden "bağlantı reddedildi" alır. */
 static void tcp_reply_rst(uint32_t remote_ip, uint16_t remote_port, uint16_t local_port,
                           uint32_t seq, uint32_t ack, uint16_t flags, uint32_t payload_len) {
-    static tcp_socket_t tmp;      /* 8 KB tampon içerir: stack'e konmaz. Çağıran kesmelere kapalı;
-                                   * tcp_send_segment alanları uyumadan önce okur. */
+    static tcp_socket_t tmp;      /* büyük: stack'e konmaz. Çağıran kesmelere kapalı; tcp_send_segment
+                                   * alanları uyumadan önce okur. Tamponu yok: penceresi 0 */
     tmp.remote_ip   = remote_ip;
     tmp.remote_port = remote_port;
     tmp.local_port  = local_port;
-    tmp.window      = 0;
     if (flags & TCP_ACK) {
         tmp.rcv_nxt = 0;
         tcp_send_segment(&tmp, ack, TCP_RST, NULL, 0);
@@ -813,7 +852,8 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                 
                 /* Clone socket */
                 int child_id = tcp_socket_open();
-                if (child_id >= 0) {
+                if (child_id >= 0 && !rx_alloc(&g_tcp_sockets[child_id])) tcp_close(child_id);
+                else if (child_id >= 0) {
                     kdbg("tcp", "SYN received on Listen socket %d, created child %d in SYN_RCVD", sock - g_tcp_sockets, child_id);
                     tcp_socket_t *child = &g_tcp_sockets[child_id];
                     child->local_port = sock->local_port;
@@ -871,6 +911,7 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                 sock->state = TCP_STATE_ESTABLISHED;
                 sock->connected = true;
                 sock->rcv_nxt = seq + 1; /* SYN consumes 1 */
+                sock->rcv_wscale = sock->snd_wscale = 0;
                 
                 /* Parse TCP Options on SYN-ACK */
                 if (hdr_len > sizeof(tcp_hdr_t)) {
@@ -887,39 +928,23 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                 /* Sequence control */
                 if (seq == sock->rcv_nxt) {
                     /* In-Order Segment */
-                    if (sock->rx_len + payload_len <= TCP_RX_BUF_SIZE) {
-                        kmemcpy(sock->rx_buffer + sock->rx_len, payload, payload_len);
-                        sock->rx_len += payload_len;
-                        sock->rcv_nxt += payload_len;
+                    if (sock->rx_len + payload_len <= sock->rx_cap) {
+                        rx_put(sock, payload, payload_len);
                         
                         /* Check Out-Of-Order Queue for contiguous segments */
-                        while (sock->rx_ooo_queue_head && seq_le(sock->rx_ooo_queue_head->seq, sock->rcv_nxt)) {
-                            tcp_segment_t *ooo = sock->rx_ooo_queue_head;
-                            sock->rx_ooo_queue_head = ooo->next;
-                            
-                            /* If exactly the next expected segment */
-                            if (ooo->seq == sock->rcv_nxt && sock->rx_len + ooo->len <= TCP_RX_BUF_SIZE) {
-                                kmemcpy(sock->rx_buffer + sock->rx_len, ooo->payload, ooo->len);
-                                sock->rx_len += ooo->len;
-                                sock->rcv_nxt += ooo->len;
-                            }
-                            
-                            if (ooo->payload) kfree(ooo->payload);
-                            kfree(ooo);
+                        tcp_segment_t *ooo;
+                        while ((ooo = sock->rx_ooo_queue_head) && seq_le(ooo->seq, sock->rcv_nxt)) {
+                            if (ooo->seq == sock->rcv_nxt && sock->rx_len + ooo->len <= sock->rx_cap) rx_put(sock, ooo->payload, ooo->len);
+                            ooo_drop(sock);
                         }
-                        
-                        if (payload_len > 0) {
-                            sock->window = (TCP_RX_BUF_SIZE - sock->rx_len) >> sock->rcv_wscale; /* Dynamic Window scaled */
-                            
-                            wake_up_all(&sock->rx_wait_queue);
-                        }
+                        wake_up_all(&sock->rx_wait_queue);
                     }
                     /* Send ACK for new rcv_nxt */
                     tcp_send_segment(sock, sock->snd_nxt, TCP_ACK, NULL, 0);
                     
                 } else if (seq_lt(sock->rcv_nxt, seq) && seq_lt(seq, sock->rcv_nxt + sock->window)) {
                     /* Out-of-Order Segment - Queue it */
-                    tcp_segment_t *seg = kzalloc(sizeof(tcp_segment_t));
+                    tcp_segment_t *seg = sock->rx_ooo < OOO_MAX && g_ooo < OOO_TOTAL ? kzalloc(sizeof(tcp_segment_t)) : NULL;
                     uint8_t *seg_data = seg ? kmalloc(payload_len) : NULL;
                     if (!seg_data) { if (seg) kfree(seg); break; }   /* yeniden iletilir */
                     seg->seq = seq;
@@ -927,6 +952,8 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                     seg->payload = seg_data;
                     kmemcpy(seg->payload, payload, payload_len);
                     seg->next = NULL;
+                    sock->rx_ooo++;
+                    g_ooo++;
                     
                     /* Insert Sorted into rx_ooo_queue */
                     if (!sock->rx_ooo_queue_head || seq_lt(seq, sock->rx_ooo_queue_head->seq)) {
@@ -941,8 +968,10 @@ static void tcp_receive_nl(const uint8_t *packet, uint32_t len, uint32_t src_ip,
                             seg->next = curr->next;
                             curr->next = seg;
                         } else {
-                            if (seg->payload) kfree(seg->payload);
+                            kfree(seg->payload);
                             kfree(seg);
+                            sock->rx_ooo--;
+                            g_ooo--;
                         }
                     }
                     

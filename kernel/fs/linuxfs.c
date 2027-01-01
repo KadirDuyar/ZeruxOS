@@ -15,6 +15,7 @@
 #include "kheap.h"
 #include "libc.h"
 #include "net.h"
+#include "pcm.h"
 #include "pmm.h"
 #include "poll.h"
 #include "random.h"
@@ -402,12 +403,8 @@ static void make_filesystems(text_t *b, const loc_t *l) { (void)l; put_s(b, "nod
 /* Açılış anı, 1970'ten beri saniye. Saat sonradan ayarlansa da değişmesin diye bir kez hesaplanır */
 static uint32_t boot_time(void) {
     static uint32_t at;
-    rtc_time_t t;
-    if (at) return at;
-    rtc_read_time(&t);
-    uint32_t a = t.month < 3, y = t.year - a, m = t.month + 12u * a - 3;        /* yıl Mart'ta başlar: artık gün sonda */
-    uint32_t days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + t.day - 719469u;
-    return at = days * 86400u + t.hour * 3600u + t.minute * 60u + t.second - timer_get_ticks() / KERNEL_HERTZ;
+    if (!at) at = rtc_unix_time() - timer_get_ticks() / KERNEL_HERTZ;
+    return at;
 }
 
 /* Görünen thread'ler: toplam, çalışan, en büyük işlem numarası */
@@ -481,6 +478,7 @@ static vfs_node_ops_t g_null_ops   = { .read = null_read,   .write = sink_write,
 static vfs_node_ops_t g_zero_ops   = { .read = zero_read,   .write = sink_write, .close = node_close };
 static vfs_node_ops_t g_full_ops   = { .read = zero_read,   .write = full_write, .close = node_close };
 static vfs_node_ops_t g_random_ops = { .read = random_read, .write = sink_write, .close = node_close, .poll = random_poll };
+static vfs_node_ops_t g_dsp_ops    = { .close = node_close };      /* yalnızca stat: açılışı pcm_oss_open() */
 static vfs_node_ops_t g_tty_ops    = { .close = node_close };      /* yalnızca stat: açılışı -ENXIO */
 
 /* ── /dev/shm: adı olan memfd'ler ───────────────────────────────────────────
@@ -612,6 +610,7 @@ static const row_t g_rows[] = {
     DEVICE("random",  &g_random_ops, 1, 8),
     DEVICE("urandom", &g_random_ops, 1, 9),
     DEVICE("tty",     &g_tty_ops,    5, 0),
+    DEVICE("dsp",     &g_dsp_ops,    14, 3),
 #undef DEVICE
     { .in = D_DEV, .dir = D_SHM, .type = VFS_DIRECTORY, .mode = 01777, .name = "shm" },
 };
@@ -844,6 +843,7 @@ static int32_t open_nl(const char *path, uint32_t flags) {
     if (l.row->dir && acc != ZX_O_RDONLY) return -ZX_EISDIR;
     if (acc != ZX_O_RDONLY && l.row->type != LINK && !(l.row->mode & 0222)) return -ZX_EACCES;
     if (l.row->ops == &g_tty_ops) return -ZX_ENXIO;      /* Linux programının denetleyen terminali yok */
+    if (l.row->ops == &g_dsp_ops) return acc == ZX_O_RDONLY ? -ZX_EACCES : pcm_oss_open(flags);
     r = make_node(&l, &n);
     if (r < 0) return r;
     int32_t fd = vfs_alloc_fd(n, flags);

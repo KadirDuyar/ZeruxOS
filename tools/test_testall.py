@@ -17,7 +17,7 @@ from test_konsol import Console, PROMPT
 from test_net import Report
 
 
-MACHINE = ("-smp", "4", "-device", "VGA,vgamem_mb=16", "-vga", "none", "-netdev", "user,id=n1", "-device", "rtl8139,netdev=n1",
+MACHINE = ("-smp", "4", "-device", "VGA,vgamem_mb=16,xres=1024,yres=768", "-vga", "none", "-netdev", "user,id=n1", "-device", "rtl8139,netdev=n1",
            "-audiodev", "none,id=a1", "-device", "intel-hda", "-device", "hda-output,audiodev=a1")
 
 

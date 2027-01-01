@@ -20,6 +20,7 @@
 #include "filelock.h"
 #include "klog.h"
 #include "linuxfs.h"
+#include "pcm.h"
 #include "pmm.h"
 #include "random.h"
 #include "rtc.h"
@@ -117,22 +118,13 @@ static uint32_t open_flags(uint32_t f) {
            (f & 0x400 ? ZX_O_APPEND : 0) | (f & 0x800 ? ZX_O_NONBLOCK : 0) | (f & 0x80000 ? ZX_O_CLOEXEC : 0);
 }
 
-static uint64_t chip_ns(void) {
-    rtc_time_t t;
-    rtc_read_time(&t);
-    uint32_t y = t.month <= 2 ? t.year - 1u : t.year, era = y / 400, yoe = y - era * 400;
-    uint32_t doy = (153u * (t.month + (t.month > 2 ? -3u : 9u)) + 2) / 5 + t.day - 1;
-    uint64_t days = (uint64_t)era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-    return (days * 86400 + t.hour * 3600u + t.minute * 60u + t.second) * NS;
-}
-
 /* 1970'ten beri ns; geri gitmez. Saniyenin kesri işlemci sayacından gelir. Kesmeler uzun süre kapalı kalınca timer_get_ns()
  * geri kalır: saniyede bir saat yongasına bakılır, ilerideyse ona geçilir (dosya zamanları da yongadandır) */
 static uint64_t unix_ns(void) {
     static uint64_t s_base, s_checked;
     uint64_t up = timer_get_ns();
     if (!s_base || up - s_checked >= NS) {
-        uint64_t chip = chip_ns();
+        uint64_t chip = (uint64_t)rtc_unix_time() * NS;
         up = s_checked = timer_get_ns();
         if (chip > s_base + up) s_base = chip - up;
     }
@@ -1038,7 +1030,16 @@ static intptr_t get_random(uintptr_t to, uintptr_t len, uintptr_t flags) {
     return done;
 }
 
-/* ioctl: FIONREAD, FIONBIO, FIOCLEX, FIONCLEX. Uçbirim yok */
+/* Ses aygıtı. Yönü ve boyu Linux gibi numaranın içinden okunur */
+static intptr_t sound_control(uintptr_t fd, uint32_t op, uintptr_t arg) {
+    uint32_t v[4] = { 0, 0, 0, 0 }, size = op >> 16 & 0x3FFF;
+    if ((op >> 30 & 1) && get(v, arg, 4) < 0) return -ZX_EFAULT;
+    int r = pcm_oss_ioctl(proc_fd(self()->proc, fd), op, v);
+    if (r <= 0) return r;
+    return (op >> 31) && size ? put(arg, v, (uint32_t)r < size ? (uint32_t)r : size) : 0;
+}
+
+/* ioctl: FIONREAD, FIONBIO, FIOCLEX, FIONCLEX, OSS sesi. Uçbirim yok */
 static intptr_t io_control(uintptr_t fd, uint32_t op, uintptr_t arg) {
     int32_t v;
     if (proc_fd(self()->proc, fd) == TASK_FD_FREE) return -ZX_EBADF;
@@ -1052,7 +1053,7 @@ static intptr_t io_control(uintptr_t fd, uint32_t op, uintptr_t arg) {
             return old < 0 ? old : syscall_native(ZX_SYS_FCNTL, fd, ZX_F_SETFL, v ? (uintptr_t)old | ZX_O_NONBLOCK : (uintptr_t)old & ~(uintptr_t)ZX_O_NONBLOCK);
         }
         case 0x5450: case 0x5451: proc_set_cloexec(self()->proc, (uint32_t)fd, op == 0x5451); return 0;
-        default: return -ENOTTY;
+        default: return (op >> 8 & 0xFF) == 'P' ? sound_control(fd, op, arg) : -ENOTTY;
     }
 }
 

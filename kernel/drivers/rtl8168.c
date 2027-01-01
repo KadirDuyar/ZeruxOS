@@ -120,7 +120,7 @@ typedef struct {
 } rtl_desc_t;
 #pragma pack(pop)
 
-#define NUM_RX_DESC   32
+#define NUM_RX_DESC   256    /* bir sayfa: kesmeler kısa süre kapalıyken gelenler düşmesin */
 #define NUM_TX_DESC   16
 #define RTL_BUF_SIZE  1536   /* > 1518 (max std Ethernet frame incl. VLAN/CRC headroom) */
 

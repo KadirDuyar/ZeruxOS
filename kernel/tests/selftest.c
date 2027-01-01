@@ -34,6 +34,7 @@
 #include "keyboard.h"
 #include "task.h"
 #include "timer.h"
+#include "rtc.h"
 #include "vfs.h"
 #include "disk.h"
 #include "fat32.h"
@@ -545,8 +546,55 @@ static void thread_bad_pointer(void) {
 
 static void thread_invalid_opcode(void) { __asm__ volatile ("ud2"); }
 
+/* Kesmeler kapalıyken kaçan vuruşlar sonra sayılır: saat TSC'ye göre ne geri kalır ne ileri kaçar */
+static void test_lost_ticks(void) {
+    uint64_t tsc = cpu_rdtsc(), ns = timer_get_ns(), last = ns;
+    timer_sleep_ms(200);
+    uint32_t per_ms = cpu_div64(cpu_rdtsc() - tsc, (uint32_t)(timer_get_ns() - ns) / 1000000u);
+    bool back = false;
+    tsc = cpu_rdtsc();
+    ns  = timer_get_ns();
+    for (int i = 0; i < 20; i++) {
+        uint32_t fl = irq_save();
+        for (uint64_t from = cpu_rdtsc(); cpu_rdtsc() - from < (uint64_t)per_ms * 50; ) {
+            uint64_t now = timer_get_ns();
+            back |= now < last;
+            last = now;
+        }
+        irq_restore(fl);
+        timer_sleep_ms(10);
+    }
+    int32_t real = (int32_t)cpu_div64(cpu_rdtsc() - tsc, per_ms), seen = (int32_t)((uint32_t)(timer_get_ns() - ns) / 1000000u);
+    if (!check(real >= 1000 && seen - real < 30 && real - seen < 30 && !back, "kesmeler kapaliyken kacan vuruslar sayilir, saat geri gitmez"))
+        serial_printf("       gecen: %d ms, sayilan: %d ms%s\n", real, seen, back ? ", geri gitti" : "");
+}
+
+static uint64_t next_second(void) {
+    rtc_time_t a, b;
+    rtc_read_time(&a);
+    do rtc_read_time(&b); while (a.second == b.second);
+    return timer_get_ns();
+}
+
+/* Saat yongasının iki saniyesi bizde de iki saniye: TSC'nin hızı yanlış ölçülürse saat hızlanır */
+static void test_unix_time(void) {
+    const rtc_time_t t = { .second = 5, .minute = 30, .hour = 1, .day = 1, .month = 3, .year = 2028 }, bad = { .year = 2027, .month = 13, .day = 1 };
+    check(rtc_to_unix(&t, NULL) == 1835487005u && rtc_to_unix(&t, "180") == 1835487005u - 10800 && rtc_to_unix(&t, "-300") == 1835487005u + 18000 &&
+          rtc_to_unix(&t, "99999") == 1835487005u && rtc_to_unix(&bad, NULL) == 1600000000u, "saat yongasi yerel saati tutarken UTC dogru");
+}
+
+static void test_clock_rate(void) {
+    uint64_t t0 = next_second();
+    next_second();
+    uint32_t ms = (uint32_t)((uint32_t)((next_second() - t0) >> 10) / 1000u * 1024u / 1000u);
+    if (!check(ms > 1800 && ms < 2200, "saat yongasiyla ayni hizda")) serial_printf("       2000 ms yerine %u ms\n", ms);
+}
+
 static void test_tasks(void) {
     int32_t st = 0;
+    test_lost_ticks();
+    test_unix_time();
+    test_clock_rate();
     int pid = spawn_thread(thread_exit42, "t-exit", NULL);
     check(pid > 0 && wait_child(pid, &st, 2000) && st == 42, "thread cikis kodu ebeveyne ulasti");
 
@@ -1577,7 +1625,7 @@ static void test_elf(void) {
 
 #define ECHO_PORT  7777
 #define ECHO_CONNS 24       /* kabul kuyruğu (16) ve backlog'dan fazla */
-#define BIG_LEN    30000u   /* alım penceresinden (8 KB) büyük */
+#define BIG_LEN    300000u  /* alış tamponundan büyük: halka başa döner */
 #define LOOPBACK   0x7F000001u
 
 /* Bağlantı başına: karşı taraf kapatana kadar aldığını geri yollar */
@@ -1613,6 +1661,48 @@ static void thread_big_sender(void) {
     }
 }
 
+/* c'den s'ye gidiyormuş gibi bir segment: c'nin sırasından off bayt ileride */
+static void inject(const tcp_socket_t *s, const tcp_socket_t *c, uint32_t off, uint32_t n) {
+    static uint16_t raw[(sizeof(tcp_hdr_t) + 1000) / 2];
+    tcp_hdr_t *h = (tcp_hdr_t *)raw;
+    *h = (tcp_hdr_t){ .src_port = htons(c->local_port), .dest_port = htons(s->local_port), .seq_num = htonl(s->rcv_nxt + off),
+                      .ack_num = htonl(s->snd_nxt), .data_offset_flags = htons(5 << 12 | TCP_ACK), .window_size = htons(8000) };
+    for (uint32_t i = 0; i < n; i++) ((uint8_t *)(h + 1))[i] = pattern(off + i);
+    uint32_t len = sizeof(*h) + n, ip = htonl(s->remote_ip), sum = (ip & 0xFFFF) + (ip >> 16) + htons(6) + htons((uint16_t)len);
+    ip = htonl(s->local_ip);
+    sum += (ip & 0xFFFF) + (ip >> 16);
+    for (uint32_t i = 0; i < len / 2; i++) sum += raw[i];
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    h->checksum = (uint16_t)~sum;
+    tcp_receive((const uint8_t *)raw, len, s->remote_ip, s->local_ip);
+}
+
+/* Karşı uca söylenen boylar ve sırası bozuk gelen veri */
+static void tcp_receiver(int id) {
+    const tcp_socket_t *s = &g_tcp_sockets[id];
+    tcp_socket_t *c = NULL;
+    for (int i = 0; i < 100 && !c; i++) {
+        for (int k = 0; k < MAX_TCP_SOCKETS; k++) {
+            tcp_socket_t *p = &g_tcp_sockets[k];
+            if (p->active && p->state == TCP_STATE_ESTABLISHED && p->local_port == ECHO_PORT && p->remote_port == s->local_port) c = p;
+        }
+        if (!c) task_sleep_ms(10);
+    }
+    if (!check(c != NULL, "sunucunun soketi bulundu")) return;
+    check(c->mss == 1460 && c->snd_wscale && c->snd_wnd >= 60000 && s->mss == 1460 && s->snd_wscale, "iki uca da 1460 baytlik paket ve genis pencere bildirildi");
+
+    static const uint16_t order[] = { 2000, 3000, 2000, 1000, 0, 1000 };      /* ikisi yinelenen */
+    static uint8_t got[4100];
+    uint32_t fl = irq_save();
+    for (uint32_t i = 0; i < 6; i++) inject(s, c, i == 5 ? (uint32_t)-3000 : order[i], 1000);
+    c->snd_nxt += 4000;
+    c->snd_una += 4000;
+    irq_restore(fl);
+    bool good = s->rx_len == 4000 && !s->rx_ooo && tcp_recv(id, got, sizeof(got), 0) == 4000;
+    for (uint32_t i = 0; good && i < 4000; i++) good = got[i] == pattern(i);
+    check(good, "ters sirayla ve iki kez gelen segmentler dogru birlesti");
+}
+
 static void test_tcp(void) {
     g_counter = 0;
     int srv = spawn_thread(thread_echo_server, "t-echo", NULL);
@@ -1640,6 +1730,7 @@ static void test_tcp(void) {
     uint32_t pos = 0, t0 = timer_get_uptime_ms();
     int32_t st = -1;
     if (good) {
+        tcp_receiver(s);
         int tx = spawn_thread(thread_big_sender, "t-tcptx", (void *)(uintptr_t)s);
         uint8_t buf[700];
         int n;
@@ -1649,7 +1740,7 @@ static void test_tcp(void) {
         }
         if (tx < 0 || !wait_child(tx, &st, 5000)) good = false;
     }
-    check(good && pos == BIG_LEN && st == 0, "30000 bayt gidis-donus, veri ayni");
+    check(good && pos == BIG_LEN && st == 0, "300000 bayt gidis-donus, veri ayni");
     check(timer_get_uptime_ms() - t0 < 8000, "buyuk aktarim takilmadan bitti");
     if (s >= 0) tcp_close(s);
     check(wait_child(srv, &st, 5000) && st == 0, "sunucu duzgun kapandi");

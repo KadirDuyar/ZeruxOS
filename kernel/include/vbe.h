@@ -54,7 +54,7 @@ extern uint16_t g_vbe_height;
 extern uint16_t g_vbe_bpp;
 extern uint32_t g_vbe_pitch;
 extern uint32_t *g_vbe_buffer;
-extern uint32_t g_vbe_shadow[1024 * 768];
+extern uint32_t *g_vbe_shadow;
 extern int g_vbe_enabled;
 
 /* Mouse Cursor UI */

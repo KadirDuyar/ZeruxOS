@@ -73,7 +73,6 @@ typedef enum {
 } tcp_state_t;
 
 /* Transmission Control Block (TCB) / Socket */
-#define TCP_RX_BUF_SIZE 8192
 #define TCP_TX_BUF_SIZE 8192
 
 typedef struct {
@@ -90,7 +89,7 @@ typedef struct {
     uint32_t    rcv_nxt;        /* Receive next */
     
     /* Flow & Congestion Control */
-    uint16_t    window;         /* Our Receive Window */
+    uint32_t    window;         /* Our Receive Window: son bildirilen, bayt */
     uint32_t    snd_wnd;        /* Peer's Receive Window (Send Window) */
     uint32_t    cwnd;           /* Congestion Window */
     uint32_t    ssthresh;       /* Slow Start Threshold */
@@ -102,14 +101,16 @@ typedef struct {
     uint16_t    mss;            /* Maximum Segment Size (default 1024) */
     
     /* Buffers & Queues */
-    uint8_t     rx_buffer[TCP_RX_BUF_SIZE];
-    size_t      rx_len;         /* Bytes currently in rx_buffer */
+    uint8_t    *rx_buffer;      /* halka, rx_cap bayt; bağlantıyla ayrılır, kapanınca bırakılır */
+    uint32_t    rx_cap, rx_head;
+    uint32_t    rx_len;         /* Bytes currently in rx_buffer */
     
     tcp_segment_t *tx_queue_head;
     tcp_segment_t *tx_queue_tail;
     size_t      tx_inflight_bytes; /* Total unacked payload bytes */
     
     tcp_segment_t *rx_ooo_queue_head; /* Out-Of-Order RX Queue */
+    uint32_t    rx_ooo;         /* oradaki segment */
     
     /* Flags */
     bool        waiting_ack;
@@ -150,6 +151,7 @@ typedef struct {
 
 #define MAX_TCP_SOCKETS 64
 extern tcp_socket_t g_tcp_sockets[MAX_TCP_SOCKETS];
+uint32_t tcp_rx_size(void);                     /* yeni bağlantının alış tamponu */
 
 /* Core TCP API */
 void tcp_init(void);

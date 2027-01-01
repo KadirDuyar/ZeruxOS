@@ -30,6 +30,10 @@ typedef struct {
     uint32_t acpi_attr;     /* ACPI 3.0 Genişletilmiş Özellikler */
 } __attribute__((packed)) e820_entry_t;
 
+/* Açılışta BIOS'tan alınanlar (boot2.asm: EDID_BUF, MODE_LIST) */
+#define BOOT_EDID_ADDR   0x9500u   /* 128 bayt; monitör vermediyse sıfır */
+#define BOOT_MODES_ADDR  0x9580u   /* uint16 sayı, sonra 32 bitlik kiplerin en ve boyları */
+
 /* Bootloader Tarafından 0x7E00 Adresinde Bırakılan Boot Info Yapısı */
 typedef struct {
     uint32_t magic;         /* 0x5A455255 ("ZERU") olmalıdır */

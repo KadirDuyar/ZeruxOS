@@ -258,7 +258,7 @@ static inline void netd_wake(void) {
     if (t && t->state == TASK_STATE_WAITING) task_make_ready(t);
 }
 
-#define NET_RX_QUEUE_SIZE 128
+#define NET_RX_QUEUE_SIZE 512      /* en büyük TCP penceresi (180 paket) birden gelebilir */
 #define NET_MAX_PACKET_LEN 1514
 
 typedef struct {

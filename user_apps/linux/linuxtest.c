@@ -27,6 +27,7 @@
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/ioctl.h>
+#include <sys/soundcard.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -1241,6 +1242,37 @@ static void test_threads(void) {
 }
 
 /* Kernel'i kandırmayı deneyen adresler. Yalnızca ZeruX'ta: sayılar onun bellek düzenindendir */
+/* /dev/dsp: ALSA'nın "oss" eklentisinin kullandığı çağrılar */
+static void test_sound(void) {
+    int fd = open("/dev/dsp", O_WRONLY | O_NONBLOCK), v, rate = 44100, channels = 2, format = AFMT_S16_LE;
+    if (fd < 0 && errno == ENOENT) { printf("ses: aygit yok, atlandi\n"); return; }
+    struct audio_buf_info room;
+    struct count_info at;
+    struct pollfd p = { .fd = fd, .events = POLLOUT };
+    v = 4 << 16 | 12;                                    /* 4 parça, 4096 bayt: 85 ms */
+    int ok = fd >= 0 && !ioctl(fd, SNDCTL_DSP_SETFRAGMENT, &v) && !ioctl(fd, SNDCTL_DSP_SETFMT, &format) && !ioctl(fd, SNDCTL_DSP_CHANNELS, &channels) &&
+             !ioctl(fd, SNDCTL_DSP_SPEED, &rate) && !ioctl(fd, SNDCTL_DSP_GETOSPACE, &room);
+    check(ok && rate == 44100 && channels == 2 && format == AFMT_S16_LE && room.bytes == 16384 && room.fragsize == 4096 && room.fragments == 4, "/dev/dsp: 44,1 kHz, 16 bit, stereo, istenen tampon");
+    static char quiet[32768];
+    ssize_t n = write(fd, quiet, sizeof(quiet));
+    check(n == 16384 && write(fd, quiet, 4096) < 0 && errno == EAGAIN && !poll(&p, 1, 0), "/dev/dsp: dolu tampon beklemeden reddeder");
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    int total = (int)n, bad = 0, last = 0;
+    while (total < 176400 && poll(&p, 1, 1000) == 1) {
+        if ((n = write(fd, quiet, 4096)) != 4096) break;
+        total += (int)n;
+        if (ioctl(fd, SNDCTL_DSP_GETOPTR, &at) || at.bytes < last || at.bytes > total || at.ptr != at.bytes % 16384) bad++;
+        last = at.bytes;
+    }
+    ok = total >= 176400 && !ioctl(fd, SNDCTL_DSP_SYNC) && !ioctl(fd, SNDCTL_DSP_GETODELAY, &v) && !v;
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+    printf("ses: %d bayt %ld ms, konum hatasi %d\n", total, ms, bad);
+    check(ok && !bad && ms > 800 && ms < 3000, "/dev/dsp: 1 saniyelik ses 1 saniyede caliyor, konum ilerliyor");
+    check(ioctl(fd, TCGETS, quiet) < 0 && errno == ENOTTY && !ioctl(fd, SNDCTL_DSP_RESET) && !close(fd), "/dev/dsp: ucbirim degil, sifirlanip kapaniyor");
+}
+
 static void test_attack(void) {
     static const uintptr_t BAD[] = { 0, 0x100000, 0x8000000000 - 1, 0x7FFFFFFFF000, 0x800000000000, 0xFFFF800000000000, 0xFFFF810000000000, ~0ull - 3 };
     int ok = 1;
@@ -1304,6 +1336,7 @@ int main(int argc, char **argv) {
     test_local_sockets();
     test_inet_sockets();
     test_proc();
+    test_sound();
     test_threads();
     test_thread_signals();
     if (g_zerux) test_attack();

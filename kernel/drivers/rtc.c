@@ -6,6 +6,8 @@
 
 #include "klog.h"
 #include "rtc.h"
+#include "boot_cfg.h"
+#include <stddef.h>
 #include "ports.h"
 #include "serial.h"
 
@@ -95,4 +97,21 @@ void rtc_read_time(rtc_time_t *time) {
     } else {
         time->year += (time->year > 69) ? 1900 : 2000; /* simple heuristics */
     }
+}
+
+uint32_t rtc_to_unix(const rtc_time_t *t, const char *zone) {
+    if (t->year < 1980 || t->year > 2105 || t->month < 1 || t->month > 12 || t->day < 1 || t->day > 31) return 1600000000u;
+    uint32_t y = t->year - (t->month <= 2), m = (t->month + 9u) % 12u;                 /* yıl marttan başlar: artık gün sonda */
+    uint32_t days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + t->day - 1 - 719468u;
+    int min = 0, west = zone && *zone == '-';
+    if (west) zone++;
+    for (; zone && *zone >= '0' && *zone <= '9' && min < 1000; zone++) min = min * 10 + (*zone - '0');
+    if (min > 14 * 60) min = 0;
+    return days * 86400u + t->hour * 3600u + t->minute * 60u + t->second - (uint32_t)(west ? -min : min) * 60u;
+}
+
+uint32_t rtc_unix_time(void) {
+    rtc_time_t t;
+    rtc_read_time(&t);
+    return rtc_to_unix(&t, boot_cfg_get("rtc_zone", NULL));
 }

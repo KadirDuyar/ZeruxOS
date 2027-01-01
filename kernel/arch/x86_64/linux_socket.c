@@ -538,7 +538,7 @@ static intptr_t get_option(uintptr_t fd, uint32_t level, uint32_t name, uintptr_
     else switch (name) {
         case 3:  v[0] = s.type; break;
         case 4:  v[0] = s.id < 0 ? unix_error(s.kfd) : inet_failed(&s, 0); if (v[0] < 0) v[0] = -v[0]; break;
-        case 7: case 8: v[0] = s.id < 0 ? (int32_t)UNIX_BUF : TCP_RX_BUF_SIZE; break;
+        case 7: case 8: v[0] = s.id < 0 ? (int32_t)UNIX_BUF : name == 8 ? (int32_t)tcp_rx_size() : TCP_TX_BUF_SIZE; break;
         case 16: if (s.id >= 0) return -ZX_ENOPROTOOPT; v[0] = unix_pass_cred(s.kfd, -1); break;
         case 17: {
             unix_cred_t c;

@@ -602,7 +602,7 @@ def main():
     debug = os.path.join(build, "test-net-debug.log")
     qemu = subprocess.Popen([
         os.environ.get("ZERUX_QEMU", "qemu-system-i386"), "-drive", f"format=raw,file={image}", "-m", mem, "-smp", "2", "-no-reboot",
-        "-display", "none", "-monitor", "none", "-device", "VGA,vgamem_mb=16",
+        "-display", "none", "-monitor", "none", "-device", "VGA,vgamem_mb=16,xres=1024,yres=768",
         "-serial", f"file:{serial}", "-debugcon", f"file:{debug}", "-netdev", f"user,id=n1{fwd}", "-device", "rtl8139,netdev=n1"],
         stdin=subprocess.DEVNULL)
     try:

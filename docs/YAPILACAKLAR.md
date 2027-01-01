@@ -1532,13 +1532,14 @@ ve hoparlör takılı göründü, dil değişimi, uzaktan telnet ve FTP karşıl
 
 Açılış her zaman 1024x768 (4:3) ister; H55'in monitörü (BenQ G922HDAL) geniş ekran. Görüntü bu yüzden esner ya da kenarda boşluk kalır.
 
-- [ ] ★★★ 1. Açılışta monitörün kendi çözünürlüğünü (EDID, VBE 4F15h) öğren, BIOS'un kip listesinde varsa onu seç; yoksa en yakın geniş kip, o da yoksa 1024x768.
+- [x] ★★★ 1. Açılışta monitörün kendi çözünürlüğünü (EDID, VBE 4F15h) öğren, BIOS'un kip listesinde varsa onu seç; yoksa en yakın geniş kip, o da yoksa 1024x768.
   Bulunan kipler loga yazılır. `boot.cfg` ile elle seçim ve açılmayan kipten geri dönüş
+  _(2027-01-01: yazıldı; QEMU'da 1280x800, 1366x768 monitörde 1280x768, 1920x1080. Açılmayan kipte 1024x768'e döner. H55'te denendi: monitör 1366x768 dedi ama BIOS yalnız 640x480, 800x600, 1024x768, 1280x1024, 1600x1200, 1920x1440 sunuyor; ekran 1024x768 kaldı -> 5. madde gerekli. Kalan: elle seçim)_
 - [ ] ★★ 2. Ayarlar > Ekran: çözünürlük seçimi (yeniden başlatınca geçerli)
 - [x] ★★ 3. Ekran görüntüsü: PrtSc tüm ekran, Alt+PrtSc etkin pencere; PNG olarak kullanıcının Resimler klasörüne. Yalnızca oturumdaki masaüstü alabilir,
   parola ekranında kapalı
 - [ ] ★★ 4. Görünüm: kenarı yumuşatılmış yazı tipi, düz başlık çubuğu, yuvarlak köşe, yumuşak gölge, ortak boşluk ölçüleri (tema dosyasından)
-- [ ] ★ 5. BIOS geniş kipi sunmuyorsa: Intel HD Graphics (8086:0042) için kendi kip sürücümüz. Zor; ancak 1. madde yetmezse
+- [ ] ★★★ 5. BIOS geniş kipi sunmuyorsa (H55'te sunmuyor): Intel HD Graphics (8086:0042) için kendi kip sürücümüz. Zor; ancak 1. madde yetmezse
 
 ## 47. Liste denetimi ve küçük işler (2026-12-27)
 
@@ -1780,7 +1781,13 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
       düzeltme yazıldı: `vfs_node_held`; `linuxtest` "cok acik dosya varken" sınar, tam test geçti: 64-bit 1157, 32-bit 1131, ağ 121, ext2 99 ve 92)_
 - [x] `make test-ext2` linuxtest'i yazılabilir Linux bölümünde de koşar (`EXT2=linux`) _(2027-01-01; klasör, bağ, kilit ve çok dosya denemeleri `make test`te bölüm olmadığından atlanıyordu)_
 - [x] Linux programlarının tarihi saat yongasının gerisinde kalmaz _(2027-01-01; test makinesinde bir dakikadan kısa sürede 3 saniye geri kalıyordu)_
-- [ ] Kaçan zamanlayıcı vuruşları telafi edilsin: kesmeler uzun süre kapalı kalınca açılıştan beri geçen süre (bekleme, zaman aşımı) yine geri kalır
+- [x] Kaçan zamanlayıcı vuruşları telafi edilsin: kesmeler uzun süre kapalı kalınca açılıştan beri geçen süre (bekleme, zaman aşımı) yine geri kalır _(2027-01-01; her vuruşun anı PIT sayacından ve TSC'den bulunur, eksikler eklenir. Eski kod zorlama testinde 1183 ms'nin 399'unu sayıyordu; ilk sürüm TSC hızını ilk vuruşlardan tahmin ediyordu, saat bir açılışta 25 kat hızlı gitti; artık hız PIT'ten ölçülüyor. Yük altında 12/12, tam test geçti. H55'te 106 sn'de fark yarım saniyenin altında)_
+- [ ] Linux programlarının saati H55'te 3 saat ileri: saat yongası yerel saati tutuyor, biz UTC sayıyoruz. ZeruX'un kendi saati yongayı olduğu gibi gösterdiğinden QEMU'da (UTC) 3 saat geri
+      _(2027-01-01: `boot.cfg` `rtc_zone=180` yazıldı, H55'te saat doğru. Kalan: Ayarlar'dan seçim, ağdan saat (SNTP), QEMU'da ZeruX'un kendi saati)_
+- [x] ★★★ İnternet yavaştı: H55 aynı hattan 0,76 MB/sn, Kali 3,9 MB/sn _(2027-01-01: TCP alış tamponu 8 KB'tı, hız = tampon / gecikme. Artık 256 KB (az RAM'de 64 KB) ve pencere ölçeği;
+      SYN'de MSS bildiriliyor (yoktu, paketler 536 bayttı); RTL8168 alış kuyruğu 256, çekirdeğinki 512 paket. H55'te 0,76 -> 2,2 MB/sn, aynı anda Kali 3,7; Firefox açıkken ölçüldü, düşen paket yok)_
+- [ ] ★★ Yükleme (gönderme) hızı: gönderme tamponu hâlâ 8 KB, parça 1024 bayt
+- [ ] ★ TCP: SACK yok; kayıplı hatta (Wi-Fi) hız düşer
 - [ ] ★★★ Linux programlarına gerçek terminal (pty): `bash` betikleri gerçek Linux'la aynı sonucu veriyor, ama etkileşimli kullanımda iş denetimi, ok tuşları ve
       Tab yok, yazılan satır iki kez görünüyor, Ctrl+C içindeki komutu değil `bash`'in kendisini kapatıyor
 - [ ] ★★ İşlem başına işlemci süresi tutulmuyor: `getrusage` bu yüzden yok, `wait4` sıfır bildiriyor

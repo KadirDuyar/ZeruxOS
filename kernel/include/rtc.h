@@ -23,4 +23,9 @@ typedef struct {
 
 void rtc_read_time(rtc_time_t *time);
 
+/* 1970'ten beri UTC saniye. Yonga yerel saati tutuyorsa (Windows'lu bilgisayarlar) boot.cfg'ye rtc_zone=DAKIKA yazılır:
+ * Türkiye'de rtc_zone=180, batıda eksi. Yonga ayarsızsa 2020-09 */
+uint32_t rtc_unix_time(void);
+uint32_t rtc_to_unix(const rtc_time_t *t, const char *zone);      /* zone NULL: yonga UTC */
+
 #endif /* RTC_H */

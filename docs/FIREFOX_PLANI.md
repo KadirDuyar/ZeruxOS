@@ -210,6 +210,11 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 ### Aşama 9 — Ses
 - [x] **Önce ALC662'den ses gelmeli** (YAPILACAKLAR 45) _(H55'te 2026-12-29 ses duyuldu)_
 - [ ] PulseAudio + `module-pipe-sink` → ZeruX PCM aygıtı; ek sürücü yazılmaz (ölçülmedi)
+- [x] ★★★ Onun yerine daha kısa yol: Linux tarafına `/dev/dsp` (OSS) → var olan `pcm_open()`; köke ALSA'nın hazır `oss` eklentisi ve `asound.conf`. PulseAudio gerekmez
+      _(2027-01-01, H55: YouTube açıldı, video oynadı, ses yok: `OpenCubeb() failed to init cubeb`, çünkü Linux programlarına ses aygıtı sunulmuyor)_
+      _(2027-01-01: yazıldı; QEMU'da Firefox'un Web Audio sesi kayda geçti. 44100 Hz'i ALSA bu tampona uyduramıyordu, hızı ZeruX çeviriyor. Yavaş sanal makinede kesintili. H55'te YouTube HD video ve ses birlikte çalıştı)_
+- [x] Video kalitesi: YouTube düşük çözünürlük seçti. AV1 kapatıldı (i3-540'ta çözmesi pahalı, VP9 kalır). Kaliteyi elle yükseltince görüntü H55'te düzeldi, takılma internet hızındandı (YAPILACAKLAR); yeni sürümle H55'te HD video oynadı (2027-01-01)
+- [ ] ★★★ H55'te Firefox açıkken sistemde takılmalar var (2027-01-01, kullanıcı gördü; nerede olduğu ölçülmedi: çizim, çekirdek kilidi, fare)
 - **Bitti sayılır:** görüntü ve ses arasında 10 dakikada fark edilir kayma yok
 
 ### Aşama 10 — Hız ve güvenlik
