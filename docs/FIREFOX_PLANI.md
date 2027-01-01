@@ -159,9 +159,9 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - **Bitti sayılır:** 200 thread aynı sayacı mutex ile 10 milyon kez doğru artırıyor; 1 saatte kilitlenme yok _(ilki 2026-12-29'da sağlandı, `threadtest`; 1 saatlik deneme yapılmadı)_
 
 ### Aşama 4 — Diskte Linux ortamı
-- [ ] **ext2 okuma/yazma** (ayrı bölüm, 2 GB+). FAT32'de bağlantı, izin ve büyük/küçük harf ayrımı yok
-- [ ] Linux programları bu bölümü `/` görür; ZeruX dosyaları görünmez
-- [ ] `rename` üstüne yazma, ~~`ftruncate`, `pread/pwrite`~~ _(2026-12-29)_, `fcntl` kilitleri, `fsync`
+- [x] **ext2 okuma/yazma** (ayrı bölüm, 2 GB+). FAT32'de bağlantı, izin ve büyük/küçük harf ayrımı yok _(2027-01-01; tek dosya en çok 2 GB)_
+- [x] Linux programları bu bölümü `/` görür; ZeruX dosyaları görünmez _(2027-01-01)_
+- [ ] ~~`rename` üstüne yazma, `fsync`~~ _(2027-01-01)_, ~~`ftruncate`, `pread/pwrite`~~ _(2026-12-29)_, `fcntl` kilitleri
 - [ ] İmaj aracı: Kali'de `debootstrap` ile küçük bir kök klasör → `mke2fs -d` ile bölüm
 - [x] Program başına 1024 açık dosya _(2026-12-29; sistemde 2048, `system` dışındaki kullanıcı 1280)_
 - **Bitti sayılır:** Kali'deki `e2fsck` hata bulmuyor; SQLite aç/yaz/kapat testi ve ani kapanma testi geçiyor

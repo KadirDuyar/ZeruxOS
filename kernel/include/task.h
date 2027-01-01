@@ -93,6 +93,7 @@ typedef struct process {
 
     uint32_t            vfork_tid;          /* belleği babasından ödünç: execve'yi ya da çıkışı bekleyen thread; 0: kendi belleği */
     uint8_t             linux_abi;          /* Linux programı: çağrıları linux.c'ye gider, int 0x80 ona kapalıdır */
+    uint16_t            linux_umask;        /* Linux programının açtığı dosyalarda kapalı izinler */
     struct linux_signals *sig;              /* Linux programının sinyal işleyicileri (signal.c); ötekilerde NULL */
     uint32_t            caps;               /* ZX_CAP_* (bkz. security.h) */
     char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */

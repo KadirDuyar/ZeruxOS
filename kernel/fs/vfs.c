@@ -161,7 +161,39 @@ static int follow_link(vfs_node_t *link, const char *rest, char *buf) {
     return 0;
 }
 
-static vfs_node_t *walk(const char *path, int follow_last) {
+/* Bulunan yolun yazıldığı yer (vfs_real). Bağlama noktasının (root harf) üstüne çıkılmaz */
+typedef struct { char *s; uint32_t n, root; } real_t;
+
+static int real_add(real_t *p, const char *comp) {
+    if (comp[0] == '.' && !comp[1]) return 0;
+    if (comp[0] == '.' && comp[1] == '.' && !comp[2]) {
+        while (p->n > p->root && p->s[--p->n] != '/') ;
+        p->s[p->n] = '\0';
+        return 0;
+    }
+    uint32_t len = (uint32_t)kstrlen(comp);
+    if (p->n + 1 + len >= ZX_PATH_MAX) return -ZX_ENAMETOOLONG;
+    p->s[p->n++] = '/';
+    for (uint32_t i = 0; i < len; i++) p->s[p->n++] = comp[i];
+    p->s[p->n] = '\0';
+    return 0;
+}
+
+/* rest'in ilk adını comp'a alır. 0: bitti | 1 | -ENAMETOOLONG */
+static int next_name(const char **rest, char comp[VFS_MAX_NAME_LEN]) {
+    const char *p = *rest;
+    int i = 0;
+    while (*p == '/') p++;
+    while (*p && *p != '/' && i < VFS_MAX_NAME_LEN - 1) comp[i++] = *p++;
+    comp[i] = '\0';
+    if (*p && *p != '/') return -ZX_ENAMETOOLONG;
+    while (*p == '/') p++;
+    *rest = p;
+    return i > 0;
+}
+
+/* real: gezilen gerçek yol (bağsız); aranan yoksa kalan adlar olduğu gibi eklenir */
+static vfs_node_t *walk(const char *path, int follow_last, char *real) {
     vfs_set_lookup_error(-ZX_ENOENT);
     if (!path || path[0] != '/') return NULL;
 
@@ -188,29 +220,47 @@ static vfs_node_t *walk(const char *path, int follow_last) {
     vfs_node_t *root = curr;
     const char *rest = path + best_len;
     char comp[VFS_MAX_NAME_LEN], *buf = NULL;
-    for (int links = 0; curr; ) {
-        int i = 0;
-        while (*rest == '/') rest++;
-        if (!*rest) break;
-        while (*rest && *rest != '/' && i < VFS_MAX_NAME_LEN - 1) comp[i++] = *rest++;
-        comp[i] = '\0';
-        if (*rest && *rest != '/') { vfs_set_lookup_error(-ZX_ENAMETOOLONG); curr = NULL; break; }
-        while (*rest == '/') rest++;
-
+    real_t out = { real, 0, 0 };
+    if (real) {
+        for (uint32_t i = 0; i < best_len; i++) real[out.n++] = path[i];
+        if (best_len == 1) out.n = 0;
+        real[out.n] = '\0';
+        out.root = out.n;
+    }
+    int r = curr ? 0 : -ZX_ENOENT;
+    for (int links = 0; r == 0 && (r = next_name(&rest, comp)) > 0; ) {
         vfs_node_t *dir = curr;
+        uint32_t before = out.n;
         curr = dir->ops && dir->ops->finddir ? dir->ops->finddir(dir, comp) : NULL;
-        if (!curr || vfs_node_type(curr) != VFS_SYMLINK || (!*rest && !follow_last)) continue;
-        int r = ++links > LINKS_MAX ? -ZX_ELOOP : buf || (buf = kmalloc(2 * LINK_MAX)) ? follow_link(curr, rest, buf) : -ZX_ENOMEM;
-        if (r < 0) { vfs_set_lookup_error(r); curr = NULL; break; }
+        r = real ? real_add(&out, comp) : 0;
+        if (!curr) { if (r == 0) r = vfs_lookup_error(); break; }
+        if (r < 0 || vfs_node_type(curr) != VFS_SYMLINK || (!*rest && !follow_last)) continue;
+        r = ++links > LINKS_MAX ? -ZX_ELOOP : buf || (buf = kmalloc(2 * LINK_MAX)) ? follow_link(curr, rest, buf) : -ZX_ENOMEM;
+        if (r < 0) break;
         rest = buf;
         curr = buf[0] == '/' ? root : dir;
+        if (real) { out.n = buf[0] == '/' ? out.root : before; real[out.n] = '\0'; }
     }
+    if (r == -ZX_ENOENT && real && root) {
+        int more;
+        while ((more = next_name(&rest, comp)) > 0 && (more = real_add(&out, comp)) == 0) ;
+        if (more < 0) r = more;
+    }
+    if (real && !out.n) { real[0] = '/'; real[1] = '\0'; }
     if (buf) kfree(buf);
-    return curr;
+    vfs_set_lookup_error(r < 0 ? r : 0);
+    return r < 0 ? NULL : curr;
 }
 
-vfs_node_t *vfs_lookup(const char *path)      { return walk(path, 1); }
-vfs_node_t *vfs_lookup_link(const char *path) { return walk(path, 0); }
+vfs_node_t *vfs_lookup(const char *path)      { return walk(path, 1, NULL); }
+vfs_node_t *vfs_lookup_link(const char *path) { return walk(path, 0, NULL); }
+
+int vfs_real(const char *path, int follow_last, char out[ZX_PATH_MAX]) {
+    uint32_t i = 0;
+    for (; path[i] && i < ZX_PATH_MAX - 1; i++) out[i] = path[i];          /* hiçbir şey bağlı değilse */
+    out[i] = '\0';
+    return walk(path, follow_last, out) ? 0 : vfs_lookup_error();
+}
 
 /* =============================================================================
  * vfs_open(), vfs_read(), vfs_write(), vfs_close() API'leri

@@ -96,6 +96,8 @@ int         vfs_register_mount(const char *path, vfs_node_t *root_node);
 void        vfs_unregister_mount(const vfs_node_t *root_node);
 vfs_node_t* vfs_lookup(const char *path);             /* sembolik bağları izler; mutlak hedef, bağın biriminin kökünden başlar */
 vfs_node_t* vfs_lookup_link(const char *path);        /* son bileşen bağsa bağın kendisi (lstat, readlink) */
+/* Yolun bağsız hâli. 0 | -ENOENT (out yine tamdır: açılacak ya da bulunamayan dosyanın gerçek yolu) | -errno */
+int  vfs_real(const char *path, int follow_last, char out[256]);
 int  vfs_lookup_error(void);                 /* bu görevin son vfs_lookup'ı NULL döndüyse nedeni: -ZX_ENOENT, -ZX_EIO */
 void vfs_set_lookup_error(int err);          /* dosya sistemi finddir'inden */
 int32_t     vfs_alloc_fd(vfs_node_t *node, uint32_t flags);

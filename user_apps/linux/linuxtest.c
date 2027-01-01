@@ -29,6 +29,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/time.h>
@@ -608,6 +609,73 @@ static void test_folders(void) {
     check(error_of(open("/bin/linuxtest.yeni", O_CREAT | O_WRONLY, 0755)) == EACCES, "program klasorune yazilamaz");
 }
 
+/* ── Bağlar, izinler, zamanlar (ext2) ──────────────────────────────────── */
+
+static int content_is(const char *path, const char *want) {
+    char b[64];
+    int fd = open(path, O_RDONLY);
+    ssize_t n = fd < 0 ? -1 : read(fd, b, sizeof(b));
+    if (fd >= 0) close(fd);
+    return n == (ssize_t)strlen(want) && !memcmp(b, want, (size_t)n);
+}
+
+static int put_file(const char *path, const char *text, int mode) {
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, mode);
+    return fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text) && !close(fd);
+}
+
+static void test_links(void) {
+    static const char D[] = "/tmp/linuxtest.b";
+    char text[256];
+    struct stat st, st2;
+    if (mkdir(D, 0755) || chdir(D)) return;
+    int ok = put_file("asil", "icerik", 0644) && !symlink("asil", "bag") && !mkdir("alt", 0755) && !symlink("/tmp/linuxtest.b/alt", "klasor") && put_file("klasor/ic", "ic", 0644);
+    ok = ok && content_is("bag", "icerik") && content_is("alt/ic", "ic") && readlink("bag", text, sizeof(text)) == 4 && !memcmp(text, "asil", 4);
+    ok = ok && !lstat("bag", &st) && S_ISLNK(st.st_mode) && st.st_size == 4 && !stat("bag", &st) && S_ISREG(st.st_mode) && st.st_size == 6 && error_of(readlink("asil", text, 9)) == EINVAL;
+    check(ok, "sembolik bag: dosya, mutlak hedefli klasor, lstat, readlink");
+    ok = !chdir("klasor") && getcwd(text, sizeof(text)) && !strcmp(text, "/tmp/linuxtest.b/alt") && !chdir(D);
+    check(ok && realpath("klasor/../bag", text) && !strcmp(text, "/tmp/linuxtest.b/asil"), "bagli klasorde getcwd, realpath");
+
+    ok = error_of(open("bag", O_RDONLY | O_NOFOLLOW)) == ELOOP && !symlink("dongu2", "dongu1") && !symlink("dongu1", "dongu2") && error_of(open("dongu1", O_RDONLY)) == ELOOP;
+    ok = ok && !symlink("sonradan", "bos") && error_of(stat("bos", &st)) == ENOENT && error_of(open("bos", O_CREAT | O_EXCL | O_WRONLY, 0644)) == EEXIST;
+    ok = ok && put_file("bos", "yeni", 0644) && content_is("sonradan", "yeni") && error_of(symlink("x", "bag")) == EEXIST && error_of(mkdir("bag", 0755)) == EEXIST;
+    check(ok, "O_NOFOLLOW, dongu, hedefi olmayan bag");
+    ok = !link("asil", "ikiz") && !stat("asil", &st) && !stat("ikiz", &st2) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev && st.st_nlink == 2;
+    ok = ok && !unlink("asil") && content_is("ikiz", "icerik") && !stat("ikiz", &st) && st.st_nlink == 1 && error_of(open("bag", O_RDONLY)) == ENOENT && !unlink("bag");
+    check(ok, "ikinci ad (link): ayni inode, ilki silinince durur");
+    ok = !symlink("/dev/null", "cop") && !stat("cop", &st) && S_ISCHR(st.st_mode) && put_file("cop", "x", 0644) && !symlink("/proc/self/status", "durum") && !access("durum", R_OK);
+    check(ok && !unlink("cop") && !unlink("durum"), "diskteki bag /dev ve /proc'a gider");
+
+    mode_t old = umask(027);
+    ok = put_file("izin", "a", 0666) && !stat("izin", &st) && (st.st_mode & 0777) == 0640 && st.st_uid == getuid() && !mkdir("izinli", 0777) && !stat("izinli", &st) && (st.st_mode & 07777) == 0750;
+    ok = ok && umask(old) == 027 && !chmod("izin", 0400) && error_of(open("izin", O_WRONLY)) == EACCES && error_of(access("izin", W_OK)) == EACCES && !access("izin", R_OK) && error_of(access("izin", X_OK)) == EACCES;
+    int fd = open("izin", O_RDONLY);
+    ok = ok && !fchmod(fd, 0) && error_of(open("izin", O_RDONLY)) == EACCES && !chmod("izin", 0600) && !fchown(fd, getuid(), (gid_t)-1) && error_of(chown("izin", 0, 0)) == EPERM;
+    close(fd);
+    check(ok, "umask, chmod, fchmod, access, chown");
+    ok = !chmod("izinli", 0500) && !put_file("izinli/x", "x", 0644) && errno == EACCES && error_of(mkdir("izinli/y", 0755)) == EACCES && !chmod("izinli", 0700) && put_file("izinli/x", "x", 0644) && !unlink("izinli/x");
+    check(ok, "yazilamaz klasorde dosya acilmaz");
+
+    struct timespec ts[2] = { { 1000000000, 0 }, { 0, UTIME_OMIT } };
+    time_t t = time(NULL);
+    ok = !stat("izin", &st) && st.st_mtime >= t - 60 && st.st_mtime <= t + 2 && !utimensat(AT_FDCWD, "izin", ts, 0) && !stat("izin", &st2) && st2.st_atime == 1000000000 && st2.st_mtime == st.st_mtime;
+    struct statx x;
+    ok = ok && !statx(AT_FDCWD, "izin", 0, STATX_BASIC_STATS, &x) && x.stx_size == 1 && x.stx_atime.tv_sec == 1000000000 && (x.stx_mode & 0777) == 0600 && x.stx_ino == st.st_ino;
+    check(ok, "zamanlar: stat, utimensat, statx");
+    struct statfs fs;
+    check(!statfs(".", &fs) && fs.f_bsize >= 1024 && fs.f_blocks > fs.f_bfree && fs.f_bfree > 0 && fs.f_namelen > 100 && !truncate("izin", 5000) && !stat("izin", &st) && st.st_size == 5000, "statfs ve truncate");
+
+    if (g_zerux) {                                           /* Linux'ta kullanıcının kendi dosyaları olabilir */
+        ok = !symlink("/bin", "kacis") && error_of(open("kacis/yeni", O_CREAT | O_WRONLY, 0755)) == EACCES && error_of(open("kacis/linuxtest", O_WRONLY)) == EACCES && error_of(unlink("kacis/linuxtest")) == EACCES;
+        ok = ok && error_of(link("/bin/linuxtest", "calinti")) == EACCES && error_of(chmod("kacis/linuxtest", 0777)) == EACCES && !symlink("../../../../../../disk/fat0", "disari") && error_of(stat("disari/cfg", &st)) == ENOENT;
+        check(ok && !unlink("kacis") && !unlink("disari"), "bag yazma sinirini ve /linux'u asamaz");
+    }
+    const char *names[] = { "klasor/ic", "klasor", "dongu1", "dongu2", "bos", "sonradan", "ikiz", "izin" };
+    ok = 1;
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) ok &= !unlink(names[i]);
+    check(ok && !rmdir("alt") && !rmdir("izinli") && !chdir("/") && !rmdir(D), "baglarin kendisi silinir, klasor bos kalir");
+}
+
 /* ── Soketler ───────────────────────────────────────────────────────────── */
 
 static int send_fd(int s, int fd, const char *text) {
@@ -943,6 +1011,7 @@ int main(int argc, char **argv) {
     test_signals();
     test_waiting();
     test_folders();
+    test_links();
     test_local_sockets();
     test_inet_sockets();
     test_proc();

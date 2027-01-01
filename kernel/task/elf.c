@@ -415,6 +415,7 @@ int elf_execve(const char *path, const char *const *argv, const char *const *env
     for (; bn[i] && i < TASK_NAME_MAX_LEN - 1; i++) t->name[i] = bn[i];
     t->name[i] = '\0';
     sec_set_identity(t, abs, t);
+    if (!t->proc->linux_abi) t->proc->linux_umask = 022;
     t->proc->linux_abi = img.linux_abi;
     if (img.linux_abi) {
         t->proc->caps = 0;

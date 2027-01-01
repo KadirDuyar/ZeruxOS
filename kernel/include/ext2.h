@@ -20,6 +20,8 @@ int      ext2_mount(const char *path, struct blk_dev *dev, uint32_t start, uint3
 int      ext2_unmount(const char *path, int force);
 /* Biriken yazmaları indirir (saniyede bir). closing: makine kapanıyor, birim "temiz" bırakılır */
 void     ext2_sync_all(int closing);
+typedef struct { uint32_t block_size, blocks, free_blocks, inodes, free_inodes; int read_only; } ext2_usage_t;
+int      ext2_usage(const char *path, ext2_usage_t *out);    /* 0 | -EINVAL (bağlı değil) */
 uint32_t ext2_size_mb(const char *path, int *read_only);     /* 0 = bağlı değil; read_only NULL olabilir */
 
 int      ext2_lock_held_by(const struct task *t);

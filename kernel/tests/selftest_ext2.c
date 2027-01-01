@@ -196,6 +196,13 @@ static void test_names(chk_t check, uint8_t *tmp) {
     check(ok, "readlink");
     ok = vfs_symlink("dongu2", DIR "/dongu1") == 0 && vfs_symlink("dongu1", DIR "/dongu2") == 0 && !vfs_lookup(DIR "/dongu1") && vfs_lookup_error() == -ZX_ELOOP;
     check(ok && vfs_symlink("../../../user", DIR "/kacak") == 0 && !vfs_lookup(DIR "/kacak"), "dongulu bag ELOOP, bag birimin disina cikamaz");
+    static char real[ZX_PATH_MAX];
+    ok = vfs_real(DIR "/kisa", 1, real) == 0 && !kstrcmp(real, DIR "/ad") && vfs_real(DIR "/kisa", 0, real) == 0 && !kstrcmp(real, DIR "/kisa") &&
+         vfs_real(DIR "/mutlak", 1, real) == 0 && !kstrcmp(real, DIR "/ad");
+    check(ok, "gercek yol: bagli ve bagsiz");
+    ok = vfs_real(DIR "/kacak/x", 1, real) == -ZX_ENOENT && !kstrcmp(real, DIR "/user/x") && vfs_real(DIR "/yok/../ad", 1, real) == -ZX_ENOENT &&
+         vfs_real(DIR "/dongu1", 1, real) == -ZX_ELOOP;
+    check(ok, "gercek yol: olmayan dosyanin yeri, bag birimin ustune cikaramaz");
     ok = vfs_link(DIR "/ad", DIR "/es") == 0 && links(DIR "/ad") == 2 && vfs_unlink(DIR "/ad") == 0 && holds(DIR "/es", "1", 1, tmp) && links(DIR "/es") == 1;
     check(ok && vfs_link("/user", DIR "/u") == -ZX_EXDEV && vfs_link(DIR, DIR "/u") == -ZX_EPERM, "sabit bag: bir ad silinince oteki durur");
 

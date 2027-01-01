@@ -550,7 +550,7 @@ int user_process_create(const program_t *img, const char *path, const task_args_
     t->time_slice = 2;
     t->is_user = 1;
     sec_set_identity(t, path, parent);
-    if (img->linux_abi) { p->linux_abi = 1; p->caps = 0; }
+    if (img->linux_abi) { p->linux_abi = 1; p->linux_umask = 022; p->caps = 0; }
     if (img->linux_abi && linux_signals_new(p, NULL) < 0) { kstack_free(t->kernel_stack); proc_free(p); kfree(t); return -ZX_ENOMEM; }
     if (kstrcmp(p->user, KENV_USER) && task_count_user(p->user, 0) >= g_user_procs_max) {
         kdbg("proc", "'%s': user '%s' already has %u processes", t->name, p->user, g_user_procs_max);
@@ -668,6 +668,7 @@ static int clone_process(task_t *t, const task_t *me, const task_clone_t *c) {
     p->heap_start = from->heap_start;
     p->heap_end   = from->heap_end;
     p->linux_abi  = 1;
+    p->linux_umask = from->linux_umask;
     p->shares     = from->shares;
     kstrncpy(p->cwd, from->cwd, sizeof(p->cwd));
     kstrncpy(p->app, from->app, sizeof(p->app));

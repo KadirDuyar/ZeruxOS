@@ -1737,7 +1737,7 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
 - [x] ★★ Bekleme: `poll`, `ppoll`, `select`, `pselect6`, `epoll`, `eventfd`, `memfd_create`
 - [x] ★ `poll` ve `epoll` beklemesi istenenden 10 ms'ye kadar erken bitebiliyordu; ZeruX programlarında da düzeldi
 - [x] `linuxtest`: aynı program hem gerçek Linux'ta hem ZeruX'ta koşar, sonuçlar karşılaştırılır
-- [ ] ★★★ ext2 bölümü (`/linux`) _(ayrı dalda yazılıyor)_
+- [x] ★★★ ext2 bölümü (`/linux`) _(2027-01-01: dal birleşti; dosya önbelleğine ve Linux çağrılarına bağlandı. `make LINUX_ROOT=klasor`, `make test-ext2`)_
 - [x] ★★★ Yerel soketler ve açık dosya aktarma _(2027-01-01: dal birleşti, `linux_socket.c` ile Linux programlarına açıldı; iki işlem soketten
       geçen `memfd` ile aynı belleği kullanıyor)_
 - [x] ★★ Linux programları için `/proc` ve `/dev` _(2027-01-01: dal birleşti ve kapıya bağlandı; `/proc/self/maps`, `/proc/self/fd`, `/dev/shm` çalışıyor)_
@@ -1750,7 +1750,15 @@ Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte v
       yanıt veriyor. Yalnızca ext2 bölümünde)_
 - [ ] ★★ Önbellekten kalan: hiçbir program eşlemiyorken sayfalar hemen bırakılıyor, sonraki açılış diskten okur. RAM dolunca eşli duran
       sayfalar geri alınmıyor. Programın kendisi ve `ld.so` hâlâ baştan okunuyor. `MAP_SHARED` dosya eşlemesi yalnızca okunur
-- [ ] ★★ Yazma izni yola göre; ext2 birleşince sembolik bağla aşılamayacak biçimde dosyanın kendi iznine bağlanmalı
+- [x] ★★ Yazma izni yola göre; ext2 birleşince sembolik bağla aşılamayacak biçimde dosyanın kendi iznine bağlanmalı _(2027-01-01: yol önce bağsız
+      hâline çevrilir (`vfs_real`), sınır dosyanın gerçek yerine bakar; dosyanın sahip/izin alanlarına da uyulur)_
+- [x] ★★ Dosya çağrıları: `symlink` `link` `lstat` `readlink` `chmod` `chown` `umask` `utimensat` `statx` `statfs` `truncate` `time` _(2027-01-01:
+      `linuxtest` gerçek Linux'ta ve ZeruX'ta aynı sonucu verdi)_
+- [ ] ★★ ext2'den kalan: yazma yavaş (QEMU'da 70 MB ~95 sn), journal yok (ani kesintiden sonra `e2fsck` gerekir), dosya en çok 2 GB, kilit yok
+      (`F_SETLK`, `flock`), değiştirilebilir ortak dosya eşlemesi yok. H55'te denenmedi
+- [ ] ★ ZeruX'tan başlatılan Linux programına ZeruX'un `PATH`'i geçiyor: `bash` `/bin`'deki komutları bulamıyor, şimdilik elle `PATH=/bin` gerekiyor
+- [ ] ★ İzinden kalan: yol çözülürken aradaki klasörlerin `x` izni ve `/tmp`'nin yapışkan biti denetlenmez; yol çözüldükten sonra başka program
+      aradaki klasörü bağla değiştirirse sınır aşılabilir (ikisi de `/linux` içinde kalır)
 - [x] ★ Açık klasöre göre yollar (`openat(fd, ...)`, `fchdir`) ve `#!` betikleri _(2027-01-01: `linuxtest` gerçek Linux'ta ve ZeruX'ta aynı sonucu verdi)_
 - [ ] ★ Listelenirken silinen klasörde girdi atlanabilir; açık klasörün adı değişirse ona göre yollar eskisini gösterir
 - [x] ★★ TCP/UDP soket çağrılarının Linux karşılıkları _(2027-01-01: `linux_socket.c`; `sendmmsg`, `FIONREAD`, `MSG_PEEK`, beklemesiz bağlanma)_

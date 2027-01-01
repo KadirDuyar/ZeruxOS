@@ -1245,6 +1245,13 @@ void ext2_sync_all(int closing) {
     }
 }
 
+int ext2_usage(const char *path, ext2_usage_t *out) {
+    const vol_t *v = volume_at(path);
+    if (!v) return -ZX_EINVAL;
+    *out = (ext2_usage_t){ v->bs, v->blocks, v->free_blocks, v->inodes, v->free_inodes, v->read_only };
+    return 0;
+}
+
 uint32_t ext2_size_mb(const char *path, int *read_only) {
     const vol_t *v = volume_at(path);
     if (v && read_only) *read_only = v->read_only;
