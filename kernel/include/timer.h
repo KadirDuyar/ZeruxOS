@@ -31,6 +31,7 @@ void     timer_increment_tick(void);
 uint32_t timer_get_ticks(void);
 uint32_t timer_get_uptime_ms(void);
 uint64_t timer_get_ns(void);
+uint32_t timer_left_ms(uint64_t since, uint32_t ms);      /* süreli bekleme döngüleri: erken bitmez */
 void     timer_sleep_ms(uint32_t ms);
 
 #endif /* TIMER_H */

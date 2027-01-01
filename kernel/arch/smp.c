@@ -6,6 +6,7 @@
  * çekirdekler arası kesme (IPI) için kullanılır.
  * cfg/boot.cfg içinde "smp=0" diğer çekirdekleri uyutur (sorun ararken).
  */
+#include "linux.h"
 #include "smp.h"
 #include "tss.h"
 #include "acpi.h"
@@ -319,7 +320,7 @@ void smp_collect(void) {
 }
 
 static int shareable(const task_t *t) {
-    return t->in_user && t->state == TASK_STATE_READY && !t->proc->exiting && t != task_get_current();
+    return t->in_user && t->state == TASK_STATE_READY && !t->proc->exiting && !linux_signal_pending(t) && t != task_get_current();
 }
 
 /* En uzun bekleyen */

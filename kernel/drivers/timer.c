@@ -57,6 +57,12 @@ uint64_t timer_get_ns(void) {
     return ns;
 }
 
+/* since anından beri ms dolduysa 0, yoksa kalan süreden uzun olmayan bir bekleme (en az 1). 64 bitlik bölme yok */
+uint32_t timer_left_ms(uint64_t since, uint32_t ms) {
+    uint64_t passed = timer_get_ns() - since, all = (uint64_t)ms * 1000000u;
+    return passed >= all ? 0 : (uint32_t)((all - passed) >> 20) + 1;
+}
+
 /* =============================================================================
  * timer_init() — PIT Donanımını Programla & IRQ0 Handler Kaydet
  * =============================================================================

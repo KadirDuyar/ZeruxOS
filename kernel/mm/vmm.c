@@ -9,6 +9,7 @@
 
 #include "klog.h"
 #include "vmm.h"
+#include "filemap.h"
 #include "pmm.h"
 #include "serial.h"
 #include "cpu.h"
@@ -139,12 +140,15 @@ uintptr_t vmm_get_physical_address(page_directory_t *pdir, uintptr_t virt_addr) 
  * vmm_user_range_ok() — Ring 3 işaretçi denetimi (tüm syscall'lar bunu kullanır)
  * =============================================================================
  */
+#define FORKED (VMM_FLAG_PRESENT | VMM_FLAG_USER | VMM_FLAG_LAZY)
+
 /* vmm_page() bitleri; yığının henüz dokunulmamış yeri de söz verilmiş sayılır */
 static uint32_t user_flags(page_directory_t *pdir, uintptr_t va) {
     uint32_t flags;
     vmm_page(pdir, va, &flags);
     if (!flags && va >= USER_STACK_LIMIT && va < USER_STACK_TOP)
         flags = VMM_FLAG_LAZY | VMM_FLAG_USER | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC;
+    if ((flags & FORKED) == FORKED) flags |= VMM_FLAG_WRITABLE;
     return flags;
 }
 
@@ -159,9 +163,15 @@ int vmm_user_range_ok(page_directory_t *pdir, uintptr_t addr, uintptr_t len, int
 
     uint32_t need = VMM_FLAG_USER | (write ? VMM_FLAG_WRITABLE : 0);
     uintptr_t last = (addr + len - 1) & ~(uintptr_t)0xFFF;
-    for (uintptr_t p = addr & ~(uintptr_t)0xFFF; p <= last; p += VMM_PAGE_SIZE) {
+    int slept = 0;
+    for (uintptr_t p = addr & ~(uintptr_t)0xFFF; p <= last || slept; p += VMM_PAGE_SIZE) {
+        if (p > last) { p = (addr & ~(uintptr_t)0xFFF) - VMM_PAGE_SIZE; slept = 0; continue; }      /* dosya okunurken öncekiler değişmiş olabilir */
         uint32_t have = user_flags(pdir, p);
-        if ((have & need) != need || !(have & (VMM_FLAG_PRESENT | VMM_FLAG_LAZY))) return 0;
+        if ((have & need) != need || !(have & (VMM_FLAG_PRESENT | VMM_FLAG_LAZY | VMM_FLAG_FILE))) return 0;
+        if (ARCH_LINUX && (have & VMM_FLAG_FILE)) {                      /* kernel dokunmadan önce gelsin */
+            if (filemap_fault(pdir, p) <= 0) return 0;
+            slept = 1;
+        }
     }
     return 1;
 }
@@ -186,18 +196,35 @@ static void *zero_frame(void) {
     return p;
 }
 
-void *vmm_new_user_frame(void) { return vmm_pages_available() > VMM_USER_RESERVE ? zero_frame() : NULL; }
+void *vmm_new_user_frame(void) {
+    return vmm_pages_available() > VMM_USER_RESERVE || (filemap_reclaim() && vmm_pages_available() > VMM_USER_RESERVE) ? zero_frame() : NULL;
+}
 
 int vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr) {
     if (!pdir || !user_space(virt_addr, 1)) return 0;
     uint32_t flags = user_flags(pdir, virt_addr);
     if ((flags & (VMM_FLAG_LAZY | VMM_FLAG_PRESENT)) != VMM_FLAG_LAZY) return 0;
     /* Yığının 8 MB'ı hesaba yazılmaz: başkasına söz verilen bellekten alınamaz */
-    void *frame = virt_addr >= USER_STACK_LIMIT && virt_addr < USER_STACK_TOP ? vmm_new_user_frame() : zero_frame();
+    void *frame = (flags & VMM_FLAG_UNCOUNTED) || (virt_addr >= USER_STACK_LIMIT && virt_addr < USER_STACK_TOP) ? vmm_new_user_frame() : zero_frame();
     if (!frame) return -1;
     if (vmm_map_page(pdir, virt_addr & ~(uintptr_t)0xFFF, (uintptr_t)frame, (flags & ~(uint32_t)VMM_FLAG_LAZY) | VMM_FLAG_PRESENT) == 0) return 1;
     pmm_free_block(frame);
     return -1;
+}
+
+int vmm_unshare(page_directory_t *pdir, uintptr_t virt_addr) {
+    uint32_t flags, fl = irq_save();
+    int r = 0;
+    uintptr_t phys = pdir && user_space(virt_addr, 1) ? vmm_page(pdir, virt_addr, &flags) : 0;
+    if (phys && (flags & (VMM_FLAG_USER | VMM_FLAG_WRITABLE)) == (VMM_FLAG_USER | VMM_FLAG_WRITABLE)) r = 1;   /* bu arada başka bir thread açtı */
+    else if (phys && (flags & FORKED) == FORKED) {
+        uint32_t *copy = pmm_block_shared((void *)phys) ? pmm_alloc_block() : (uint32_t *)phys;
+        if (copy && copy != (uint32_t *)phys) for (uint32_t i = 0; i < VMM_PAGE_SIZE / 4; i++) copy[i] = ((const uint32_t *)phys)[i];
+        r = copy && vmm_map_page(pdir, virt_addr & ~(uintptr_t)0xFFF, (uintptr_t)copy, (flags & ~(uint32_t)VMM_FLAG_LAZY) | VMM_FLAG_WRITABLE) == 0 ? 1 : -1;
+        if (r > 0 && copy != (uint32_t *)phys) pmm_free_block((void *)phys);          /* ortaklıktaki pay */
+    }
+    irq_restore(fl);
+    return r;
 }
 
 /* =============================================================================

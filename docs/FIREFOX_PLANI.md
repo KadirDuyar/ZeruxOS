@@ -135,7 +135,7 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 - [x] Adres tutan `uint32_t` → `uintptr_t` (önce 32 bitte, davranış değişmeden) _(2026-12-28)_
 - [x] `arch/x86` ve `arch/x86_64` ayrımı; uzun kip, 4 düzeyli sayfa tablosu, NX, 6 GB RAM _(2026-12-28; H55'te 2026-12-29 açıldı, 5879 MB)_
 - [ ] Kernel yüksek adreste; kullanıcıya 47 bitlik alan _(2026-12-28: heap ve yığınlar üst yarıda, programlar 512 GB'ın üstünde; kernel kodu hâlâ altta)_
-- [ ] `syscall`/`sysret` girişi (`STAR`, `LSTAR`, `SFMASK`), görev başına FS tabanı _(FS tabanı 2026-12-29; `syscall` girişi kaldı, bugün `int 0x80`)_
+- [x] `syscall`/`sysret` girişi (`STAR`, `LSTAR`, `SFMASK`), görev başına FS tabanı _(FS tabanı 2026-12-29; `syscall` girişi 2027-01-01, yalnızca Linux programları için. ZeruX programları `int 0x80` kullanır)_
 - [x] SSE açık, görev başına `FXSAVE`/`FXRSTOR`. i3-540'ta AVX yok, `XSAVE` gerekmez _(2026-12-28)_
 - [x] ZeruX programları da 64 bit derlenir; ikinci bir 32 bit uyum katmanı yazılmaz _(2026-12-28)_
 - **Bitti sayılır:** bütün testler 64 bitte geçiyor, 6 GB görünüyor, H55'te masaüstü açılıyor
@@ -143,17 +143,17 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 ### Aşama 2 — Bellek yöneticisi
 - [ ] İşlem başına bölge listesi: aralık, izin, kaynak (boş / dosya / paylaşımlı) — _aralık ve izin 2026-12-29'da bitti, dosyadan özel eşleme de (içerik baştan okunarak); paylaşımlı kaynak ve dokundukça okuma kaldı_
 - [x] Sayfa hatasında ayırma; `MAP_NORESERVE` ile büyük boş alan RAM harcamaz _(2026-12-29: 19 GB ayırmak 1 MB'tan az RAM harcıyor)_
-- [ ] `mmap` `munmap` `mprotect` `madvise` `brk`; bölge bölme ve birleştirme — _boş bellek için ilk üçü ve `madvise` 2026-12-29'da bitti; `brk` Aşama 6'da_
-- [ ] Dosya sayfa önbelleği: `libxul.so` bir kez okunur, işlemler paylaşır
-- [ ] Yazınca kopyala; `memfd` ve `MAP_SHARED` _(2026-12-29: RAM dosyasında `memfd` ve `MAP_SHARED` var; yazınca kopyala ve disk dosyası kaldı)_
+- [ ] `mmap` `munmap` `mprotect` `madvise` `brk`; bölge bölme ve birleştirme — _boş bellek için ilk üçü ve `madvise` 2026-12-29'da bitti; `brk` Aşama 6'da_ _(2027-01-01: Linux kapısında `brk` de var; dosya önbelleği ayrı madde)_
+- [x] Dosya sayfa önbelleği: `libxul.so` bir kez okunur, işlemler paylaşır _(2027-01-01: `filemap.c`, ext2 bölümünde; ayrıntı ve kalanı YAPILACAKLAR 52)_
+- [ ] Yazınca kopyala; `memfd` ve `MAP_SHARED` _(2026-12-29: RAM dosyasında `memfd` ve `MAP_SHARED` var; yazınca kopyala ve disk dosyası kaldı)_ _(2027-01-01: yazınca kopyala yapıldı, `fork` ile; disk dosyası kaldı)_
 - [ ] Bellek bitince suçlu programı kapatan kural (kernel ve masaüstü ayakta kalır)
 - **Bitti sayılır:** 19 GB ayıran program 1 MB'tan az RAM kullanıyor; 100.000 rastgele `mmap/munmap/mprotect` sonrası sızıntı 0 _(ikisi de 2026-12-29'da sağlandı, `systest`)_
 
 ### Aşama 3 — Thread, futex, sinyal, zaman
 - [x] Görev ve işlem ayrılır: thread'ler adres alanını, açık dosyaları ve sinyal tablosunu paylaşır _(2026-12-29: `process_t` ve `task_t`; sinyal tablosu sinyallerle gelecek)_
-- [ ] `clone`, `CLONE_SETTLS`, `CLONE_CHILD_CLEARTID`, `set_tid_address`; `fork` ve `vfork` _(2026-12-29: ilk üçünün işi ZeruX çağrısında var, Linux adı Aşama 6'da; `fork` yok)_
-- [ ] `futex` bekle/uyandır (bitset, süre sınırı, iki saat türü) _(2026-12-29: saat türü dışında hazır, süre 10 ms adımlı)_
-- [ ] Sinyaller: işleyici çerçevesi, `sigaltstack`, maske, `SIGSEGV`, `SIGCHLD`, `SIGPIPE`
+- [x] `clone`, `CLONE_SETTLS`, `CLONE_CHILD_CLEARTID`, `set_tid_address`; `fork` ve `vfork` _(2026-12-29: ilk üçünün işi ZeruX çağrısında var, Linux adı Aşama 6'da; `fork` yok)_ _(2027-01-01: hepsi var)_
+- [ ] `futex` bekle/uyandır (bitset, süre sınırı, iki saat türü) _(2026-12-29: saat türü dışında hazır, süre 10 ms adımlı)_ _(2027-01-01: Linux kapısında iki saat türü de var; süre hâlâ 10 ms adımlı)_
+- [x] Sinyaller: işleyici çerçevesi, `sigaltstack`, maske, `SIGSEGV`, `SIGCHLD`, `SIGPIPE` _(2027-01-01; durdurma sinyalleri ve işlem grupları yok)_
 - [ ] TSC tabanlı saat (bugün 10 ms); kısa beklemeler için uygun zamanlayıcı _(2026-12-29: saat yapıldı, `uptime_ns`; bekleme ve uyku hâlâ 10 ms adımlı)_
 - [ ] VFS kilitleri (YAPILACAKLAR 39): paylaşılan açık dosyada konum ve kapanış
 - **Bitti sayılır:** 200 thread aynı sayacı mutex ile 10 milyon kez doğru artırıyor; 1 saatte kilitlenme yok _(ilki 2026-12-29'da sağlandı, `threadtest`; 1 saatlik deneme yapılmadı)_
@@ -168,7 +168,7 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 
 ### Aşama 5 — Yerel soket ve yardımcı dosyalar
 - [ ] `AF_UNIX`: `STREAM`, `SEQPACKET`, `socketpair`, adlı soket, `SCM_RIGHTS`
-- [x] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine) _(2026-12-29)_
+- [x] `epoll` ve `eventfd` (olay kanalındaki bekleme kuyruğu üzerine) _(2026-12-29; Linux adlarıyla 2027-01-01)_
 - [x] Beklemeyen fd'ler: `fcntl` (`F_GETFL/SETFL/GETFD/SETFD/DUPFD`), `O_CLOEXEC`, `pipe2`, `accept4`, beklemeyen `connect`, `SO_ERROR` _(2026-12-29; kilitler ve diğer soket seçenekleri yok)_
 - [ ] Bölüm 2.4'teki `/proc` ve `/dev` dosyaları
 - [x] CSPRNG: `getrandom`, `/dev/urandom` (kesme zamanları + TSC; i3-540'ta `RDRAND` yok). **HTTPS bundan önce açılmaz**
@@ -181,7 +181,7 @@ Her aşamanın bitiş ölçütü bir testtir. Test geçmeden sonrakine geçilmez
 3. [ ] Dinamik glibc programı (`ld-linux-x86-64.so.2`)
 4. [ ] Dinamik `bash`, `python3` (thread ve sinyal için iyi sınav)
 5. [ ] `curl https://...` (DNS, TLS, sertifika)
-- [ ] `strace` benzeri kayıt: eksik çağrı loga adı ve programıyla bir kez yazılır
+- [x] `strace` benzeri kayıt: eksik çağrı loga bir kez yazılır _(2027-01-01: programın adı ve çağrının numarasıyla)_
 - **Bitti sayılır:** Python'un `threading`, `mmap`, `socket`, `subprocess` testleri geçiyor
 
 ### Aşama 7 — Ekran
@@ -318,7 +318,7 @@ Karar da yerinde: hazır paketi çalıştırmak, Firefox'u ZeruX için derlemekt
 
 **Aşama 5 ve 6'ya eklenecekler**
 
-- [ ] ★★★ **`auxv`.** glibc açılışta yığında `AT_PHDR`, `AT_BASE`, `AT_ENTRY`, `AT_PAGESZ`, `AT_RANDOM`, `AT_SECURE` ister; ZeruX yalnızca argc, argv, envp kurar.
+- [x] ★★★ _(2027-01-01; `AT_BASE` dinamik yükleyiciyle gelecek)_ **`auxv`.** glibc açılışta yığında `AT_PHDR`, `AT_BASE`, `AT_ENTRY`, `AT_PAGESZ`, `AT_RANDOM`, `AT_SECURE` ister; ZeruX yalnızca argc, argv, envp kurar.
       Eksikse ilk dinamik program açılmaz. `uname` da glibc'nin kabul edeceği bir sürüm döndürmeli
 - [ ] ★★ **Saat çok sık sorulur.** vDSO olmadan her `clock_gettime` bir sistem çağrısıdır; önce böyle, yavaşsa vDSO
 - [ ] ★★★ **Linux programının yetkisi.** ZeruX'ta izin program yoluna bağlı. Linux programları için: hiçbir `ZX_CAP_*` yok, ayrı kullanıcı, yalnızca

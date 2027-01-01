@@ -237,7 +237,7 @@ def build():
     if problems:
         sys.exit("HATA: arayuz metinleri (user_apps/include/lang.h):\n  " + "\n  ".join(problems))
     # Kaynağı silinmiş ya da adı değişmiş programın eski derlemesi imaja girmesin
-    source = lambda n: os.path.isfile(f"user_apps/bin/{n}.c") or glob.glob(f"user_apps/apps/{n}/*.c")
+    source = lambda n: os.path.isfile(f"user_apps/bin/{n}.c") or os.path.isfile(f"user_apps/linux/{n}.c") or glob.glob(f"user_apps/apps/{n}/*.c")
     elfs = [p for p in sorted(glob.glob("user_apps/bin/*.elf")) if source(os.path.basename(p)[:-4])]
     if not elfs:
         print("WARNING: user_apps/bin/ icinde .elf yok; once 'make -C user_apps' calismali")

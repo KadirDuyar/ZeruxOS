@@ -69,6 +69,7 @@ static const char * const exception_names[32] = {
 #include "smp.h"
 #include "irq.h"
 #include "fpu.h"
+#include "filemap.h"
 #include "vmm.h"
 #include "ports.h"
 #include "boot_cfg.h"
@@ -163,6 +164,7 @@ void kernel_panic(const char *reason, registers_t *regs) {
  *  - PID 0, makine denetimi, üst üste kurtarılamayan hata: kernel panic.
  */
 #include "fat32.h"
+#include "linux.h"
 
 void isr_handler(registers_t *regs) {
     if (!regs) return;
@@ -189,17 +191,27 @@ void isr_handler(registers_t *regs) {
 
     task_t *t = task_get_current();
     int user_mode = regs_from_user(regs);
+    uintptr_t fault_at = cpu_read_cr2();                 /* dosya sayfası beklenirken başkasının hatası bunu değiştirir */
 
     /* Programa söz verilmiş sayfaya ilk dokunuş; syscall yürüten kernel de dokunabilir */
     if (regs->int_no == 14 && !(regs->err_code & 1) && t && t->is_user && !irq_in_handler()) {
         uint32_t page;
-        vmm_page(t->page_directory, cpu_read_cr2(), &page);
-        if ((page & (VMM_FLAG_PRESENT | VMM_FLAG_USER | VMM_FLAG_LAZY)) == (VMM_FLAG_PRESENT | VMM_FLAG_USER)) return;   /* bu arada başka bir thread getirdi */
-        int r = vmm_fault_in(t->page_directory, cpu_read_cr2());
+        vmm_page(t->page_directory, fault_at, &page);
+        if ((page & (VMM_FLAG_PRESENT | VMM_FLAG_USER)) == (VMM_FLAG_PRESENT | VMM_FLAG_USER)) return;   /* bu arada başka bir thread getirdi */
+        int r = ARCH_LINUX && (page & VMM_FLAG_FILE) ? filemap_fault(t->page_directory, fault_at) : vmm_fault_in(t->page_directory, fault_at);
+        if (r > 0) return;
+        if (r == -2) { regs->int_no = 17; reason = "Mapped file ends here or cannot be read"; }      /* SIGBUS */
+        else if (r < 0) reason = "Out of memory";
+        else if (fault_at < USER_STACK_LIMIT && fault_at >= USER_HEAP_LIMIT) reason = "Stack Overflow";
+    }
+
+    /* fork'tan beri ortak olan sayfaya ilk yazış: program da onun adına kernel de yazabilir */
+    if (ARCH_LINUX && regs->int_no == 14 && (regs->err_code & 3) == 3 && t && t->is_user && !irq_in_handler()) {
+        int r = vmm_unshare(t->page_directory, fault_at);
         if (r > 0) return;
         if (r < 0) reason = "Out of memory";
-        else if (cpu_read_cr2() < USER_STACK_LIMIT && cpu_read_cr2() >= USER_HEAP_LIMIT) reason = "Stack Overflow";
     }
+    if (ARCH_LINUX && user_mode && t && linux_signal_fault(regs, fault_at)) return;
 
     if (irq_in_handler()) {
         isr_report("kernel oops (interrupt handler)", reason, regs, t);
@@ -226,5 +238,5 @@ void isr_handler(registers_t *regs) {
     fat32_release_locks_of(t);   /* ölen görev dosya sistemi kilidini tutuyor olabilir */
     kevent_num("proc", "crash", t->name, t->pid);
     if (nested) task_exit_raw();
-    task_exit(-1);               /* geri dönmez */
+    task_exit(ARCH_LINUX && t->proc->linux_abi ? -linux_fault_signal(regs->int_no) : -1);      /* geri dönmez */
 }

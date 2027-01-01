@@ -28,6 +28,7 @@
 #include "klog.h"
 #include "pmm.h"
 #include "vmm.h"
+#include "filemap.h"
 #include "kheap.h"
 #include "keyboard.h"
 #include "task.h"
@@ -363,6 +364,87 @@ static void test_regions(void) {
     check(bad, "bolge: sinir disi, hizasiz ve bos istekler reddedilir");
     check(drop, "bolge: birakilan dolu ve kapali sayfalar geri verildi");
     check(clean && kheap_get_used_size() == used, "bolge: program bitince kapali sayfalar dahil hepsi geri verildi");
+}
+
+/* Dosyadan eşleme: okumayı sayan, içeriği yerinden belli sahte dosya (150 KB) */
+#define MAPPED_SIZE 150000u
+static uint32_t g_mapped_reads, g_mapped_size;
+static uint8_t mapped_byte(uint32_t at) { return (uint8_t)(at * 7u + (at >> 12)); }
+static int32_t mapped_read(vfs_node_t *node, uint32_t at, uint32_t size, uint8_t *to) {
+    (void)node;
+    g_mapped_reads++;
+    if (at >= g_mapped_size) return 0;
+    if (size > g_mapped_size - at) size = g_mapped_size - at;
+    for (uint32_t i = 0; i < size; i++) to[i] = mapped_byte(at + i);
+    return (int32_t)size;
+}
+static int32_t mapped_write(vfs_node_t *node, uint32_t at, uint32_t size, const uint8_t *from) { (void)node; (void)at; (void)from; return (int32_t)size; }
+static int mapped_truncate(vfs_node_t *node, uint32_t size) { node->length = g_mapped_size = size; return 0; }
+
+static void test_filemap(void) {
+    if (!ARCH_LINUX) return;
+    enum { P = 4096 };
+    static vfs_node_ops_t ops = { .read = mapped_read, .write = mapped_write, .truncate = mapped_truncate };
+    static vfs_node_t node = { .name = "mapped", .flags = VFS_FILE | VFS_KEEPS, .ops = &ops };
+    const uint32_t RD = ZX_PROT_READ, RW = ZX_PROT_READ | ZX_PROT_WRITE;
+    task_t *t = task_get_current();
+    page_directory_t *u = vmm_create_user_dir(), *own = t->page_directory;
+    vm_regions_t *g = &t->proc->regions;
+    uintptr_t lo = VMM_MMAP_BASE + 0x400000u, hi = lo + 0x800000u, a, b;
+    uint32_t used = kheap_get_used_size();
+    if (!check(u != NULL && !g->count, "dosya sayfasi: dizin")) return;
+    node.length = g_mapped_size = MAPPED_SIZE;
+    g_mapped_reads = 0;
+    uint32_t before = pmm_get_free_blocks(), fl = irq_save();
+    t->page_directory = u;                       /* hata çağıranın işleminde aranır */
+#define BYTE(va) (*(uint8_t *)vmm_get_physical_address(u, va))
+
+    filemap_t *m = filemap_open(&node);
+    a = m ? (uintptr_t)vmm_mmap_file(u, g, lo, hi, 0, 40 * P, RD, ZX_MAP_PRIVATE, m, 0) : 0;
+    b = m ? (uintptr_t)vmm_mmap_file(u, g, lo, hi, 0, 4 * P, RW, ZX_MAP_PRIVATE, m, 2 * P) : 0;
+    bool mapped = (intptr_t)a > 0 && (intptr_t)b > 0;
+    if (m) filemap_drop(m);
+    bool lazy = mapped && g_mapped_reads == 0 && vmm_get_physical_address(u, a) == 0;
+    bool first = mapped && filemap_fault(u, a + 3 * P + 5) == 1 && BYTE(a + 3 * P + 5) == mapped_byte(3 * P + 5) && BYTE(a + 15 * P) == mapped_byte(15 * P) && !vmm_get_physical_address(u, a + 16 * P);
+    uint32_t reads = g_mapped_reads;
+    bool shared = first && filemap_fault(u, b + P) == 1 && g_mapped_reads == reads && vmm_get_physical_address(u, b + P) == vmm_get_physical_address(u, a + 3 * P);
+    bool copied = shared && vmm_user_range_ok(u, b, 4 * P, 1) && vmm_unshare(u, b + P) == 1 && vmm_get_physical_address(u, b + P) != vmm_get_physical_address(u, a + 3 * P) &&
+                  BYTE(b + P) == mapped_byte(3 * P);
+    if (copied) BYTE(b + P) = 99;
+    copied = copied && BYTE(a + 3 * P) == mapped_byte(3 * P) && vmm_unshare(u, a + 3 * P) == 0 && !vmm_user_range_ok(u, a, 1, 1);
+    /* Son sayfanın artanı sıfır, sonrası yok; kernel de oradan okuyamaz */
+    bool end = mapped && filemap_fault(u, a + 36 * P) == 1 && BYTE(a + MAPPED_SIZE - 1) == mapped_byte(MAPPED_SIZE - 1) && BYTE(a + MAPPED_SIZE) == 0 &&
+               filemap_fault(u, a + 37 * P) == -2 && vmm_user_range_ok(u, a, 37 * P, 0) && !vmm_user_range_ok(u, a, 38 * P, 0);
+    /* Ortasını kaldır: kalan iki parça dosyanın doğru yerini gösterir */
+    bool split = mapped && vmm_munmap(u, g, lo, hi, a + 18 * P, P) == 0 && vmm_madvise(u, g, a + 19 * P, P, ZX_MADV_DONTNEED) == 0 &&
+                 !vmm_get_physical_address(u, a + 19 * P) && filemap_fault(u, a + 19 * P) == 1 && BYTE(a + 19 * P) == mapped_byte(19 * P) && filemap_fault(u, a + 18 * P) == 0;
+    int32_t fd = vfs_alloc_fd(&node, ZX_O_RDWR);
+    static const uint8_t text[] = "yeni";
+    bool written = mapped && vfs_pwrite(fd, text, 4, 5 * P - 2) == 4 && BYTE(a + 5 * P - 1) == 'e' && BYTE(a + 5 * P) == 'n' && BYTE(b + P) == 99;
+    bool cut = mapped && vfs_truncate(fd, 6 * P + 10) == 0 && BYTE(a + 6 * P + 10) == 0 && BYTE(a + 6 * P + 9) == mapped_byte(6 * P + 9);
+    vfs_close(fd);
+    intptr_t sh = (m = filemap_open(&node)) ? vmm_mmap_file(u, g, lo, hi, 0, P, RD, ZX_MAP_SHARED, m, 0) : 0;
+    bool readonly = sh > 0 && vmm_mprotect(u, g, (uintptr_t)sh, P, RW) == -ZX_EACCES && vmm_mmap_file(u, g, lo, hi, 0, P, RW, ZX_MAP_SHARED, m, 0) == -ZX_EACCES &&
+                    vmm_mmap_file(u, g, lo, hi, 0, P, RD, ZX_MAP_PRIVATE, m, 5) == -ZX_EINVAL;
+    if (m) filemap_drop(m);
+
+    t->page_directory = own;
+    vmm_free_dir(u);
+    bool idle = node.map != NULL && filemap_reclaim() > 0 && filemap_reclaim() == 0;
+    vmm_regions_free(g);
+    irq_restore(fl);
+#undef BYTE
+    check(lazy, "dosya sayfasi: mmap hicbir sey okumaz");
+    check(first, "dosya sayfasi: ilk dokunus 64 KB getirir, otesi bekler");
+    check(shared, "dosya sayfasi: ikinci esleme diske gitmeden ayni cerceveyi alir");
+    check(copied, "dosya sayfasi: ilk yazan kopyalar, dosya ve oteki esleme degismez");
+    check(end, "dosya sayfasi: dosyanin artani sifir, sonundan otesi hata");
+    check(split, "dosya sayfasi: ortadan kaldirma ve birakma sonrasi dogru yer okunur");
+    check(written, "dosya sayfasi: dosyaya yazilan eslemede gorunur, kopyada gorunmez");
+    check(cut, "dosya sayfasi: dosya kisalinca artani sifirlanir");
+    check(readonly, "dosya sayfasi: ortak esleme yalnizca okunur, egri yer reddedilir");
+    check(idle && !node.map, "dosya sayfasi: kimsenin eslemedigi sayfalar geri alinir, son pay dosyayi birakir");
+    check(pmm_get_free_blocks() + 4 >= before && kheap_get_used_size() <= used + 64, "dosya sayfasi: sizinti yok");
 }
 
 static void test_heap(void) {
@@ -1412,6 +1494,29 @@ static void test_elf(void) {
     st = 0;
     pid = try_elf(&img, sizeof(img));
     check(pid > 0 && wait_child(pid, &st, 3000) && st == -1, "calistirma izni olmayan sayfadaki kod durduruldu (NX)");
+
+    /* Linux programı (ET_DYN): adresleri 0'dan başlar, kernel kaydırır. Kaydırma taşırılamaz */
+    static const uint8_t lexit[] = { 0xB8, 231, 0, 0, 0, 0xBF, 9, 0, 0, 0, 0x0F, 0x05, 0xEB, 0xFE };   /* exit_group(9) */
+    #define RESET_DYN() do { RESET_IMG(); img.eh.e_type = ET_DYN; img.eh.e_entry = img.ph.p_vaddr = 0x100; kmemcpy(img.code, lexit, sizeof(lexit)); } while (0)
+    RESET_DYN();
+    st = 0;
+    pid = try_elf(&img, sizeof(img));
+    check(pid > 0 && wait_child(pid, &st, 3000) && st == 9, "linux programi kaydirilip calisiyor");
+    static const uint64_t FAR[] = { 0ull - VMM_USER_BASE, 0ull - VMM_USER_BASE + 0x100000, 0xFFFF800000000000ull, 0x800000000000ull, USER_HEAP_LIMIT - VMM_USER_BASE };
+    int refused = 1;
+    for (uint32_t i = 0; i < sizeof(FAR) / sizeof(FAR[0]); i++) {
+        RESET_DYN(); img.ph.p_vaddr = FAR[i];
+        refused &= try_elf(&img, sizeof(img)) == -ZX_ENOEXEC;
+        RESET_DYN(); img.eh.e_entry = FAR[i];
+        refused &= try_elf(&img, sizeof(img)) == -ZX_ENOEXEC;
+    }
+    check(refused, "kernel'e kaydirilmak isteyen linux programi reddedilir");
+    RESET_DYN();
+    img.ph.p_type = PT_INTERP;
+    check(try_elf(&img, sizeof(img)) == -ZX_ENOEXEC, "yukleyicisinin adi bozuk linux programi");
+    kmemcpy(img.code, "/yok/ld.so\0\0\0\0\0", 16);
+    check(try_elf(&img, sizeof(img)) == -ZX_ENOENT, "yukleyicisi olmayan linux programi -> ENOENT");
+    #undef RESET_DYN
 #endif
     #undef RESET_IMG
 
@@ -2343,6 +2448,7 @@ static const test_group_t g_groups[] = {
     { "vmm",      test_vmm      },
     { "ortak",    test_shared_frames },
     { "bolge",    test_regions  },
+    { "dosyamap", test_filemap  },
     { "heap",     test_heap     },
     { "gorev",    test_tasks    },
     { "fpu",      test_fpu      },

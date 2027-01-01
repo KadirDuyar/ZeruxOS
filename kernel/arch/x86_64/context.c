@@ -10,6 +10,7 @@
 /* arch_switch'in geri yüklediği sıra */
 typedef struct { uint64_t r15, r14, r13, r12, rbx, rbp, rflags, rip; } frame_t;
 
+extern void fork_return(void);
 extern void enter_usermode_asm(void);                 /* entry_asm.asm: yığındaki iretq çerçevesiyle halka 3'e iner */
 
 static uintptr_t frame(uintptr_t sp, uintptr_t ip) {
@@ -32,6 +33,15 @@ uintptr_t arch_user_frame(uintptr_t stack_top, uintptr_t entry, uintptr_t user_s
     *--sp = GDT_USER_CODE_SEL | 3;
     *--sp = entry;
     return frame((uintptr_t)sp, (uintptr_t)enter_usermode_asm);
+}
+
+/* Görev, regs'teki yerden ama sonucu 0 olarak sürer */
+uintptr_t arch_fork_frame(uintptr_t stack_top, const registers_t *regs, uintptr_t user_sp) {
+    registers_t *r = (registers_t *)(stack_top & ~(uintptr_t)15) - 1;
+    *r = *regs;
+    r->rax = 0;
+    r->rsp = user_sp;
+    return frame((uintptr_t)r, (uintptr_t)fork_return);
 }
 
 void arch_fpu_init(void) {

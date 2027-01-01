@@ -105,7 +105,7 @@ static int32_t sub_read(vfs_node_t *node, uint32_t off, uint32_t size, uint8_t *
     uint32_t fl = irq_save(), n = 0;
     while (s->next == g_head) {
         if (s->node.nonblock) { irq_restore(fl); return -ZX_EAGAIN; }
-        wait_event_interruptible(&g_event_wait);
+        wait_event(&g_event_wait);
     }
 
     if ((int32_t)(s->next - oldest()) < 0) {
@@ -211,7 +211,7 @@ void poll_notify(const void *queue) {
 
 uint32_t poll_seq(void) { return g_poll_seq; }
 
-void poll_wait(uint32_t ms) { wait_event_timeout(&g_poll_wait, ms < POLL_RECHECK_MS ? ms : POLL_RECHECK_MS); }
+int poll_wait(uint32_t ms) { return wait_event_signal(&g_poll_wait, ms < POLL_RECHECK_MS ? ms : POLL_RECHECK_MS); }
 
 void win_event_ready(int32_t id) { if (id >= 0 && id < WM_MAX_WINDOWS) wake_up_all(&g_win_wait[id]); }
 

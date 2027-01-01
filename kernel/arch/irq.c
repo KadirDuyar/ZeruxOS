@@ -8,6 +8,7 @@
  * =============================================================================
  */
 
+#include "linux.h"
 #include "klog.h"
 #include "irq.h"
 #include "pic.h"
@@ -128,6 +129,7 @@ void irq_handler(registers_t *regs) {
         smp_ipi(user);
         if (smp_cpu_index() != 0) return;
         irq_leave(user);
+        if (ARCH_LINUX && user && smp_cpu_index() == 0) linux_signal_return(regs, LINUX_NO_CALL);
         return;
     }
 
@@ -157,6 +159,7 @@ void irq_handler(registers_t *regs) {
     }
 
     irq_leave(user);
+    if (ARCH_LINUX && user && smp_cpu_index() == 0) linux_signal_return(regs, LINUX_NO_CALL);
 }
 
 int irq_in_handler(void) { return g_irq_recover != NULL; }

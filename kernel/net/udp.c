@@ -301,7 +301,7 @@ int udp_sock_recv(int id, void *buf, uint32_t len, uint32_t *ip, uint16_t *port,
     udp_sock_t *s;
     while ((s = udp_sock(id)) != NULL && !s->head) {
         if (!wait) { irq_restore(fl); return -ZX_EAGAIN; }
-        wait_event_interruptible(&s->rxq);
+        if (wait_event_signal(&s->rxq, WAIT_FOREVER) < 0) { irq_restore(fl); return -ZX_EINTR; }
     }
     if (!s) { irq_restore(fl); return -ZX_EBADF; }
     udp_dgram_t *d = s->head;

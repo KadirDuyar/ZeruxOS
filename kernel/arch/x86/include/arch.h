@@ -29,6 +29,7 @@
 #define ARCH_MMAP_END    ARCH_USER_END
 #define ARCH_MMIO_MIN    0x80000000u                 /* aygıt belleği bunun altında birebir haritalanamaz */
 
+#define ARCH_LINUX       0
 #define ARCH_STACK_SIZE  0x4000u                     /* kernel yığını */
 #define ARCH_STACK_SLOT  0x8000u                     /* yığın ve altındaki koruma alanı */
 

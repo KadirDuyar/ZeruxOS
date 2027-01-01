@@ -184,7 +184,7 @@ static int32_t ev_read(vfs_node_t *n, uint32_t off, uint32_t size, uint8_t *buf)
     uint32_t fl = irq_save();
     while (!e->count) {
         if (n->nonblock) { irq_restore(fl); return -ZX_EAGAIN; }
-        wait_event_interruptible(&e->readers);
+        if (wait_event_signal(&e->readers, WAIT_FOREVER) < 0) { irq_restore(fl); return -ZX_EINTR; }
     }
     uint64_t v = e->flags & ZX_EFD_SEMAPHORE ? 1 : e->count;
     e->count -= v;
@@ -204,7 +204,7 @@ static int32_t ev_write(vfs_node_t *n, uint32_t off, uint32_t size, const uint8_
     uint32_t fl = irq_save();
     while (v > COUNT_MAX - e->count) {
         if (n->nonblock) { irq_restore(fl); return -ZX_EAGAIN; }
-        wait_event_interruptible(&e->writers);
+        if (wait_event_signal(&e->writers, WAIT_FOREVER) < 0) { irq_restore(fl); return -ZX_EINTR; }
     }
     e->count += v;
     if (v) wake_up_all(&e->readers);

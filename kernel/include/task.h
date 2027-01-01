@@ -91,6 +91,9 @@ typedef struct process {
     char               *env_block;          /* Başlangıç ortamı: "A=1\0B=2\0\0" (kmalloc) */
     uint32_t            env_size;
 
+    uint32_t            vfork_tid;          /* belleği babasından ödünç: execve'yi ya da çıkışı bekleyen thread; 0: kendi belleği */
+    uint8_t             linux_abi;          /* Linux programı: çağrıları linux.c'ye gider, int 0x80 ona kapalıdır */
+    struct linux_signals *sig;              /* Linux programının sinyal işleyicileri (signal.c); ötekilerde NULL */
     uint32_t            caps;               /* ZX_CAP_* (bkz. security.h) */
     char                app[64];            /* kimlik: çalıştırılan dosyanın tam yolu */
     char                user[ZX_USER_MAX];  /* oturumun kullanıcısı; başlatandan miras */
@@ -125,6 +128,14 @@ typedef struct task {
     uintptr_t           futex_key;          /* beklediği sözcüğün fiziksel adresi */
     uint32_t            futex_bits;
 
+    /* Linux sinyalleri (signal.c): 1. sinyal 0. bittir */
+    uint64_t            sig_mask, sig_pending;
+    uint64_t            sig_old;            /* sig_suspended: çağrı boyunca değişen maskenin eskisi */
+    uint64_t            sig_wait;           /* rt_sigtimedwait'in beklediği küme */
+    uintptr_t           sig_alt, sig_alt_size;
+    uint8_t             sig_suspended;
+    uint8_t             sig_wake;           /* bu beklemeyi sinyal kesebilir */
+
     /* Öteki çekirdeklere devir (smp.c) */
     uint8_t             cpu;                /* 0: kernel'in çekirdeğinde ya da bekliyor; üstü: o çekirdekte program kodu yürütüyor */
     uint8_t             in_user;            /* program kodundayken kesildi: yığınında yalnızca dönüş çerçevesi var, devredilebilir */
@@ -136,6 +147,7 @@ typedef struct task {
     int32_t             lookup_err;         /* son vfs_lookup neden bulamadı (vfs_lookup_error) */
     int32_t             held_fd;            /* kernel fd'si + 1: başka thread kapatsa da çağrı bitene dek durur */
     zx_kernel_object_t *held_obj;
+    void               *held_buf;           /* diskten okurken kullanılan tampon: görev o sırada öldürülürse geri verilir */
 
     /* Kernel thread desteği */
     void               *karg;               /* kthread_create_arg() ile verilen argüman */
@@ -187,13 +199,22 @@ typedef struct {
 int      task_args_pack(task_args_t *out, const char *const *argv, const char *const *envp, int user_src);
 void     task_args_free(task_args_t *a);
 
-/* Verilen sayfa dizinine user stack'in ilk 32 KB'ını map'ler ve argc/argv/envp yerleşimini yazar. */
-int      task_build_user_stack(page_directory_t *pdir, const task_args_t *args, uintptr_t *out_esp);
+/* Belleğe yüklenmiş program (elf.c) */
+typedef struct {
+    page_directory_t *pdir;
+    uintptr_t entry, brk;                   /* brk: heap başı */
+    uintptr_t start, base;                  /* ilk çalışan komut; dinamik Linux programında yükleyicinin (ld.so) girişi ve tabanı */
+    uintptr_t phdr;                         /* Linux: program başlıklarının adresi ve sayısı */
+    uint32_t  phnum;
+    uint8_t   linux_abi;
+} program_t;
 
-/* Tam oluşturma: stack + PCB + ebeveynden fd/cwd/ortam mirası. brk: heap başı. pid | -errno.
- * Hata olursa pdir çağıranda kalır. */
-int      user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_directory_t *pdir,
-                             const task_args_t *args);
+/* Programın sayfa dizinine user stack'in ilk 32 KB'ını map'ler ve argc/argv/envp yerleşimini yazar. */
+int      task_build_user_stack(const program_t *img, const task_args_t *args, const char *path, uintptr_t *out_esp);
+
+/* Tam oluşturma: stack + PCB + ebeveynden fd/cwd/ortam mirası. pid | -errno.
+ * Hata olursa img->pdir çağıranda kalır. */
+int      user_process_create(const program_t *img, const char *path, const task_args_t *args);
 
 /* Ortam bloğunu (env_block) args->envp'den doldurur. */
 int      task_set_env(task_t *t, const task_args_t *args);
@@ -212,15 +233,30 @@ void     syscall_freeze(int on);     /* 1: çağıran dışındaki programlar so
 /* Kullanıcı programını sonlandırır. by: isteyen görev, NULL ise yetki sorulmaz. 0 | -errno */
 int      task_kill_user(uint32_t pid, const task_t *by);
 void     task_sleep_ms(uint32_t ms);
+int      task_sleep_signal(uint32_t ms);     /* Linux sinyali keser: -ZX_EINTR, yoksa 0 */
 void     task_block(void);
 void     task_unblock(task_t *task);
 int32_t  task_waitpid(int32_t pid);
-/* pid (-1: herhangi) çocuğunu bekler; toplanan pid'i döndürür, çıkış kodu *status'a.
+/* pid (-1: herhangi) çocuğunu bekler; çocuk yoksa -1, Linux sinyali keserse -ZX_EINTR; toplanan pid'i döndürür, çıkış kodu *status'a.
  * nohang: bitmiş çocuk yoksa beklemeden 0 döner. */
 int32_t  task_wait(int32_t pid, int32_t *status, int nohang);
 
 /* ── Thread'ler (thread.c, task.c) ── */
 int      user_thread_create(const struct zx_thread *a);              /* thread numarası | -errno */
+#if ARCH_LINUX
+/* Linux'un clone bayrakları; task_clone() yalnızca bunlara bakar */
+#define CLONE_VM             0x00000100u     /* bellek ortak */
+#define CLONE_VFORK          0x00004000u     /* babası execve'ye ya da çıkışa dek bekler */
+#define CLONE_THREAD         0x00010000u     /* aynı işlemde yeni thread */
+#define CLONE_SETTLS         0x00080000u
+#define CLONE_PARENT_SETTID  0x00100000u
+#define CLONE_CHILD_CLEARTID 0x00200000u
+#define CLONE_CHILD_SETTID   0x01000000u
+typedef struct { uint32_t flags; uintptr_t sp, child_tid, tls; } task_clone_t;      /* sp 0: babasınınki. Adresler sınanmış olmalı */
+int      task_clone(const registers_t *regs, const task_clone_t *c);  /* çağıranın kopyası: numarası | -errno */
+void     task_vfork_wait(uint32_t pid);
+#endif
+void     task_vfork_done(process_t *p);      /* ödünç bellek bırakıldı: babası sürer (kesmeler kapalı) */
 int      futex_op(const struct zx_futex *f);
 int      futex_wake(uintptr_t addr, uint32_t count, uint32_t bits);  /* uyananlar | -errno */
 /* Çağıranın işleminin bellek haritası. Sırayla: değiştirmeden önce lock; program belleğine kesmeler

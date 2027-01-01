@@ -22,6 +22,7 @@ extern const uintptr_t isr_stub_table[32];           /* entry_asm.asm */
 void isr_init(void) {
     for (int i = 0; i < 32; i++) idt_set_gate((uint8_t)i, isr_stub_table[i], GDT_KERNEL_CODE_SEL, IDT_FLAGS_KERNEL_INT);
     idt_set_ist(8, TSS_IST_DOUBLE_FAULT);
+    idt_set_ist(2, TSS_IST_NMI);
 }
 
 void arch_print_regs(const registers_t *r) {

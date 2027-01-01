@@ -3,6 +3,7 @@
  * File: kernel/security/security.c
  * =============================================================================
  */
+#include "linux.h"
 #include "security.h"
 #include "kenv.h"
 #include "boot_cfg.h"
@@ -306,9 +307,18 @@ static int refuse(uint32_t need, const char *object) {
 
 int sec_check(uint32_t need, const char *object) { return sec_has(need) ? 0 : refuse(need, object); }
 
+/* Linux programı kendi kökünü okur, yalnızca değişebilen klasörlere yazar: kendi kitaplıklarını değiştiremez */
+static int linux_path(const char *rest, int write) {
+    static const char *const OPEN[] = { "home", "tmp", "run", "var" };
+    for (uint32_t i = 0; write && i < sizeof(OPEN) / sizeof(OPEN[0]); i++) write = !inside(rest, OPEN[i]);
+    return write ? -ZX_EACCES : 0;
+}
+
 int sec_check_path(const char *path, int write) {
     const task_t *t = task_get_current();
     if (!t || !t->is_user) return 0;
+    const char *rest = ARCH_LINUX && t->proc->linux_abi ? inside(path, LINUX_ROOT) : NULL;
+    if (rest) return linux_path(rest, write);
     uint32_t need = sec_path_need(path, write);
     if (need == ZX_CAP_FILES && sec_owns_path(t->proc->user, t->proc->app, path)) return 0;
     int r = need ? sec_check(need, path) : 0, foreign = r == 0 ? sec_path_foreign(t->proc->user, path, write) : 0;
@@ -367,6 +377,7 @@ int sec_can_exec(const char *user, const char *path) {
 
 int sec_check_exec(const char *path) {
     const task_t *t = task_get_current();
+    if (ARCH_LINUX && inside(path, LINUX_ROOT)) return 0;                  /* oradan çalışanın hiçbir yetkisi yoktur */
     return !t || !t->is_user || sec_can_exec(t->proc->user, path) ? 0 : refuse(ZX_CAP_SYSFILES, path);
 }
 

@@ -178,6 +178,11 @@ int pmm_ref_block(void *phys_addr) {
     return ok ? 0 : -1;
 }
 
+int pmm_block_shared(const void *phys_addr) {
+    uint32_t block = (uint32_t)((uintptr_t)phys_addr / PMM_PAGE_SIZE);
+    return g_extra && block < g_total_blocks && g_extra[block] > 0;
+}
+
 void* pmm_alloc_block(void) {
     uint32_t fl = irq_save();
     void* r = pmm_alloc_block_nl();

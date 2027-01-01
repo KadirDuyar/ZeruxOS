@@ -13,6 +13,9 @@
 
 #include "window.h"
 #include "security.h"
+#include "elf.h"
+#include "linux.h"
+#include "random.h"
 #include "libc.h"
 #include "task.h"
 #include "fpu.h"
@@ -82,6 +85,7 @@ int proc_fd_grow(process_t *p, uint32_t need) {
 static void proc_free(process_t *p) {
     if (p->fds != p->fds0) kfree(p->fds);
     if (p->env_block) kfree(p->env_block);
+    if (p->sig) kfree(p->sig);
     kfree(p);
 }
 
@@ -352,14 +356,42 @@ static void ustack_write_word(void **pages, uintptr_t virt, uintptr_t v) {
     ustack_write(pages, virt, &v, sizeof(v));
 }
 
-int task_build_user_stack(page_directory_t *pdir, const task_args_t *args, uintptr_t *out_esp) {
-    if (!pdir || !args || !out_esp) return -ZX_EINVAL;
+/* Linux düzeni: argc, argv[], NULL, envp[], NULL, auxv. C kütüphanesi programın başlıklarını,
+ * sayfa boyunu ve yığın korumasının rastgele değerini auxv'den öğrenir. */
+static uintptr_t linux_stack(void **pages, uintptr_t sp, const program_t *img, const task_args_t *args, const char *path,
+                             const uintptr_t *argv, const uintptr_t *envp) {
+    static const char PLATFORM[] = "x86_64";
+    uint8_t seed[16];
+    uint32_t len = 1;
+    while (path[len - 1]) len++;
+    random_wait();
+    random_bytes(seed, sizeof(seed));
+    uintptr_t name = sp -= len;               ustack_write(pages, name, path, len);
+    uintptr_t plat = sp -= sizeof(PLATFORM);  ustack_write(pages, plat, PLATFORM, sizeof(PLATFORM));
+    uintptr_t rnd  = sp -= sizeof(seed);      ustack_write(pages, rnd, seed, sizeof(seed));
+
+    const uintptr_t aux[][2] = {
+        { 3, img->phdr }, { 4, sizeof(elf_phdr_t) }, { 5, img->phnum }, { 6, VMM_PAGE_SIZE }, { 7, img->base }, { 8, 0 }, { 9, img->entry },
+        { 11, LINUX_UID }, { 12, LINUX_UID }, { 13, LINUX_UID }, { 14, LINUX_UID }, { 15, plat }, { 16, cpu_features() },
+        { 17, 100 }, { 23, 0 }, { 25, rnd }, { 31, name }, { 0, 0 },
+    };
+    uint32_t argc = (uint32_t)args->argc, envc = (uint32_t)args->envc;
+    sp = (sp - (3 + argc + envc) * WORD - sizeof(aux)) & ~(uintptr_t)15;
+    uintptr_t at = sp;
+    ustack_write_word(pages, at, argc);
+    for (uint32_t i = 0; i <= argc; i++) ustack_write_word(pages, at += WORD, i < argc ? argv[i] : 0);
+    for (uint32_t i = 0; i <= envc; i++) ustack_write_word(pages, at += WORD, i < envc ? envp[i] : 0);
+    ustack_write(pages, at + WORD, aux, sizeof(aux));
+    return sp;
+}
+
+int task_build_user_stack(const program_t *img, const task_args_t *args, const char *path, uintptr_t *out_esp) {
 
     void *pages[USER_STACK_PAGES];
     for (uint32_t i = 0; i < USER_STACK_PAGES; i++) {
         void *phys = vmm_new_user_frame();
         if (!phys) return -ZX_ENOMEM;   /* map'lenenler pdir ile birlikte serbest kalır */
-        if (vmm_map_page(pdir, USER_STACK_BOTTOM + i * VMM_PAGE_SIZE, (uintptr_t)phys,
+        if (vmm_map_page(img->pdir, USER_STACK_BOTTOM + i * VMM_PAGE_SIZE, (uintptr_t)phys,
                          VMM_FLAG_PRESENT | VMM_FLAG_WRITABLE | VMM_FLAG_USER | VMM_FLAG_NOEXEC) < 0) {
             pmm_free_block(phys);
             return -ZX_ENOMEM;
@@ -384,6 +416,11 @@ int task_build_user_stack(page_directory_t *pdir, const task_args_t *args, uintp
         sp -= len + 1;
         ustack_write(pages, sp, args->argv[i], len + 1);
         argv_ptrs[i] = sp;
+    }
+
+    if (ARCH_LINUX && img->linux_abi) {          /* dizeler ve işaretçiler ZX_ARG_MAX'ı aşmaz: 32 KB'a sığar */
+        *out_esp = linux_stack(pages, sp, img, args, path, argv_ptrs, envp_ptrs);
+        return 0;
     }
 
     sp &= ~(WORD - 1);
@@ -481,10 +518,9 @@ uint32_t task_count_user(const char *user, int threads) {
  * Görev değil pid döner: işlem listeye girdiği an çalışıp bitebilir ve
  * toplanabilir, çağıranın elindeki görev işaretçisi geçersiz olurdu.
  */
-int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_directory_t *pdir,
-                        const task_args_t *args) {
+int user_process_create(const program_t *img, const char *path, const task_args_t *args) {
     uintptr_t ustack_top = 0;
-    int r = task_build_user_stack(pdir, args, &ustack_top);
+    int r = task_build_user_stack(img, args, path, &ustack_top);
     if (r < 0) return r;
 
     task_t *t = (task_t*)kzalloc(sizeof(task_t));
@@ -503,8 +539,8 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
 
     task_t *parent = task_get_current();
 
-    p->heap_start = brk;
-    p->heap_end   = brk;
+    p->heap_start = img->brk;
+    p->heap_end   = img->brk;
     t->parent_pid = parent ? parent->proc->pid : 0;
     const char *name = path;
     for (const char *p = path; *p; p++) if (*p == '/' && p[1]) name = p + 1;
@@ -514,6 +550,8 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
     t->time_slice = 2;
     t->is_user = 1;
     sec_set_identity(t, path, parent);
+    if (img->linux_abi) { p->linux_abi = 1; p->caps = 0; }
+    if (img->linux_abi && linux_signals_new(p, NULL) < 0) { kstack_free(t->kernel_stack); proc_free(p); kfree(t); return -ZX_ENOMEM; }
     if (kstrcmp(p->user, KENV_USER) && task_count_user(p->user, 0) >= g_user_procs_max) {
         kdbg("proc", "'%s': user '%s' already has %u processes", t->name, p->user, g_user_procs_max);
         kstack_free(t->kernel_stack); proc_free(p); kfree(t);
@@ -528,7 +566,7 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
         kstack_free(t->kernel_stack); proc_free(p); kfree(t);
         return -ZX_ENOMEM;
     }
-    t->page_directory = pdir;
+    t->page_directory = img->pdir;
     if (parent && parent->is_user) {
         for (uint32_t i = 0; i < fds; i++) {
             int32_t kfd = proc_cloexec(parent->proc, i) ? TASK_FD_FREE : parent->proc->fds[i];
@@ -557,7 +595,7 @@ int user_process_create(uintptr_t entry, uintptr_t brk, const char *path, page_d
     kstack_top &= ~(uintptr_t)7;
     t->kernel_stack_top = kstack_top;
 
-    t->sp = arch_user_frame(kstack_top, entry, ustack_top);
+    t->sp = arch_user_frame(kstack_top, img->start, ustack_top);
 
     int pid = (int)t->pid;
     kinfo("proc", "start pid=%u '%s' argc=%d cwd=%s", t->pid, t->name, args->argc, p->cwd);
@@ -608,6 +646,104 @@ int user_thread_create(const struct zx_thread *a) {
     irq_restore(fl);
     return tid;
 }
+
+#if ARCH_LINUX
+/* ── fork, vfork ve Linux thread'i ──────────────────────────────────────── */
+
+/* Başka bir dizindeki sözcüğü yazar; sayfa söz verilmiş ya da ortaksa önce çocuğun olur */
+static int poke(page_directory_t *pdir, uintptr_t addr, uint32_t value) {
+    uint32_t flags;
+    if (vmm_fault_in(pdir, addr) < 0 || vmm_unshare(pdir, addr) <= 0) return -ZX_ENOMEM;
+    *(volatile uint32_t *)(vmm_page(pdir, addr, &flags) + (addr & 0xFFFu)) = value;
+    return 0;
+}
+
+/* Yeni işlem: bellek kopyası (ya da ödünç), açık dosyalar ve kimlik babasınınkidir */
+static int clone_process(task_t *t, const task_t *me, const task_clone_t *c) {
+    const process_t *from = me->proc;
+    process_t *p = kzalloc(sizeof(*p));
+    if (!p) return -ZX_ENOMEM;
+    proc_init(p, t);
+    t->parent_pid = from->pid;
+    p->heap_start = from->heap_start;
+    p->heap_end   = from->heap_end;
+    p->linux_abi  = 1;
+    p->shares     = from->shares;
+    kstrncpy(p->cwd, from->cwd, sizeof(p->cwd));
+    kstrncpy(p->app, from->app, sizeof(p->app));
+    kstrncpy(p->user, from->user, sizeof(p->user));
+
+    int r = vmm_regions_copy(&p->regions, &from->regions);
+    if (r == 0) r = proc_fd_grow(p, from->fd_cap);
+    if (r == 0) r = linux_signals_new(p, from);
+    if (r == 0) {
+        t->page_directory = c->flags & CLONE_VM ? pmm_ref_block(me->page_directory) == 0 ? me->page_directory : NULL : vmm_fork_dir(me->page_directory);
+        if (!t->page_directory) r = -1;
+    }
+    if (r == 0 && (c->flags & CLONE_CHILD_SETTID)) r = poke(t->page_directory, c->child_tid, t->pid);
+    if (r < 0) {
+        vmm_free_dir(t->page_directory);
+        vmm_regions_free(&p->regions);
+        proc_free(p);
+        return -ZX_ENOMEM;
+    }
+    for (uint32_t i = 0; i < from->fd_cap; i++) {
+        int32_t kfd = from->fds[i];
+        p->fds[i] = kfd >= 0 && vfs_fd_ref(kfd) < 0 ? TASK_FD_FREE : kfd;
+        proc_set_cloexec(p, i, proc_cloexec(from, i));
+    }
+    return 0;
+}
+
+int task_clone(const registers_t *regs, const task_clone_t *c) {
+    task_t *me = task_get_current();
+    process_t *from = me->proc;
+    int thread = (c->flags & CLONE_THREAD) != 0, limited = kstrcmp(from->user, KENV_USER) != 0;
+    if (from->exiting || (thread && from->threads >= ZX_THREADS_MAX)) return -ZX_EAGAIN;
+    if (limited && (task_count_user(from->user, 1) >= SEC_USER_THREADS || (!thread && task_count_user(from->user, 0) >= g_user_procs_max))) return -ZX_EAGAIN;
+
+    task_t *t = kzalloc(sizeof(*t));
+    if (!t) return -ZX_ENOMEM;
+    t->kernel_stack = kstack_alloc();
+    if (!t->kernel_stack) { kfree(t); return -ZX_EAGAIN; }
+    t->pid = next_pid();
+    if (thread) {
+        t->proc = from;
+        t->parent_pid = 1;                   /* yığınını kendisi bırakamaz: reaper toplar */
+        t->page_directory = me->page_directory;
+        if (c->flags & CLONE_CHILD_SETTID) *(volatile uint32_t *)c->child_tid = t->pid;
+    } else {
+        int r = clone_process(t, me, c);
+        if (r < 0) { kstack_free(t->kernel_stack); kfree(t); return r; }
+        if (c->flags & CLONE_VM) {           /* öteki çekirdekteki thread'ler bu belleğe yazabilir */
+            t->proc->vfork_tid = me->pid;
+            t->proc->shares = from->shares = 1;
+        }
+    }
+    kstrncpy(t->name, me->name, TASK_NAME_MAX_LEN);
+    t->state = TASK_STATE_READY;
+    t->priority = 1;
+    t->time_slice = 2;
+    t->is_user = 1;
+    t->tls = c->flags & CLONE_SETTLS ? c->tls : me->tls;
+    t->tid_addr = c->flags & CLONE_CHILD_CLEARTID ? c->child_tid : 0;
+    t->sig_mask = me->sig_mask;
+    if (!thread) { t->sig_alt = me->sig_alt; t->sig_alt_size = me->sig_alt_size; }
+    fpu_take_out(me);
+    t->fpu_used = me->fpu_used;
+    for (uint32_t i = 0; i < 512; i++) arch_fpu_area(t->fpu)[i] = arch_fpu_area(me->fpu)[i];
+    t->kernel_stack_top = ((uintptr_t)t->kernel_stack + TASK_STACK_SIZE) & ~(uintptr_t)7;
+    t->sp = arch_fork_frame(t->kernel_stack_top, regs, c->sp ? c->sp : regs->rsp);
+
+    int pid = (int)t->pid;
+    if (!thread) kinfo("proc", "fork  pid=%d '%s' from %u", pid, t->name, from->pid);
+    uint32_t fl = irq_save();
+    if (thread) { from->threads++; from->refs++; }
+    task_list_append(t);                     /* en son: bundan sonra t'ye dokunma */
+    irq_restore(fl);
+    return pid;
+}
+#endif
 
 /* =============================================================================
  * task_get_current() — Aktif Görevi Döner
@@ -664,11 +800,29 @@ static void task_wake_parent(const task_t *child) {
     } while (t != g_task_list_head);
 }
 
+void task_vfork_done(process_t *p) {
+    task_t *t = p->vfork_tid ? task_find_nl(p->vfork_tid) : NULL;
+    p->vfork_tid = 0;
+    if (t && t->state == TASK_STATE_WAITING) task_make_ready(t);
+}
+
+#if ARCH_LINUX
+void task_vfork_wait(uint32_t pid) {
+    uint32_t fl = irq_save();
+    for (const task_t *t; (t = task_find_nl(pid)) != NULL && t->proc->vfork_tid; ) task_sleep_ms(500);
+    irq_restore(fl);
+}
+#endif
+
 /* Kesmeler kapalı çağrılır. Bundan sonra t'yi ebeveyni serbest bırakabilir. */
 static void task_zombie(task_t *t) {
     process_t *p = t->proc;
     t->state = TASK_STATE_ZOMBIE;
-    if (--p->threads == 0) task_wake_parent(p->leader);
+    if (--p->threads == 0) {
+        task_vfork_done(p);
+        linux_signal_child(p->leader);
+        task_wake_parent(p->leader);
+    }
     if (t != p->leader)    task_wake_parent(t);
 }
 
@@ -812,9 +966,9 @@ void task_kill(int32_t pid) {
     uint32_t fl = irq_save();
     task_t *t = task_find_nl((uint32_t)pid);
     if (!t || t != t->proc->leader || t->proc->threads == 0 || t->critical) { irq_restore(fl); return; }
-    if (t->proc == g_current_task->proc) { irq_restore(fl); task_exit(-1); }
+    if (t->proc == g_current_task->proc) { irq_restore(fl); task_exit(t->proc->linux_abi ? -9 : -1); }
 
-    proc_set_exit(t->proc, -1);
+    proc_set_exit(t->proc, t->proc->linux_abi ? -9 : -1);           /* Linux: SIGKILL */
     proc_wait_disk((uint32_t)pid, NULL);
     t = task_find_nl((uint32_t)pid);
     if (!t || t->proc->threads == 0) { irq_restore(fl); return; }    /* beklerken kendisi bitti */
@@ -873,6 +1027,20 @@ void task_sleep_ms(uint32_t ms) {
     if (!curr) return;
     curr->wake_tick = timer_get_ticks() + ms / 10 + (ms % 10 ? 1 : 0);
     task_park(curr, TASK_STATE_WAITING);
+}
+
+int task_sleep_signal(uint32_t ms) {
+    task_t *me = task_get_current();
+    uint32_t fl = irq_save();
+    int r = linux_signal_pending(me) ? -ZX_EINTR : 0;
+    if (r == 0) {
+        me->sig_wake = 1;
+        task_sleep_ms(ms);
+        me->sig_wake = 0;
+        if (linux_signal_pending(me)) r = -ZX_EINTR;
+    }
+    irq_restore(fl);
+    return r;
 }
 
 /* Yalnızca task_unblock() uyandırır (bkz. wait.c) */
@@ -966,9 +1134,10 @@ int32_t task_wait(int32_t pid, int32_t *status, int nohang) {
         } else if (has_children && !nohang) {
             /* Kesmeler kapalıyken uyunur: arada biten çocuk kaçmaz. Süre yalnızca güvencedir. */
             current->wait_child = 1;
-            task_sleep_ms(500);
+            int cut = task_sleep_signal(500);
             current->wait_child = 0;
             irq_restore(fl);
+            if (cut) return cut;
             continue;
         }
         irq_restore(fl);

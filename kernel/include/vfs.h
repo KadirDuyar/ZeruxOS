@@ -57,6 +57,8 @@ typedef struct {
     int      (*rename)(struct vfs_node *odir, const char *oname, struct vfs_node *ndir, const char *nname);
 } vfs_node_ops_t;
 
+#define VFS_KEEPS       0x10        /* dosya sistemi silinen ama açık duran dosyanın içeriğini saklar: mmap onu sonradan okuyabilir */
+
 /* VFS Node Yapısı (Linux inode Karşılığı) */
 typedef struct vfs_node {
     char            name[VFS_MAX_NAME_LEN];
@@ -67,6 +69,7 @@ typedef struct vfs_node {
     vfs_node_ops_t *ops;        /* Sürücüye özgü read/write/readdir fonksiyon tablosu */
     struct vfs_node *ptr;        /* Mountpoint ise hedef kök node */
     void            *device_data;/* Sürücüye özgü özel veri pointer'ı */
+    struct filemap  *map;        /* eşlenmiş dosyanın RAM'deki sayfaları (filemap.c) */
 } vfs_node_t;
 
 /* Public VFS API Bildirimleri */
@@ -84,7 +87,8 @@ int32_t vfs_pread(int32_t fd, void *buffer, uint32_t size, uint32_t offset);    
 int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size);
 int32_t vfs_pwrite(int32_t fd, const void *buffer, uint32_t size, uint32_t offset);
 int32_t vfs_close(int32_t fd);
-int     vfs_sync(int32_t fd);              /* son sahibiyse yazılanları diske indirir: 0 | -errno */
+int     vfs_sync(int32_t fd);              /* kapatırken: son sahibiyse yazılanları diske indirir: 0 | -errno */
+int     vfs_fsync(int32_t fd);             /* her durumda diske indirir */
 
 struct pollfd;
 struct timeval;
@@ -95,6 +99,9 @@ struct dirent* vfs_readdir(int32_t fd, uint32_t index);
  * düşürür; node yalnızca son referans kapandığında gerçekten kapanır. */
 int32_t     vfs_fd_ref(int32_t fd);
 void        vfs_watch(int32_t fd);           /* son kapanışta epoll_forget() çağrılsın */
+/* Klasör fd'sinin açıldığı yol: Linux programı ona göre yol verir. Klasörün adı sonradan değişirse eskisini gösterir */
+int         vfs_fd_set_path(int32_t fd, const char *path);
+const char *vfs_fd_path(int32_t fd);         /* NULL: yazılmamış */
 uint32_t    vfs_fd_flags(int32_t fd);
 void        vfs_fd_set_flags(int32_t fd, uint32_t flags);   /* yalnızca O_NONBLOCK ve O_APPEND */
 int32_t     vfs_lseek(int32_t fd, int32_t offset, int whence);  /* yeni ofset | -errno */

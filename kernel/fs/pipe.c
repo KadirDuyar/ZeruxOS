@@ -25,7 +25,7 @@ static int32_t pipe_vfs_read_nl(struct vfs_node *node, uint32_t offset, uint32_t
     while (pipe->size == 0) {
         if (pipe->write_closed) return 0;                  /* EOF */
         if (node->nonblock) return -ZX_EAGAIN;
-        wait_event_interruptible(&pipe->readers);
+        if (wait_event_signal(&pipe->readers, WAIT_FOREVER) < 0) return -ZX_EINTR;
     }
 
     uint32_t n = size < pipe->size ? size : pipe->size;
@@ -63,7 +63,10 @@ static int32_t pipe_vfs_write_nl(struct vfs_node *node, uint32_t offset, uint32_
         }
         uint32_t room = PIPE_BUF_SIZE - pipe->size;
         if (room == 0 && node->nonblock) return bytes_written > 0 ? (int32_t)bytes_written : -ZX_EAGAIN;
-        if (room == 0) { wait_event_interruptible(&pipe->writers); continue; }
+        if (room == 0) {
+            if (wait_event_signal(&pipe->writers, WAIT_FOREVER) < 0) return bytes_written > 0 ? (int32_t)bytes_written : -ZX_EINTR;
+            continue;
+        }
 
         uint32_t chunk = PIPE_BUF_SIZE - pipe->head;
         if (chunk > room) chunk = room;

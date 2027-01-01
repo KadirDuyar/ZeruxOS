@@ -8,6 +8,7 @@
 #include "timer.h"
 #include "cpu.h"
 #include "events.h"
+#include "linux.h"
 
 void init_waitqueue_head(wait_queue_head_t *q) {
     if (q) {
@@ -56,8 +57,22 @@ int wait_event_timeout(wait_queue_head_t *q, uint32_t timeout_ms) {
     return woken;
 }
 
-void wait_event_interruptible(wait_queue_head_t *q) {
+void wait_event(wait_queue_head_t *q) {
     wait_event_timeout(q, WAIT_FOREVER);
+}
+
+int wait_event_signal(wait_queue_head_t *q, uint32_t timeout_ms) {
+    task_t *me = task_get_current();
+    uint32_t fl = irq_save();
+    int r = linux_signal_pending(me) ? -ZX_EINTR : 0;
+    if (r == 0) {
+        me->sig_wake = 1;
+        r = wait_event_timeout(q, timeout_ms);
+        me->sig_wake = 0;
+        if (r == 0 && linux_signal_pending(me)) r = -ZX_EINTR;      /* uyandırıldıysa önce o işlenir */
+    }
+    irq_restore(fl);
+    return r;
 }
 
 /* Baştaki görevi kuyruktan çıkarıp uyandır (kesmeler kapalı çağrılır) */

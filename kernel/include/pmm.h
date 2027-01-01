@@ -24,6 +24,7 @@ void     pmm_init(const boot_info_t *boot_info);
 void*    pmm_alloc_block(void);
 void     pmm_free_block(void *phys_addr);    /* çerçevenin bir sahibini düşer; sonuncusuysa çerçeve boşalır */
 int      pmm_ref_block(void *phys_addr);     /* bir sahip daha: 0 | -1 (65.535 sahip var ya da ayrılmamış) */
+int      pmm_block_shared(const void *phys_addr);     /* birden çok sahibi var mı */
 void*    pmm_alloc_blocks(uint32_t count);
 void*    pmm_alloc_dma(uint32_t count);     /* ardışık ve 4 GB'ın altında: aygıtlar 32 bit adres kullanır */
 void     pmm_enable_high(void);             /* birebir harita hazır: 4 GB'ın üstü dağıtılabilir, sahip sayaçları kurulur */

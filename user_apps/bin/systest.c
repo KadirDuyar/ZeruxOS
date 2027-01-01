@@ -1911,6 +1911,25 @@ static void test_telnet(void) {
     close(s);
 }
 
+#ifdef __x86_64__
+/* Linux programları: çağrıların kendisini linuxtest sınar (user_apps/linux/linuxtest.c) */
+static int run_linux(const char **av, char *const *env) {
+    int st = -999, pid = spawnve("/disk/fat0/bin/linuxtest.elf", av, env);
+    return pid > 0 && wait_pid(pid, &st) == pid ? st : -999;
+}
+
+static void test_linux(void) {
+    static char *const ENV[] = { "LINUXTEST=evet", "PATH=/bin", 0 };
+    const char *all[] = { "linuxtest", "bir iki", "", 0 }, *code[] = { "linuxtest", "exit", 0 }, *crash[] = { "linuxtest", "abort", 0 };
+    check(run_linux(all, ENV) == 0, "linux: glibc'li program basarili");
+    check(run_linux(code, ENV) == 51, "linux: cikis kodu");
+    check(run_linux(crash, ENV) == -11, "linux: cokerse yalnizca kendisi biter");
+    long r = 39;                                     /* Linux'ta getpid */
+    __asm__ volatile ("syscall" : "+a"(r) : : "rcx", "r11", "memory");
+    check(r == -ENOSYS, "linux: kapi ZeruX programina kapali");
+}
+#endif
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strncmp(argv[1], "child-", 6)) return child_main(argv[1]);
 
@@ -1935,6 +1954,9 @@ int main(int argc, char **argv) {
     test_big_memory();
     test_files();
     test_processes();
+#ifdef __x86_64__
+    test_linux();
+#endif
     test_pipe_child();
     test_permissions();
 

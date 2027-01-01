@@ -48,7 +48,7 @@ void    poll_notify(const void *queue);
 uint32_t poll_seq(void);                 /* bugüne dek kaç bildirim geldi */
 /* En çok ms uyur; bildirimle erken döner. Kesmeler kapalı çağrılmalıdır: denetim
  * ile uyku arasında gelen bildirim kaybolmaz. */
-void    poll_wait(uint32_t ms);
+int     poll_wait(uint32_t ms);      /* -ZX_EINTR: Linux sinyali kesti */
 
 /* ── Pencere olayları ───────────────────────────────────────────────────── */
 void    win_event_ready(int32_t id);

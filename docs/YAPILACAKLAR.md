@@ -1623,7 +1623,7 @@ Değişmeyen kurallar: ZeruX'un kendi ABI'si ve programları kalır, Linux kapı
       yavaşsa küçük yazmalar birleştirilmeli
 - [x] ★★★ **`mmap`, `munmap`, `mprotect`** (boş bellek): bölge listesi, `PROT_NONE`, `MAP_FIXED`, izin değiştirme; 100.000 rastgele işlem testi iki mimaride _(2026-12-29)_
 - [x] ★★★ `mmap` devamı: dosyadan özel eşleme (`MAP_PRIVATE` + fd) _(2026-12-29: içerik çağrı sırasında okunur)_
-- [ ] ★★★ Sayfa önbelleği: dosya dokundukça okunsun, aynı dosyayı açan programlar RAM'i paylaşsın; `MAP_SHARED` ve adla açılan paylaşımlı bellek bunun üstüne
+- [x] ★★★ Sayfa önbelleği _(2027-01-01, kalanı 52. bölümde)_: dosya dokundukça okunsun, aynı dosyayı açan programlar RAM'i paylaşsın; `MAP_SHARED` ve adla açılan paylaşımlı bellek bunun üstüne
       _(2026-12-29: RAM'deki dosya için `MAP_SHARED` ve `memfd_create` yapıldı, programlar arası `futex` ile; kalan: diskteki dosya ve adla açma)_
 - [x] ★★★ Thread'ler: aynı bellekte ikinci görev, `futex`, thread'e özel veri (TLS). Sonra görevlerin çekirdeklere dağıtılması (bölüm 10): programlar bugün tek çekirdekte
       _(2026-12-29: thread, futex ve TLS yapıldı, `threadtest`; kalan: çekirdeklere dağıtmak)_ _(2026-12-29: çekirdeklere dağıtma da bitti)_
@@ -1724,3 +1724,33 @@ Karta her gün ulaşılamıyor: denemeler birikir, bir oturuşta yapılır, sonr
       dosyanın sıradaki 1 MB'ını bellekte hazır tutuyor (`apps/video/onden.c`) _(kartta doğrulanacak)_
 - [x] ★★ README yenilendi: yeni ekran görüntüleri (`docs/ekran/`), H55 sonuçları, artık geçersiz olan sınırlamalar çıkarıldı (2026-12-31)
 - [x] Karta gidecek imaj QEMU'da kart gibi sınandı (USB'den açılış, seri portsuz, anahtarlı telnet): `testall` 1176 geçti, 0 kaldı
+
+## 52. Linux programları (2027-01-01)
+
+Amaç yalnızca Firefox'u açmak (`docs/FIREFOX_PLANI.md`). Yalnızca 64 bitte var; ZeruX programları ve 32 bit yapı değişmedi.
+
+- [x] ★★★ Linux kapısı (`kernel/arch/x86_64/linux.c`): statik glibc programı açılır, `syscall` komutuyla girer. Programın ZeruX yetkisi yoktur, yalnızca
+      `/linux` klasörünü görür, `int 0x80` ona kapalıdır. Olmayan çağrı `ENOSYS` alır ve günlüğe bir kez yazılır
+- [x] ★★★ `fork` (yazınca kopyala), `vfork`, `execve`, `wait4`, `waitid`, `pipe2`, `fcntl`
+- [x] ★★★ Sinyaller (`signal.c`): işleyici, maske, ayrı yığın, `SA_RESTART`, `SIGSEGV` yakalama, `sigtimedwait`, `sigsuspend`
+- [x] ★★★ glibc thread'leri: `clone`, kilit, koşul değişkeni, TLS, `pthread_cancel`. 8 MB'lık yığınlar dokunulunca RAM harcar
+- [x] ★★ Bekleme: `poll`, `ppoll`, `select`, `pselect6`, `epoll`, `eventfd`, `memfd_create`
+- [x] ★ `poll` ve `epoll` beklemesi istenenden 10 ms'ye kadar erken bitebiliyordu; ZeruX programlarında da düzeldi
+- [x] `linuxtest`: aynı program hem gerçek Linux'ta hem ZeruX'ta koşar, sonuçlar karşılaştırılır
+- [ ] ★★★ ext2 bölümü (`/linux`) _(ayrı dalda yazılıyor)_
+- [ ] ★★★ Yerel soketler ve açık dosya aktarma _(ayrı dalda yazılıyor)_
+- [ ] ★★ Linux programları için `/proc` ve `/dev` _(ayrı dalda yazılıyor)_
+- [x] ★★★ Dinamik yükleyici (`PT_INTERP`): Kali'nin kendi `bash`, `dash`, `ls`, `cat` programları ve kitaplıkları çalıştı _(ext2 dalıyla birlikte, deneme
+      klasöründe)_. Programın 4 MB'lık boy sınırı kalktı: dosya parça parça okunur
+- [x] ★★ `getdents64`, `mkdir`, `rmdir`, `unlink`, `rename`, `chdir`, `fsync`. Linux programı `/linux` içinde yalnızca `home`, `tmp`, `run`, `var` klasörlerine yazar
+- [x] ★★★ Dosya sayfa önbelleği: kitaplık bugün her açılışta baştan okunuyor, QEMU'da bir dinamik programın açılışı yaklaşık 3 saniye. Firefox'un 173 MB'lık
+      `libxul.so` dosyası bu hâliyle belleğe sığmaz _(2027-01-01: `kernel/mm/filemap.c`. `mmap` okumaz, sayfa ilk dokunuşta 64 KB'lık parçayla gelir, aynı
+      dosyayı eşleyen programlar aynı RAM'i kullanır. 128 MB RAM'de 200 MB'lık dosya 0,1 saniyede eşlendi; dinamik program 1,2-1,4 saniyede
+      yanıt veriyor. Yalnızca ext2 bölümünde)_
+- [ ] ★★ Önbellekten kalan: hiçbir program eşlemiyorken sayfalar hemen bırakılıyor, sonraki açılış diskten okur. RAM dolunca eşli duran
+      sayfalar geri alınmıyor. Programın kendisi ve `ld.so` hâlâ baştan okunuyor. `MAP_SHARED` dosya eşlemesi yalnızca okunur
+- [ ] ★★ Yazma izni yola göre; ext2 birleşince sembolik bağla aşılamayacak biçimde dosyanın kendi iznine bağlanmalı
+- [x] ★ Açık klasöre göre yollar (`openat(fd, ...)`, `fchdir`) ve `#!` betikleri _(2027-01-01: `linuxtest` gerçek Linux'ta ve ZeruX'ta aynı sonucu verdi)_
+- [ ] ★ Listelenirken silinen klasörde girdi atlanabilir; açık klasörün adı değişirse ona göre yollar eskisini gösterir
+- [ ] ★★ TCP/UDP soket çağrılarının Linux karşılıkları
+- [ ] ★ `memfd_create` mühürleri (`MFD_ALLOW_SEALING`), durdurma sinyalleri, işlem grupları

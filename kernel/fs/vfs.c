@@ -18,6 +18,7 @@
 #include "poll.h"
 #include "task.h"
 #include "events.h"
+#include "filemap.h"
 #include "timer.h"
 #include "zerux/abi.h"
 #include "cpu.h"
@@ -43,6 +44,7 @@ typedef struct {
     uint8_t     watched;                 /* bir epoll izliyor */
     uint32_t    refs;    /* dup / miras referans sayısı; 0 olunca node kapanır */
     char        owner[ZX_USER_MAX];      /* açan kullanıcı (sec_quota_take) */
+    char       *path;                    /* vfs_fd_set_path */
 } fd_entry_t;
 
 static fd_entry_t g_fd_table[VFS_MAX_FDS];
@@ -268,6 +270,7 @@ int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size) {
 
     int32_t bytes_written = node->ops->write(node, g_fd_table[fd].offset, size, (const uint8_t*)buffer);
     if (bytes_written > 0) {
+        if (node->map) filemap_written(node, g_fd_table[fd].offset, buffer, (uint32_t)bytes_written);
         g_fd_table[fd].offset += bytes_written;
     }
     return bytes_written;
@@ -275,7 +278,9 @@ int32_t vfs_write(int32_t fd, const void *buffer, uint32_t size) {
 
 int32_t vfs_pwrite(int32_t fd, const void *buffer, uint32_t size, uint32_t offset) {
     vfs_node_t *node = vfs_get_node(fd);
-    return node && node->ops && node->ops->write ? node->ops->write(node, offset, size, (const uint8_t *)buffer) : -1;
+    int32_t r = node && node->ops && node->ops->write ? node->ops->write(node, offset, size, (const uint8_t *)buffer) : -1;
+    if (r > 0 && node->map) filemap_written(node, offset, buffer, (uint32_t)r);
+    return r;
 }
 
 static int32_t vfs_close_nl(int32_t fd) {
@@ -300,14 +305,35 @@ static int32_t vfs_close_nl(int32_t fd) {
     g_fd_table[fd].watched = 0;
     g_fd_table[fd].refs   = 0;
     g_fd_table[fd].owner[0] = '\0';
+    kfree(g_fd_table[fd].path);
+    g_fd_table[fd].path = NULL;
     return 0;
 }
 
-int vfs_sync(int32_t fd) {
+int vfs_fd_set_path(int32_t fd, const char *path) {
+    uint32_t n = (uint32_t)kstrlen(path) + 1;
+    char *p = kmalloc(n);
+    if (!p) return -ZX_ENOMEM;
+    kstrncpy(p, path, n);
+    uint32_t fl = irq_save();
+    char *old = p;
+    if (vfs_get_node(fd)) { old = g_fd_table[fd].path; g_fd_table[fd].path = p; }
+    irq_restore(fl);
+    kfree(old);
+    return 0;
+}
+
+const char *vfs_fd_path(int32_t fd) { return vfs_get_node(fd) ? g_fd_table[fd].path : NULL; }
+
+int vfs_fsync(int32_t fd) {
     if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -ZX_EBADF;
     vfs_node_t *node = g_fd_table[fd].node;
-    if (g_fd_table[fd].refs > 1 || !node || !node->ops || !node->ops->sync) return 0;
-    return node->ops->sync(node);
+    return node && node->ops && node->ops->sync ? node->ops->sync(node) : 0;
+}
+
+/* Kapatırken: başka kopyası açıksa diske yazmayı o üstlenir */
+int vfs_sync(int32_t fd) {
+    return fd >= 0 && fd < VFS_MAX_FDS && g_fd_table[fd].used && g_fd_table[fd].refs > 1 ? 0 : vfs_fsync(fd);
 }
 
 int32_t vfs_close(int32_t fd) {
@@ -363,7 +389,7 @@ int32_t vfs_lseek(int32_t fd, int32_t offset, int whence) {
     if (fd < 0 || fd >= VFS_MAX_FDS || !g_fd_table[fd].used) return -ZX_EBADF;
     vfs_node_t *node = g_fd_table[fd].node;
     uint32_t type = vfs_node_type(node);
-    if (type != VFS_FILE && type != VFS_BLOCKDEVICE) return -ZX_ESPIPE;
+    if (type != VFS_FILE && type != VFS_BLOCKDEVICE && type != VFS_DIRECTORY) return -ZX_ESPIPE;       /* klasörde: kaçıncı girdi */
 
     int64_t base;
     switch (whence) {
@@ -382,7 +408,9 @@ int vfs_truncate(int32_t fd, uint32_t size) {
     vfs_node_t *node = vfs_get_node(fd);
     if (!node) return -ZX_EBADF;
     if (vfs_node_type(node) != VFS_FILE || !node->ops || !node->ops->truncate) return size ? -ZX_EINVAL : 0;   /* /live, /wire: anlamsız */
-    return node->ops->truncate(node, size);
+    int r = node->ops->truncate(node, size);
+    if (r == 0 && node->map) filemap_resized(node, size);
+    return r;
 }
 
 int32_t vfs_seek_end(int32_t fd) {

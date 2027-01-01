@@ -51,6 +51,10 @@ API_OBJS = $(API_SRCS:.c=.o)
 #   apps/<ad>/*.c     çok dosyalı uygulama (dosyalar yalnızca o programa bağlanır)
 APP_DIRS := $(patsubst apps/%/,%,$(sort $(dir $(wildcard apps/*/*.c))))
 APPS := $(patsubst %.c,%.elf,$(wildcard bin/*.c)) $(APP_DIRS:%=bin/%.elf)
+#   linux/<ad>.c      Linux programı (64 bit): ZeruX'un değil, derleyicinin C kütüphanesiyle bağlanır
+ifeq ($(ARCH),x86_64)
+APPS += $(patsubst linux/%.c,bin/%.elf,$(wildcard linux/*.c))
+endif
 
 .SECONDARY:
 
@@ -95,6 +99,9 @@ RUNTIME := $(LIBC_OBJS) $(API_OBJS) $(THR_LIB) $(NET_LIB) $(FILE_LIB) $(SYS_LIB)
 
 bin/%.elf: bin/%.o $(RUNTIME)
 	$(LD) $(LDFLAGS) $(LIBC_OBJS) $(API_OBJS) $< $(UI_LIB) $(SND_LIB) $(SYS_LIB) $(ACC_LIB) $(FILE_LIB) $(NET_LIB) $(THR_LIB) -o $@
+
+bin/%.elf: linux/%.c
+	$(CC) -O2 -Wall -Wextra -static-pie -s $< -o $@ -lm
 
 define APP_RULE
 bin/$(1).elf: $(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)) $(RUNTIME)

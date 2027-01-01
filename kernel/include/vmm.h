@@ -22,6 +22,10 @@
 #define VMM_FLAG_NOEXEC        0x400   /* bu sayfadan kod çalışmaz (işlemci desteklemiyorsa etkisiz) */
 #define VMM_FLAG_LAZY          0x800   /* girdi boş ama sayfa programa söz verildi: ilk dokunuşta ayrılır.
                                         * PRESENT ile birlikte: çerçeve programın, ama erişimi kapalı (ZX_PROT_NONE) */
+#define VMM_FLAG_COMMON        0x1000  /* MAP_SHARED sayfası: fork'ta da ortak kalır (yalnızca 64 bitte tutulur) */
+#define VMM_FLAG_UNCOUNTED     0x2000  /* sözde: RAM hesabına yazılmaz, dokunulduğunda yer yoksa program ölür (yalnızca 64 bitte) */
+#define VMM_FLAG_FILE          0x4000  /* girdi boş, izinleri yazılı: ilk dokunuşta dosyadan gelir (filemap.c; yalnızca 64 bitte) */
+/* PRESENT, USER ve LAZY birlikte: fork'tan beri başkasıyla ortak sayfa. Okunur; ilk yazan kendi kopyasını alır */
 #define VMM_FLAG_USER           (1 << 2)  /* 1 = User Mode (Ring 3), 0 = Kernel (Ring 0) */
 #define VMM_FLAG_WRITETHROUGH   (1 << 3)  /* Write-Through Caching */
 #define VMM_FLAG_CACHE_DISABLE  (1 << 4)  /* Cache Disable */
@@ -60,7 +64,7 @@ void             vmm_enable_paging(void);
 int              vmm_map_page(page_directory_t *pdir, uintptr_t virt_addr, uintptr_t phys_addr, uint32_t flags);
 int              vmm_map_ram(page_directory_t *pdir, uintptr_t start, uintptr_t end);   /* birebir, yazılabilir; büyük sayfa kullanabilir */
 int              vmm_unmap_page(page_directory_t *pdir, uintptr_t virt_addr);
-int              vmm_reserve_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t flags);   /* çerçevesiz söz: VMM_FLAG_LAZY */
+int              vmm_reserve_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t flags);   /* çerçevesiz söz: VMM_FLAG_LAZY ya da FILE */
 /* Haritalı sayfanın fiziksel adresi ve VMM_FLAG_* bitleri (her düzeyde geçerli olanlar); haritada yoksa ikisi de 0.
  * Söz verilmiş sayfada adres 0, bitlerde PRESENT yerine LAZY vardır */
 uintptr_t        vmm_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t *flags);
@@ -93,6 +97,8 @@ void             vmm_lazy_count(int n);              /* paging.c: söz verildi (
 uint32_t         vmm_lazy_pages(void);
 uint32_t         vmm_pages_available(void);          /* boş ve kimseye söz verilmemiş çerçeve */
 void            *vmm_new_user_frame(void);           /* sıfırlı; söz verilenlere dokunmaz | NULL */
+int              vmm_unshare(page_directory_t *pdir, uintptr_t virt_addr);    /* ortak sayfaya yazma: 1: artık yazılır, 0: hakkı yok, -1: RAM bitti */
+page_directory_t *vmm_fork_dir(page_directory_t *pdir);                       /* programın kopyası (ARCH_LINUX) | NULL: bellek yok */
 int              vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr);   /* 1: dolduruldu, 0: söz yok, -1: RAM bitti */
 
 /* [addr, addr+len) aralığının tamamı Ring 3'e açık mı (write: yazılabilir mi)?
@@ -101,7 +107,17 @@ int              vmm_fault_in(page_directory_t *pdir, uintptr_t virt_addr);   /*
 int              vmm_user_range_ok(page_directory_t *pdir, uintptr_t addr, uintptr_t len, int write);
 
 /* ── Bölgeler: kernel/mm/region.c ─────────────────────────────────────────── */
-typedef struct { uintptr_t start, end; uint32_t keep; } vm_region_t;        /* keep: içeriği dosyadan ya da ortak, madvise atamaz */
+struct filemap;
+typedef struct {
+    uintptr_t start, end;
+    uint32_t  kind;                         /* VMM_REGION_* */
+    struct filemap *file;                   /* VMM_REGION_FILE: bölgenin tuttuğu pay, yoksa NULL */
+    uint64_t  offset;                       /* start'ın dosyadaki yeri */
+} vm_region_t;
+#define VMM_REGION_KEEP      1u         /* içeriği dosyadan ya da ortak: madvise atamaz */
+#define VMM_REGION_UNCOUNTED 2u         /* MAP_NORESERVE: sözleri VMM_FLAG_UNCOUNTED */
+#define VMM_REGION_FILE      4u         /* sayfalar dokunuldukça dosyadan gelir (filemap.c) */
+#define VMM_REGION_READONLY  8u         /* dosyanın MAP_SHARED eşlemesi: yazma izni verilemez */
 typedef struct { vm_region_t *r; uint32_t count, cap; } vm_regions_t;      /* sıfırlanmış hâli boş listedir */
 #define VMM_REGIONS_MAX 8192u           /* işlem başına; liste kernel heap'indedir */
 
@@ -113,13 +129,19 @@ int              vmm_user_map(page_directory_t *pdir, uintptr_t start, uintptr_t
 /* [lo, hi): bölgelerin konabileceği yer; prot ve flags: ZX_PROT_*, ZX_MAP_*. Kesmeler kapalı çağrılır. adres | 0 | -errno */
 intptr_t         vmm_mmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi,
                           uintptr_t addr, uintptr_t len, uint32_t prot, uint32_t flags);
+/* Disk dosyasını eşler, okumaz: flags'te MAP_SHARED varsa yalnızca okunur. file'ın payı her durumda çağıranda kalır */
+intptr_t         vmm_mmap_file(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len,
+                               uint32_t prot, uint32_t flags, struct filemap *file, uint64_t offset);
+const vm_region_t *vmm_region_at(const vm_regions_t *g, uintptr_t addr);      /* NULL: ayrılmamış */
 /* Paylaşılan bellek dosyasını (shm.h) eşler: çerçeveler dosyanındır, her eşleme pay tutar */
 struct vfs_node;
 intptr_t         vmm_mmap_shared(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len,
                                  uint32_t prot, uint32_t flags, struct vfs_node *file, uint64_t offset);
 int              vmm_munmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len);
 int              vmm_mprotect(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t prot);
+int              vmm_set_access(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t prot);   /* bölge sormaz; sayfa sınırında */
 int              vmm_madvise(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr_t len, uint32_t advice);
+int              vmm_regions_copy(vm_regions_t *to, const vm_regions_t *from);      /* 0 | -1 */
 int              vmm_regions_hit(const vm_regions_t *g, uintptr_t start, uintptr_t end);    /* aralıkta bölge var mı */
 void             vmm_regions_free(vm_regions_t *g);      /* yalnızca listeyi: sayfalar dizinle gider */
 

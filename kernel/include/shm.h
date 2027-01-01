@@ -8,6 +8,7 @@
 
 #include "vfs.h"
 
+vfs_node_t *shm_new(void);                /* fd'siz; ops->close ile bırakılır. NULL: bellek yok */
 int32_t   shm_create(void);                              /* boş, okunur ve yazılır -> kernel fd | -errno */
 int       shm_resize(vfs_node_t *n, uint32_t bytes);     /* büyüyen yer sıfırdır; 0 | -errno */
 int       shm_is(const vfs_node_t *n);

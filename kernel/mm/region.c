@@ -11,11 +11,14 @@
 #include "vmm.h"
 #include "pmm.h"
 #include "cpu.h"
+#include "filemap.h"
 #include "kheap.h"
 #include "shm.h"
 #include "zerux/abi.h"
 #include <stddef.h>
 
+#define LATER(a, b)   ((a) > (b) ? (a) : (b))
+#define EARLIER(a, b) ((a) < (b) ? (a) : (b))
 #define PAGE_UP(a) (((a) + 0xFFFu) & ~(uintptr_t)0xFFFu)
 
 /* 256 KB'ta bir: GB'larca bellek isteyen program sistemi dondurmasın */
@@ -31,7 +34,8 @@ static uintptr_t skip_empty(page_directory_t *pdir, uintptr_t va, uintptr_t end)
 
 /* Bu kadar yeni söz (ve tabloları) boş RAM'e sığıyor mu? */
 static int affordable(uintptr_t pages) {
-    return pages + pages / (ARCH_TABLE_SPAN / VMM_PAGE_SIZE) + 4 + VMM_USER_RESERVE <= vmm_pages_available();
+    uintptr_t need = pages + pages / (ARCH_TABLE_SPAN / VMM_PAGE_SIZE) + 4 + VMM_USER_RESERVE;
+    return need <= vmm_pages_available() || (filemap_reclaim() && need <= vmm_pages_available());
 }
 
 /* ── Sayfalar ───────────────────────────────────────────────────────────── */
@@ -51,7 +55,7 @@ void vmm_user_unmap(page_directory_t *pdir, uintptr_t start, uintptr_t end) {
 }
 
 int vmm_user_map(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t flags) {
-    if (!affordable((end - start) / VMM_PAGE_SIZE)) return -1;
+    if (!(flags & (VMM_FLAG_UNCOUNTED | VMM_FLAG_FILE)) && !affordable((end - start) / VMM_PAGE_SIZE)) return -1;
     for (uintptr_t va = start; va < end; va += VMM_PAGE_SIZE) {
         breathe(va);
         if (vmm_reserve_page(pdir, va, flags) == 0) continue;
@@ -67,29 +71,40 @@ static uint32_t page_bits(uint32_t prot) {
     return VMM_FLAG_USER | (prot & ZX_PROT_WRITE ? VMM_FLAG_WRITABLE : 0) | (prot & ZX_PROT_EXEC ? 0 : VMM_FLAG_NOEXEC);
 }
 
-/* Aralığın iznini değiştirir, içerik korunur. 0 | -1: bellek yok (hiçbir sayfa değişmedi) */
-static int set_access(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t bits) {
+/* Aralıkta erişim açılınca söz verilecek yeni sayfalar */
+static uintptr_t fresh_pages(page_directory_t *pdir, uintptr_t start, uintptr_t end) {
     uintptr_t fresh = 0, next;
-    uint32_t flags;
-    for (uintptr_t va = start; bits && va < end; va = next) {
+    for (uintptr_t va = start; va < end; va = next) {
         breathe(va);
         next = skip_empty(pdir, va, end);
         if (next != va) { fresh += (next - va) / VMM_PAGE_SIZE; continue; }
         next = va + VMM_PAGE_SIZE;
+        uint32_t flags;
         vmm_page(pdir, va, &flags);
         if (!flags) fresh++;
     }
-    if (fresh && !affordable(fresh)) return -1;
+    return fresh;
+}
 
-    for (uintptr_t va = start; va < end; va = next) {
+/* Bölgenin dokunulmamış sayfalarının girdisine eklenen bit */
+static uint32_t kind_flag(uint32_t kind) { return kind & VMM_REGION_FILE ? VMM_FLAG_FILE : kind & VMM_REGION_UNCOUNTED ? VMM_FLAG_UNCOUNTED : 0; }
+
+/* Aralığın iznini değiştirir, içerik korunur. extra: kind_flag(). 0 | -1: tabloya yer yok */
+static int set_access(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t bits, uint32_t extra) {
+    uint32_t flags;
+    for (uintptr_t va = start, next; va < end; va = next) {
         breathe(va);
         if (!bits && (next = skip_empty(pdir, va, end)) != va) continue;
         next = va + VMM_PAGE_SIZE;
         uintptr_t phys = vmm_page(pdir, va, &flags);
         int r = 0;
+        uint32_t give = bits | (flags & VMM_FLAG_COMMON);
+        /* fork'tan ya da dosyadan gelen ortaklık: yazma izni şimdi değil, ilk yazışta kopyayla gelir */
+        if (ARCH_LINUX && (bits & VMM_FLAG_WRITABLE) && (flags & VMM_FLAG_PRESENT) && !(flags & VMM_FLAG_COMMON) && pmm_block_shared((void *)phys))
+            give = (give & ~(uint32_t)VMM_FLAG_WRITABLE) | VMM_FLAG_LAZY;
         /* Kapatılan dolu sayfa çerçevesini korur: kernel'inki gibi haritalı kalır, program giremez */
-        if (flags & VMM_FLAG_PRESENT) r = vmm_map_page(pdir, va, phys, VMM_FLAG_PRESENT | (bits ? bits : VMM_FLAG_LAZY | VMM_FLAG_NOEXEC));
-        else if (bits)                r = vmm_reserve_page(pdir, va, bits);
+        if (flags & VMM_FLAG_PRESENT) r = vmm_map_page(pdir, va, phys, VMM_FLAG_PRESENT | (bits ? give : give | VMM_FLAG_LAZY | VMM_FLAG_NOEXEC));
+        else if (bits)                r = vmm_reserve_page(pdir, va, bits | extra);
         else if (flags)               r = vmm_unmap_page(pdir, va);
         if (r < 0) return -1;
     }
@@ -106,6 +121,11 @@ static uint32_t find(const vm_regions_t *g, uintptr_t at) {
         if (g->r[mid].end > at) hi = mid; else lo = mid + 1;
     }
     return lo;
+}
+
+const vm_region_t *vmm_region_at(const vm_regions_t *g, uintptr_t addr) {
+    uint32_t i = find(g, addr);
+    return i < g->count && g->r[i].start <= addr ? &g->r[i] : NULL;
 }
 
 int vmm_regions_hit(const vm_regions_t *g, uintptr_t start, uintptr_t end) {
@@ -135,6 +155,20 @@ static int make_room(vm_regions_t *g, uint32_t more) {
     return 0;
 }
 
+int vmm_regions_copy(vm_regions_t *to, const vm_regions_t *from) {
+    *to = (vm_regions_t){ NULL, 0, 0 };
+    if (!from->count) return 0;
+    to->r = kmalloc(from->cap * sizeof(*to->r));
+    if (!to->r) return -1;
+    for (uint32_t i = 0; i < from->count; i++) {
+        to->r[i] = from->r[i];
+        if (to->r[i].file) filemap_ref(to->r[i].file);
+    }
+    to->count = from->count;
+    to->cap = from->cap;
+    return 0;
+}
+
 /* [i, i+gone) bölgelerinin yerine n tane koyar */
 static void splice(vm_regions_t *g, uint32_t i, uint32_t gone, const vm_region_t *put, uint32_t n) {
     uint32_t tail = g->count - i - gone;
@@ -144,23 +178,36 @@ static void splice(vm_regions_t *g, uint32_t i, uint32_t gone, const vm_region_t
     g->count = i + n + tail;
 }
 
+/* r'nin [start, end) parçası; dosyadaki pay r'ninkidir */
+static vm_region_t piece(const vm_region_t *r, uintptr_t start, uintptr_t end) {
+    return (vm_region_t){ start, end, r->kind, r->file, r->offset + (start - r->start) };
+}
+
 static void region_cut(vm_regions_t *g, uintptr_t start, uintptr_t end) {
     uint32_t i = find(g, start), j = i, n = 0;
     vm_region_t keep[2];
     while (j < g->count && g->r[j].start < end) j++;
     if (i == j) return;
-    if (g->r[i].start < start)  keep[n++] = (vm_region_t){ g->r[i].start, start, g->r[i].keep };
-    if (g->r[j - 1].end > end)  keep[n++] = (vm_region_t){ end, g->r[j - 1].end, g->r[j - 1].keep };
+    if (g->r[i].start < start)  keep[n++] = piece(&g->r[i], g->r[i].start, start);
+    if (g->r[j - 1].end > end)  keep[n++] = piece(&g->r[j - 1], end, g->r[j - 1].end);
+    for (uint32_t k = 0; k < n; k++) if (keep[k].file) filemap_ref(keep[k].file);
+    for (uint32_t k = i; k < j; k++) if (g->r[k].file) filemap_drop(g->r[k].file);
     splice(g, i, j - i, keep, n);
 }
 
-/* Aralıkta ne varsa yerine geçer; aynı türden komşularla birleşir. Liste en çok iki büyür */
-static void region_set(vm_regions_t *g, uintptr_t start, uintptr_t end, uint32_t keep) {
-    region_cut(g, start, end);
-    uint32_t i = find(g, start), gone = 0;
-    vm_region_t all = { start, end, keep };
-    if (i < g->count && g->r[i].start == end && g->r[i].keep == keep) { all.end = g->r[i].end; gone++; }
-    if (i > 0 && g->r[i - 1].end == start && g->r[i - 1].keep == keep) { all.start = g->r[--i].start; gone++; }
+/* b, a'nın hemen ardından gelen ve onunla tek bölge olabilecek parça mı? */
+static int follows(const vm_region_t *a, const vm_region_t *b) {
+    return a->end == b->start && a->kind == b->kind && a->file == b->file && (!a->file || a->offset + (a->end - a->start) == b->offset);
+}
+
+/* Aralıkta ne varsa yerine geçer; aynı türden komşularla birleşir. Liste en çok iki büyür. Dosyanın payı alınır */
+static void region_set(vm_regions_t *g, vm_region_t all) {
+    region_cut(g, all.start, all.end);
+    uint32_t i = find(g, all.start), gone = 0;
+    if (all.file) filemap_ref(all.file);
+    if (i < g->count && follows(&all, &g->r[i])) { all.end = g->r[i].end; gone++; }
+    if (i > 0 && follows(&g->r[i - 1], &all)) { i--; all.start = g->r[i].start; all.offset = g->r[i].offset; gone++; }
+    for (uint32_t k = 0; all.file && k < gone; k++) filemap_drop(all.file);
     splice(g, i, gone, &all, 1);
 }
 
@@ -174,6 +221,7 @@ static uintptr_t find_gap(const vm_regions_t *g, uintptr_t lo, uintptr_t hi, uin
 }
 
 void vmm_regions_free(vm_regions_t *g) {
+    for (uint32_t i = 0; i < g->count; i++) if (g->r[i].file) filemap_drop(g->r[i].file);
     if (g->r) kfree(g->r);
     *g = (vm_regions_t){ NULL, 0, 0 };
 }
@@ -184,8 +232,8 @@ static int inside(uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len) {
     return addr >= lo && addr < hi && len <= hi - addr;
 }
 
-intptr_t vmm_mmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi,
-                  uintptr_t addr, uintptr_t len, uint32_t prot, uint32_t flags) {
+static intptr_t place(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi,
+                      uintptr_t addr, uintptr_t len, uint32_t prot, uint32_t flags, filemap_t *file, uint64_t offset) {
     int fixed = (flags & (ZX_MAP_FIXED | ZX_MAP_FIXED_NOREPLACE)) != 0;
     if (!len || (prot & ~(uint32_t)ZX_PROT_ALL)) return -ZX_EINVAL;
     if (len >= hi - lo) return -ZX_ENOMEM;
@@ -200,13 +248,26 @@ intptr_t vmm_mmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr
     }
     uint32_t bits = page_bits(prot);
     /* Eskisi silinmeden önce bakılır: yetmezse üzerine yazılacak bölge yerinde kalır */
-    uint32_t keep = !(flags & ZX_MAP_ANONYMOUS) || (flags & ZX_MAP_SHARED), i = find(g, addr);
-    int known = i < g->count && g->r[i].start <= addr && g->r[i].end >= addr + len && g->r[i].keep == keep;   /* liste değişmez */
-    if ((!known && make_room(g, 2) < 0) || (bits && !affordable(len / VMM_PAGE_SIZE))) return -ZX_ENOMEM;
+    uint32_t kind = file ? VMM_REGION_FILE | (flags & ZX_MAP_SHARED ? VMM_REGION_READONLY : 0) : (!(flags & ZX_MAP_ANONYMOUS) || (flags & ZX_MAP_SHARED) ? VMM_REGION_KEEP : 0) | (flags & ZX_MAP_NORESERVE ? VMM_REGION_UNCOUNTED : 0);
+    uint32_t extra = kind_flag(kind), i = find(g, addr);
+    int known = !file && i < g->count && g->r[i].start <= addr && g->r[i].end >= addr + len && g->r[i].kind == kind;   /* liste değişmez */
+    if ((!known && make_room(g, 2) < 0) || (bits && !extra && !affordable(len / VMM_PAGE_SIZE))) return -ZX_ENOMEM;
     vmm_user_unmap(pdir, addr, addr + len);
-    if (bits && vmm_user_map(pdir, addr, addr + len, bits) < 0) return -ZX_ENOMEM;   /* tabloya yer kalmadı: eski bölge erişilemez durur */
-    if (!known) region_set(g, addr, addr + len, keep);
+    if (bits && vmm_user_map(pdir, addr, addr + len, bits | extra) < 0) return -ZX_ENOMEM;   /* tabloya yer kalmadı: eski bölge erişilemez durur */
+    if (!known) region_set(g, (vm_region_t){ addr, addr + len, kind, file, offset });
     return (intptr_t)addr;
+}
+
+intptr_t vmm_mmap(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi,
+                  uintptr_t addr, uintptr_t len, uint32_t prot, uint32_t flags) {
+    return place(pdir, g, lo, hi, addr, len, prot, flags, NULL, 0);
+}
+
+intptr_t vmm_mmap_file(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len,
+                       uint32_t prot, uint32_t flags, filemap_t *file, uint64_t offset) {
+    if (offset & 0xFFFu) return -ZX_EINVAL;
+    if ((flags & ZX_MAP_SHARED) && (prot & ZX_PROT_WRITE)) return -ZX_EACCES;
+    return place(pdir, g, lo, hi, addr, len, prot, flags, file, offset);
 }
 
 intptr_t vmm_mmap_shared(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, uintptr_t hi, uintptr_t addr, uintptr_t len,
@@ -226,7 +287,7 @@ intptr_t vmm_mmap_shared(page_directory_t *pdir, vm_regions_t *g, uintptr_t lo, 
         breathe(at);
         uintptr_t frame = shm_frame(file, first + (uint32_t)(at / VMM_PAGE_SIZE));      /* bu arada küçülmüş olabilir */
         int ok = frame && pmm_ref_block((void *)frame) == 0;
-        if (ok && vmm_map_page(pdir, (uintptr_t)base + at, frame, VMM_FLAG_PRESENT | (bits ? bits : VMM_FLAG_LAZY | VMM_FLAG_NOEXEC)) == 0) continue;
+        if (ok && vmm_map_page(pdir, (uintptr_t)base + at, frame, VMM_FLAG_PRESENT | VMM_FLAG_COMMON | (bits ? bits : VMM_FLAG_LAZY | VMM_FLAG_NOEXEC)) == 0) continue;
         if (ok) pmm_free_block((void *)frame);
         vmm_munmap(pdir, g, lo, hi, (uintptr_t)base, len);
         return -ZX_ENOMEM;
@@ -249,11 +310,28 @@ int vmm_mprotect(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintpt
     if ((addr & 0xFFFu) || (prot & ~(uint32_t)ZX_PROT_ALL)) return -ZX_EINVAL;
     if (!len) return 0;
     if (len > ~(uintptr_t)0xFFFu - addr || !covered(g, addr, PAGE_UP(addr + len))) return -ZX_ENOMEM;
-    return set_access(pdir, addr, PAGE_UP(addr + len), page_bits(prot)) < 0 ? -ZX_ENOMEM : 0;
+    uintptr_t end = PAGE_UP(addr + len), fresh = 0;
+    uint32_t bits = page_bits(prot), first = find(g, addr);
+    /* Önce hesap: yetmezse hiçbir sayfa değişmez */
+    for (uint32_t i = first; bits && i < g->count && g->r[i].start < end; i++) {
+        if ((g->r[i].kind & VMM_REGION_READONLY) && (prot & ZX_PROT_WRITE)) return -ZX_EACCES;
+        if (!kind_flag(g->r[i].kind)) fresh += fresh_pages(pdir, LATER(g->r[i].start, addr), EARLIER(g->r[i].end, end));
+    }
+    if (fresh && !affordable(fresh)) return -ZX_ENOMEM;
+    for (uint32_t i = first; i < g->count && g->r[i].start < end; i++)
+        if (set_access(pdir, LATER(g->r[i].start, addr), EARLIER(g->r[i].end, end), bits, kind_flag(g->r[i].kind)) < 0) return -ZX_ENOMEM;
+    return 0;
 }
 
-/* Dolu sayfaları yeniden söze çevirir: izin kalır, çerçeve gider, sonraki dokunuş sıfır görür */
-static void discard(page_directory_t *pdir, uintptr_t start, uintptr_t end) {
+int vmm_set_access(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t prot) {
+    if (prot & ~(uint32_t)ZX_PROT_ALL) return -ZX_EINVAL;
+    uint32_t bits = page_bits(prot);
+    uintptr_t fresh = bits ? fresh_pages(pdir, start, end) : 0;
+    return (fresh && !affordable(fresh)) || set_access(pdir, start, end, bits, 0) < 0 ? -ZX_ENOMEM : 0;
+}
+
+/* Dolu sayfaları yeniden söze çevirir: izin kalır, çerçeve gider, sonraki dokunuş sıfırı ya da dosyadakini görür */
+static void discard(page_directory_t *pdir, uintptr_t start, uintptr_t end, uint32_t extra) {
     for (uintptr_t va = start, next; va < end; va = next) {
         breathe(va);
         next = skip_empty(pdir, va, end);
@@ -262,7 +340,8 @@ static void discard(page_directory_t *pdir, uintptr_t start, uintptr_t end) {
         uint32_t flags;
         uintptr_t phys = vmm_page(pdir, va, &flags);
         if (!(flags & VMM_FLAG_PRESENT) || (flags & VMM_FLAG_SHARED)) continue;
-        int r = flags & VMM_FLAG_USER ? vmm_reserve_page(pdir, va, flags & (VMM_FLAG_USER | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC))
+        if (flags & VMM_FLAG_LAZY) flags |= VMM_FLAG_WRITABLE;             /* USER ile: fork'tan kalan ortak sayfa */
+        int r = flags & VMM_FLAG_USER ? vmm_reserve_page(pdir, va, (flags & (VMM_FLAG_USER | VMM_FLAG_WRITABLE | VMM_FLAG_NOEXEC)) | extra)
                                       : vmm_unmap_page(pdir, va);        /* erişimi kapalı sayfa: söz de gerekmez */
         if (r == 0) pmm_free_block((void *)phys);
     }
@@ -281,8 +360,8 @@ int vmm_madvise(page_directory_t *pdir, vm_regions_t *g, uintptr_t addr, uintptr
     if (!covered(g, addr, end)) return -ZX_ENOMEM;
     if (advice != ZX_MADV_DONTNEED && advice != ZX_MADV_FREE) return 0;     /* yalnızca ipucu */
     for (uint32_t i = find(g, addr); i < g->count && g->r[i].start < end; i++) {      /* liste mm_lock ile sabittir */
-        if (g->r[i].keep) continue;
-        discard(pdir, g->r[i].start > addr ? g->r[i].start : addr, g->r[i].end < end ? g->r[i].end : end);
+        if (g->r[i].kind & VMM_REGION_KEEP) continue;
+        discard(pdir, LATER(g->r[i].start, addr), EARLIER(g->r[i].end, end), kind_flag(g->r[i].kind));
     }
     return 0;
 }

@@ -118,7 +118,7 @@ int vmm_reserve_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t flags
 int vmm_map_page(page_directory_t *pdir, uintptr_t virt_addr, uintptr_t phys_addr, uint32_t flags) {
     pt_entry_t *e = leaf(pdir, virt_addr, flags);
     if (!e) return -1;
-    set_leaf(pdir, e, virt_addr, (phys_addr & 0xFFFFF000) | flags | VMM_FLAG_PRESENT);
+    set_leaf(pdir, e, virt_addr, (phys_addr & 0xFFFFF000) | (flags & 0xFFFu) | VMM_FLAG_PRESENT);
     return 0;
 }
 

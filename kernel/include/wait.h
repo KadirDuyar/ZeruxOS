@@ -19,12 +19,14 @@
 
 /* Public API */
 void init_waitqueue_head(wait_queue_head_t *q);
-void wait_event_interruptible(wait_queue_head_t *q);
+void wait_event(wait_queue_head_t *q);
 
 /* Süreli bekleme. Dönüş: 1 = wake_up() ile uyandı, 0 = süre doldu.
  * WAIT_FOREVER: süresiz. Çağıran koşulunu her dönüşte yeniden sınamalıdır. */
 #define WAIT_FOREVER 0xFFFFFFFFu
 int  wait_event_timeout(wait_queue_head_t *q, uint32_t timeout_ms);
+/* Programın uzun sürebilen beklemesi: Linux sinyali keserse -ZX_EINTR */
+int  wait_event_signal(wait_queue_head_t *q, uint32_t timeout_ms);
 
 /* Görevi beklediği kuyruktan çıkarır (öldürülürken; beklemiyorsa etkisiz) */
 void wait_cancel(task_t *t);

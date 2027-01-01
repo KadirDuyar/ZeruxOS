@@ -6,6 +6,7 @@
  * (arch.h). Kullanıcı dizini kernel'in girdilerini kopyalar, programınki kendinindir.
  */
 #include "vmm.h"
+#include "cpu.h"
 #include "klog.h"
 #include "pmm.h"
 #include "smp.h"
@@ -19,6 +20,9 @@ _Static_assert(sizeof(page_directory_t) == sizeof(table_t), "dizin de bir tablod
 #define TABLE(x)   ((table_t *)ADDR(x))
 #define INDEX(v, level) (((uint64_t)(v) >> (12 + 9 * (level))) & 511)        /* 3: en üst düzey, 0: sayfa */
 #define NX_BIT     (1ull << 63)
+#define UNCOUNTED_BIT (1ull << 53)                                           /* VMM_FLAG_UNCOUNTED */
+#define FILE_BIT   (1ull << 54)                                              /* VMM_FLAG_FILE: yalnızca PRESENT olmayan girdide */
+#define COMMON_BIT (1ull << 52)                                              /* VMM_FLAG_COMMON: işlemcinin bakmadığı bitlerden */
 #define BIG_BIT    0x80ull                                                   /* dizin girdisi 2 MB'lık sayfadır */
 #define BIG_SIZE   0x200000ull
 #define SLOT(v)    ((v) >> 39)
@@ -86,12 +90,13 @@ void vmm_enable_paging(void) {
 }
 
 static int is_lazy(uint64_t e) { return (e & (VMM_FLAG_LAZY | VMM_FLAG_PRESENT)) == VMM_FLAG_LAZY; }
+static int is_counted(uint64_t e) { return is_lazy(e) && !(e & UNCOUNTED_BIT); }
 
 /* Sayfa girdisini yazar; eski girdi bir sözse sayıdan düşer */
 static void set_leaf(const page_directory_t *pdir, uint64_t *e, uintptr_t virt, uint64_t value) {
     uint64_t old = *e;
-    if (is_lazy(*e)) vmm_lazy_count(-1);
-    if (is_lazy(value)) vmm_lazy_count(1);
+    if (is_counted(*e)) vmm_lazy_count(-1);
+    if (is_counted(value)) vmm_lazy_count(1);
     *e = value;
     vmm_flush_tlb_entry(virt);
     if (old & VMM_FLAG_PRESENT) smp_recall_space(pdir);      /* öteki çekirdeklerin TLB'si */
@@ -100,14 +105,16 @@ static void set_leaf(const page_directory_t *pdir, uint64_t *e, uintptr_t virt, 
 int vmm_reserve_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t flags) {
     uint64_t *e = pdir ? walk(pdir, virt_addr, 0, 1, (flags & VMM_FLAG_USER) != 0) : NULL;
     if (!e) return -1;
-    set_leaf(pdir, e, virt_addr, (flags & 0xFFFu & ~(uint32_t)VMM_FLAG_PRESENT) | VMM_FLAG_LAZY);
+    set_leaf(pdir, e, virt_addr, (flags & 0xFFFu & ~(uint32_t)(VMM_FLAG_PRESENT | VMM_FLAG_LAZY)) |
+             (flags & VMM_FLAG_FILE ? FILE_BIT : VMM_FLAG_LAZY | (flags & VMM_FLAG_UNCOUNTED ? UNCOUNTED_BIT : 0)));
     return 0;
 }
 
 int vmm_map_page(page_directory_t *pdir, uintptr_t virt_addr, uintptr_t phys_addr, uint32_t flags) {
     uint64_t *e = pdir ? walk(pdir, virt_addr, 0, 1, (flags & VMM_FLAG_USER) != 0) : NULL;
     if (!e) return -1;
-    set_leaf(pdir, e, virt_addr, ADDR(phys_addr) | (flags & 0xFFFu) | VMM_FLAG_PRESENT | ((flags & VMM_FLAG_NOEXEC) && has_nx() ? NX_BIT : 0));
+    set_leaf(pdir, e, virt_addr, ADDR(phys_addr) | (flags & 0xFFFu) | VMM_FLAG_PRESENT |
+             ((flags & VMM_FLAG_NOEXEC) && has_nx() ? NX_BIT : 0) | (flags & VMM_FLAG_COMMON ? COMMON_BIT : 0));
     return 0;
 }
 
@@ -145,8 +152,9 @@ uintptr_t vmm_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t *flags)
     for (int level = 3; level >= 0; level--) {
         e = t->e[INDEX(virt_addr, level)];
         if (!(e & VMM_FLAG_PRESENT)) {
-            if (level == 0 && is_lazy(e))
-                *flags = (uint32_t)((e & 0xFFFu & ~(uint64_t)(VMM_FLAG_USER | VMM_FLAG_WRITABLE)) | (every & e));
+            if (level == 0 && e)
+                *flags = (uint32_t)((e & 0xFFFu & ~(uint64_t)(VMM_FLAG_USER | VMM_FLAG_WRITABLE)) | (every & e)) | (e & UNCOUNTED_BIT ? VMM_FLAG_UNCOUNTED : 0) |
+                         (e & FILE_BIT ? VMM_FLAG_FILE : 0);
             return 0;
         }
         every &= e;
@@ -156,7 +164,7 @@ uintptr_t vmm_page(page_directory_t *pdir, uintptr_t virt_addr, uint32_t *flags)
         }
         t = TABLE(e);
     }
-    *flags = (uint32_t)((e & 0xFFFu & ~(uint64_t)(VMM_FLAG_USER | VMM_FLAG_WRITABLE)) | every);
+    *flags = (uint32_t)((e & 0xFFFu & ~(uint64_t)(VMM_FLAG_USER | VMM_FLAG_WRITABLE)) | every) | (e & COMMON_BIT ? VMM_FLAG_COMMON : 0);
     return ADDR(e);
 }
 
@@ -170,7 +178,7 @@ page_directory_t *vmm_create_user_dir(void) {
 static void free_table(table_t *t, const table_t *k, int level) {
     for (int i = 0; i < 512; i++) {
         uint64_t e = t->e[i], ke = k ? k->e[i] : 0;
-        if (level == 0 && is_lazy(e)) vmm_lazy_count(-1);
+        if (level == 0 && is_counted(e)) vmm_lazy_count(-1);
         if (!(e & VMM_FLAG_PRESENT)) continue;
         if (level == 0) {
             if ((e & (VMM_FLAG_USER | VMM_FLAG_LAZY)) && !(e & VMM_FLAG_SHARED)) pmm_free_block(TABLE(e));
@@ -184,5 +192,45 @@ static void free_table(table_t *t, const table_t *k, int level) {
 
 void vmm_free_dir(page_directory_t *pdir) {
     page_directory_t *k = vmm_get_kernel_page_directory();
+    if (pdir && pmm_block_shared(pdir)) { pmm_free_block(pdir); return; }    /* ödünç alınmış (task_clone): yalnızca pay düşer */
     if (pdir && pdir != k) free_table((table_t *)pdir, (const table_t *)k, 3);
+}
+
+/* ── fork ─────────────────────────────────────────────────────────────────
+ * Çerçeveler kopyalanmaz: iki dizin de aynı çerçeveyi gösterir, yazılabilen sayfa ikisinde de
+ * "ilk yazışta kopya" olur (vmm_unshare). Söz verilen sayfa çocuğa da söz verilir ve sayılır. */
+static int fork_table(table_t *to, table_t *from, const table_t *k, int level) {
+    for (int i = 0; i < 512; i++) {
+        uint64_t *e = &from->e[i], ke = k ? k->e[i] : 0;
+        if (level == 0) {
+            if (is_lazy(*e)) {
+                if (is_counted(*e) && vmm_pages_available() <= VMM_USER_RESERVE) return -1;
+                if (is_counted(*e)) vmm_lazy_count(1);
+                to->e[i] = *e;
+            }
+            if (!(*e & VMM_FLAG_PRESENT) && (*e & FILE_BIT)) to->e[i] = *e;
+            if (!(*e & VMM_FLAG_PRESENT) || !(*e & (VMM_FLAG_USER | VMM_FLAG_LAZY)) || (*e & VMM_FLAG_SHARED)) continue;
+            if (pmm_ref_block(TABLE(*e)) < 0) return -1;
+            if ((*e & VMM_FLAG_WRITABLE) && !(*e & COMMON_BIT)) *e = (*e & ~(uint64_t)VMM_FLAG_WRITABLE) | VMM_FLAG_LAZY;
+            to->e[i] = *e;
+            continue;
+        }
+        if (!(*e & VMM_FLAG_PRESENT) || ((ke & VMM_FLAG_PRESENT) && ADDR(ke) == ADDR(*e))) continue;       /* boş ya da kernel'in */
+        table_t *n = new_table(NULL);
+        if (!n) return -1;
+        to->e[i] = (uintptr_t)n | (*e & 0xFFFu);
+        if (fork_table(n, TABLE(*e), ke & VMM_FLAG_PRESENT ? TABLE(ke) : NULL, level - 1) < 0) return -1;
+    }
+    return 0;
+}
+
+page_directory_t *vmm_fork_dir(page_directory_t *pdir) {
+    page_directory_t *k = vmm_get_kernel_page_directory(), *n = vmm_create_user_dir();
+    if (!n) return NULL;
+    smp_recall_space(pdir);                                  /* öteki çekirdekler eski yazma iznini tutmasın */
+    int r = fork_table((table_t *)n, (table_t *)pdir, (const table_t *)k, 3);
+    cpu_flush_tlb();
+    if (r == 0) return n;
+    vmm_free_dir(n);
+    return NULL;
 }

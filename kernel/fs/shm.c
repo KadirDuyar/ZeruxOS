@@ -104,11 +104,16 @@ static vfs_node_ops_t g_ops = { .read = shm_read, .write = shm_write, .close = s
 
 int shm_is(const vfs_node_t *n) { return n && n->ops == &g_ops; }
 
-int32_t shm_create(void) {
+vfs_node_t *shm_new(void) {
     shm_t *s = kzalloc(sizeof(*s));
-    if (!s) return -ZX_ENOMEM;
-    s->node = (vfs_node_t){ .name = "memfd", .flags = VFS_FILE, .ops = &g_ops };
-    int32_t fd = vfs_alloc_fd(&s->node, ZX_O_RDWR);
-    if (fd < 0) kfree(s);
+    if (s) s->node = (vfs_node_t){ .name = "memfd", .flags = VFS_FILE, .ops = &g_ops };
+    return s ? &s->node : NULL;
+}
+
+int32_t shm_create(void) {
+    vfs_node_t *n = shm_new();
+    if (!n) return -ZX_ENOMEM;
+    int32_t fd = vfs_alloc_fd(n, ZX_O_RDWR);
+    if (fd < 0) kfree(n);
     return fd < 0 ? -ZX_ENFILE : fd;
 }

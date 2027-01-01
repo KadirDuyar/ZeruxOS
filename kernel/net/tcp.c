@@ -293,7 +293,7 @@ static int tcp_accept_nl(int socket_id) {
     for (;;) {
         while (sock->accept_head == sock->accept_tail) {
             /* No pending established connections, wait */
-            wait_event_interruptible(&sock->accept_wait_queue);
+            if (wait_event_signal(&sock->accept_wait_queue, WAIT_FOREVER) < 0) return -ZX_EINTR;
             if (!sock->active || sock->state != TCP_STATE_LISTEN) return -1; /* dinleyici kapandı */
         }
 
@@ -383,7 +383,7 @@ static int tcp_connect_nl(int socket_id, uint32_t remote_ip, uint16_t remote_por
     int r = tcp_connect_start_nl(socket_id, remote_ip, remote_port);
     if (r != -ZX_EINPROGRESS) return r;
     tcp_socket_t *sock = &g_tcp_sockets[socket_id];
-    while (sock->active && sock->state == TCP_STATE_SYN_SENT) wait_event_interruptible(&sock->tx_wait_queue);
+    while (sock->active && sock->state == TCP_STATE_SYN_SENT) wait_event(&sock->tx_wait_queue);
 
     /* CLOSE_WAIT: bağlantı kuruldu, karşı taraf biz bakana kadar kendi yönünü kapattı */
     if (sock->active && tcp_is_open(sock)) return 0;
@@ -423,7 +423,7 @@ static int tcp_send_nl(int socket_id, const uint8_t *data, uint32_t len, uint32_
             
             if (flags & O_NONBLOCK) return offset > 0 ? (int)offset : -ZX_EAGAIN;
             
-            wait_event_interruptible(&sock->tx_wait_queue);
+            if (wait_event_signal(&sock->tx_wait_queue, WAIT_FOREVER) < 0) return offset > 0 ? (int)offset : -ZX_EINTR;
         
         inflight = sock->snd_nxt - sock->snd_una;
         eff_wnd = (sock->snd_wnd < sock->cwnd) ? sock->snd_wnd : sock->cwnd;
@@ -512,7 +512,7 @@ static int tcp_recv_nl(int socket_id, uint8_t *buffer, uint32_t max_len, uint32_
         
         if (flags & O_NONBLOCK) return -ZX_EAGAIN;
         
-        wait_event_interruptible(&sock->rx_wait_queue);
+        if (wait_event_signal(&sock->rx_wait_queue, WAIT_FOREVER) < 0) return -ZX_EINTR;
     }
     
     if (sock->rx_len == 0) return 0; /* EOF or Closed */

@@ -12,6 +12,7 @@ section .text
 extern isr_handler
 extern irq_handler
 extern syscall_handler_c
+extern linux_syscall
 extern double_fault_handler
 
 ; %1: C işlevi, void f(registers_t *)
@@ -34,6 +35,11 @@ extern double_fault_handler
     cld                                 ; kullanıcı DF=1 bırakmış olabilir; C kodu DF=0 varsayar
     mov rdi, rsp
     call %1
+    RETURN
+%endmacro
+
+; Yığındaki registers_t ile programa (ya da kesilen yere) dön
+%macro RETURN 0
     pop r15
     pop r14
     pop r13
@@ -97,6 +103,72 @@ syscall_stub:
     push 0
     push 0x80
     COMMON syscall_handler_c
+
+; ── syscall komutu: yalnızca Linux programları (linux.c) ────────────────────
+; İşlemci yığını değiştirmez, kesmeleri MSR_SFMASK kapatır. KERNEL_GS_BASE bu çekirdeğin
+; gate_t'sini gösterir (tss.c); programın GS'i ilk anda geri verilir. Dönüş iretq iledir:
+; sysret, bozuk bir dönüş adresinde kernel yetkisiyle hata verir.
+global linux_entry
+linux_entry:
+    swapgs
+    mov [gs:8], rsp
+    mov rsp, [gs:0]
+    push 0x23                           ; SS
+    push qword [gs:8]
+    swapgs
+linux_entry_safe:
+    push r11                            ; RFLAGS
+    push 0x1B                           ; CS
+    push rcx                            ; RIP
+    push 0
+    push 0x81
+    COMMON linux_syscall
+
+; ── NMI: kendi yığınında (IST) başlar, çünkü linux_entry'nin başında RSP programındır ──
+; Orada yakalanırsa hiçbir şey yapılmaz (nöbetçi takılmayı sonra yine bildirir). Öteki hâllerde
+; çerçeve, hatanın IST'siz konacağı yığına taşınır: görev sonlandırma o yığında uyuyabilir.
+nmi_entry:
+    push rax
+    push rbx
+    lea rax, [linux_entry]
+    cmp [rsp + 16], rax
+    jb .move
+    lea rax, [linux_entry_safe]
+    cmp [rsp + 16], rax
+    jb .ignore
+.move:
+    mov rax, [rsp + 40]                 ; kesilen yerin RSP'si
+    test byte [rsp + 24], 3
+    jz .kernel
+    swapgs
+    mov rax, [gs:0]
+    swapgs
+.kernel:
+    and rax, -16
+    sub rax, 40
+%assign k 0
+%rep 5
+    mov rbx, [rsp + 16 + k]
+    mov [rax + k], rbx
+  %assign k k + 8
+%endrep
+    mov rbx, [rsp + 8]
+    mov [rax - 8], rbx
+    pop rbx
+    lea rsp, [rax - 8]
+    pop rax
+    push 0
+    push 2
+    jmp isr_common
+.ignore:
+    pop rbx
+    pop rax
+    iretq
+
+; ── Çoğaltılan görevin ilk anı: yığınında babasının çerçevesi var (context.c) ──
+global fork_return
+fork_return:
+    RETURN
 
 ; ── void arch_switch(uintptr_t *save_sp, uintptr_t next_sp): context.c frame_t ──
 global arch_switch
@@ -166,6 +238,10 @@ global isr_stub_table
 isr_stub_table:
 %assign i 0
 %rep 32
+  %if i == 2
+    dq nmi_entry
+  %else
     dq isr_%[i]
+  %endif
   %assign i i + 1
 %endrep

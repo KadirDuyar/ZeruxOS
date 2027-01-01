@@ -24,6 +24,8 @@
 #define ARCH_MMAP_END    0x7FFFFFFFF000ull           /* 47 bitin sonu; son sayfa boş kalır */
 #define ARCH_MMIO_MIN    0x100000u
 
+#define ARCH_LINUX       1                           /* Linux programları çalışır (linux.c) */
+
 #define ARCH_STACK_SIZE  0x6000u                     /* çerçeveler 32 bittekinden büyüktür */
 #define ARCH_STACK_SLOT  0x10000u
 
@@ -58,6 +60,7 @@ static inline void regs_start_program(registers_t *r, uintptr_t entry, uintptr_t
 /* ── Görev geçişi ───────────────────────────────────────────────────────── */
 void arch_switch(uintptr_t *save_sp, uintptr_t next_sp);
 uintptr_t arch_thread_frame(uintptr_t stack_top, void (*entry)(void), void (*on_return)(void));
+uintptr_t arch_fork_frame(uintptr_t stack_top, const registers_t *regs, uintptr_t user_sp);
 uintptr_t arch_user_frame(uintptr_t stack_top, uintptr_t entry, uintptr_t user_sp);
 /* Ring 3'ün FS tabanı. Program FS'i yeniden yükleyip tabanı silebilir: her geçişte yazılır */
 static inline void arch_set_tls(uintptr_t base) {
