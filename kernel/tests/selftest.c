@@ -2437,6 +2437,11 @@ static void test_events(void) {
     selftest_events(check);
 }
 
+static void test_linuxfs(void) {
+    extern void selftest_linuxfs(bool (*chk)(bool cond, const char *what), void (*act)(const char *user));
+    selftest_linuxfs(check, act_as);
+}
+
 static void test_watchdog(void) {
     extern void selftest_watchdog(bool (*chk)(bool cond, const char *what));
     selftest_watchdog(check);
@@ -2460,6 +2465,7 @@ static const test_group_t g_groups[] = {
     { "vfs",      test_vfs      },
     { "pipe",     test_pipe     },
     { "olay",     test_events   },
+    { "linuxfs",  test_linuxfs  },
     { "panik",    test_panic_text },
     { "bekci",    test_watchdog },
     { "disk",     test_disk     },

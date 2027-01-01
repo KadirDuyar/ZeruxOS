@@ -87,12 +87,12 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
 	$(BUILD_DIR)/thread.o $(BUILD_DIR)/scheduler.o \
 	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/ata.o \
-	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/rootfs.o \
+	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/linuxfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/rootfs.o \
 	$(BUILD_DIR)/userfs.o $(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
 	$(BUILD_DIR)/window.o $(BUILD_DIR)/gui_syscall.o $(BUILD_DIR)/splash.o \
-	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o $(BUILD_DIR)/random.o \
+	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_linuxfs.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o $(BUILD_DIR)/random.o \
 	$(BUILD_DIR)/bmp.o
 
 

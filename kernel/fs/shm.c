@@ -19,6 +19,8 @@
 
 typedef struct {
     vfs_node_t node;                                      /* ilk alan: node == shm_t */
+    uint32_t   refs;                                      /* kapanmamış sahip sayısı */
+    shm_quota_t *quota;                                   /* NULL: sınırsız */
     uint32_t   dir[ZX_SHM_MAX / VMM_PAGE_SIZE / SLOTS];   /* dizin çerçevelerinin numaraları, 0: yok */
 } shm_t;
 
@@ -37,7 +39,11 @@ uintptr_t shm_frame(vfs_node_t *n, uint32_t page) {
     if (!*d) *d = (uint32_t)((uintptr_t)vmm_new_user_frame() / VMM_PAGE_SIZE);
     if (!*d) return 0;
     uint32_t *f = &slots(*d)[page % SLOTS];
-    if (!*f) *f = (uint32_t)((uintptr_t)vmm_new_user_frame() / VMM_PAGE_SIZE);
+    if (!*f) {
+        if (s->quota && s->quota->pages >= s->quota->max) return 0;
+        *f = (uint32_t)((uintptr_t)vmm_new_user_frame() / VMM_PAGE_SIZE);
+        if (*f && s->quota) s->quota->pages++;
+    }
     return (uintptr_t)*f * VMM_PAGE_SIZE;
 }
 
@@ -49,7 +55,7 @@ int shm_resize(vfs_node_t *n, uint32_t bytes) {
         for (uint32_t i = keep / SLOTS; i < sizeof(s->dir) / sizeof(s->dir[0]); i++) {
             if (!s->dir[i]) continue;
             uint32_t *f = slots(s->dir[i]), from = i == keep / SLOTS ? keep % SLOTS : 0;
-            for (uint32_t k = from; k < SLOTS; k++) if (f[k]) { drop(f[k]); f[k] = 0; }
+            for (uint32_t k = from; k < SLOTS; k++) if (f[k]) { drop(f[k]); f[k] = 0; if (s->quota) s->quota->pages--; }
             if (!from) { drop(s->dir[i]); s->dir[i] = 0; }
         }
         /* Yeniden büyüyünce kesilen baytlar geri gelmesin */
@@ -96,7 +102,10 @@ static int32_t shm_write(vfs_node_t *n, uint32_t off, uint32_t size, const uint8
 }
 
 static void shm_close(vfs_node_t *n) {
+    shm_t *s = (shm_t *)n;
+    if (--s->refs) return;
     shm_resize(n, 0);
+    if (s->quota) s->quota->files--;
     kfree(n);                                             /* vfs_close() bundan sonra node'a dokunmaz */
 }
 
@@ -104,10 +113,19 @@ static vfs_node_ops_t g_ops = { .read = shm_read, .write = shm_write, .close = s
 
 int shm_is(const vfs_node_t *n) { return n && n->ops == &g_ops; }
 
+void shm_ref(vfs_node_t *n) { ((shm_t *)n)->refs++; }
+
+void shm_set_quota(vfs_node_t *n, shm_quota_t *q) {
+    ((shm_t *)n)->quota = q;
+    q->files++;
+}
+
 vfs_node_t *shm_new(void) {
     shm_t *s = kzalloc(sizeof(*s));
-    if (s) s->node = (vfs_node_t){ .name = "memfd", .flags = VFS_FILE, .ops = &g_ops };
-    return s ? &s->node : NULL;
+    if (!s) return NULL;
+    s->node = (vfs_node_t){ .name = "memfd", .flags = VFS_FILE, .ops = &g_ops };
+    s->refs = 1;
+    return &s->node;
 }
 
 int32_t shm_create(void) {
