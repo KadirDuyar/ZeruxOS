@@ -21,6 +21,7 @@
  */
 
 #include "fat32.h"
+#include "ext2.h"
 #include "vfs.h"
 #include "blk.h"
 #include "usb.h"
@@ -173,7 +174,7 @@ static int leave(vol_t *v, int r) {
 
 int fat32_lock_held_by(const task_t *t) {
     for (int i = 0; t && i < MAX_VOLUMES; i++) if (g_vol[i].owner == t) return 1;
-    return 0;
+    return ext2_lock_held_by(t);
 }
 
 /* Çöken (oops) ya da öldürülen görev kilit tutuyorsa serbest bırak */
@@ -186,6 +187,7 @@ void fat32_release_locks_of(task_t *t) {
         v->depth = 0;
         wake_up_all(&v->waiters);
     }
+    ext2_release_locks_of(t);
     blk_release_locks_of(t);
     usb_release_locks_of(t);                             /* aynı görev altta USB aktarımında olabilir */
     irq_restore(fl);

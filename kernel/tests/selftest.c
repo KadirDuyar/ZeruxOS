@@ -2179,6 +2179,7 @@ static void test_security(void) {
           "bin ve cfg korunuyor, cfg icinde yalnizca listedekiler okunur");
     check(sec_path_need("/disk/fat0/binary.txt", 1) == ZX_CAP_FILES && sec_path_need("/disk/fat0/cfgx/login.cfg", 1) == ZX_CAP_FILES &&
           !sec_path_need("/disk/fat0/binary.txt", 0) && sec_path_need("/disk/usb0/x", 1) == ZX_CAP_FILES && !sec_path_need("/disk/usb0/x", 0) && !sec_path_need("/diskx/x", 1) && !sec_path_need("/user/x", 1) &&
+          sec_path_need("/linux/etc", 0) == ZX_CAP_FILES && sec_path_foreign("ali", "/linux/etc", 1) && !sec_path_foreign("ali", "/linux/etc", 0) &&
           !sec_path_need("/live/tasks", 0) && !sec_path_need("/wire/null", 1), "diskte okuma serbest, yazma izinli");
     check(sec_path_need("/live/ctl", 0) && sec_path_need("/live/pcap", 0) == ZX_CAP_MONITOR &&
           sec_path_need("/wire/kbd", 1) == ZX_CAP_MONITOR && sec_path_need("/wire/serial0", 1) == ZX_CAP_CONTROL, "kontrol, paket ve klavye aygitlari korunuyor");
@@ -2327,6 +2328,11 @@ static void test_quota(void) {
     check(!left && task_count_user("t-ali", 0) == 0, "islem siniri: bitenler sayidan dustu");
 }
 
+static void test_ext2(void) {
+    extern void selftest_ext2(bool (*chk)(bool cond, const char *what));
+    selftest_ext2(check);
+}
+
 static void test_events(void) {
     extern void selftest_events(bool (*chk)(bool cond, const char *what));
     selftest_events(check);
@@ -2362,6 +2368,7 @@ static const test_group_t g_groups[] = {
     { "ses",      test_sound    },
     { "fat32",    test_fat32    },
     { "adlar",    test_names    },
+    { "ext2",     test_ext2     },
     { "elf",      test_elf      },
     { "yetki",    test_security },
     { "sinir",    test_quota    },

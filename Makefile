@@ -61,6 +61,10 @@ MUSIC ?=
 # İmaja konacak video (32 MB'lık diske sığmalı; büyüğünü USB belleğe koyun): make run VIDEO="film.avi"
 # AVI'ye çevirmek için: ffmpeg -i film.mp4 -vf scale=640:-2 -c:v mjpeg -q:v 4 -c:a libmp3lame film.avi
 VIDEO ?=
+# İmaja ikinci bölüm olarak konacak Linux kök klasörü (ext2, ZeruX'ta /linux): make LINUX_ROOT=~/kok
+# Boyu kendiliğinden seçilir; elle: LINUX_MB=2048. Kali'de e2fsprogs (mke2fs) gerekir
+LINUX_ROOT ?=
+LINUX_MB   ?=
 
 # Disk düzeni (sektör): 0 boot, 1-4 boot2, 5.. kernel, FAT_LBA.. FAT32 bölümü.
 # FAT_LBA: fat32.c + boot.asm ile aynı olmalı. Kernel, FAT bölümüne kadar büyüyebilir (2043 sektör).
@@ -87,16 +91,16 @@ ALL_OBJS := $(ARCH_OBJS) \
 	$(BUILD_DIR)/kheap.o $(BUILD_DIR)/fpu.o $(BUILD_DIR)/object.o $(BUILD_DIR)/kenv.o $(BUILD_DIR)/sync.o $(BUILD_DIR)/task.o \
 	$(BUILD_DIR)/thread.o $(BUILD_DIR)/scheduler.o \
 	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/ata.o \
-	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/rootfs.o \
+	$(BUILD_DIR)/vfs.o $(BUILD_DIR)/devfs.o $(BUILD_DIR)/procfs.o $(BUILD_DIR)/fat32.o $(BUILD_DIR)/ext2.o $(BUILD_DIR)/rootfs.o \
 	$(BUILD_DIR)/userfs.o $(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/shell_core.o $(BUILD_DIR)/shell_parser.o $(BUILD_DIR)/shell_dispatch.o \
 	$(BUILD_DIR)/cmd_sys.o $(BUILD_DIR)/cmd_task.o $(BUILD_DIR)/cmd_fs.o $(BUILD_DIR)/cmd_net.o \
 	$(BUILD_DIR)/window.o $(BUILD_DIR)/gui_syscall.o $(BUILD_DIR)/splash.o \
-	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o $(BUILD_DIR)/random.o \
+	$(BUILD_DIR)/compositor.o $(BUILD_DIR)/tcp_timer.o $(BUILD_DIR)/wait.o $(BUILD_DIR)/events.o $(BUILD_DIR)/watchdog.o $(BUILD_DIR)/panic.o $(BUILD_DIR)/font.o $(BUILD_DIR)/services.o $(BUILD_DIR)/selftest_events.o $(BUILD_DIR)/selftest_ext2.o $(BUILD_DIR)/selftest_watchdog.o $(BUILD_DIR)/selftest.o $(BUILD_DIR)/selftest_gui.o $(BUILD_DIR)/faultinject.o $(BUILD_DIR)/boot_cfg.o $(BUILD_DIR)/security.o $(BUILD_DIR)/random.o \
 	$(BUILD_DIR)/bmp.o
 
 
-.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-video test-testall user_apps_build
+.PHONY: check64 all clean run run-usb run-disk run-tap test test-ahci test-mem test-net test-lan test-fault test-usb test-ses test-konsol test-ekran test-video test-testall test-ext2 user_apps_build
 
 all: $(DISK_IMAGE)
 
@@ -153,6 +157,7 @@ $(DISK_IMAGE): $(BOOT_BIN) $(BOOT2_BIN) $(BUILD_DIR)/kernel.bin user_apps_build
 	@if command -v python3 >/dev/null; then ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_KEY="$(TELNET_KEY)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python3 tools/mkfat32.py; \
 	else ZERUX_LOGIN="$(TELNET_LOGIN)" ZERUX_KEY="$(TELNET_KEY)" ZERUX_MUSIC="$(MUSIC)" ZERUX_VIDEO="$(VIDEO)" ZERUX_SAMPLES=1 python tools/mkfat32.py; fi
 	dd if=$(BUILD_DIR)/fat32_partition.img of=$(DISK_IMAGE) bs=512 seek=$(FAT_LBA) conv=notrunc status=none
+	$(if $(LINUX_ROOT),python3 tools/mklinux.py $(DISK_IMAGE) $(LINUX_ROOT) $(LINUX_MB))
 
 user_apps_build:
 	$(MAKE) -C user_apps ARCH=$(ARCH)
@@ -229,7 +234,7 @@ run-tap: $(DISK_IMAGE)
 	$(QEMU_RUN) -netdev tap,id=n1,ifname=tap0,script=no,downscript=no
 
 clean:
-	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img zerux-ahci.img zerux-ses.img
+	rm -rf $(BUILD_DIR) $(DISK_IMAGE) $(RUN_IMAGE) zerux-test.img zerux-net.img zerux-lan.img zerux-usb.img zerux-ahci.img zerux-ses.img zerux-ext2.img
 	$(MAKE) -C user_apps clean
 
 # =============================================================================
@@ -317,6 +322,15 @@ test-usb: $(DISK_IMAGE)
 test-ahci: $(DISK_IMAGE)
 	cp $(DISK_IMAGE) zerux-ahci.img
 	python3 tools/test_ahci.py zerux-ahci.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM)
+
+# =============================================================================
+# make test-ext2 — Linux bölümü (/linux): e2fsck ve debugfs ile iki yönlü denetim, ani kapanma, bozuk bölümler
+# =============================================================================
+# e2fsprogs gerekir. Çıktı: build/test-ext2*.log. Üçte biri: make test-ext2 EXT2=blok (ya da disk, bozuk)
+EXT2 ?=
+test-ext2: $(DISK_IMAGE)
+	cp $(DISK_IMAGE) zerux-ext2.img
+	python3 tools/test_ext2.py zerux-ext2.img $(FAT_LBA) $(BUILD_DIR) $(TEST_MEM) $(EXT2)
 
 # =============================================================================
 # make test-konsol — seri konsolun parolası. Çıktı: build/test-konsol*.log

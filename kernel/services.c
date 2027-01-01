@@ -11,6 +11,7 @@
 #include "watchdog.h"
 #include "events.h"
 #include "fat32.h"
+#include "ext2.h"
 #include "firewall.h"
 #include "hda.h"
 #include "klog.h"
@@ -90,6 +91,7 @@ static void flushd_thread(void) {
         watchdog_beat("flushd");
         fw_config_poll();
         fat32_sync_all();
+        ext2_sync_all(0);
     }
 }
 

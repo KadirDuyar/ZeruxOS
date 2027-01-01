@@ -19,6 +19,7 @@
 #define DISK_DIR "/disk/fat0"
 #define DISKS_DIR "/disk"                /* USB bellekler: /disk/usbN */
 #define VAR_DIR "/disk/fat0/var"
+#define LINUX_DIR "/linux"                /* Linux programlarının kökü: içinde onların kişisel dosyaları da durur */
 #define PASS_DIR CFG_DIR "/parola"       /* dosya adı = kullanıcı adı */
 #define KEY_DIR CFG_DIR "/anahtar"       /* uzaktan giriş anahtarları; dosya adı = kullanıcı adı */
 #define USERS_CFG CFG_DIR "/users.cfg"
@@ -135,7 +136,7 @@ int sec_path_foreign(const char *user, const char *path, int write) {
     if (same(path, CFG_DIR "/giris.cfg")) return write && !root ? 2 : 0;
     if (inside(path, DATA_DIR) || inside(path, VAR_DIR)) return !root;     /* var: loglar ve system'in geçici dosyaları */
     if (inside(path, CFG_DIR) || inside(path, BIN_DIR)) return 0;
-    return write && inside(path, DISK_DIR);
+    return write && (inside(path, DISK_DIR) || inside(path, LINUX_DIR));
 }
 
 /* cfg içinde herkesin okuyabildikleri. Listede olmayan dosya kapalıdır */
@@ -160,7 +161,7 @@ uint32_t sec_path_need(const char *path, int write) {
     if (write && cfg && (same(cfg, "net.cfg") || same(cfg, "uzak.cfg"))) return ZX_CAP_SYSFILES | ZX_CAP_NETWORK;
     if (write && (cfg || inside(path, BIN_DIR))) return ZX_CAP_SYSFILES;
     if (cfg && !cfg_public(cfg)) return ZX_CAP_SYSFILES | ZX_CAP_USERS | ZX_CAP_CONTROL;
-    if (inside(path, DATA_DIR) || home_data(path) || (write && inside(path, DISKS_DIR))) return ZX_CAP_FILES;
+    if (inside(path, DATA_DIR) || home_data(path) || inside(path, LINUX_DIR) || (write && inside(path, DISKS_DIR))) return ZX_CAP_FILES;
     return 0;
 }
 

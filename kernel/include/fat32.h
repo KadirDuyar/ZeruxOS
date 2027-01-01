@@ -106,7 +106,7 @@ int      fat32_volume(uint32_t index, char *path, uint32_t max, struct blk_dev *
 int      fat32_remount_system(struct blk_dev *dev);            /* kopup geri gelen sistem diski: 0 | -errno */
 void     fat32_sync_all(void);                            /* biriken yazmaları diske indir */
 uint32_t fat32_size_mb(const char *path);                /* 0 = bağlı değil */
-/* Sürücü kilidi: görev sonlandırılırken kullanılır (task.c, isr.c) */
+/* Disk kilitleri (ext2, aygıt ve USB dahil): görev sonlandırılırken kullanılır (task.c, isr.c) */
 struct task;
 int      fat32_lock_held_by(const struct task *t);
 void     fat32_release_locks_of(struct task *t);
